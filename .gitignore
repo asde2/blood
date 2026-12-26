@@ -1,0 +1,28 @@
+# Third-party compiler toolchain: install separately (Blood 0.0.19)
+/blood-0.0.19-windows-x86_64/
+
+# Compiled executables and build artifacts
+*.exe
+*.pack
+*.k2
+*.sig
+/engine/build/web/
+
+# Compiler / editor caches
+**/.blood/
+**/.zed/
+**/__pycache__/
+**/node_modules/
+
+# User state, trash and temporary files
+/engine/build/deleted_projects/
+/engine/build/deleted_files/
+/engine/build/recent.json
+/engine/build/editor.json
+/engine/build/settings.json
+/engine/build/save.json
+/engine/build/saves/
+/engine/build/screenshots/
+**/deleted_files/
+**/screenshots/
+**/*.autosave

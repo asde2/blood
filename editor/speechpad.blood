@@ -1,0 +1,259 @@
+/// The window «Переводы»: a table with the words of the game in every language.
+namespace editor
+
+pub struct SpeechPad {
+    pub words: engine.Words = engine.Words {}
+    kept: engine.Words = engine.Words {}
+    find: str = ""
+    /// Only rows where something is missing.
+    holes: bool = false
+    scroll: u64 = 0
+    /// The first language that is seen.
+    side: u64 = 0
+    doomed: f32 = 0.0
+    doomed_side: u64 = 0
+}
+
+const WORDS_CSV: str = "translations.csv"
+
+pub fn Editor.open_speech(mut e: Editor) needs { std.sys.Fs } {
+    e.panel = .Speech
+    e.menu = .Closed
+    e.brush = false
+    e.speech.words = engine.load_words()
+    e.speech.kept = e.speech.words.copied()
+}
+
+pub fn Editor.keep_speech(mut e: Editor) needs { std.sys.Fs } {
+    if e.speech.words == e.speech.kept { return }
+    e.speech.kept = e.speech.words.copied()
+    e.speech.words.save() catch { std.sys.IoError { .. } => e.say("Не удалось записать переводы") }
+    // The letters may be ones that the font of the engine does not have.
+    if !engine.has_all_letters(e.speech.words) { bring_font() }
+}
+
+/// The font with letters of all Europe, for the finished game.
+pub fn bring_font() needs { std.sys.Fs } {
+    if !engine.files_in(engine.FONT_DIR, engine.FONT_ENDINGS).is_empty() { return }
+    borrow_file(engine.FONT_DIR, "Inter.otf")
+}
+
+/// A key for a text: a few words in Latin letters.
+priv fn key_for(w: engine.Words, text: str) -> str {
+    let base = engine.recased(engine.latin_name(text), false)
+    if base.len() > 28 { base = base[0..28].clone() }
+    while base.ends_with("_") || base.ends_with("-") { base = base[0..base.len() - 1].clone() }
+    if base.is_empty() { base = "text" }
+    let key = base.clone()
+    let n: u64 = 2
+    while !(w.find(key) is .None) {
+        key = "${base}_$n"
+        n += 1
+    }
+    key
+}
+
+priv fn has_letters(t: str) -> bool {
+    let inside = false
+    for c in t.chars() {
+        if c == '{' { inside = true } else if c == '}' { inside = false } else if !inside && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0xC0) { return true }
+    }
+    false
+}
+
+/// Puts a text into the table and answers `#key`, or the same text when there is nothing to translate.
+pub fn into_words(mut w: engine.Words, text: str) -> str {
+    if text.starts_with("#") || !has_letters(text) { return text.clone() }
+    for r in w.rows { if !r.texts.is_empty() && r.texts[0] == text { return "#${r.key}" } }
+    let key = key_for(w, text)
+    let row = engine.WordRow { key: key.clone(), texts: [text.clone()] }
+    w.rows.push(move row)
+    w.even()
+    "#$key"
+}
+
+/// Takes the words of screens, dialogues, cutscenes and texts in scenes into the table.
+priv fn Editor.gather_words(mut e: Editor) needs { std.sys.Fs } {
+    if e.speech.words.languages.is_empty() { e.speech.words.languages.push("ru") }
+    let w = e.speech.words.copied()
+    let was = w.rows.len()
+    try {
+        for s in engine.load_screens() {
+            let file = s.file.copied()
+            for x in mut file.widgets {
+                x.text = into_words(mut w, x.text)
+                if !x.options.is_empty() {
+                    let all: Vec<str> = []
+                    for part in x.options.split(",") {
+                        let two = part.split("=")
+                        all.push(if two.len() > 1 { "${two[0].trim()}=${into_words(mut w, two[1].trim())}" } else { part.trim().clone() })
+                    }
+                    x.options = joined(all)
+                }
+            }
+            if file != s.file { file.save(s.name)? }
+        }
+        for t in engine.load_talks() {
+            let talk = t.talk.copied()
+            for n in mut talk.nodes {
+                n.who = into_words(mut w, n.who)
+                n.text = into_words(mut w, n.text)
+                for a in mut n.answers { a.text = into_words(mut w, a.text) }
+            }
+            if talk != t.talk { talk.save(t.name)? }
+        }
+        for f in engine.load_films() {
+            let film = f.film.copied()
+            for k in mut film.keys {
+                if !(k.kind is .Words) { continue }
+                k.word = into_words(mut w, k.word)
+                k.who = into_words(mut w, k.who)
+            }
+            if film != f.film { film.save(f.name)? }
+        }
+        for x in mut e.scene.entities { if x.shape is .Text { x.text = into_words(mut w, x.text) } }
+        e.dirty = true
+        for f in engine.level_files() {
+            if f == e.file { continue }
+            let s = engine.Scene.load(engine.level_path(f)) catch { _ => continue }
+            let found = false
+            for x in mut s.entities {
+                if !(x.shape is .Text) { continue }
+                let now = into_words(mut w, x.text)
+                if now != x.text { found = true }
+                x.text = now
+            }
+            if found { s.save(engine.level_path(f))? }
+        }
+    } catch { _ => e.say("Не всё удалось записать") }
+    e.speech.words = move w
+    e.keep_speech()
+    let n = e.speech.words.rows.len() - was
+    e.say(if n == 0 { "Новых слов не нашлось. Слова внутри скриптов пиши так: Lang.Get(\"имя\")" } else { "Добавлено строк: $n. Слова внутри скриптов пиши так: Lang.Get(\"имя\")" })
+}
+
+pub fn Editor.speech_panel(mut e: Editor, mut u: engine.Ui, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    let y: f32 = 68.0
+    let names: Vec<str> = ["+ Язык"]
+    let codes: Vec<str> = [""]
+    for k in 0..24 {
+        let (code, title) = engine.LANGUAGE_NAMES[k]
+        if e.speech.words.languages.contains(code) { continue }
+        codes.push(code.clone())
+        names.push("$title ($code)")
+    }
+    let go = u.pick(30.0, y, 170.0, names, 0)
+    if go > 0 && go.to_u64() < codes.len() {
+        e.speech.words.languages.push(codes[go.to_u64()].clone())
+        e.speech.words.even()
+    }
+    if u.main_button(206.0, y, 110.0, "+ Строка") {
+        if e.speech.words.languages.is_empty() { e.speech.words.languages.push("ru") }
+        e.speech.words.rows.push(engine.WordRow { key: key_for(e.speech.words, "text") })
+        e.speech.words.even()
+        e.speech.find = ""
+        e.speech.holes = false
+        e.speech.scroll = 1_000_000
+    }
+    if u.button(322.0, y, 220.0, "Собрать слова из игры", false) {
+        e.gather_words()
+        return
+    }
+    if u.button(548.0, y, 130.0, "В Excel (CSV)", false) {
+        e.keep_speech()
+        std.sys.Fs.write_atomic(WORDS_CSV, std.bytes.of_str(e.speech.words.to_csv())) catch { std.sys.IoError { .. } => e.say("Файл занят: закрой его в Excel") }
+        e.wants = .Some(Wanted { path: WORDS_CSV, folder: true })
+    }
+    if u.button(684.0, y, 130.0, "Взять из CSV", false) {
+        let text = std.sys.Fs.read_text(WORDS_CSV) ?? ""
+        if engine.words_from_csv(text) is .Some(w) {
+            e.speech.words = w
+            e.say("Переводы взяты из $WORDS_CSV")
+        } else { e.say("Нет файла $WORDS_CSV в папке проекта, или он сохранён не в UTF-8") }
+    }
+    if u.button(820.0, y, 150.0, "Где пусто", e.speech.holes) { e.speech.holes = !e.speech.holes }
+    e.speech.find = u.field(5160, 976.0, y, std.f32.max(u.width - 1006.0, 100.0), e.speech.find)
+    if e.speech.find.is_empty() && u.typing != 5160 { u.text(986.0, y + 2.0, "Найти", engine.DIM) }
+    let n = e.speech.words.languages.len()
+    if n == 0 {
+        u.text(30.0, 116.0, "Добавь язык, например русский, и нажми «Собрать слова из игры».", engine.TEXT)
+        u.text(30.0, 140.0, "Все надписи экранов, диалогов и катсцен попадут в таблицу, останется вписать перевод.", engine.DIM)
+        return
+    }
+    // The table: names at the left, then as many languages as fit.
+    let left: f32 = 30.0
+    let key_wide: f32 = 200.0
+    let seen = std.num.max(std.num.min(((u.width - left * 2.0 - key_wide - 40.0) / 230.0).to_u64(), n), 1)
+    e.speech.side = std.num.min(e.speech.side, n - seen)
+    let cell = (u.width - left * 2.0 - key_wide - 40.0) / seen.to_f32()
+    let head: f32 = 108.0
+    u.text(left + 4.0, head, "Имя", engine.DIM)
+    if n > seen {
+        let turn = u.choice(left + 60.0, head - 3.0, 120.0, "языки")
+        if turn < 0 && e.speech.side > 0 { e.speech.side -= 1 }
+        if turn > 0 { e.speech.side += 1 }
+    }
+    let gone: Option<u64> = .None
+    e.speech.doomed = std.f32.max(e.speech.doomed - dt, 0.0)
+    for k in 0..seen {
+        let l = e.speech.side + k
+        if l >= n { break }
+        let x = left + key_wide + k.to_f32() * cell
+        let full: u64 = 0
+        for r in e.speech.words.rows { if !r.texts[l].is_empty() { full += 1 } }
+        let title = "${engine.language_name(e.speech.words.languages[l])}  $full/${e.speech.words.rows.len()}"
+        u.text(x + 6.0, head, title, engine.TEXT)
+        let sure = e.speech.doomed > 0.0 && e.speech.doomed_side == l
+        if u.button(x + cell - 88.0, head - 4.0, 78.0, if sure { "Точно?" } else { "Убрать" }, sure) {
+            if sure { gone = .Some(l) } else {
+                e.speech.doomed = 3.0
+                e.speech.doomed_side = l
+            }
+        }
+    }
+    if gone is .Some(l) {
+        let _ = try e.speech.words.languages.remove(l)
+        for r in mut e.speech.words.rows { let _ = try r.texts.remove(l) }
+        return
+    }
+    let top: f32 = 136.0
+    let fit = std.f32.max((u.height - top - 44.0) / 28.0, 1.0).to_u64()
+    let rows: Vec<u64> = []
+    let want = engine.recased(e.speech.find, false)
+    for i in 0..e.speech.words.rows.len() {
+        let r = e.speech.words.rows[i]
+        let ok = want.is_empty() || engine.recased(r.key, false).contains(want)
+        let hole = false
+        for t in r.texts {
+            if t.is_empty() { hole = true }
+            if !ok && engine.recased(t, false).contains(want) { ok = true }
+        }
+        // The row being typed must not run away.
+        let typed = u.typing >= 900_000 && (u.typing - 900_000) / 64 == i
+        if (ok && (!e.speech.holes || hole)) || typed { rows.push(i) }
+    }
+    if wheel > 0 { e.speech.scroll -= std.num.min(e.speech.scroll, 3) }
+    if wheel < 0 { e.speech.scroll += 3 }
+    e.speech.scroll = std.num.min(e.speech.scroll, if rows.len() > fit { rows.len() - fit } else { 0 })
+    let drop: Option<u64> = .None
+    for k in 0..std.num.min(fit, rows.len()) {
+        let i = rows[k + e.speech.scroll]
+        let ry = top + k.to_f32() * 28.0
+        let id = 900_000 + i * 64
+        let key = u.field(id, left, ry, key_wide - 6.0, e.speech.words.rows[i].key)
+        if key != e.speech.words.rows[i].key && !key.contains("#") { e.speech.words.rows[i].key = key }
+        for c in 0..seen {
+            let l = e.speech.side + c
+            if l >= n { break }
+            let x = left + key_wide + c.to_f32() * cell
+            let now = e.speech.words.rows[i].texts[l].clone()
+            let shown = lined(now, true)
+            let out = u.long_field(id + 1 + l, x, ry, cell - 6.0, shown)
+            if out != shown { e.speech.words.rows[i].texts[l] = lined(out, false) }
+            if now.is_empty() && u.typing != id + 1 + l { u.text(x + 9.0, ry + 2.0, "нет перевода", engine.Rgba { r: 0.75, g: 0.42, b: 0.36, a: 1.0 }) }
+        }
+        if u.button(u.width - left - 34.0, ry - 1.0, 34.0, "x", false) { drop = .Some(i) }
+    }
+    if drop is .Some(i) { let _ = try e.speech.words.rows.remove(i) }
+    if u.typing == 0 && !u.down { e.keep_speech() }
+}

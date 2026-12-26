@@ -1,0 +1,632 @@
+/// Land: a square of heights with up to six grounds painted over it. Everything can stand and walk on it.
+namespace engine
+
+/// How many parts one unit of height has in the file.
+const GRAIN: f32 = 100.0
+/// The land is so thick; below that there is nothing.
+const CRUST: f32 = 2.5
+pub const LAND_SHADER: str = "@land"
+pub const MOST_GROUNDS: u64 = 6
+/// Pictures and normal maps of one land together.
+pub const MOST_LAND_PICTURES: u64 = 8
+
+/// How a ground looks besides its picture.
+@derive(Eq, Show, std.Json)
+pub struct GroundLook {
+    /// Repeats of the picture per unit.
+    pub tile: f32 = 0.25
+    pub color: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub shine: f32 = 0.09
+    /// Unevenness from the picture itself, or from the normal map when there is one.
+    pub relief: f32 = 0.0
+    pub normal: str = ""
+    /// A larger copy is mixed in, so repeats are not seen. Bad for tiles and bricks.
+    pub mixed: bool = true
+}
+
+/// Heights and grounds of the points, row by row from the far left corner (-x, -z).
+@derive(Eq, Show, std.Json)
+pub struct Land {
+    /// Squares along a side; there is one more point than that.
+    pub side: i32 = 0
+    /// In hundredths of a unit.
+    pub heights: Vec<i32> = []
+    /// Shares of the second, third and fourth ground, 0 to 255 each, in one number. The first has the rest.
+    pub paint: Vec<i32> = []
+    /// The same for the fifth and the sixth; empty while nobody painted with them.
+    pub more: Vec<i32> = []
+    pub grounds: Vec<str> = []
+    pub looks: Vec<GroundLook> = []
+    /// Repeats of all pictures in files from before every ground had its own.
+    pub tile: f32 = 0.25
+}
+
+pub fn Land.new(side: i32) -> Land {
+    let l = Land { side, grounds: ["meadow.png", "dirt.png", "rock.png", "snow.png"] }
+    for _i in 0..((side + 1) * (side + 1)).to_u64() {
+        l.heights.push(0)
+        l.paint.push(0)
+    }
+    l.mend()
+    for k in 0..4 { l.looks[k].relief = 0.4 }
+    l
+}
+
+/// A file made by hand must not stop the program.
+pub fn Land.mend(mut l: Land) {
+    l.side = std.num.clamp(l.side, 0, 256)
+    if l.side == 0 { return }
+    let n = ((l.side + 1) * (l.side + 1)).to_u64()
+    while l.heights.len() < n { l.heights.push(0) }
+    l.heights.truncate(n)
+    while l.paint.len() < n { l.paint.push(0) }
+    l.paint.truncate(n)
+    if l.more.len() > 0 { while l.more.len() < n { l.more.push(0) } }
+    l.more.truncate(n)
+    // Files from before looks have four grounds.
+    if l.looks.is_empty() { while l.grounds.len() < 4 { l.grounds.push("") } }
+    if l.grounds.is_empty() { l.grounds.push("") }
+    l.grounds.truncate(MOST_GROUNDS)
+    while l.looks.len() < l.grounds.len() { l.looks.push(GroundLook { tile: l.tile, shine: if l.looks.len() == 3 { 0.3 } else { 0.09 } }) }
+    l.looks.truncate(l.grounds.len())
+}
+
+pub fn Land.at(l: Land, x: i32, z: i32) -> u64 { (std.num.clamp(z, 0, l.side) * (l.side + 1) + std.num.clamp(x, 0, l.side)).to_u64() }
+
+pub fn Land.point(l: Land, x: i32, z: i32) -> f32 { if l.heights.is_empty() { 0.0 } else { l.heights[l.at(x, z)].to_f32() / GRAIN } }
+
+/// The highest and the lowest point, never closer than 0 to both.
+pub fn Land.reach(l: Land) -> f32 {
+    let most: i32 = 0
+    for h in l.heights { most = std.num.max(most, if h < 0 { -h } else { h }) }
+    most.to_f32() / GRAIN
+}
+
+/// The shares of the grounds at a point, together 1.
+pub fn Land.shares(l: Land, i: u64) -> [f32; 6] {
+    let p = l.paint[i]
+    let b = (p & 255).to_f32() / 255.0
+    let c = ((p >> 8) & 255).to_f32() / 255.0
+    let d = ((p >> 16) & 255).to_f32() / 255.0
+    let q = if i < l.more.len() { l.more[i] } else { 0 }
+    let e = (q & 255).to_f32() / 255.0
+    let g = ((q >> 8) & 255).to_f32() / 255.0
+    [std.f32.max(1.0 - b - c - d - e - g, 0.0), b, c, d, e, g]
+}
+
+pub fn Land.set_shares(mut l: Land, i: u64, s: [f32; 6]) {
+    let sum = std.f32.max(s[0] + s[1] + s[2] + s[3] + s[4] + s[5], 0.0001)
+    let b = (s[1] / sum * 255.0).to_i32()
+    let c = (s[2] / sum * 255.0).to_i32()
+    let d = (s[3] / sum * 255.0).to_i32()
+    l.paint[i] = b | (c << 8) | (d << 16)
+    let e = (s[4] / sum * 255.0).to_i32() | ((s[5] / sum * 255.0).to_i32() << 8)
+    if e != 0 && l.more.is_empty() { for _k in 0..l.paint.len() { l.more.push(0) } }
+    if i < l.more.len() { l.more[i] = e }
+}
+
+/// Adds a ground; answers its place, or nothing when there is no room.
+pub fn Land.add_ground(mut l: Land, picture: str, move look: GroundLook) -> Option<u64> {
+    if l.grounds.len() >= MOST_GROUNDS { return .None }
+    l.grounds.push(picture.clone())
+    l.looks.push(move look)
+    .Some(l.grounds.len() - 1)
+}
+
+/// Takes a ground away; the others share its places.
+pub fn Land.drop_ground(mut l: Land, g: u64) {
+    if g >= l.grounds.len() || l.grounds.len() < 2 { return }
+    for i in 0..l.paint.len() {
+        let s = l.shares(i)
+        for k in g..5 { s[k] = s[k + 1] }
+        s[5] = 0.0
+        // A place that had only this one gets the first.
+        l.set_shares(i, s)
+    }
+    let _ = try l.grounds.remove(g)
+    let _ = try l.looks.remove(g)
+    if l.grounds.len() <= 4 { l.more.clear() }
+}
+
+/// The ground that is seen best at a point.
+pub fn Land.strongest(l: Land, i: u64) -> u64 {
+    let s = l.shares(i)
+    let best: u64 = 0
+    for k in 1..6 { if s[k] > s[best] { best = k } }
+    best
+}
+
+pub fn Land.stamp(l: Land) -> u64 {
+    let h: u64 = 1469598103934665603
+    h = (h ^ l.side.to_u64()).wrapping_mul(1099511628211)
+    for v in l.heights { h = (h ^ (v.to_i64() + 3_000_000_000).to_u64()).wrapping_mul(1099511628211) }
+    for v in l.paint { h = (h ^ v.to_u64()).wrapping_mul(1099511628211) }
+    for v in l.more { h = (h ^ v.to_u64()).wrapping_mul(1099511628211) }
+    h = (h ^ (if l.grounds.len() > 4 { 2u64 } else { 1 })).wrapping_mul(1099511628211)
+    h
+}
+
+/// A shape one unit wide; heights stay in units. The shares are the color of a point, those of the fifth and sixth ground the place in the picture.
+pub fn Land.mesh_data(l: Land) -> MeshData {
+    let d = MeshData { vertices: [], indices: [] }
+    let n = l.side.to_f32()
+    let row = l.side.to_u32() + 1
+    for z in 0i32..l.side + 1 {
+        for x in 0i32..l.side + 1 {
+            let slope = vec3((l.point(x - 1, z) - l.point(x + 1, z)) * n * 0.5, 1.0, (l.point(x, z - 1) - l.point(x, z + 1)) * n * 0.5)
+            let s = l.shares(l.at(x, z))
+            let (u, v) = if l.grounds.len() > 4 { (s[4], 1.0 - s[5]) } else { (x.to_f32() / n, 1.0 - z.to_f32() / n) }
+            push_full_vertex(mut d, vec3(x.to_f32() / n - 0.5, l.point(x, z), z.to_f32() / n - 0.5), slope, u, v, vec3(s[1], s[2], s[3]))
+        }
+    }
+    for z in 0u32..row - 1 {
+        for x in 0u32..row - 1 {
+            let a = z * row + x
+            // The same halves the physics has.
+            for k in [a, a + row, a + 1, a + 1, a + row, a + row + 1] { d.indices.push(k) }
+        }
+    }
+    d
+}
+
+/// What the physics knows about a land.
+pub struct Heights {
+    side: i32
+    heights: Vec<f32>
+}
+
+pub fn Entity.field(e: Entity) -> Option<Heights> {
+    if !(e.shape is .Land) || e.land.side <= 0 || e.land.heights.len() < ((e.land.side + 1) * (e.land.side + 1)).to_u64() { return .None }
+    let f = Heights { side: e.land.side, heights: Vec.with_capacity(e.land.heights.len()) }
+    let k = e.scale.y / GRAIN
+    for h in e.land.heights { f.heights.push(h.to_f32() * k) }
+    .Some(f)
+}
+
+/// Height over the middle of the land and the way up, at a place in the land's own axes. `h` is half its size.
+priv fn Heights.ground(f: Heights, x: f32, z: f32, h: Vec3) -> (f32, Vec3) {
+    let n = f.side.to_f32()
+    let gx = std.f32.clamp((x / h.x * 0.5 + 0.5) * n, 0.0, n - 0.0001)
+    let gz = std.f32.clamp((z / h.z * 0.5 + 0.5) * n, 0.0, n - 0.0001)
+    let i = std.f32.floor(gx)
+    let j = std.f32.floor(gz)
+    let u = gx - i
+    let v = gz - j
+    let row = (f.side + 1).to_u64()
+    let a = j.to_u64() * row + i.to_u64()
+    let h00 = f.heights[a]
+    let h10 = f.heights[a + 1]
+    let h01 = f.heights[a + row]
+    let h11 = f.heights[a + row + 1]
+    let y: f32 = 0.0
+    let dx: f32 = 0.0
+    let dz: f32 = 0.0
+    if u + v <= 1.0 {
+        dx = h10 - h00
+        dz = h01 - h00
+        y = h00 + dx * u + dz * v
+    } else {
+        dx = h11 - h01
+        dz = h11 - h10
+        y = h11 - dx * (1.0 - u) - dz * (1.0 - v)
+    }
+    (y, vec3(-dx * n / (h.x * 2.0), 1.0, -dz * n / (h.z * 2.0)).normalized())
+}
+
+pub fn Heights.surface(f: Heights, p: Vec3, h: Vec3) -> Surface {
+    let ox = std.f32.max(std.f32.abs(p.x) - h.x, 0.0)
+    let oz = std.f32.max(std.f32.abs(p.z) - h.z, 0.0)
+    let (y, n) = f.ground(p.x, p.z, h)
+    if ox > 0.0 || oz > 0.0 {
+        // Beside the land.
+        let up = std.f32.max(p.y - y, 0.0) + std.f32.min(p.y - y + CRUST, 0.0)
+        let way = vec3(if p.x < 0.0 { -ox } else { ox }, up, if p.z < 0.0 { -oz } else { oz })
+        let d = std.f32.max(way.length(), 0.000001)
+        return Surface { distance: d, normal: way.scale(1.0 / d) }
+    }
+    if p.y < y - CRUST { return Surface { distance: y - CRUST - p.y, normal: vec3(0.0, -1.0, 0.0) } }
+    Surface { distance: (p.y - y) * n.y, normal: n }
+}
+
+/// How far along a ray it goes under the land; `p` and `q` are its start and direction in the land's axes.
+pub fn Heights.meets(f: Heights, p: Vec3, q: Vec3, h: Vec3) -> Option<f32> {
+    let (x0, x1) = slab(p.x / h.x, q.x / h.x)
+    let (y0, y1) = slab(p.y / h.y, q.y / h.y)
+    let (z0, z1) = slab(p.z / h.z, q.z / h.z)
+    let from = std.f32.max(std.f32.max(x0, std.f32.max(y0, z0)), 0.0)
+    let to = std.f32.min(x1, std.f32.min(y1, z1))
+    if from > to { return .None }
+    // Steps of half a square over the ground, or of the whole way for a ray straight down.
+    let over = std.f32.hypot(q.x, q.z)
+    let step = std.f32.min(h.x, h.z) / f.side.to_f32()
+    let count = std.f32.clamp(std.f32.ceil((to - from) * over / step), 1.0, 1200.0)
+    let last = from
+    let (first, _) = f.ground(p.x + q.x * from, p.z + q.z * from, h)
+    let was = p.y + q.y * from - first
+    if was < 0.0 { return .None }
+    for k in 1..count.to_u64() + 1 {
+        let t = from + (to - from) * k.to_f32() / count
+        let (y, _) = f.ground(p.x + q.x * t, p.z + q.z * t, h)
+        if p.y + q.y * t - y < 0.0 {
+            let a = last
+            let b = t
+            for _i in 0..18 {
+                let m = (a + b) * 0.5
+                let (hm, _) = f.ground(p.x + q.x * m, p.z + q.z * m, h)
+                if p.y + q.y * m - hm < 0.0 { b = m } else { a = m }
+            }
+            return .Some(a)
+        }
+        last = t
+    }
+    .None
+}
+
+/// Height of the land over a place in the world.
+pub fn Entity.ground_at(e: Entity, x: f32, z: f32) -> Option<f32> {
+    let c = e.collider()
+    let .Some(f) = c.field else { return .None }
+    // Seen from above, so only the turn around y counts.
+    let p = c.to_local(vec3(x - c.position.x, 0.0, z - c.position.z))
+    if std.f32.abs(p.x) > c.half.x || std.f32.abs(p.z) > c.half.z { return .None }
+    let (y, _) = f.ground(p.x, p.z, c.half)
+    .Some(c.position.y + y)
+}
+
+/// The ground under a place in the world, counted from 0.
+pub fn Entity.ground_kind(e: Entity, p: Vec3) -> Option<u64> {
+    let n = e.land.side
+    if n <= 0 { return .None }
+    let o = e.orientation()
+    let q = p.sub(e.position)
+    let x = (q.dot(o.axis(0)) / e.scale.x + 0.5) * n.to_f32()
+    let z = (q.dot(o.axis(2)) / e.scale.z + 0.5) * n.to_f32()
+    if x < 0.0 || z < 0.0 || x > n.to_f32() || z > n.to_f32() { return .None }
+    .Some(e.land.strongest(e.land.at(std.f32.round(x).to_i32(), std.f32.round(z).to_i32())))
+}
+
+// --- Brushes -----------------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub enum Dig {
+    Raise
+    Lower
+    Smooth
+    Level
+    Rough
+}
+
+/// How strong a brush is at a share of its radius: soft at the edge.
+priv fn soft_edge(d: f32) -> f32 {
+    let t = std.f32.clamp(1.0 - d, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The points under a brush with their strength. The place and the radius are in units of the world.
+priv fn Entity.under_brush(e: Entity, at: Vec3, radius: f32) -> Vec<(i32, i32, f32)> {
+    let out: Vec<(i32, i32, f32)> = []
+    let n = e.land.side
+    if n <= 0 { return out }
+    let o = e.orientation()
+    let q = at.sub(e.position)
+    let x = q.dot(o.axis(0))
+    let z = q.dot(o.axis(2))
+    let sx = e.scale.x / n.to_f32()
+    let sz = e.scale.z / n.to_f32()
+    let r = std.f32.max(radius, std.f32.max(sx, sz) * 0.75)
+    let cx = (x / e.scale.x + 0.5) * n.to_f32()
+    let cz = (z / e.scale.z + 0.5) * n.to_f32()
+    let x0 = std.num.max(std.f32.ceil(cx - r / sx).to_i32(), 0)
+    let x1 = std.num.min(std.f32.floor(cx + r / sx).to_i32(), n)
+    let z0 = std.num.max(std.f32.ceil(cz - r / sz).to_i32(), 0)
+    let z1 = std.num.min(std.f32.floor(cz + r / sz).to_i32(), n)
+    for j in z0..z1 + 1 {
+        for i in x0..x1 + 1 {
+            let k = soft_edge(std.f32.hypot((i.to_f32() - cx) * sx, (j.to_f32() - cz) * sz) / r)
+            if k > 0.0 { out.push((i, j, k)) }
+        }
+    }
+    out
+}
+
+/// Changes heights under a brush. `power` is units of height, or a share from 0 to 1 for smoothing and levelling to `level`.
+pub fn Entity.dig(mut e: Entity, how: Dig, at: Vec3, radius: f32, power: f32, level: f32) {
+    let points = e.under_brush(at, radius)
+    if points.is_empty() { return }
+    let was = if how is .Smooth { e.land.heights.clone() } else { [] }
+    let sy = std.f32.max(e.scale.y, 0.01)
+    for (x, z, k) in points {
+        let i = e.land.at(x, z)
+        let now = e.land.heights[i].to_f32() / GRAIN
+        let next = match how {
+            .Raise => now + power * k / sy
+            .Lower => now - power * k / sy
+            .Level => now + ((level - e.position.y) / sy - now) * std.f32.min(power * k, 1.0)
+            .Rough => now + (hills(x.to_f32() * 0.37 + 11.3, z.to_f32() * 0.37 + 4.7) - 0.5 + (hills(x.to_f32() * 0.93, z.to_f32() * 0.93) - 0.5) * 0.5) * power * k * 2.0 / sy
+            .Smooth => {
+                let sum: i64 = 0
+                for b in -1i32..2 { for a in -1i32..2 { sum += was[e.land.at(x + a, z + b)].to_i64() } }
+                now + (sum.to_f32() / 9.0 / GRAIN - now) * std.f32.min(power * k, 1.0)
+            }
+        }
+        let fresh = std.f32.round(std.f32.clamp(next, -5000.0, 5000.0) * GRAIN).to_i32()
+        // Rounding must not stop slow brushes.
+        if fresh == e.land.heights[i] && next != now && !(how is .Raise | .Lower | .Rough) {
+            if std.f32.abs(next - now) * GRAIN > 0.2 { fresh += if next > now { 1 } else { -1 } }
+        }
+        e.land.heights[i] = fresh
+    }
+}
+
+/// Paints one of the grounds.
+pub fn Entity.paint_ground(mut e: Entity, ground: u64, at: Vec3, radius: f32, power: f32) {
+    for (x, z, k) in e.under_brush(at, radius) {
+        let i = e.land.at(x, z)
+        let s = e.land.shares(i)
+        let p = std.f32.min(power * k, 1.0)
+        // Bytes cannot take steps smaller than that.
+        if p < 0.012 { continue }
+        for g in 0..6 { s[g] += ((if g == ground { 1.0 } else { 0.0 }) - s[g]) * p }
+        for g in 0..6 { if g != ground && s[g] < 0.02 { s[g] = 0.0 } }
+        e.land.set_shares(i, s)
+    }
+}
+
+/// Steep places get the third ground, the tops the fourth, some of the rest the second.
+pub fn Entity.paint_itself(mut e: Entity, snow_from: f32) {
+    let n = e.land.side
+    if n <= 0 { return }
+    let count = e.land.grounds.len()
+    let wide = e.scale.x / n.to_f32()
+    let deep = e.scale.z / n.to_f32()
+    for z in 0i32..n + 1 {
+        for x in 0i32..n + 1 {
+            let i = e.land.at(x, z)
+            let sx = (e.land.point(x + 1, z) - e.land.point(x - 1, z)) * e.scale.y / (wide * 2.0)
+            let sz = (e.land.point(x, z + 1) - e.land.point(x, z - 1)) * e.scale.y / (deep * 2.0)
+            let steep = std.f32.hypot(sx, sz)
+            let spots = hills(x.to_f32() * 0.11 + 3.1, z.to_f32() * 0.11)
+            let rock = std.f32.clamp((steep - 0.62 + (spots - 0.5) * 0.3) * 4.0, 0.0, 1.0)
+            let high = e.land.point(x, z) * e.scale.y + (spots - 0.5) * 3.0
+            let snow = std.f32.clamp((high - snow_from) * 0.6, 0.0, 1.0) * (1.0 - rock * 0.8)
+            let dirt = std.f32.clamp((spots - 0.64) * 6.0 + (steep - 0.35) * 1.2, 0.0, 0.85) * (1.0 - rock) * (1.0 - snow)
+            e.land.set_shares(i, [std.f32.max(1.0 - rock - snow - dirt, 0.001), if count > 1 { dirt } else { 0.0 }, if count > 2 { rock } else { 0.0 }, if count > 3 { snow } else { 0.0 }, 0.0, 0.0])
+        }
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Relief {
+    Plain
+    Hills
+    Mountains
+    Island
+    Canyon
+}
+
+/// Makes the whole land anew. `high` is the height of the tops, `wide` how large the forms are, from 0.2 to 3.
+pub fn Entity.shape_land(mut e: Entity, kind: Relief, high: f32, wide: f32, seed: f32) {
+    let n = e.land.side
+    let sy = std.f32.max(e.scale.y, 0.01)
+    // A form is so many units wide, however large the land is.
+    let step = e.scale.x / n.to_f32() / (28.0 * std.f32.clamp(wide, 0.1, 10.0))
+    for z in 0i32..n + 1 {
+        for x in 0i32..n + 1 {
+            let px = x.to_f32() * step + seed * 17.13
+            let pz = z.to_f32() * step + seed * 5.71
+            let sum: f32 = 0.0
+            let part: f32 = 0.5
+            let ridge: f32 = 0.0
+            let k: f32 = 1.0
+            for _o in 0..5 {
+                let v = hills(px * k, pz * k)
+                sum += v * part
+                let r = 1.0 - std.f32.abs(v * 2.0 - 1.0)
+                ridge += r * r * part
+                part *= 0.5
+                k *= 2.03
+            }
+            let u = x.to_f32() / n.to_f32() * 2.0 - 1.0
+            let w = z.to_f32() / n.to_f32() * 2.0 - 1.0
+            let edge = std.f32.max(std.f32.abs(u), std.f32.abs(w))
+            let far = std.f32.hypot(u, w)
+            let h = match kind {
+                .Plain => 0.0
+                .Hills => std.f32.max(sum - 0.36, 0.0) * 2.2
+                .Mountains => {
+                    // Flat in the middle, mountains around.
+                    let rim = std.f32.clamp((edge - 0.32) * 1.9, 0.0, 1.0)
+                    (std.f32.max(ridge - 0.12, 0.0) * 1.35 + sum * 0.15) * rim * rim * (3.0 - 2.0 * rim) + sum * 0.06
+                }
+                .Island => {
+                    let body = std.f32.clamp(1.08 - far * 1.12 + (sum - 0.5) * 0.9, -0.35, 1.0)
+                    if body > 0.0 { body * body * 0.55 + body * std.f32.max(ridge - 0.25, 0.0) * 1.1 } else { body * 0.5 }
+                }
+                .Canyon => {
+                    let bed = std.f32.abs(w + (hills(px * 0.7 + 40.0, 3.3) - 0.5) * 1.3)
+                    let wall = std.f32.clamp((bed - 0.13) * 6.5 + (sum - 0.5) * 0.9, 0.0, 1.0)
+                    wall * wall * (3.0 - 2.0 * wall) * (0.86 + sum * 0.3) + sum * 0.05
+                }
+            }
+            e.land.heights[e.land.at(x, z)] = std.f32.round(h * high / sy * GRAIN).to_i32()
+        }
+    }
+}
+
+/// Another number of squares; the form stays.
+pub fn Land.resample(mut l: Land, side: i32) {
+    if side == l.side || side < 2 || l.side <= 0 { return }
+    let fresh = Land.new(side)
+    fresh.grounds = l.grounds.clone()
+    fresh.tile = l.tile
+    fresh.looks = l.looks.clone()
+    if !l.more.is_empty() { fresh.more = fresh.paint.clone() }
+    let k = l.side.to_f32() / side.to_f32()
+    for z in 0i32..side + 1 {
+        for x in 0i32..side + 1 {
+            let gx = std.f32.min(x.to_f32() * k, l.side.to_f32() - 0.0001)
+            let gz = std.f32.min(z.to_f32() * k, l.side.to_f32() - 0.0001)
+            let i = std.f32.floor(gx).to_i32()
+            let j = std.f32.floor(gz).to_i32()
+            let u = gx - i.to_f32()
+            let v = gz - j.to_f32()
+            let h = (l.point(i, j) * (1.0 - u) + l.point(i + 1, j) * u) * (1.0 - v) + (l.point(i, j + 1) * (1.0 - u) + l.point(i + 1, j + 1) * u) * v
+            let to = fresh.at(x, z)
+            fresh.heights[to] = std.f32.round(h * GRAIN).to_i32()
+            let from = l.at(std.f32.round(gx).to_i32(), std.f32.round(gz).to_i32())
+            fresh.paint[to] = l.paint[from]
+            if !l.more.is_empty() { fresh.more[to] = l.more[from] }
+        }
+    }
+    l = move fresh
+}
+
+const LAND_TOOLS_TEXT: str = """
+vec3 two_sizes(sampler2D map, vec2 p, float part) {
+    // A second, larger copy hides the pattern of repeats.
+    if (part <= 0.0) return texture(map, p, u_bias).rgb;
+    return mix(texture(map, p, u_bias).rgb, texture(map, p * 0.217 + 0.37, u_bias).rgb, part);
+}
+vec3 around(sampler2D map, vec3 p, vec3 a, float part) {
+    vec3 c = vec3(0.0);
+    if (a.y > 0.02) c += two_sizes(map, p.xz, part) * a.y;
+    if (a.x > 0.02) c += two_sizes(map, p.zy, part) * a.x;
+    if (a.z > 0.02) c += two_sizes(map, p.xy, part) * a.z;
+    return c;
+}
+// The side a picture is mostly seen from: its place, and where its right and its lower edge look.
+void main_side(vec3 p, vec3 a, out vec2 uv, out vec3 right, out vec3 down) {
+    if (a.y >= a.x && a.y >= a.z) { uv = p.xz; right = vec3(1.0, 0.0, 0.0); down = vec3(0.0, 0.0, 1.0); }
+    else if (a.x >= a.z) { uv = p.zy; right = vec3(0.0, 0.0, 1.0); down = vec3(0.0, -1.0, 0.0); }
+    else { uv = p.xy; right = vec3(1.0, 0.0, 0.0); down = vec3(0.0, -1.0, 0.0); }
+}
+// How the ground leans where its picture is brighter or darker.
+vec3 uneven(sampler2D map, vec3 p, vec3 a, float power) {
+    vec2 uv; vec3 right; vec3 down;
+    main_side(p, a, uv, right, down);
+    vec2 texel = 1.0 / vec2(textureSize(map, 0));
+    vec3 gray = vec3(0.33);
+    float h = dot(texture(map, uv, u_bias).rgb, gray);
+    float dx = dot(texture(map, uv + vec2(texel.x, 0.0), u_bias).rgb, gray) - h;
+    float dy = dot(texture(map, uv + vec2(0.0, texel.y), u_bias).rgb, gray) - h;
+    return -(right * dx + down * dy) * power * 4.0;
+}
+// The same from a normal map.
+vec3 leaning(sampler2D map, vec3 p, vec3 a, float power) {
+    vec2 uv; vec3 right; vec3 down;
+    main_side(p, a, uv, right, down);
+    vec2 m = texture(map, uv, u_bias).xy * 2.0 - 1.0;
+    return (right * m.x - down * m.y) * power;
+}
+"""
+
+/// Which shader a land needs: how many grounds it has and which of them have normal maps.
+pub fn Land.shader(l: Land) -> str {
+    let maps = ""
+    let left = MOST_LAND_PICTURES - std.num.min(l.grounds.len(), MOST_GROUNDS)
+    for i in 0..l.grounds.len() {
+        let has = i < l.looks.len() && !l.looks[i].normal.is_empty() && left > 0
+        if has { left -= 1 }
+        maps = "$maps${if has { "1" } else { "0" }}"
+    }
+    "$LAND_SHADER/$maps"
+}
+
+/// Whether one more normal map can be shown: a card takes only so many pictures at once.
+pub fn Land.has_room(l: Land) -> bool {
+    let used = l.grounds.len()
+    for k in l.looks { if !k.normal.is_empty() { used += 1 } }
+    used < MOST_LAND_PICTURES
+}
+
+/// The text of a shader named by `Land.shader`; steep places are painted from the sides, so nothing is stretched.
+pub fn land_text(name: str) -> str {
+    let maps = name[LAND_SHADER.len() + 1..name.len()].clone()
+    let shares: [str; 6] = ["first", "v_color.r", "v_color.g", "v_color.b", "v_uv.x", "v_uv.y"]
+    let heads = std.bytes.Bytes.new()
+    let body = std.bytes.Bytes.new()
+    let rest = "1.0"
+    for i in 1..maps.len() { rest = "$rest - k${i + 1}" }
+    let colors = "vec3(0.0)"
+    let gloss = "0.0"
+    let sum = "0.0"
+    for i in 1..maps.len() { body.push_str("    float k${i + 1} = clamp(${shares[i]}, 0.0, 1.0);\n") }
+    body.push_str("    float k1 = clamp($rest, 0.0, 1.0);\n    vec3 lean = vec3(0.0);\n")
+    for i in 0..maps.len() {
+        let n = i + 1
+        heads.push_str("uniform sampler2D ground$n = \"\";\nuniform vec3 tone$n = vec3(1.0, 1.0, 1.0);\nuniform float repeats$n = 0.25;\nuniform float gloss$n = 0.09;\nuniform float relief$n = 0.0;\nuniform float mixed$n = 0.38;\n")
+        body.push_str("    vec3 p$n = place * repeats$n;\n    vec3 c$n = k$n > 0.01 ? around(ground$n, p$n, a, mixed$n) : vec3(0.0);\n")
+        // Bright grains of one ground stay longer on the other, so the border is not a blur.
+        body.push_str("    float w$n = pow(k$n * (0.35 + dot(c$n, vec3(0.33))), 1.7);\n")
+        if maps.byte(i) == '1' {
+            heads.push_str("uniform sampler2D bend$n = \"\";\n")
+            body.push_str("    if (relief$n > 0.0 && k$n > 0.01) lean += leaning(bend$n, p$n, a, relief$n) * w$n;\n")
+        } else { body.push_str("    if (relief$n > 0.0 && k$n > 0.01 && near > 0.0) lean += uneven(ground$n, p$n, a, relief$n * near) * w$n;\n") }
+        colors = "$colors + c$n * tone$n * w$n"
+        gloss = "$gloss + gloss$n * w$n"
+        sum = "$sum + w$n"
+    }
+    "${heads.to_str() ?? ""}${LAND_TOOLS_TEXT}void surface(inout Surface s) {\n    vec3 place = s.position * vec3(1.0, -1.0, 1.0);\n    vec3 n = normalize(v_normal);\n    vec3 a = pow(abs(n), vec3(5.0));\n    a /= a.x + a.y + a.z;\n    float near = clamp(1.0 - length(EYE - v_world) / 45.0, 0.0, 1.0);\n${body.to_str() ?? ""}    float sum = max($sum, 0.0001);\n    s.color = v_tint.rgb * ($colors) / sum;\n    s.shine = ($gloss) / sum;\n    s.normal = normalize(n + lean / sum);\n}\n"
+}
+
+pub fn Land.knobs(l: Land) -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    for i in 0..std.num.min(l.grounds.len(), MOST_GROUNDS) {
+        let k = if i < l.looks.len() { l.looks[i].clone() } else { GroundLook {} }
+        out.push(Setting { name: "ground${i + 1}", value: l.grounds[i].clone() })
+        out.push(Setting { name: "tone${i + 1}", value: "${number_text(k.color.x)} ${number_text(k.color.y)} ${number_text(k.color.z)}" })
+        out.push(Setting { name: "repeats${i + 1}", value: std.text.fmt_f32_fixed(k.tile, 4) })
+        out.push(Setting { name: "gloss${i + 1}", value: std.text.fmt_f32_fixed(k.shine, 3) })
+        out.push(Setting { name: "relief${i + 1}", value: std.text.fmt_f32_fixed(k.relief, 3) })
+        out.push(Setting { name: "mixed${i + 1}", value: if k.mixed { "0.38" } else { "0" } })
+        if !k.normal.is_empty() { out.push(Setting { name: "bend${i + 1}", value: k.normal.clone() }) }
+    }
+    out
+}
+
+// --- Scripts -------------------------------------------------------------------
+
+/// `land.GetHeight(point)`, `land.Dig(point, radius, depth)`, `land.PaintGround(point, radius, ground)`,
+/// `land.GetGround(point)`, `land.SetGround(ground, picture, repeat)`.
+pub fn Game.call_land(mut g: Game, i: u64, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    if name != "GetHeight" && name != "Dig" && name != "PaintGround" && name != "GetGround" && name != "SetGround" { return .None }
+    if !(g.scene.entities[i].shape is .Land) { fail wrong(f, "$name есть только у ландшафта") }
+    if name == "GetHeight" {
+        need_count(args, 1, 2, f, name)?
+        let p = if args.len() == 2 { vec3(as_number(args[0], f)?, 0.0, as_number(args[1], f)?) } else { finite(as_vector(args[0], f)?, f)? }
+        return .Some(if g.scene.entities[i].ground_at(p.x, p.z) is .Some(y) { .Number(y) } else { .Null })
+    }
+    if name == "GetGround" {
+        need_count(args, 1, 1, f, name)?
+        let p = finite(as_vector(args[0], f)?, f)?
+        return .Some(if g.scene.entities[i].ground_kind(p) is .Some(k) { .Number(k.to_f32() + 1.0) } else { .Null })
+    }
+    if name == "SetGround" {
+        need_count(args, 2, 3, f, name)?
+        let count = g.scene.entities[i].land.grounds.len()
+        let n = as_number(args[0], f)?
+        let picture = as_text(args[1], f)?
+        let tile: Option<f32> = if args.len() > 2 { .Some(std.f32.clamp(as_number(args[2], f)?, 0.005, 10.0)) } else { .None }
+        if n < 1.0 || n > count.to_f32() + 1.0 || n > MOST_GROUNDS.to_f32() { fail wrong(f, "SetGround: слоёв земли $count, а номер ${number_text(n)}. Можно от 1 до ${std.num.min(count + 1, MOST_GROUNDS)}") }
+        let k = n.to_u64() - 1
+        if k == count { let _ = g.scene.entities[i].land.add_ground(picture, GroundLook { mixed: false }) }
+        g.scene.entities[i].land.grounds[k] = picture.clone()
+        // The relief of another picture does not fit.
+        g.scene.entities[i].land.looks[k].normal = ""
+        if tile is .Some(t) { g.scene.entities[i].land.looks[k].tile = t }
+        return .Some(.Null)
+    }
+    need_count(args, 3, 3, f, name)?
+    let at = finite(as_vector(args[0], f)?, f)?
+    let radius = std.f32.clamp(as_number(args[1], f)?, 0.1, 200.0)
+    let n = as_number(args[2], f)?
+    if name == "PaintGround" {
+        g.scene.entities[i].paint_ground(std.f32.clamp(n - 1.0, 0.0, g.scene.entities[i].land.grounds.len().to_f32() - 1.0).to_u64(), at, radius, 1.0)
+        return .Some(.Null)
+    }
+    // Below zero is a hill.
+    g.scene.entities[i].dig(if n >= 0.0 { .Lower } else { .Raise }, at, radius, std.f32.min(std.f32.abs(n), 500.0), 0.0)
+    g.world.colliders[i].fit(g.scene.entities[i])
+    g.world.wake_near(at, radius + std.f32.abs(n))
+    .Some(.Null)
+}

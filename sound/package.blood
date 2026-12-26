@@ -1,0 +1,18 @@
+/// `sound`: plays many 16-bit samples at once.
+Package {
+    name: "sound"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["bsound_*"]
+        windows: Link {
+            c_sources: ["mixer.c", "decode.c"]
+            c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN"]
+            libs: ["winmm"]
+        }
+        linux: Link {
+            c_sources: ["mixer.c", "decode.c"]
+            c_flags: ["-std=gnu11"]
+            libs: ["dl", "pthread"]
+        }
+    }
+}

@@ -1,0 +1,296 @@
+/// Two and three games in one program, with messages carried between them by hand.
+namespace engine
+
+priv struct Party {
+    games: Vec<Game>
+    lib: Library
+}
+
+/// Game 0 is the host; socket `n` leads to game `n`, and socket 1 of the others to the host.
+priv fn Party.pass(mut p: Party) {
+    for a in 0..p.games.len() {
+        for (socket, bytes) in std.mem.replace(mut p.games[a].net.outbox, []) {
+            let b: u64 = if a == 0 { socket.to_u64() } else { 0 }
+            let back: i32 = if a == 0 { 1 } else { a.to_i32() }
+            if bytes.is_empty() { p.games[b].net_gone(back) } else { p.games[b].net.inbox.push((back, bytes.clone())) }
+        }
+    }
+}
+
+priv fn Party.run(mut p: Party, steps: u64) {
+    for _k in 0..steps {
+        p.pass()
+        for n in 0..p.games.len() {
+            p.games[n].net_read(p.lib, Input.none(), 0.02)
+            p.games[n].update(Controls {}, 0.02)
+            p.games[n].think(p.lib, Input.none(), 0.02)
+            p.games[n].net_write(p.lib, 0.02)
+        }
+    }
+}
+
+priv fn Party.join(mut p: Party, n: u64) {
+    p.games[n].net_connecting()
+    p.games[0].net_came(n.to_i32())
+    p.games[n].net_came(1)
+}
+
+priv fn party_scene() -> Scene {
+    let s = floor()
+    s.entities[0].name = "Пол"
+    let me = thing(.Cube, vec3(0.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Walker)
+    me.name = "Игрок"
+    me.tag = "Player"
+    me.script = "me.js"
+    me.online = .Player
+    s.entities.push(move me)
+    let coin = thing(.Sphere, vec3(20.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    coin.name = "Монета"
+    coin.script = "coin.js"
+    coin.online = .Shared
+    s.entities.push(move coin)
+    let shot = thing(.Sphere, vec3(0.0, 9.0, 0.0), vec3(0.2, 0.2, 0.2), .Ghost)
+    shot.name = "Пуля"
+    shot.prefab = true
+    shot.online = .Shared
+    s.entities.push(move shot)
+    let box = thing(.Cube, vec3(5.0, 4.0, 5.0), vec3(1.0, 1.0, 1.0), .Dynamic)
+    box.name = "Ящик"
+    box.online = .Shared
+    s.entities.push(move box)
+    let board = thing(.Cube, vec3(0.0, 20.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    board.name = "Табло"
+    board.script = "board.js"
+    s.entities.push(move board)
+    s.entities.push(Entity.fresh("Камера", .Camera, vec3(0.0, 3.0, 9.0), false))
+    s
+}
+
+const ME: str = "export let coins = 0; export let life = 3; let heard = ''; let from = 0; function Take() { coins += 1; } function Hurt(n) { life -= n; } function Hello(w) { heard = w; from = Network.sender; } function Hit(who) { who.RpcOwner('Hurt', 1); } function Go() { Rpc('Hello', 'привет ' + Network.id); } function Shoot() { Instantiate('Пуля', transform.position); } function Walk() { transform.position = new Vector3(-3, 1, 0); }"
+const COIN: str = "function Give(who) { who.Take(); who.life = 9; Destroy(gameObject); }"
+const BOARD: str = "let came = 0; let gone = 0; let on = 0; let off = ''; function OnPlayerJoined(id) { came = id; } function OnPlayerLeft(id) { gone = id; } function OnConnected() { on += 1; } function OnDisconnected(why) { off = why; }"
+
+priv fn party(count: u64) -> Party {
+    let p = Party { games: [], lib: Library { scripts: [parse_script("me.js", ME), parse_script("coin.js", COIN), parse_script("board.js", BOARD)] } }
+    for _n in 0..count { p.games.push(start_game(party_scene(), "a.json", [], p.lib)) }
+    p.run(2)
+    p.games[0].net_open()
+    p.run(2)
+    p
+}
+
+priv fn Party.does(mut p: Party, n: u64, i: u64, what: str, args: Vec<Value>) {
+    for m in 0..p.games[n].minds.len() { if p.games[n].minds[m].object == i { p.games[n].call_with(p.lib, m, Input.none(), what, args.clone()) } }
+}
+
+priv fn Party.field(p: Party, n: u64, i: u64, name: str) -> str {
+    if p.games[n].field_of(i, name) is .Some((m, k)) { p.games[n].text_of(p.games[n].minds[m].slots[k].value) } else { "?" }
+}
+
+/// Our own player in game `n`.
+priv fn Party.own(p: Party, n: u64) -> u64 {
+    for i in 0..p.games[n].scene.entities.len() { if p.games[n].scene.entities[i].name == "Игрок" && !p.games[n].gone[i] && !p.games[n].foreign(i) { return i } }
+    999
+}
+
+test "players see each other, and every one moves only its own" {
+    let p = party(3)
+    p.join(1)
+    p.run(30)
+    assert p.games[1].net.id == 2 && p.games[0].net.players.len() == 2
+    p.join(2)
+    p.run(30)
+    for n in 0..3 {
+        assert p.games[n].net.players.len() == 3
+        let count: u64 = 0
+        for i in 0..p.games[n].scene.entities.len() { if p.games[n].scene.entities[i].name == "Игрок" && !p.games[n].gone[i] { count += 1 } }
+        assert count == 3
+        assert p.games[n].log.is_empty()
+    }
+    assert p.own(0) == 1 && p.own(1) != 1 && p.own(1) != 999 && p.own(2) != 1
+    // The second player walks; the others see it a moment later.
+    let mine = p.own(1)
+    let number = p.games[1].number_of(mine)
+    p.does(1, mine, "Walk", [])
+    p.run(30)
+    for n in [0u64, 2] {
+        let .Some(i) = p.games[n].by_number(number) else { assert false; return }
+        assert std.f32.abs(p.games[n].world.colliders[i].position.x + 3.0) < 0.05
+        assert p.games[n].foreign(i)
+    }
+    // The box falls at the host only, and lies in the same place for all.
+    let there = p.games[0].world.colliders[4].position
+    assert there.y < 1.1 && p.games[2].world.colliders[4].position.sub(there).length() < 0.05
+    assert p.games[2].world.speed_of(4) is .None
+}
+
+test "functions, variables and copies go to other computers" {
+    let p = party(3)
+    p.join(1)
+    p.join(2)
+    p.run(40)
+    let mine = p.own(1)
+    let number = p.games[1].number_of(mine)
+    // Rpc runs everywhere on the same object.
+    p.does(1, mine, "Go", [])
+    p.run(6)
+    for n in 0..3 {
+        let .Some(i) = p.games[n].by_number(number) else { assert false; return }
+        assert p.field(n, i, "heard") == "привет 2" && p.field(n, i, "from") == "2"
+    }
+    // The coin of the host gives itself to the player of another computer: the function runs there.
+    let .Some(guest) = p.games[0].by_number(number) else { assert false; return }
+    p.does(0, 2, "Give", [.Object(guest)])
+    p.run(20)
+    for n in 0..3 {
+        let .Some(i) = p.games[n].by_number(number) else { assert false; return }
+        assert p.field(n, i, "coins") == "1" && p.field(n, i, "life") == "9"
+        assert p.games[n].gone[2]
+    }
+    // And the player of the host hits the guest through its own script.
+    p.does(0, p.own(0), "Hit", [.Object(guest)])
+    p.run(20)
+    for n in 0..3 {
+        let .Some(i) = p.games[n].by_number(number) else { assert false; return }
+        assert p.field(n, i, "life") == "8"
+    }
+    // Copies made by a player appear for all, once.
+    p.does(2, p.own(2), "Shoot", [])
+    p.run(6)
+    for n in 0..3 {
+        let shots: u64 = 0
+        for i in 0..p.games[n].scene.entities.len() { if p.games[n].scene.entities[i].name == "Пуля" && !p.games[n].gone[i] { shots += 1 } }
+        assert shots == 1
+    }
+}
+
+test "late players see the level as it is, and leaving is told" {
+    let p = party(3)
+    p.join(1)
+    p.run(30)
+    p.does(0, 2, "Give", [.Object(1)])
+    p.does(1, p.own(1), "Shoot", [])
+    p.games[0].net.vars.push(("счёт", .Number(7.0)))
+    p.run(10)
+    p.join(2)
+    p.run(30)
+    assert p.games[2].gone[2] && p.field(2, 1, "coins") == "1"
+    let shots: u64 = 0
+    for i in 0..p.games[2].scene.entities.len() { if p.games[2].scene.entities[i].name == "Пуля" && !p.games[2].gone[i] { shots += 1 } }
+    assert shots == 1
+    assert p.games[2].net.vars.len() == 1
+    assert p.field(0, 5, "came") == "3" && p.field(1, 5, "came") == "3" && p.field(2, 5, "on") == "1"
+    // The first guest goes away with everything that was its own.
+    p.games[0].net_gone(1)
+    p.games[1].net_gone(1)
+    p.run(10)
+    assert p.field(0, 5, "gone") == "2" && p.field(2, 5, "gone") == "2"
+    assert p.field(1, 5, "off") == "Связь с хозяином игры пропала"
+    let players: u64 = 0
+    for i in 0..p.games[2].scene.entities.len() { if p.games[2].scene.entities[i].name == "Игрок" && !p.games[2].gone[i] { players += 1 } }
+    assert players == 2
+}
+
+test "garbage from the network does no harm" {
+    let p = party(2)
+    p.join(1)
+    p.run(20)
+    let dice: u32 = 12345
+    for _k in 0..3000 {
+        let bytes: Vec<u8> = []
+        dice = dice ^ (dice << 13)
+        dice = dice ^ (dice >> 17)
+        dice = dice ^ (dice << 5)
+        bytes.push((dice % 26).to_u8())
+        for _n in 0..dice % 60 {
+            dice = dice ^ (dice << 13)
+            dice = dice ^ (dice >> 17)
+            dice = dice ^ (dice << 5)
+            bytes.push((if dice & 256 != 0 { 0 } else { dice & 255 }).to_u8())
+        }
+        p.games[0].net.inbox.push((1, bytes.clone()))
+        p.games[0].net_read(p.lib, Input.none(), 0.001)
+        p.games[1].net.inbox.push((1, bytes))
+        p.games[1].net_read(p.lib, Input.none(), 0.001)
+        p.games[0].net.outbox.clear()
+        p.games[1].net.outbox.clear()
+        p.games[0].next_scene = .None
+        p.games[1].next_scene = .None
+    }
+}
+
+test "turns become numbers and back" {
+    for (x, y, z) in [(0.0f32, 0.0f32, 0.0f32), (30.0, 170.0, -20.0), (-80.0, 10.0, 200.0), (0.0, 180.0, 0.0), (90.0, 45.0, 0.0)] {
+        let m = Mat4.rotation_y(radians(y)).mul(Mat4.rotation_x(radians(x))).mul(Mat4.rotation_z(radians(z)))
+        let a: [Vec3; 3] = [m.axis(0), m.axis(1), m.axis(2)]
+        let b = axes_of(turn_of(a))
+        for k in 0..3 { assert a[k].sub(b[k]).length() < 0.001 }
+    }
+}
+
+test "a pushed box belongs to the one who pushes" {
+    let p = party(2)
+    p.join(1)
+    p.run(60)
+    let mine = p.own(1)
+    let start = p.games[1].world.colliders[4].position
+    p.games[1].place(mine, start.add(vec3(-1.4, 0.0, 0.0)))
+    for _k in 0..60 {
+        if p.games[1].legs_of(mine) is .Some(k) { p.games[1].legs[k].wish = vec3(2.0, 0.0, 0.0) }
+        p.run(1)
+    }
+    assert p.games[1].owner_of(4) == 2 && p.games[0].owner_of(4) == 2
+    p.run(20)
+    let there = p.games[1].world.colliders[4].position
+    assert there.x > start.x + 0.5
+    assert p.games[0].world.colliders[4].position.sub(there).length() < 0.05
+}
+
+test "a project without multiplayer never opens the network, and old projects keep it" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(LEVEL_DIR)?
+        std.sys.Fs.make_dir_all(SCRIPT_DIR)?
+        std.sys.write_text(PROJECT_FILE, "{\"name\":\"А\"}")?
+        std.sys.write_text("$SCRIPT_DIR/Net.js", "function Start() { Network.Host(); }")?
+        let s = Scene.new_3d()
+        s.save("$LEVEL_DIR/a.json")?
+        assert !load_project().online()
+        s.entities[0].script = "Net.js"
+        s.save("$LEVEL_DIR/a.json")?
+        assert load_project().online()
+        std.sys.write_text(PROJECT_FILE, "{\"name\":\"А\",\"multiplayer\":false}")?
+        assert !load_project().online()
+        s.entities[0].script = ""
+        s.entities[1].online = .Shared
+        s.save("$LEVEL_DIR/a.json")?
+        std.sys.write_text(PROJECT_FILE, "{\"name\":\"А\"}")?
+        assert load_project().online()
+    }
+}
+
+test "a pool works over the network" {
+    let scene = party_scene()
+    let maker = thing(.Empty, vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    maker.name = "Склад"
+    maker.script = "pool.js"
+    scene.entities.push(move maker)
+    let lib = Library { scripts: [parse_script("me.js", "function Update() {}"), parse_script("coin.js", "function Update() {}"),
+        parse_script("pool.js", "let t = 0; let b = null; let seen = 0; function Update() { if (!Network.isHost) return; t++; if (t % 20 == 10) { b = Pool.Get('Пуля', new Vector3(t, 2, 0)); seen++; } if (t % 20 == 19 && b) { Pool.Return(b); b = null; } }")] }
+    let p = Party { games: [start_game(scene.clone(), "a.json", [], lib), start_game(scene.clone(), "a.json", [], lib)], lib }
+    p.games[0].net_open()
+    p.join(1)
+    p.run(60)
+    let here = p.games[0].scene.entities.len()
+    let there = p.games[1].scene.entities.len()
+    p.run(200)
+    // Ten more shots took the same places on both sides.
+    assert p.games[0].scene.entities.len() == here && p.games[1].scene.entities.len() == there
+    p.run(12)
+    let live: Vec<f32> = []
+    for i in p.games[1].first_count..there { if p.games[1].scene.entities[i].name == "Пуля" && !p.games[1].gone[i] { live.push(p.games[1].world.colliders[i].position.x) } }
+    let mine: Vec<f32> = []
+    for i in p.games[0].first_count..here { if p.games[0].scene.entities[i].name == "Пуля" && !p.games[0].gone[i] { mine.push(p.games[0].world.colliders[i].position.x) } }
+    assert live.len() == mine.len()
+    if !live.is_empty() { assert std.f32.abs(live[0] - mine[0]) < 0.01 }
+    for g in p.games { for l in g.log { assert !l.bad } }
+}

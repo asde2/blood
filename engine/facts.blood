@@ -1,0 +1,465 @@
+/// Small sums that people write in the editor without a script: `деньги >= 10`, `Игрок.hp / 100`,
+/// `деньги -= 5; Дверь.Открыть()`. Screens, dialogues and cutscenes use them.
+///
+/// A name alone is a value of the game (`Save.Get`), with a dot it is a variable of a script or a part of an object.
+namespace engine
+
+priv enum Bit {
+    Num(f32)
+    Str(str)
+    Name(str)
+    /// A member after a dot.
+    Part(str)
+    Sign(str)
+}
+
+priv struct Sum {
+    bits: Vec<Bit>
+    at: u64 = 0
+}
+
+priv fn word_letter(c: u32) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$' || c >= 0xC0 }
+
+priv fn sum_error(text: str) -> ScriptError { ScriptError { line: 0, text: text.clone() } }
+
+priv fn bits_of(s: str) -> Vec<Bit> fails { ScriptError } {
+    let all: Vec<u32> = []
+    for c in s.chars() { all.push(c + 0) }
+    let out: Vec<Bit> = []
+    let i: u64 = 0
+    let n = all.len()
+    while i < n {
+        let c = all[i]
+        if c == ' ' || c == 9 || c == 10 || c == 13 {
+            i += 1
+        } else if (c >= '0' && c <= '9') || (c == '.' && i + 1 < n && all[i + 1] >= '0' && all[i + 1] <= '9') {
+            let t = ""
+            while i < n && ((all[i] >= '0' && all[i] <= '9') || all[i] == '.') {
+                t = typed_into(t, all[i], 40)
+                i += 1
+            }
+            out.push(.Num((std.num.parse_f64(t) ?? 0.0).to_f32()))
+        } else if c == '"' || c == '\'' || c == 0xAB {
+            let end = if c == 0xAB { 0xBBu32 } else { c }
+            let t = ""
+            i += 1
+            while i < n && all[i] != end {
+                t = typed_into(t, all[i], 2000)
+                i += 1
+            }
+            if i >= n { fail sum_error("не закрыта кавычка") }
+            i += 1
+            out.push(.Str(t))
+        } else if word_letter(c) {
+            let t = ""
+            while i < n && (word_letter(all[i]) || (all[i] >= '0' && all[i] <= '9')) {
+                t = typed_into(t, all[i], 200)
+                i += 1
+            }
+            match t {
+                "и" | "and" => out.push(.Sign("&&"))
+                "или" | "or" => out.push(.Sign("||"))
+                "не" | "нет" | "not" => out.push(.Sign("!"))
+                _ => out.push(.Name(t))
+            }
+        } else if c == '.' {
+            i += 1
+            let t = ""
+            while i < n && (word_letter(all[i]) || (all[i] >= '0' && all[i] <= '9')) {
+                t = typed_into(t, all[i], 200)
+                i += 1
+            }
+            if t.is_empty() { fail sum_error("после точки нужно имя") }
+            out.push(.Part(t))
+        } else {
+            let one = typed_into("", c, 1)
+            if i + 1 < n {
+                let two = typed_into(one, all[i + 1], 2)
+                if "== != <= >= && || += -= *= /= ".contains("$two ") && two.len() == 2 {
+                    out.push(.Sign(two.clone()))
+                    i += 2
+                    if (two == "==" || two == "!=") && i < n && all[i] == '=' { i += 1 }
+                    continue
+                }
+            }
+            if !"+-*/%<>()!=,;".contains(one) || one.is_empty() { fail sum_error("непонятный знак $one") }
+            out.push(.Sign(one))
+            i += 1
+        }
+    }
+    out
+}
+
+priv fn Sum.takes(mut s: Sum, sign: str) -> bool {
+    if s.at < s.bits.len() {
+        if s.bits[s.at] is .Sign(x) {
+            if x == sign {
+                s.at += 1
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn Value.same_as(a: Value, b: Value) -> bool {
+    match a {
+        .Number(x) => if b is .Number(y) { std.f32.abs(x - y) < 0.0001 } else { false }
+        .Flag(x) => if b is .Flag(y) { x == y } else if b is .Null { !x } else { false }
+        .Text(x) => if b is .Text(y) { x == y } else if b is .Null { x.is_empty() } else { false }
+        .Null => match b {
+            .Null => true
+            .Flag(y) => !y
+            .Number(y) => y == 0.0
+            .Text(y) => y.is_empty()
+            _ => false
+        }
+        .Object(x) => if b is .Object(y) { x == y } else { false }
+        _ => false
+    }
+}
+
+/// A value that is not there yet counts as zero.
+pub fn Value.amount(v: Value) -> f32 fails { ScriptError } {
+    match v {
+        .Number(n) => n
+        .Null => 0.0
+        .Flag(b) => if b { 1.0 } else { 0.0 }
+        _ => fail sum_error("здесь нужно число")
+    }
+}
+
+/// The value of a name: of the whole game first, then of any script.
+pub fn Game.fact(mut g: Game, name: str) -> Value {
+    let f = Frame { locals: [], answer: .Null }
+    if name == "item" { return g.screens.item.clone() }
+    if name == "index" { return .Number(g.screens.number.to_f32()) }
+    for x in g.saves.bag { if x.name == name { return g.json_value(x.value.clone(), f) ?? .Null } }
+    if name == "true" || name == "да" { return .Flag(true) }
+    if name == "false" { return .Flag(false) }
+    if g.find_named(name) is .Some(i) { return .Object(i) }
+    for m in 0..g.minds.len() {
+        if g.gone[g.minds[m].object] { continue }
+        if g.slot_value(m, name) is .Some(v) { return v }
+    }
+    .Null
+}
+
+priv fn Game.slot_value(g: Game, m: u64, name: str) -> Option<Value> {
+    for s in g.minds[m].slots {
+        if s.name != name { continue }
+        if s.value is .Box(q) { return .Some(g.piles[q].items[0].clone()) }
+        return .Some(s.value.clone())
+    }
+    .None
+}
+
+/// Gives a value of the whole game, the one of `Save.Get`.
+pub fn Game.set_fact(mut g: Game, name: str, v: Value) {
+    let f = Frame { locals: [], answer: .Null }
+    put_knob(mut g.saves.bag, name, g.json_text(v, f) ?? "null")
+}
+
+priv fn Game.part_of(mut g: Game, of: Value, name: str) -> Value fails { ScriptError } {
+    let f = Frame { locals: [], answer: .Null }
+    if of is .Object(i) {
+        for m in 0..g.minds.len() { if g.minds[m].object == i { if g.slot_value(m, name) is .Some(v) { return v } } }
+    }
+    if of is .List(i) { if g.piles[i].map { return g.map_value(i, name) ?? .Null } else if name == "length" { return .Number(g.piles[i].items.len().to_f32()) } }
+    if of is .Null { return .Null }
+    g.read_member(of, name, f)?
+}
+
+priv fn Game.sum_one(mut g: Game, mut s: Sum) -> Value fails { ScriptError } {
+    if s.takes("!") {
+        let v = g.sum_one(mut s)?
+        return .Flag(!as_flag(v, Frame { locals: [], answer: .Null })?)
+    }
+    if s.takes("-") { return .Number(-(g.sum_one(mut s)?.amount()?)) }
+    if s.takes("(") {
+        let v = g.sum_or(mut s)?
+        if !s.takes(")") { fail sum_error("не хватает скобки )") }
+        return v
+    }
+    if s.at >= s.bits.len() { fail sum_error("здесь чего-то не хватает") }
+    let v: Value = .Null
+    let words = false
+    let title = ""
+    match s.bits[s.at] {
+        .Num(n) => { v = .Number(n) }
+        .Str(t) => {
+            v = .Text(t.clone())
+            words = true
+            title = t.clone()
+        }
+        .Name(n) => { title = n.clone() }
+        .Part(_) => fail sum_error("перед точкой нужно имя")
+        .Sign(x) => fail sum_error("лишний знак $x")
+    }
+    s.at += 1
+    if s.at < s.bits.len() && s.bits[s.at] is .Part(p) {
+        let part = p.clone()
+        // Settings of the player and time are at hand too.
+        let own = title == "Settings" || title == "Lang" || title == "Time" || title == "Screen" || title == "Network" || title == "World" || title == "Game"
+        if own {
+            s.at += 1
+            v = if title == "Settings" { g.options.read(part) ?? .Null } else if title == "Lang" { g.read_lang(part) ?? .Null } else { g.read_static(title, part, Input.none(), Frame { locals: [], answer: .Null })? ?? .Null }
+        } else {
+            let of: Value = .Null
+            if g.find_named(title) is .Some(i) { of = .Object(i) } else if words { of = v } else if title.is_empty() { of = v } else { of = g.fact(title) }
+            if of is .Null && !title.is_empty() && !words { fail sum_error("нет объекта $title") }
+            v = move of
+        }
+        while s.at < s.bits.len() {
+            let .Part(q) = s.bits[s.at] else { break }
+            v = g.part_of(v, q.clone())?
+            s.at += 1
+        }
+        return v
+    }
+    if words || title.is_empty() { v } else { g.fact(title) }
+}
+
+priv fn Game.sum_times(mut g: Game, mut s: Sum) -> Value fails { ScriptError } {
+    let v = g.sum_one(mut s)?
+    while true {
+        if s.takes("*") { v = .Number(v.amount()? * g.sum_one(mut s)?.amount()?) } else if s.takes("/") {
+            let by = g.sum_one(mut s)?.amount()?
+            v = .Number(if by == 0.0 { 0.0 } else { v.amount()? / by })
+        } else if s.takes("%") {
+            let by = g.sum_one(mut s)?.amount()?
+            v = .Number(if by == 0.0 { 0.0 } else { v.amount()? % by })
+        } else { return v }
+    }
+    v
+}
+
+priv fn Game.sum_plus(mut g: Game, mut s: Sum) -> Value fails { ScriptError } {
+    let v = g.sum_times(mut s)?
+    while true {
+        if s.takes("+") {
+            let w = g.sum_times(mut s)?
+            v = if v is .Text(_) || w is .Text(_) { .Text("${g.text_of(v)}${g.text_of(w)}") } else { .Number(v.amount()? + w.amount()?) }
+        } else if s.takes("-") { v = .Number(v.amount()? - g.sum_times(mut s)?.amount()?) } else { return v }
+    }
+    v
+}
+
+priv fn Game.sum_like(mut g: Game, mut s: Sum) -> Value fails { ScriptError } {
+    let v = g.sum_plus(mut s)?
+    if s.takes("==") || s.takes("=") { return .Flag(v.same_as(g.sum_plus(mut s)?)) }
+    if s.takes("!=") { return .Flag(!v.same_as(g.sum_plus(mut s)?)) }
+    if s.takes("<=") { return .Flag(v.amount()? <= g.sum_plus(mut s)?.amount()?) }
+    if s.takes(">=") { return .Flag(v.amount()? >= g.sum_plus(mut s)?.amount()?) }
+    if s.takes("<") { return .Flag(v.amount()? < g.sum_plus(mut s)?.amount()?) }
+    if s.takes(">") { return .Flag(v.amount()? > g.sum_plus(mut s)?.amount()?) }
+    v
+}
+
+priv fn Game.sum_and(mut g: Game, mut s: Sum) -> Value fails { ScriptError } {
+    let f = Frame { locals: [], answer: .Null }
+    let v = g.sum_like(mut s)?
+    while s.takes("&&") {
+        let w = g.sum_like(mut s)?
+        v = .Flag(as_flag(v, f)? && as_flag(w, f)?)
+    }
+    v
+}
+
+priv fn Game.sum_or(mut g: Game, mut s: Sum) -> Value fails { ScriptError } {
+    let f = Frame { locals: [], answer: .Null }
+    let v = g.sum_and(mut s)?
+    while s.takes("||") {
+        let w = g.sum_and(mut s)?
+        v = .Flag(as_flag(v, f)? || as_flag(w, f)?)
+    }
+    v
+}
+
+/// The answer of a sum.
+pub fn Game.work_out(mut g: Game, text: str) -> Value fails { ScriptError } {
+    let s = Sum { bits: bits_of(text)? }
+    if s.bits.is_empty() { return .Null }
+    let v = g.sum_or(mut s)?
+    if s.at < s.bits.len() { fail sum_error("лишнее в конце") }
+    v
+}
+
+/// Whether a condition holds. An empty one does; one with a mistake does not, and the mistake is shown.
+pub fn Game.holds(mut g: Game, text: str) -> bool {
+    if text.is_empty() { return true }
+    let f = Frame { locals: [], answer: .Null }
+    try { as_flag(g.work_out(text)?, f)? } catch {
+        ScriptError { line: _, text: why } => {
+            g.write_log("Условие «$text»: $why", true)
+            false
+        }
+    }
+}
+
+/// Does what is written, one after another: `деньги -= 5; Дверь.Открыть()`.
+pub fn Game.carry_out(mut g: Game, l: Library, input: Input, text: str) {
+    if text.is_empty() { return }
+    try { g.do_all(l, input, text)? } catch { ScriptError { line: _, text: why } => g.write_log("Действие «$text»: $why", true) }
+}
+
+priv fn Game.do_all(mut g: Game, l: Library, input: Input, text: str) fails { ScriptError } {
+    let f = Frame { locals: [], answer: .Null }
+    let s = Sum { bits: bits_of(text)? }
+    while s.at < s.bits.len() {
+        if s.takes(";") { continue }
+        let title = match s.bits[s.at] {
+            .Name(n) => n.clone()
+            .Str(t) => t.clone()
+            _ => fail sum_error("действие начинается с имени: деньги += 5")
+        }
+        s.at += 1
+        let part = ""
+        if s.at < s.bits.len() {
+            if s.bits[s.at] is .Part(p) {
+                part = p.clone()
+                s.at += 1
+            }
+        }
+        if s.takes("(") {
+            // A function of a script; without an object it is called on every script that has it.
+            let args: Vec<Value> = []
+            while !s.takes(")") {
+                args.push(g.sum_or(mut s)?)
+                if !s.takes(",") && (s.at >= s.bits.len() || !(s.bits[s.at] is .Sign(")"))) { fail sum_error("не хватает скобки )") }
+            }
+            let name = if part.is_empty() { title.clone() } else { part.clone() }
+            let of: Option<u64> = .None
+            if !part.is_empty() {
+                let .Some(i) = g.find_named(title) else { fail sum_error("нет объекта $title") }
+                of = .Some(i)
+            }
+            let done = false
+            for m in 0..g.minds.len() {
+                if of is .Some(i) { if g.minds[m].object != i { continue } }
+                if l.scripts[g.minds[m].script].method(name) is .None { continue }
+                done = true
+                let mine: Vec<Value> = []
+                for a in args { mine.push(a.clone()) }
+                g.call_with(l, m, input, name, move mine)
+            }
+            if !done { fail sum_error("нет функции $name") }
+            continue
+        }
+        let op = ""
+        for x in ["=", "+=", "-=", "*=", "/="] { if op.is_empty() && s.takes(x) { op = x.clone() } }
+        if op.is_empty() { fail sum_error("после $title нужен знак =, += или -=") }
+        let v = g.sum_or(mut s)?
+        if op != "=" {
+            let now = if part.is_empty() { g.fact(title) } else if title == "Settings" { g.options.read(part) ?? .Null } else { g.part_of(g.fact(title), part)? }
+            v = if op == "+=" && now is .Text(t) { .Text("$t${g.text_of(v)}") } else if op == "+=" { .Number(now.amount()? + v.amount()?) } else if op == "-=" { .Number(now.amount()? - v.amount()?) } else if op == "*=" { .Number(now.amount()? * v.amount()?) } else {
+                let by = v.amount()?
+                .Number(if by == 0.0 { 0.0 } else { now.amount()? / by })
+            }
+        }
+        if part.is_empty() { g.set_fact(title, v) } else if title == "Settings" {
+            let o = g.options
+            if o.write(part, v) is .Some(why) { fail sum_error(why) }
+            g.options = o
+        } else {
+            let .Some(i) = g.find_named(title) else { fail sum_error("нет объекта $title") }
+            g.write_object(i, part, move v, f)?
+        }
+    }
+}
+
+/// Puts values into words: `Монет: {монеты}`, `{время:time}`, `{hp:1}`, `{n} {n|монета|монеты|монет}`.
+pub fn Game.filled(mut g: Game, text: str) -> str {
+    if !text.contains("{") { return text.clone() }
+    let b = std.bytes.Bytes.new()
+    let first = true
+    for piece in text.split("{") {
+        if first {
+            first = false
+            b.push_str(piece)
+            continue
+        }
+        let end: Option<u64> = .None
+        for k in 0..piece.len() { if end is .None && piece.byte(k) == '}' { end = .Some(k) } }
+        let .Some(e) = end else {
+            b.push_str("{")
+            b.push_str(piece)
+            continue
+        }
+        b.push_str(g.shown_fact(piece[0..e]))
+        b.push_str(piece[e + 1..piece.len()])
+    }
+    b.to_str() ?? text.clone()
+}
+
+priv fn Game.shown_fact(mut g: Game, inside: str) -> str {
+    let forms = inside.split("|")
+    let sum = forms[0].clone()
+    let style = ""
+    if forms.len() == 1 {
+        let parts = sum.split(":")
+        if parts.len() == 2 {
+            style = parts[1].trim().clone()
+            sum = parts[0].clone()
+        }
+    }
+    let v = try { g.work_out(sum)? } catch {
+        ScriptError { line: _, text: why } => {
+            g.write_log("В словах {$inside}: $why", true)
+            return "?"
+        }
+    }
+    if forms.len() > 1 {
+        let n = std.f32.abs(v.amount() ?? 0.0)
+        return forms[std.num.min(plural_of(n, forms.len() - 1), forms.len() - 2) + 1].trim().clone()
+    }
+    if v is .Null { return if style.is_empty() { "" } else { "0" } }
+    if v is .Number(n) {
+        if style == "time" || style == "время" { return clock_text(n) }
+        if !style.is_empty() && is_digit(style.byte(0)) { return std.text.fmt_f32_fixed(n, std.num.min((style.byte(0) - '0').to_u64(), 6)) }
+        return number_text(std.f32.round(n * 100.0) / 100.0)
+    }
+    g.text_of(v)
+}
+
+/// Which of the forms goes with a number: three are for Russian and its kin, two for the others.
+pub fn plural_of(n: f32, forms: u64) -> u64 {
+    if n != std.f32.floor(n) { return if forms > 2 { 1 } else { 1 } }
+    let k = std.f32.min(n, 1.0e9).to_u64()
+    if forms < 3 { return if k == 1 { 0 } else { 1 } }
+    let ten = k % 10
+    let hundred = k % 100
+    if ten == 1 && hundred != 11 { 0 } else if ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14) { 1 } else { 2 }
+}
+
+/// `2:05`, or `1:02:05` with hours.
+pub fn clock_text(seconds: f32) -> str {
+    let s = std.f32.clamp(seconds, 0.0, 1.0e7).to_u64()
+    let two = "${if s % 60 < 10 { "0" } else { "" }}${s % 60}"
+    let m = s / 60
+    if m < 60 { return "$m:$two" }
+    "${m / 60}:${if m % 60 < 10 { "0" } else { "" }}${m % 60}:$two"
+}
+
+test "sums without scripts" {
+    let scene = Scene.new()
+    let hero = Entity.new("Игрок", .Cube, vec3(1.0, 2.0, 0.0))
+    hero.script = "a.js"
+    scene.entities.push(move hero)
+    let l = Library { scripts: [parse_script("a.js", "export let hp = 40; let name2 = 'Боб'; let hits = 0; function Hit(n) { hits += n; } function Up() { return () => hp; }")] }
+    let g = start_game(move scene, "a.json", [], l)
+    let i = Input.none()
+    g.think(l, i, 0.02)
+    g.log.clear()
+    assert g.holds("Игрок.hp >= 40 && Игрок.hp < 50") && g.holds("не ключ") && !g.holds("ключ") && g.holds("")
+    assert g.holds("деньги == 0 и (Игрок.name2 = 'Боб' или false)")
+    g.carry_out(l, i, "деньги += 7; Игрок.hp -= 5 * 2; Игрок.Hit(деньги + 1); ключ = true")
+    assert g.log.is_empty()
+    assert g.holds("деньги == 7") && g.holds("Игрок.hp == 30") && g.holds("Игрок.hits == 8") && g.holds("ключ") && g.holds("Игрок.position.y == 2")
+    assert g.filled("Денег: {деньги}, {деньги|рубль|рубля|рублей}. {Игрок.hp / 7:2} {150:time} {'x' + деньги}") == "Денег: 7, рублей. 4.29 2:30 x7"
+    assert !g.holds("деньги >") && g.log.len() == 1
+    g.carry_out(l, i, "Settings.musicVolume = 0.25")
+    assert g.holds("Settings.musicVolume = 0.25")
+    assert plural_of(21.0, 3) == 0 && plural_of(12.0, 3) == 2 && plural_of(3.0, 3) == 1 && plural_of(1.0, 2) == 0 && plural_of(0.0, 2) == 1
+    assert clock_text(3725.0) == "1:02:05"
+}

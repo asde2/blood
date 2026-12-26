@@ -1,0 +1,152 @@
+namespace editor
+
+priv fn boxes(at: Vec<engine.Vec3>) -> Editor {
+    let s = engine.Scene.new()
+    for i in 0..at.len() { s.entities.push(engine.Entity.new("Куб $i", .Cube, at[i])) }
+    let e = Editor.new(move s)
+    e.selected = .Some(0)
+    for i in 1..at.len() { e.also.push(i) }
+    e
+}
+
+test "objects are lined up and spaced" {
+    let e = boxes([engine.vec3(1.0, 2.0, 0.0), engine.vec3(9.0, 5.0, 1.0), engine.vec3(2.0, 0.0, 4.0)])
+    e.align(1)
+    for x in e.scene.entities { assert x.position.y == 2.0 }
+    e.space_out()
+    assert e.scene.entities[2].position.x == 5.0 && e.scene.entities[1].position.x == 9.0 && e.scene.entities[0].position.x == 1.0
+    e.turn_at_random()
+    assert e.scene.entities[0].rotation.y != e.scene.entities[1].rotation.y && e.scene.entities[1].position.x == 9.0
+    e.straighten()
+    assert e.scene.entities[1].rotation.y == 0.0 && e.selected == .Some(0) && e.also.len() == 2
+}
+
+test "arrows move by steps of the grid as the camera sees them" {
+    let e = boxes([engine.vec3(0.0, 0.0, 0.0)])
+    e.camera.yaw = 0.0
+    e.camera.pitch = -0.4
+    e.nudge(1.0, 0.0, 0.0)
+    assert same(e.scene.entities[0].position, engine.vec3(0.5, 0.0, 0.0))
+    e.nudge(0.0, 2.0, 1.0)
+    assert same(e.scene.entities[0].position, engine.vec3(0.5, 0.5, -1.0))
+    // Turned to the right: ahead is +x.
+    e.camera.yaw = 1.5
+    e.next_step()
+    assert e.prefs.layout.step == 1.0
+    e.nudge(0.0, 1.0, 0.0)
+    assert same(e.scene.entities[0].position, engine.vec3(1.5, 0.5, -1.0))
+    e.nudge(1.0, 0.0, 0.0)
+    assert same(e.scene.entities[0].position, engine.vec3(1.5, 0.5, 0.0))
+}
+
+test "a frame chooses what is seen inside it" {
+    let e = boxes([engine.vec3(-2.0, 0.0, 0.0), engine.vec3(2.0, 0.0, 0.0), engine.vec3(0.0, -0.6, 0.0), engine.vec3(0.5, 0.0, 0.0)])
+    e.scene.entities[2].scale = engine.vec3(90.0, 0.1, 90.0)
+    e.scene.entities[3].locked = true
+    assert e.inside(projector(), 100.0, 100.0, 800.0, 600.0) == [0, 1]
+    assert e.inside(projector(), 500.0, 100.0, 400.0, 600.0) == [1]
+    e.choose_none()
+    e.selected = .Some(0)
+    e.also = [1]
+    e.group()
+    e.choose_none()
+    assert e.inside(projector(), 100.0, 100.0, 800.0, 600.0) == [4]
+}
+
+test "a change on the panel reaches all chosen objects" {
+    let e = boxes([engine.vec3(0.0, 0.0, 0.0), engine.vec3(3.0, 0.0, 0.0), engine.vec3(6.0, 0.0, 0.0)])
+    e.also = [1]
+    for x in mut e.scene.entities { x.script = "a.js" }
+    let was = e.scene.entities[0].clone()
+    e.scene.entities[0].color = engine.vec3(1.0, 0.0, 0.0)
+    e.scene.entities[0].tag = "враг"
+    e.scene.entities[0].position.x = 40.0
+    set_setting(mut e.scene.entities[0], "hp", "5")
+    e.change_all(was)
+    assert e.scene.entities[1].tag == "враг" && e.scene.entities[1].color.y == 0.0 && e.scene.entities[1].position.x == 3.0
+    assert e.scene.entities[1].settings.len() == 1 && e.scene.entities[1].name == "Куб 1"
+    assert e.scene.entities[2].tag.is_empty() && e.scene.entities[2].settings.is_empty()
+    e.take_look()
+    e.choose(.Some(2))
+    e.put_look()
+    assert e.scene.entities[2].color.y == 0.0 && e.scene.entities[2].tag.is_empty()
+}
+
+test "locks, and what they hide from clicks" {
+    let e = boxes([engine.vec3(0.0, 0.0, 0.0), engine.vec3(3.0, 0.0, 0.0)])
+    e.toggle_lock(1)
+    assert e.scene.entities[0].locked && e.scene.kept_back(1) && !e.scene.unseen(1)
+    e.choose_none()
+    e.toggle_unseen(1)
+    assert e.scene.unseen(1) && !e.scene.unseen(0)
+    e.free_all()
+    assert !e.scene.kept_back(0) && !e.scene.kept_back(1)
+}
+
+test "an object goes to a file and comes back in another scene" {
+    provide { std.sys.MemFs } {
+        let e = boxes([engine.vec3(0.0, 2.0, 0.0), engine.vec3(0.0, 3.0, 0.0)])
+        e.also = []
+        e.scene.entities[0].name = "Башня"
+        e.scene.entities[1].parent = 0
+        e.keep_prefab()
+        assert e.prefabs == ["Башня"]
+        // The second time asks first.
+        e.scene.entities[0].color.x = 0.1
+        e.keep_prefab()
+        assert engine.load_prefab("Башня") is .Some(p) && p.entities[0].color.x > 0.5
+        e.keep_prefab()
+        assert engine.load_prefab("Башня") is .Some(p) && p.entities[0].color.x < 0.5 && p.entities.len() == 2
+        let other = Editor.new(engine.Scene.new_3d())
+        let count = other.scene.entities.len()
+        other.add_prefab("Башня")
+        assert other.scene.entities.len() == count + 2 && other.selected == .Some(count)
+        assert other.scene.entities[count + 1].parent == count.to_i32() && other.scene.entities[count].name.starts_with("Башня ")
+        let up = other.scene.entities[count + 1].position.sub(other.scene.entities[count].position)
+        assert same(up, engine.vec3(0.0, 1.0, 0.0))
+    }
+}
+
+test "views from the sides keep the object in the middle" {
+    let e = boxes([engine.vec3(3.0, 1.0, 2.0)])
+    e.look_from(0.0, 0.0)
+    assert std.f32.abs(e.camera.position.x - 3.0) < 0.01 && e.camera.position.z > 5.0
+    e.keep_spot(1)
+    let was = e.camera.position
+    e.look_from(0.0, -1.5)
+    assert e.camera.position.y > 4.0
+    e.go_spot(1)
+    assert same(e.camera.position, was)
+}
+
+test "an object has several scripts in the editor and in the game" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("assets/scripts")?
+        std.sys.write_text("assets/scripts/a.js", "export let target = null; let n = 0; function Update() { n += 1; }")?
+        std.sys.write_text("assets/scripts/b.js", "export let power = 2; let n = 0; function Update() { n += power; }")?
+        let e = Editor.new(engine.Scene.new())
+        let one = engine.Entity.new("А", .Cube, engine.vec3(0.0, 0.0, 0.0))
+        one.script = "a.js"
+        one.more = [engine.MoreScript { script: "b.js" }]
+        e.scene.entities = [move one, engine.Entity.new("Б", .Cube, engine.vec3(2.0, 0.0, 0.0))]
+        e.selected = .Some(0)
+        e.watch_script(2.0)
+        assert e.script.len() == 2 && e.script[1].name == "b.js"
+        e.point_field(0, "1#power", 1)
+        assert e.scene.entities[0].more[0].settings[0].value == "Б" && e.scene.entities[0].settings.is_empty()
+        e.point_field(0, "0#target", 1)
+        e.scene.entities[1].name = "В"
+        e.follow_name(1, "Б")
+        assert e.scene.entities[0].settings[0].value == "В"
+        e.scene.entities[0].more[0].settings[0].value = "5"
+        let text = std.json.encode(e.scene.entities[0])
+        assert std.json.decode<engine.Entity>(text)? == e.scene.entities[0]
+        let l = engine.Library.load(e.scene)
+        let g = engine.start_game(e.scene.clone(), "a.json", [], l)
+        g.think(l, engine.Input.none(), 0.02)
+        g.think(l, engine.Input.none(), 0.02)
+        let seen: Vec<str> = []
+        for v in g.variables(0) { if v.0 == "n" { seen.push(v.1.clone()) } }
+        assert seen == ["2", "10"]
+    }
+}

@@ -1,0 +1,776 @@
+/// Go: its words are turned into those of JavaScript.
+namespace engine
+
+pub fn Turn.turn_go(mut w: Turn) fails { ScriptError } {
+    w.go_structs()
+    while !w.is_end(w.i) {
+        let x = w.here()
+        if x == ";" {
+            w.i += 1
+            continue
+        }
+        if x == "package" || x == "import" {
+            w.i = w.line_end() + 1
+            continue
+        }
+        if x == "func" {
+            w.go_function()?
+            continue
+        }
+        if x == "type" {
+            w.i += 1
+            if w.skip("(") {
+                while w.here() != ")" && !w.is_end(w.i) { if !w.skip(";") { w.go_type()? } }
+                w.i += 1
+            } else { w.go_type()? }
+            continue
+        }
+        if x == "var" || x == "const" {
+            w.go_variables(true)?
+            continue
+        }
+        fail w.wrong("здесь может быть только var, const, func или type, а стоит: $x. Команды пиши внутри func Start() { }")
+    }
+}
+
+/// Finds the fields of all structs, to know their order.
+priv fn Turn.go_structs(mut w: Turn) {
+    for k in 0..w.all.len() {
+        if !w.is_name(k) || w.at(k + 1) != "struct" || w.at(k + 2) != "{" { continue }
+        let name = w.at(k)
+        for (a, b) in w.go_lines(k + 2) {
+            let one = if w.at(a) == "*" { a + 1 } else { a }
+            // A line with nothing but a type takes in that struct.
+            if b == one + 1 || w.all[std.num.min(one + 1, w.all.len() - 1)].mark is .Text {
+                w.parts.push((name.clone(), w.at(one)))
+                continue
+            }
+            let q = a
+            while w.is_name(q) {
+                w.parts.push((name.clone(), w.at(q)))
+                q += 1
+                if w.at(q) == "," { q += 1 } else { break }
+            }
+        }
+    }
+}
+
+/// Lines between the brackets that begin at `open`.
+priv fn Turn.go_lines(w: Turn, open: u64) -> Vec<(u64, u64)> {
+    let end = w.close(open)
+    let out: Vec<(u64, u64)> = []
+    let a = open + 1
+    while a < end {
+        let b = w.find(a, end, [";"])
+        if b > a { out.push((a, b)) }
+        a = b + 1
+    }
+    out
+}
+
+/// What a variable of the type at `k` has at first.
+priv fn Turn.go_zero(mut w: Turn, k: u64) fails { ScriptError } {
+    let x = w.at(k)
+    if x == "[" {
+        let end = w.close(k)
+        if end > k + 1 {
+            w.put("·Times ( [")
+            w.go_zero(end + 1)?
+            w.put("] ,")
+            w.expr_to(k + 1, end)?
+            w.put(")")
+        } else { w.put("[ ]") }
+        return
+    }
+    if x == "map" {
+        w.put("·Hash (")
+        w.go_zero(w.close(k + 1) + 1)?
+        w.put(")")
+    } else if x == "string" { w.put_text("") } else if x == "bool" { w.put("false") } else if is_go_number(x) { w.put_number(0.0) } else if x == "Vector3" || x == "Vector2" || x == "Color" {
+        w.put_name(x)
+        w.put("( 0 , 0 , 0 )")
+    } else if w.is_class(x) {
+        w.put("new")
+        w.put_name(x)
+        w.put("( )")
+    } else { w.put("null") }
+}
+
+priv fn is_go_number(x: str) -> bool { is_one_of("int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 byte rune float32 float64", x) }
+
+/// `Name struct { }` after `type`.
+priv fn Turn.go_type(mut w: Turn) fails { ScriptError } {
+    let name = w.take_name()?
+    if w.here() != "struct" {
+        w.i = w.type_end(w.i)
+        return
+    }
+    let open = w.i + 1
+    let parent = ""
+    for (a, b) in w.go_lines(open) {
+        let one = if w.at(a) == "*" { a + 1 } else { a }
+        if b == one + 1 && parent.is_empty() && w.is_class(w.at(one)) { parent = w.at(one) }
+    }
+    w.put("class")
+    w.put_name(name)
+    if !parent.is_empty() {
+        w.put("extends")
+        w.put_name(parent)
+    }
+    w.put("{")
+    for (a, b) in w.go_lines(open) {
+        let one = if w.at(a) == "*" { a + 1 } else { a }
+        if b == one + 1 {
+            if w.at(one) != parent {
+                w.put_name(w.at(one))
+                w.put("=")
+                w.go_zero(a)?
+                w.put(";")
+            }
+            continue
+        }
+        let names: Vec<str> = [w.at(a)]
+        let q = a + 1
+        while w.at(q) == "," {
+            names.push(w.at(q + 1))
+            q += 2
+        }
+        for x in names {
+            w.i = q
+            w.put_name(x)
+            w.put("=")
+            w.go_zero(q)?
+            w.put(";")
+        }
+    }
+    w.put("}")
+    w.i = w.close(open) + 1
+}
+
+/// `(a, b int, rest ...string)`
+priv fn Turn.go_params(mut w: Turn) fails { ScriptError } {
+    let end = w.close(w.i)
+    w.need("(")?
+    w.put("(")
+    let first = true
+    for (a, b) in w.pieces(w.i, end) {
+        if !first { w.put(",") }
+        first = false
+        if !w.is_name(a) {
+            w.i = a
+            fail w.wrong("здесь нужно имя параметра")
+        }
+        if w.at(a + 1) == "..." && b > a + 1 { w.put("...") }
+        w.put_name(w.at(a))
+    }
+    w.put(")")
+    w.i = end + 1
+    // What it gives back.
+    if w.here() != "{" && w.here() != ";" { w.i = w.type_end(w.i) }
+}
+
+priv fn Turn.go_function(mut w: Turn) fails { ScriptError } {
+    w.i += 1
+    if w.here() == "(" {
+        // `func (p *Player) Go() { }`
+        let end = w.close(w.i)
+        let named = w.is_name(w.i + 1) && (w.at(w.i + 2) == "*" || w.is_name(w.i + 2))
+        let own = if named { w.at(w.i + 1) } else { "·self" }
+        w.put("·method")
+        w.put_name(w.at(end - 1))
+        w.put_name(own)
+        w.i = end + 1
+    } else { w.put("function") }
+    let name = w.take_name()?
+    if w.here() == "[" { w.i = w.close(w.i) + 1 }
+    w.put_name(if name == "main" { "Start" } else { name })
+    w.go_params()?
+    if w.here() != "{" { fail w.wrong("после func $name() нужна скобка { на той же строке") }
+    w.block()?
+}
+
+/// `var a, b int = 1, 2`, `const ( A = iota )`
+priv fn Turn.go_variables(mut w: Turn, top: bool) fails { ScriptError } {
+    let fixed = w.here() == "const"
+    w.i += 1
+    let rows: Vec<(u64, u64)> = []
+    let after: u64 = 0
+    if w.here() == "(" {
+        rows = w.go_lines(w.i)
+        after = w.close(w.i) + 1
+    } else {
+        after = w.line_end()
+        rows = [(w.i, after)]
+    }
+    let turn: f32 = 0.0
+    // `B` alone in `const ( A = iota; B )` repeats what stood above.
+    let repeat: (u64, u64) = (0, 0)
+    for (a, b) in rows {
+        let eq = w.find(a, b, ["="])
+        let names: Vec<str> = [w.at(a)]
+        let q = a + 1
+        while w.at(q) == "," && q < eq {
+            names.push(w.at(q + 1))
+            q += 2
+        }
+        let values = w.pieces(eq + 1, b)
+        if fixed && eq >= b {
+            values = [repeat]
+        } else if fixed && !values.is_empty() { repeat = values[0] }
+        w.iota = turn
+        w.i = a
+        if names.len() > 1 && values.len() == 1 && !fixed {
+            // `var a, b = f()`
+            w.put("let [")
+            for k in 0..names.len() {
+                if k > 0 { w.put(",") }
+                w.put_name(names[k])
+            }
+            w.put("] =")
+            w.expr_to(values[0].0, values[0].1)?
+            w.put(";")
+            continue
+        }
+        for k in 0..names.len() {
+            let head = names[k].byte(0)
+            if top && !fixed && head >= 'A' && head <= 'Z' { w.put("export") }
+            w.put(if fixed { "const" } else { "let" })
+            w.put_name(names[k])
+            w.put("=")
+            if k < values.len() && values[k].1 > values[k].0 { w.expr_to(values[k].0, values[k].1)? } else { w.go_zero(q)? }
+            w.put(";")
+        }
+        turn += 1.0
+    }
+    w.i = after
+}
+
+pub fn Turn.go_statement(mut w: Turn) fails { ScriptError } {
+    let x = w.here()
+    if x == "{" { return w.block()? }
+    if x == "var" || x == "const" { return w.go_variables(false)? }
+    if x == "if" { return w.go_if()? }
+    if x == "for" { return w.go_for()? }
+    if x == "switch" { return w.go_switch()? }
+    if x == "return" {
+        w.i += 1
+        let end = w.line_end()
+        let several = w.pieces(w.i, end).len() > 1
+        w.put("return")
+        if several { w.put("[") }
+        if end > w.i { w.expr(end)? }
+        if several { w.put("]") }
+        w.put(";")
+        return
+    }
+    if x == "break" || x == "continue" {
+        w.i += 1
+        if w.is_name(w.i) { fail w.wrong("метки у циклов пока не поддерживаются") }
+        w.put(x)
+        w.put(";")
+        return
+    }
+    if x == "go" || x == "defer" || x == "select" || x == "goto" || x == "fallthrough" { fail w.wrong("$x пока не поддерживается${if x == "go" { ": для пауз и повторов есть Invoke и InvokeRepeating" } else { "" }}") }
+    if x == "type" { fail w.wrong("type пиши снаружи функций") }
+    let end = w.line_end()
+    w.go_simple(w.i, end)?
+    w.put(";")
+    w.i = end
+}
+
+/// `a := 1`, `a, b = b, a`, `i++` or a call.
+priv fn Turn.go_simple(mut w: Turn, from: u64, to: u64) fails { ScriptError } {
+    let op = w.find(from, to, [":=", "=", "+=", "-=", "*=", "/=", "%="])
+    if op >= to { return w.expr_to(from, to)? }
+    let sign = w.at(op)
+    let left = w.pieces(from, op)
+    let right = w.pieces(op + 1, to)
+    let fresh = sign == ":="
+    if left.len() == 1 {
+        if w.at(from) == "_" && op == from + 1 { return w.expr_to(op + 1, to)? }
+        if fresh { w.put("let") }
+        w.expr_to(from, op)?
+        w.put(if fresh { "=" } else { sign })
+        return w.expr_to(op + 1, to)?
+    }
+    if fresh { w.put("let") }
+    w.put("[")
+    for k in 0..left.len() {
+        if k > 0 { w.put(",") }
+        w.expr_to(left[k].0, left[k].1)?
+    }
+    w.put("] =")
+    if right.len() == 1 {
+        let (a, b) = right[0]
+        if w.at(b - 1) == "]" {
+            // `v, ok := bag["key"]`
+            let open = a
+            while w.close(open) != b - 1 || (w.at(open) != "[") { open += 1 }
+            w.put("[")
+            w.expr_to(a, b)?
+            w.put(", (")
+            w.expr_to(open + 1, b - 1)?
+            w.put(") ·in (")
+            w.expr_to(a, open)?
+            w.put(") ]")
+            return
+        }
+        return w.expr_to(a, b)?
+    }
+    w.put("[")
+    w.expr_to(op + 1, to)?
+    w.put("]")
+}
+
+/// `if x := f(); x > 3 { } else { }`
+priv fn Turn.go_if(mut w: Turn) fails { ScriptError } {
+    w.i += 1
+    let open = w.find(w.i, w.all.len(), ["{"])
+    let half = w.find(w.i, open, [";"])
+    let from = w.i
+    if half < open {
+        w.put("{")
+        w.go_simple(from, half)?
+        w.put(";")
+        from = half + 1
+    }
+    w.put("if (")
+    w.expr_to(from, open)?
+    w.put(")")
+    w.i = open
+    w.block()?
+    if w.skip("else") {
+        w.put("else")
+        if w.here() == "if" { w.go_if()? } else { w.block()? }
+    }
+    if half < open { w.put("}") }
+}
+
+priv fn Turn.go_for(mut w: Turn) fails { ScriptError } {
+    w.i += 1
+    let open = w.find(w.i, w.all.len(), ["{"])
+    let from = w.i
+    let around = w.find(from, open, ["range"])
+    if from == open { w.put("while ( true )") } else if around < open {
+        let names = w.pieces(from, w.find(from, around, [":=", "="]))
+        w.put("for ( const")
+        if around == from { w.put_name(w.secret()) } else if names.len() == 1 { w.put_name(w.at(names[0].0)) } else {
+            w.put("[")
+            w.put_name(w.at(names[0].0))
+            w.put(",")
+            w.put_name(w.at(names[1].0))
+            w.put("]")
+        }
+        w.put(if around > from && names.len() > 1 { "of ·Couples (" } else { "of ·Indexes (" })
+        w.expr_to(around + 1, open)?
+        w.put(") )")
+    } else if w.find(from, open, [";"]) < open {
+        let a = w.find(from, open, [";"])
+        let b = w.find(a + 1, open, [";"])
+        w.put("for (")
+        if a > from { w.go_simple(from, a)? }
+        w.put(";")
+        if b > a + 1 { w.expr_to(a + 1, b)? }
+        w.put(";")
+        if open > b + 1 { w.go_simple(b + 1, open)? }
+        w.put(")")
+    } else {
+        w.put("while (")
+        w.expr_to(from, open)?
+        w.put(")")
+    }
+    w.i = open
+    w.block()?
+}
+
+/// Every case ends by itself, as in Swift.
+priv fn Turn.go_switch(mut w: Turn) fails { ScriptError } {
+    w.i += 1
+    let open = w.find(w.i, w.all.len(), ["{"])
+    let end = w.close(open)
+    let from = w.i
+    let half = w.find(from, open, [";"])
+    w.put("{")
+    if half < open {
+        w.go_simple(from, half)?
+        w.put(";")
+        from = half + 1
+    }
+    let held = ""
+    if from < open {
+        if w.at(open - 2) == "type" { fail w.wrong("switch по типу пока не поддерживается") }
+        held = w.secret()
+        w.put("let")
+        w.put_name(held)
+        w.put("=")
+        w.expr_to(from, open)?
+        w.put(";")
+    }
+    w.put("switch ( true ) {")
+    w.i = open + 1
+    while w.i < end {
+        if w.skip(";") { continue }
+        let colon = w.find(w.i, end, [":"])
+        if w.here() == "default" { w.put("default : {") } else if w.skip("case") {
+            w.put("case")
+            let first = true
+            for (a, b) in w.pieces(w.i, colon) {
+                if !first { w.put("||") }
+                first = false
+                w.put("(")
+                if !held.is_empty() {
+                    w.put_name(held)
+                    w.put("===")
+                }
+                w.expr_to(a, b)?
+                w.put(")")
+            }
+            w.put(": {")
+        } else { fail w.wrong("внутри switch нужно case или default, а стоит: ${w.here()}") }
+        let next = w.find(colon + 1, end, ["case", "default"])
+        w.lines(colon + 1, next)?
+        w.put("break ; }")
+        w.i = next
+    }
+    w.i = end + 1
+    w.put("} }")
+}
+
+/// `Type{ ... }`: the type stands at `kind`, the bracket at `open`.
+priv fn Turn.go_literal(mut w: Turn, kind: u64, open: u64) fails { ScriptError } {
+    let end = w.close(open)
+    let x = w.at(kind)
+    if x == "*" || x == "&" { return w.go_literal(kind + 1, open)? }
+    if x == "[" || x == "map" {
+        let map = x == "map"
+        let of = w.close(if map { kind + 1 } else { kind }) + 1
+        if map {
+            w.put("·Hash (")
+            w.go_zero(of)?
+            w.put(", ·Dict ( [")
+        } else { w.put("[") }
+        let first = true
+        for (a, b) in w.go_pieces(open + 1, end) {
+            if !first { w.put(",") }
+            first = false
+            let from = a
+            if map {
+                let c = w.find(a, b, [":"])
+                w.put("[")
+                w.expr_to(a, c)?
+                w.put(",")
+                from = c + 1
+            }
+            if w.at(from) == "{" { w.go_literal(of, from)? } else { w.expr_to(from, b)? }
+            if map { w.put("]") }
+        }
+        w.put(if map { "] ) )" } else { "]" })
+        return
+    }
+    if x == "Vector3" || x == "Vector2" || x == "Color" {
+        w.put_name(x)
+        w.put("(")
+        let first = true
+        for (a, b) in w.go_pieces(open + 1, end) {
+            if !first { w.put(",") }
+            first = false
+            w.expr_to(if w.at(a + 1) == ":" { a + 2 } else { a }, b)?
+        }
+        w.put(")")
+        return
+    }
+    let held = w.secret()
+    w.put("·do { const")
+    w.put_name(held)
+    w.put("= new")
+    w.put_name(x)
+    w.put("( ) ;")
+    let k: u64 = 0
+    let names: Vec<str> = []
+    for p in w.parts { if p.0 == x { names.push(p.1.clone()) } }
+    for (a, b) in w.go_pieces(open + 1, end) {
+        let named = w.is_name(a) && w.at(a + 1) == ":"
+        let name = if named { w.at(a) } else if k < names.len() { names[k].clone() } else { fail w.wrong("в $x нет столько полей") }
+        if w.is_class(name) {
+            // `Boss{Unit: Unit{hp: 3}}` fills what was taken in.
+            w.put("Object . assign (")
+            w.put_name(held)
+            w.put(",")
+        } else {
+            w.put_name(held)
+            w.put(".")
+            w.put_name(name)
+            w.put("=")
+        }
+        w.expr_to(if named { a + 2 } else { a }, b)?
+        if w.is_class(name) { w.put(")") }
+        w.put(";")
+        k += 1
+    }
+    w.put("return")
+    w.put_name(held)
+    w.put("; }")
+}
+
+/// Values between brackets, where a line may end after the last one.
+priv fn Turn.go_pieces(w: Turn, from: u64, to: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for (a, b) in w.pieces(from, to) {
+        let x = a
+        let y = b
+        while x < y && w.at(x) == ";" { x += 1 }
+        while y > x && w.at(y - 1) == ";" { y -= 1 }
+        if y > x { out.push((x, y)) }
+    }
+    out
+}
+
+/// `fmt.Println(...)` and others: package, function, bracket.
+priv fn Turn.go_package(mut w: Turn, from: str, name: str, open: u64) -> bool fails { ScriptError } {
+    let end = w.close(open)
+    if from == "fmt" {
+        if name == "Println" || name == "Print" { w.as_call("·Print", open)? } else if name == "Printf" || name == "Sprintf" || name == "Errorf" {
+            w.put(if name == "Printf" { "·Echo (" } else if name == "Errorf" { "new Error (" } else { "(" })
+            w.put("·Format (")
+            w.put_text("%")
+            w.put(",")
+            w.expr_to(open + 1, end)?
+            w.put(") )")
+            w.i = end + 1
+        } else if name == "Sprint" { w.as_call("·Words", open)? } else { return false }
+        return true
+    }
+    if from == "math" {
+        let low = recased(name, false)
+        if low == "mod" {
+            let parts = w.pieces(open + 1, end)
+            w.put("( (")
+            w.expr_to(parts[0].0, parts[0].1)?
+            w.put(") % (")
+            w.expr_to(parts[1].0, parts[1].1)?
+            w.put(") )")
+            w.i = end + 1
+        } else if low == "inf" {
+            w.put(if w.at(open + 1) == "-" { "( - Infinity )" } else { "Infinity" })
+            w.i = end + 1
+        } else { w.as_call("Math . $low", open)? }
+        return true
+    }
+    if from == "rand" {
+        if name.starts_with("Int") && end > open + 1 {
+            w.put("·BetweenWhole ( 0 , (")
+            w.expr_to(open + 1, end)?
+            w.put(") - 1 )")
+        } else if name.starts_with("Float") { w.put("Random . value") } else { w.put("null") }
+        w.i = end + 1
+        return true
+    }
+    if from == "strings" {
+        let low = if name == "TrimSpace" { "trim" } else if name == "Fields" { "split" } else if name == "Title" { "capitalize" } else if name == "Index" { "indexOf" } else { "${recased(name[0..1], false)}${name[1..name.len()]}" }
+        w.as_method(low, open)?
+        return true
+    }
+    if from == "strconv" {
+        if name == "Itoa" || name.starts_with("Format") || name == "Quote" {
+            let parts = w.pieces(open + 1, end)
+            w.put("·Words (")
+            w.expr_to(parts[0].0, parts[0].1)?
+            w.put(")")
+        } else {
+            // The number and the error.
+            let parts = w.pieces(open + 1, end)
+            w.put(if name == "Atoi" || name == "ParseInt" { "·do { try { return [ ·WholeNumber (" } else { "·do { try { return [ ·Number (" })
+            w.expr_to(parts[0].0, parts[0].1)?
+            w.put(") , null ] ; } catch ( e ) { return [ 0 , e ] ; } }")
+        }
+        w.i = end + 1
+        return true
+    }
+    if from == "errors" && name == "New" {
+        w.as_call("new Error", open)?
+        return true
+    }
+    if from == "sort" && (name == "Ints" || name == "Strings" || name == "Float64s") {
+        w.as_method("sort", open)?
+        return true
+    }
+    if from == "sort" || from == "time" || from == "os" || from == "sync" { fail w.wrong("$from.$name пока не поддерживается") }
+    false
+}
+
+pub fn Turn.go_expr(mut w: Turn, end: u64) fails { ScriptError } {
+    let from = w.i
+    if w.find(from, end, [","]) < end {
+        let first = true
+        for (a, b) in w.go_pieces(from, end) {
+            if !first { w.put(",") }
+            first = false
+            w.expr_to(a, b)?
+        }
+        w.i = end
+        return
+    }
+    if end > from && w.at(end - 1) == "..." {
+        // `append(a, b...)`
+        w.put("...")
+        w.expr_to(from, end - 1)?
+        w.i = end
+        return
+    }
+    while w.i < end {
+        let x = w.here()
+        let next = w.after(1)
+        let member = w.before() == "."
+        if w.is_name(w.i) && !member {
+            if w.go_word(x, next)? { continue }
+        } else if w.all[w.i].mark is .Sign {
+            if x == "[" && w.wants() {
+                let open = w.type_end(w.i)
+                if w.at(open) == "{" {
+                    w.go_literal(w.i, open)?
+                    w.i = w.close(open) + 1
+                    continue
+                }
+                if w.at(open) == "(" {
+                    w.as_call("·List", open)?
+                    continue
+                }
+            }
+            if x == "[" {
+                let stop = w.close(w.i)
+                let colon = w.find(w.i + 1, stop, [":"])
+                if colon < stop {
+                    // `list[1:3]`
+                    w.put(". slice (")
+                    if colon > w.i + 1 { w.expr_to(w.i + 1, colon)? } else { w.put("0") }
+                    if stop > colon + 1 {
+                        w.put(",")
+                        w.expr_to(colon + 1, stop)?
+                    }
+                    w.put(")")
+                } else {
+                    w.put("[")
+                    w.expr_to(w.i + 1, stop)?
+                    w.put("]")
+                }
+                w.i = stop + 1
+                continue
+            }
+            if x == "(" {
+                let stop = w.close(w.i)
+                w.put("(")
+                w.expr_to(w.i + 1, stop)?
+                w.put(")")
+                w.i = stop + 1
+                continue
+            }
+            if (x == "&" || x == "*") && w.wants() {
+                w.i += 1
+                continue
+            }
+            if x == "." && next == "(" {
+                // `x.(int)` stays what it is.
+                w.i = w.close(w.i + 1) + 1
+                continue
+            }
+            if x == "<-" { fail w.wrong("каналы пока не поддерживаются") }
+            if x == ":=" || x == "=" { fail w.wrong("здесь $x не к месту: сравнивают через ==") }
+            if x == ";" {
+                w.i += 1
+                continue
+            }
+        }
+        w.pass()
+    }
+}
+
+/// Words with a meaning of their own; answers whether it was one.
+priv fn Turn.go_word(mut w: Turn, x: str, next: str) -> bool fails { ScriptError } {
+    if x == "nil" {
+        w.i += 1
+        w.put("null")
+        return true
+    }
+    if x == "iota" {
+        w.i += 1
+        w.put_number(w.iota)
+        return true
+    }
+    if x == "func" {
+        w.i += 1
+        w.go_params()?
+        w.put("=>")
+        w.block()?
+        return true
+    }
+    if x == "map" && next == "[" {
+        let open = w.type_end(w.i)
+        if w.at(open) == "{" {
+            w.go_literal(w.i, open)?
+            w.i = w.close(open) + 1
+            return true
+        }
+    }
+    if next == "{" && (w.is_class(x) || x == "Vector3" || x == "Vector2" || x == "Color") {
+        w.go_literal(w.i, w.i + 1)?
+        w.i = w.close(w.i + 1) + 1
+        return true
+    }
+    if next == "." && w.is_name(w.i + 2) && is_one_of("fmt math rand strings strconv errors sort time os sync", x) {
+        let name = w.after(2)
+        if w.after(3) == "(" { return w.go_package(x, name, w.i + 3)? }
+        if x == "math" {
+            w.put(if name == "Pi" { "Math . PI" } else if name.starts_with("Max") { "Infinity" } else { "0" })
+            w.i += 3
+            return true
+        }
+    }
+    if next != "(" { return false }
+    let open = w.i + 1
+    let end = w.close(open)
+    for y in w.owns { if y == x { return false } }
+    if x == "make" {
+        let kind = open + 1
+        let parts = w.pieces(open + 1, end)
+        if w.at(kind) == "[" && parts.len() > 1 {
+            w.put("·Times ( [")
+            w.go_zero(w.close(kind) + 1)?
+            w.put("] ,")
+            w.expr_to(parts[1].0, parts[1].1)?
+            w.put(")")
+        } else { w.go_zero(kind)? }
+        w.i = end + 1
+        return true
+    }
+    if x == "new" {
+        w.go_zero(open + 1)?
+        w.i = end + 1
+        return true
+    }
+    if x == "delete" {
+        let parts = w.pieces(open + 1, end)
+        if parts.len() != 2 { fail w.wrong("delete пишут так: delete(bag, ключ)") }
+        w.put("delete (")
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(") [")
+        w.expr_to(parts[1].0, parts[1].1)?
+        w.put("]")
+        w.i = end + 1
+        return true
+    }
+    if x == "panic" {
+        w.put("·do { throw new Error (")
+        w.expr_to(open + 1, end)?
+        w.put(") ; }")
+        w.i = end + 1
+        return true
+    }
+    if x == "recover" || x == "copy" || x == "close" { fail w.wrong("$x пока не поддерживается") }
+    let way = if x == "len" || x == "cap" { "·Length" } else if x == "append" { "·Append" } else if x == "println" || x == "print" { "·Print" } else if x == "min" || x == "max" { "Math . $x" } else if x == "float64" || x == "float32" { "·Number" } else if is_go_number(x) { "·WholeNumber" } else if x == "string" { "·Words" } else if x == "bool" { "" } else { return false }
+    if way.is_empty() {
+        w.i += 1
+        return true
+    }
+    w.as_call(way, open)?
+    true
+}

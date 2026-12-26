@@ -1,0 +1,315 @@
+/// Several players at one computer: who holds what, and a part of the window for each camera.
+namespace engine
+
+/// What moves an object and its script.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Hand {
+    /// Keyboard, mouse and the first gamepad together.
+    All
+    /// WASD, space, the letters and the mouse.
+    Letters
+    /// Arrows; right Ctrl jumps, right Shift runs, Enter uses, 0 on the number pad shoots.
+    Arrows
+    Pad1
+    Pad2
+    Pad3
+    Pad4
+}
+
+pub const HAND_TITLES: [str; 7] = ["всё сразу", "WASD и мышь", "стрелки", "геймпад 1", "геймпад 2", "геймпад 3", "геймпад 4"]
+
+/// The same for scripts, `Input.device`.
+pub const HAND_WORDS: [str; 7] = ["all", "keyboard", "arrows", "gamepad1", "gamepad2", "gamepad3", "gamepad4"]
+
+pub fn Hand.number(h: Hand) -> u64 { match h { .All => 0, .Letters => 1, .Arrows => 2, .Pad1 => 3, .Pad2 => 4, .Pad3 => 5, .Pad4 => 6 } }
+pub fn Hand.of(n: u64) -> Hand { match n { 1 => .Letters, 2 => .Arrows, 3 => .Pad1, 4 => .Pad2, 5 => .Pad3, 6 => .Pad4, _ => .All } }
+
+/// The part of the window a camera fills.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Pane {
+    Whole
+    Left
+    Right
+    Top
+    Bottom
+    TopLeft
+    TopRight
+    BottomLeft
+    BottomRight
+}
+
+pub const PANE_TITLES: [str; 9] = ["весь", "левая половина", "правая половина", "верхняя половина", "нижняя половина", "слева сверху", "справа сверху", "слева снизу", "справа снизу"]
+
+pub fn Pane.number(p: Pane) -> u64 { match p { .Whole => 0, .Left => 1, .Right => 2, .Top => 3, .Bottom => 4, .TopLeft => 5, .TopRight => 6, .BottomLeft => 7, .BottomRight => 8 } }
+pub fn Pane.of(n: u64) -> Pane { match n { 1 => .Left, 2 => .Right, 3 => .Top, 4 => .Bottom, 5 => .TopLeft, 6 => .TopRight, 7 => .BottomLeft, 8 => .BottomRight, _ => .Whole } }
+
+/// Left, top, width and height, as shares of the window.
+pub fn Pane.area(p: Pane) -> [f32; 4] {
+    match p {
+        .Whole => [0.0, 0.0, 1.0, 1.0]
+        .Left => [0.0, 0.0, 0.5, 1.0]
+        .Right => [0.5, 0.0, 0.5, 1.0]
+        .Top => [0.0, 0.0, 1.0, 0.5]
+        .Bottom => [0.0, 0.5, 1.0, 0.5]
+        .TopLeft => [0.0, 0.0, 0.5, 0.5]
+        .TopRight => [0.5, 0.0, 0.5, 0.5]
+        .BottomLeft => [0.0, 0.5, 0.5, 0.5]
+        .BottomRight => [0.5, 0.5, 0.5, 0.5]
+    }
+}
+
+/// Where the mouse or a stick has turned a camera of its own player.
+@derive(Copy)
+pub struct Turned {
+    pub camera: u64
+    pub yaw: f32
+    pub pitch: f32
+}
+
+/// The hand of an object, or of the one it hangs on.
+pub fn Game.hand_of(g: Game, i: u64) -> Hand {
+    let at = i.to_i32()
+    let steps: u64 = 0
+    while at >= 0 && steps < 50 {
+        let h = g.scene.entities[at.to_u64()].hand
+        if !(h is .All) { return h }
+        at = g.scene.entities[at.to_u64()].parent
+        steps += 1
+    }
+    .All
+}
+
+/// The camera being drawn, or else the main one.
+pub fn Game.eye_now(g: Game) -> Option<u64> { if g.view is .Some(i) { .Some(i) } else { g.camera_index() } }
+
+/// The cameras that are seen: one, or several with parts of the window.
+pub fn Game.views(g: Game) -> Vec<u64> {
+    let out: Vec<u64> = []
+    // A cutscene has the whole window.
+    if !(g.film.camera is .None) { return out }
+    let .Some(first) = g.camera_index() else { return out }
+    out.push(first)
+    if g.scene.entities[first].part is .Whole { return out }
+    for i in first + 1..g.scene.entities.len() {
+        if g.scene.entities[i].shape is .Camera && g.scene.entities[i].visible && !g.gone[i] && !(g.scene.entities[i].part is .Whole) && out.len() < 4 { out.push(i) }
+    }
+    out
+}
+
+/// The camera that looks after an object, for its script; the main one when there is none.
+pub fn Game.camera_for(g: Game, i: u64) -> Option<u64> {
+    let all = g.views()
+    if all.len() > 1 { for c in all { if g.target_of(c) == .Some(i) { return .Some(c) } } }
+    g.camera_index()
+}
+
+pub fn Game.turned(g: Game, camera: u64) -> (f32, f32) {
+    for t in g.turns { if t.camera == camera { return (t.yaw, t.pitch) } }
+    (g.yaw, g.pitch)
+}
+
+/// Turns the cameras of players with a hand of their own.
+pub fn Game.turn_views(mut g: Game, dt: f32) {
+    let all = g.views()
+    if all.len() < 2 { return }
+    for c in all {
+        let .Some(t) = g.target_of(c) else { continue }
+        let h = g.hand_of(t)
+        if h is .All | .Letters { continue }
+        let at: Option<u64> = .None
+        for k in 0..g.turns.len() { if g.turns[k].camera == c { at = .Some(k) } }
+        let k = at ?? g.turns.len()
+        if at is .None { g.turns.push(Turned { camera: c, yaw: -radians(g.scene.entities[t].rotation.y), pitch: 0.0 }) }
+        let (x, y) = if h.number() < g.hand_look.len() { g.hand_look[h.number()] } else { (0.0f32, 0.0f32) }
+        g.turns[k].yaw += x
+        g.turns[k].pitch = std.f32.clamp(g.turns[k].pitch + y, -1.4, 1.4)
+        if h is .Arrows {
+            // Nothing turns this camera, so it slowly goes behind the one who walks.
+            let v = g.world.colliders[t].velocity
+            if v.x * v.x + v.z * v.z > 0.5 {
+                let want = std.f32.atan2(v.x, -v.z)
+                let d = want - g.turns[k].yaw
+                while d > std.f32.PI { d -= std.f32.TAU }
+                while d < -std.f32.PI { d += std.f32.TAU }
+                // Walking straight at the camera does not turn it round.
+                if std.f32.abs(d) < 2.4 { g.turns[k].yaw += d * std.f32.min(1.4 * dt, 1.0) }
+            }
+        }
+    }
+}
+
+/// What the script of an object sees of the keys; `None` when it gets everything.
+pub fn Game.input_of(g: Game, i: u64) -> Option<Input> {
+    if g.hands.is_empty() { return .None }
+    let n = g.hand_of(i).number()
+    if n == 0 || n >= g.hands.len() { return .None }
+    let h = g.hands[n]
+    // Letters for a field are not for walking.
+    .Some(if n == 1 && !(g.handy.typing is .None) { h.without_letters() } else { h.copied() })
+}
+
+/// What a script gets when its object has a hand of its own or a part of the window: the keys, and where that part begins.
+pub fn Game.seat_of(g: Game, i: u64, all: Input) -> Option<(Input, f32, f32)> {
+    let own = g.input_of(i)
+    let views = g.views()
+    if views.len() > 1 {
+        for c in views {
+            if g.target_of(c) != .Some(i) { continue }
+            let mine = own ?? all.copied()
+            let a = g.scene.entities[c].part.area()
+            let x = a[0] * all.width
+            let y = a[1] * all.height
+            mine.point_x = all.point_x - x
+            mine.point_y = all.point_y - y
+            mine.width = all.width * a[2]
+            mine.height = all.height * a[3]
+            return .Some((move mine, x, y))
+        }
+    }
+    let .Some(mine) = own else { return .None }
+    .Some((move mine, 0.0, 0.0))
+}
+
+/// One frame of a script: its words and buttons go to the part of the window of its player.
+pub fn Game.mind_turn(mut g: Game, l: Library, m: u64, input: Input, dt: f32) {
+    let i = g.minds[m].object
+    let .Some((own, x, y)) = g.seat_of(i, input) else {
+        g.mind_frame(l, m, input, dt)
+        return
+    }
+    let words = g.labels.len()
+    let places = g.areas.len()
+    g.view = g.camera_for(i)
+    g.mind_frame(l, m, own, dt)
+    g.view = .None
+    if x == 0.0 && y == 0.0 { return }
+    for k in words..g.labels.len() {
+        g.labels[k].x += x
+        g.labels[k].y += y
+    }
+    for k in places..g.areas.len() {
+        g.areas[k].x += x
+        g.areas[k].y += y
+    }
+}
+
+pub fn Input.copied(i: Input) -> Input {
+    Input {
+        held: i.held.clone(), hit: i.hit.clone(), freed: i.freed.clone(), wheel: i.wheel, axis_x: i.axis_x, axis_y: i.axis_y, mouse_x: i.mouse_x, mouse_y: i.mouse_y
+        point_x: i.point_x, point_y: i.point_y, width: i.width, height: i.height, pad: i.pad, look_x: i.look_x, look_y: i.look_y
+        trigger_left: i.trigger_left, trigger_right: i.trigger_right, typed: i.typed.clone()
+    }
+}
+
+/// Whether anybody in the level has a hand of its own.
+pub fn Game.wants_hands(g: Game) -> bool {
+    for e in g.scene.entities { if !(e.hand is .All) { return true } }
+    false
+}
+
+/// Keys that stand for the usual ones in the hand with the arrows.
+const ARROW_KEYS: [(u64, str); 8] = [(38, "up"), (40, "down"), (37, "left"), (39, "right"), (163, "space"), (161, "left shift"), (13, "e"), (96, "mouse 0")]
+
+/// Splits the keys between the hands; `all` is the input of everything together.
+pub fn Game.share_keys(mut g: Game, k: Keys, all: Input, c: Controls, sensitivity: f32, dt: f32) {
+    g.hands = []
+    g.hand_look = []
+    for _n in 0..7 { g.hand_look.push((0.0, 0.0)) }
+    if !g.wants_hands() { return }
+    g.hands.push(all.copied())
+    // The keyboard and the mouse without what belongs to the arrows.
+    let l = Input { held: [], hit: [], point_x: all.point_x, point_y: all.point_y, width: all.width, height: all.height, wheel: all.wheel, mouse_x: all.mouse_x, mouse_y: all.mouse_y }
+    for n in 0..KEY_NAMES.len() {
+        let code = KEY_CODES[n].to_u64()
+        // Both sides of the keyboard have Ctrl and Shift; only the left ones are of this hand.
+        let real: u64 = if code == 16 { 160 } else if code == 17 { 162 } else { code }
+        if code >= 37 && code <= 40 { continue }
+        if k.raw_now[real] { l.held.push(KEY_NAMES[n].clone()) }
+        if k.raw_now[real] && !k.raw_before[real] { l.hit.push(KEY_NAMES[n].clone()) }
+        if !k.raw_now[real] && k.raw_before[real] { l.freed.push(KEY_NAMES[n].clone()) }
+    }
+    for w in all.held { if w.starts_with("mouse") { l.held.push(w.clone()) } }
+    for w in all.hit { if w.starts_with("mouse") { l.hit.push(w.clone()) } }
+    for w in all.freed { if w.starts_with("mouse") { l.freed.push(w.clone()) } }
+    l.axis_x = (if k.raw_now[68] { 1.0 } else { 0.0 }) - (if k.raw_now[65] { 1.0 } else { 0.0 })
+    l.axis_y = (if k.raw_now[87] { 1.0 } else { 0.0 }) - (if k.raw_now[83] { 1.0 } else { 0.0 })
+    g.hands.push(move l)
+    let a = Input { held: [], hit: [], point_x: all.point_x, point_y: all.point_y, width: all.width, height: all.height }
+    for (code, word) in ARROW_KEYS {
+        if k.raw_now[code] { a.held.push(word.clone()) }
+        if k.raw_now[code] && !k.raw_before[code] { a.hit.push(word.clone()) }
+        if !k.raw_now[code] && k.raw_before[code] { a.freed.push(word.clone()) }
+    }
+    a.axis_x = (if k.raw_now[39] { 1.0 } else { 0.0 }) - (if k.raw_now[37] { 1.0 } else { 0.0 })
+    a.axis_y = (if k.raw_now[38] { 1.0 } else { 0.0 }) - (if k.raw_now[40] { 1.0 } else { 0.0 })
+    g.hands.push(move a)
+    for n in 0..4 {
+        let p = k.pads[n]
+        let i = Input { held: [], hit: [], point_x: all.point_x, point_y: all.point_y, width: all.width, height: all.height, pad: p.on, axis_x: p.lx, axis_y: p.ly, look_x: p.rx, look_y: p.ry, trigger_left: p.lt, trigger_right: p.rt }
+        let look = (p.rx * std.f32.abs(p.rx) * 3.2 * sensitivity * dt, p.ry * std.f32.abs(p.ry) * 2.2 * sensitivity * dt)
+        i.mouse_x = look.0 * 40.0
+        i.mouse_y = look.1 * 40.0
+        g.hand_look[n + 3] = look
+        for b in 0..16 {
+            let now = k.pad_bit(p, b)
+            let was = k.pad_bit(k.pads_before[n], b)
+            let words: Vec<str> = [PAD_NAMES[b].clone()]
+            if b < 14 { for q in 0..KEY_NAMES.len() { if KEY_CODES[q].to_u64() == PAD_KEYS[b] { words.push(KEY_NAMES[q].clone()) } } }
+            if b == 15 { words.push("mouse 0") }
+            if b == 14 { words.push("mouse 1") }
+            for w in words {
+                if now { i.held.push(w.clone()) }
+                if now && !was { i.hit.push(w.clone()) }
+                if !now && was { i.freed.push(w.clone()) }
+            }
+        }
+        g.hands.push(move i)
+    }
+}
+
+/// Draws a running level: the whole window, or a part for each camera.
+pub fn Game.draw(mut g: Game, mut r: Renderer, mut assets: Assets, mut clouds: Clouds, mut ribbons: Ribbons, width: i32, height: i32) needs { gles.Gles, gles.Shim } {
+    let all = g.views()
+    let count = std.num.max(all.len(), 1)
+    let stats = Stats {}
+    for n in 0..count {
+        g.view = if all.is_empty() { .None } else { .Some(all[n]) }
+        let a = if all.is_empty() { Pane.Whole.area() } else { g.scene.entities[all[n]].part.area() }
+        let area: [i32; 4] = [(a[0] * width.to_f32()).to_i32(), (a[1] * height.to_f32()).to_i32(), (a[2] * width.to_f32()).to_i32(), (a[3] * height.to_f32()).to_i32()]
+        let camera = g.camera()
+        let items = g.items(mut assets)
+        clouds.show(g.dust, assets, camera, mut items)
+        ribbons.show(g, camera, mut items)
+        // The window counts from below.
+        r.render(Shot { camera, width: std.num.max(area[2], 8), height: std.num.max(area[3], 8), time: g.time, left: area[0], low: height - area[1] - area[3], slot: n, several: count > 1 }, g.mood(), items, assets)
+        stats.calls += r.stats.calls
+        stats.shown += r.stats.shown
+        stats.total += r.stats.total
+    }
+    g.view = .None
+    gles.viewport(0, 0, width, height)
+    r.stats = stats
+}
+
+/// Texts that stand in the level, for every camera.
+pub fn Game.view_texts(mut g: Game, mut u: Ui) {
+    let all = g.views()
+    if all.len() < 2 {
+        g.texts(mut u)
+        return
+    }
+    for c in all {
+        g.view = .Some(c)
+        let a = g.scene.entities[c].part.area()
+        u.part = [a[0] * u.width, a[1] * u.height, a[2] * u.width, a[3] * u.height]
+        g.texts(mut u)
+    }
+    g.view = .None
+    // A line between the pictures.
+    for c in all {
+        let a = g.scene.entities[c].part.area()
+        if a[0] > 0.0 { u.rect(a[0] * u.width - 1.0, a[1] * u.height, 2.0, a[3] * u.height, gray(0.0)) }
+        if a[1] > 0.0 { u.rect(a[0] * u.width, a[1] * u.height - 1.0, a[2] * u.width, 2.0, gray(0.0)) }
+    }
+    u.part = [0.0, 0.0, 0.0, 0.0]
+}

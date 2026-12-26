@@ -1,0 +1,209 @@
+/// Clips playing in a running level.
+namespace engine
+
+/// A difference that a clip has put on an object.
+priv struct Held {
+    object: u64
+    target: str
+    now: Bend
+    /// How it was when the clip changed.
+    from: Bend
+}
+
+/// The animation of one object.
+pub struct Act {
+    pub object: u64
+    /// Empty when nothing plays.
+    pub clip: str
+    pub time: f32 = 0.0
+    pub speed: f32 = 1.0
+    length: f32 = 1.0
+    loops: bool = true
+    /// A clip inside a model file moves bones, not objects.
+    pub bones: bool = false
+    pub done: bool = false
+    /// The clip before this one, still seen while they mix.
+    pub before: str = ""
+    pub before_time: f32 = 0.0
+    /// 0 to 1: how much of the new clip is seen.
+    pub share: f32 = 1.0
+    fade: f32 = 0.0
+    /// What to go on with after a clip that plays once.
+    then: str = ""
+    held: Vec<Held>
+}
+
+/// Clips inside model files.
+pub struct ModelClips {
+    pub model: str
+    pub names: Vec<str>
+    pub lengths: Vec<f32>
+}
+
+pub fn Library.clip(l: Library, name: str) -> Option<u64> {
+    for i in 0..l.clips.len() { if l.clips[i].name == name { return .Some(i) } }
+    for i in 0..l.clips.len() { if same_name(l.clips[i].name, name) { return .Some(i) } }
+    .None
+}
+
+/// The length of a clip that object `i` can play, whether it loops, and whether it moves bones.
+priv fn Game.find_clip(g: Game, l: Library, i: u64, name: str) -> Option<(f32, bool, bool)> {
+    if l.clip(name) is .Some(k) { return .Some((l.clips[k].clip.length, l.clips[k].clip.loops, false)) }
+    if !(g.scene.entities[i].shape is .Model) { return .None }
+    for m in l.models {
+        if m.model != g.scene.entities[i].model { continue }
+        for k in 0..m.names.len() { if m.names[k] == name { return .Some((std.f32.max(m.lengths[k], 0.02), true, true)) } }
+    }
+    .None
+}
+
+pub fn Game.act_of(g: Game, i: u64) -> Option<u64> {
+    for k in 0..g.acts.len() { if g.acts[k].object == i { return .Some(k) } }
+    .None
+}
+
+/// Starts a clip on an object; answers whether there is such a clip. A clip that is playing goes on.
+pub fn Game.play_clip(mut g: Game, l: Library, i: u64, name: str, fade: f32, once: bool) -> bool {
+    let .Some((length, loops, bones)) = g.find_clip(l, i, name) else { return false }
+    let k = g.act_of(i) ?? g.acts.len()
+    if k == g.acts.len() { g.acts.push(Act { object: i, clip: "", held: [] }) }
+    if g.acts[k].clip == name && !g.acts[k].done && !once { return true }
+    let then = ""
+    if once { then = if g.acts[k].then.is_empty() && (g.acts[k].loops || g.acts[k].clip.is_empty()) { g.acts[k].clip.clone() } else { g.acts[k].then.clone() } }
+    g.acts[k].before = g.acts[k].clip.clone()
+    g.acts[k].before_time = g.acts[k].time
+    if !g.acts[k].bones || !bones { g.acts[k].before = "" }
+    g.acts[k].clip = name.clone()
+    g.acts[k].time = 0.0
+    g.acts[k].length = length
+    g.acts[k].loops = loops && !once
+    g.acts[k].bones = bones
+    g.acts[k].done = false
+    g.acts[k].fade = std.f32.max(fade, 0.0)
+    g.acts[k].share = if fade > 0.0 { 0.0 } else { 1.0 }
+    g.acts[k].then = then
+    for h in mut g.acts[k].held { h.from = h.now }
+    true
+}
+
+/// Stops the animation; the object goes back to its own pose.
+pub fn Game.stop_clip(mut g: Game, i: u64) {
+    let .Some(k) = g.act_of(i) else { return }
+    g.acts[k].clip = ""
+    g.acts[k].done = true
+    g.acts[k].share = 1.0
+    g.acts[k].before = ""
+    g.acts[k].then = ""
+}
+
+/// Puts a difference on an object in place of the one it had.
+priv fn Game.bend(mut g: Game, i: u64, was: Bend, now: Bend) {
+    if was == now { return }
+    let rest = g.pose(i).unbent(was)
+    if g.legs_of(i) is .Some(_) {
+        // Walking decides where it stands, so only its picture is moved.
+        let lifted = rest
+        lifted.position = vec3(0.0, 0.0, 0.0)
+        g.sway[i] = lifted.bent(Bend { position: now.position }).position
+        let still = now
+        still.position = vec3(0.0, 0.0, 0.0)
+        let old = was
+        old.position = vec3(0.0, 0.0, 0.0)
+        g.take_pose(i, g.pose(i).unbent(old).bent(still))
+        return
+    }
+    g.take_pose(i, rest.bent(now))
+}
+
+/// Moves all animations on; answers the functions of scripts that clips call.
+pub fn Game.animate(mut g: Game, l: Library, dt: f32) -> Vec<(u64, str)> {
+    let calls: Vec<(u64, str)> = []
+    for k in 0..g.acts.len() {
+        let i = g.acts[k].object
+        if g.gone[i] { continue }
+        let from = g.acts[k].time
+        let step = if g.acts[k].done { 0.0 } else { dt * g.acts[k].speed }
+        let to = from + step
+        let length = g.acts[k].length
+        let ended = false
+        if to >= length {
+            if g.acts[k].loops { to = std.f32.rem_euclid(to, length) } else {
+                to = length
+                ended = !g.acts[k].done
+                g.acts[k].done = true
+            }
+        }
+        g.acts[k].time = to
+        g.acts[k].before_time += dt * g.acts[k].speed
+        if g.acts[k].fade > 0.0 {
+            g.acts[k].share = std.f32.min(g.acts[k].share + dt / g.acts[k].fade, 1.0)
+            if g.acts[k].share >= 1.0 {
+                g.acts[k].fade = 0.0
+                g.acts[k].before = ""
+            }
+        }
+        let found = if g.acts[k].bones { Option<u64>.None } else { l.clip(g.acts[k].clip) }
+        if found is .Some(c) {
+            for call in l.clips[c].clip.calls {
+                let hit = if to < from { call.time >= from || call.time < to } else { call.time >= from && (call.time < to || (ended && call.time <= length)) }
+                if hit && step > 0.0 { calls.push((i, call.method.clone())) }
+            }
+            for t in l.clips[c].clip.tracks {
+                let .Some(o) = g.track_object(i, t.target) else { continue }
+                if !t.what.is_pose() {
+                    g.scene.entities[o].show_track(t, to)
+                    continue
+                }
+                let known = false
+                for h in g.acts[k].held { if h.object == o { known = true } }
+                if !known { g.acts[k].held.push(Held { object: o, target: t.target.clone(), now: Bend {}, from: Bend {} }) }
+            }
+        }
+        let share = g.acts[k].share
+        for h in 0..g.acts[k].held.len() {
+            let o = g.acts[k].held[h].object
+            if g.gone[o] { continue }
+            let goal = if found is .Some(c) { l.clips[c].clip.bend(g.acts[k].held[h].target, to) } else { Bend {} }
+            if share < 1.0 {
+                let a = g.acts[k].held[h].from
+                goal = Bend { position: mix(a.position, goal.position, share), rotation: mix(nearest_angles(a.rotation, goal.rotation), goal.rotation, share), size: mix(a.size, goal.size, share) }
+            }
+            let was = g.acts[k].held[h].now
+            let place = g.world.colliders[o].position
+            g.bend(o, was, goal)
+            g.acts[k].held[h].now = goal
+            // Whoever stands on it is carried along.
+            if g.world.speed_of(o) is .None && g.legs_of(o) is .None && dt > 0.0 {
+                let v = g.world.colliders[o].position.sub(place).scale(1.0 / dt)
+                g.world.colliders[o].velocity = if v.length() < 60.0 { v } else { vec3(0.0, 0.0, 0.0) }
+            }
+        }
+        if ended && !g.acts[k].then.is_empty() {
+            let next = g.acts[k].then.clone()
+            g.acts[k].then = ""
+            let _ = g.play_clip(l, i, next, 0.15, false)
+        }
+    }
+    g.acts.retain { a => !a.clip.is_empty() || !a.held.is_empty() }
+    calls
+}
+
+/// The object a track means, looked for among the living children.
+priv fn Game.track_object(g: Game, owner: u64, name: str) -> Option<u64> {
+    if name.is_empty() { return .Some(owner) }
+    let family: Vec<u64> = g.kids[owner].clone()
+    let at: u64 = 0
+    while at < family.len() {
+        if g.scene.entities[family[at]].name == name { return .Some(family[at]) }
+        for k in g.kids[family[at]] { family.push(k) }
+        at += 1
+    }
+    .None
+}
+
+/// Starts the clip an object has from the beginning.
+pub fn Game.wake_clip(mut g: Game, l: Library, i: u64) {
+    let name = g.scene.entities[i].clip.clone()
+    if name.is_empty() { return }
+    if !g.play_clip(l, i, name, 0.0, false) { g.write_log("Нет анимации $name", true) }
+}

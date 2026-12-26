@@ -1,0 +1,244 @@
+/// The panel of an effect: which one an object plays, its layers and all their numbers.
+/// Changes go into the file of the effect, so every object that plays it changes too.
+namespace editor
+
+/// Gives a project the ready effects and their pictures when it has none.
+pub fn bring_effects() needs { std.sys.Fs } {
+    let done = try {
+        if !std.sys.Fs.exists(engine.EFFECT_DIR)? {
+            let from = "$ENGINE_DIR/${engine.EFFECT_DIR}"
+            if std.sys.Fs.exists(from)? { engine.copy_folder(from, engine.EFFECT_DIR)? } else { std.sys.Fs.make_dir_all(engine.EFFECT_DIR)? }
+            std.sys.Fs.make_dir_all(engine.TEXTURE_DIR)?
+            for f in engine.files_in("$ENGINE_DIR/${engine.TEXTURE_DIR}", [".png"]) {
+                let to = "${engine.TEXTURE_DIR}/$f"
+                if f.starts_with("fx_") && !std.sys.Fs.exists(to)? { std.sys.Fs.write(to, std.sys.Fs.read("$ENGINE_DIR/$to")?)? }
+            }
+        }
+        true
+    } catch { std.sys.IoError { .. } => false }
+    // Without them everything else still works.
+    let _ = done
+}
+
+/// Reads the effect files again; simple objects make theirs anew.
+pub fn Editor.load_effects(mut e: Editor) needs { std.sys.Fs } {
+    e.dust.clear()
+    e.dust.book = engine.load_effects()
+    e.effect_dirty = false
+}
+
+pub fn Editor.effect_list(e: Editor) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in e.dust.book { if !n.name.starts_with("#") { out.push(n.name.clone()) } }
+    out
+}
+
+/// Writes the changed effect once the mouse is let go.
+pub fn Editor.keep_effect(mut e: Editor, k: u64) needs { std.sys.Fs } {
+    e.effect_dirty = false
+    let ok = try {
+        engine.save_effect(e.dust.book[k].name, e.dust.book[k].effect)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        std.json.Bad { .. } => false
+    }
+    if !ok { e.say("Не удалось записать эффект") }
+}
+
+/// Makes a file for a new effect and gives it to the object.
+priv fn Editor.add_effect(mut e: Editor, i: u64, base: str, move effect: engine.Effect) needs { std.sys.Fs } {
+    let name = base.clone()
+    let n: i32 = 2
+    while !(e.dust.find(name) is .None) {
+        name = "$base $n"
+        n += 1
+    }
+    e.dust.book.push(engine.NamedEffect { name: name.clone(), effect })
+    e.scene.entities[i].effect = name
+    e.layer = 0
+    e.keep_effect(e.dust.book.len() - 1)
+}
+
+priv fn Editor.rename_effect(mut e: Editor, k: u64, to: str) needs { std.sys.Fs } {
+    let old = e.dust.book[k].name.clone()
+    if to == old { return }
+    if !engine.good_name(to) || to.starts_with("#") || !(e.dust.find(to) is .None) {
+        e.say("Такое имя не подходит или уже занято")
+        return
+    }
+    e.dust.book[k].name = to.clone()
+    e.keep_effect(k)
+    std.sys.Fs.remove("${engine.EFFECT_DIR}/$old.fx") catch { std.sys.IoError { .. } => {} }
+    for x in mut e.scene.entities { if x.effect == old { x.effect = to.clone() } }
+}
+
+pub fn Editor.effect_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    let half = (u.wide - 4.0) * 0.5
+    let third = (u.wide - 8.0) / 3.0
+    u.text(x, y + 3.0, "Эффект", engine.DIM)
+    let next = e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Effects, e.scene.entities[i].effect, "простой")
+    y += 30.0
+    if next is .Some(name) {
+        e.scene.entities[i].effect = name
+        e.layer = 0
+        e.dust.clear()
+    }
+    if u.button(x, y, half, "Новый", false) {
+        e.add_effect(i, "Эффект", engine.Effect { layers: [engine.Layer { name: "Слой 1" }] })
+        e.dust.clear()
+    }
+    let k = e.dust.find(e.scene.entities[i].effect)
+    if u.button(x + half + 4.0, y, half, "Заново", false) { e.dust.clear() }
+    y += 30.0
+    let .Some(k) = k else {
+        if !e.scene.entities[i].effect.is_empty() {
+            u.text(x, y, "Нет файла этого эффекта", engine.RED)
+            y += 24.0
+        } else { e.simple_effect_rows(mut u, i, x, mut y) }
+        return
+    }
+    if u.button(x, y, half, "Копия", false) {
+        let base = "${e.dust.book[k].name} копия"
+        e.add_effect(i, base, e.dust.book[k].effect.clone())
+        e.dust.clear()
+        return
+    }
+    if u.button(x + half + 4.0, y, half, "Удалить файл", false) {
+        let name = e.dust.book[k].name.clone()
+        std.sys.Fs.remove("${engine.EFFECT_DIR}/$name.fx") catch { std.sys.IoError { .. } => {} }
+        e.scene.entities[i].effect = ""
+        e.load_effects()
+        e.say("Эффект «$name» удалён")
+        return
+    }
+    y += 30.0
+    let was = e.dust.book[k].effect.clone()
+    let size = row(mut u, 71, x, mut y, "Размер", e.scene.entities[i].scale.x * 2.0, 0.005, 0.02, 50.0) * 0.5
+    e.scene.entities[i].scale = engine.vec3(size, size, size)
+
+    if part(mut u, x, mut y, "Эффект целиком", mut e.closed, 5) {
+        u.text(x, y + 3.0, "Имя", engine.DIM)
+        let typed = u.field(906, x + 76.0, y, u.wide - 76.0, if e.effect_naming { e.effect_title } else { e.dust.book[k].name })
+        if u.typing == 906 {
+            e.effect_title = typed
+            e.effect_naming = true
+        } else if e.effect_naming {
+            e.effect_naming = false
+            e.rename_effect(k, e.effect_title.trim().clone())
+        }
+        y += 32.0
+        e.dust.book[k].effect.loops = switch(mut u, x, mut y, if e.dust.book[k].effect.loops { "Идёт всё время" } else { "Играет один раз" }, e.dust.book[k].effect.loops)
+        e.dust.book[k].effect.time = row(mut u, 200, x, mut y, "Длится, секунд", e.dust.book[k].effect.time, 0.01, 0.05, 600.0)
+        e.dust.book[k].effect.shake = row(mut u, 201, x, mut y, "Трясёт камеру", e.dust.book[k].effect.shake, 0.01, 0.0, 10.0)
+        u.text(x, y + 3.0, "Звук", engine.DIM)
+        if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Sounds, e.dust.book[k].effect.sound) is .Some(name) { e.dust.book[k].effect.sound = name }
+        y += 34.0
+    }
+
+    // The layers: a click chooses, the box at the left switches off.
+    u.text(x, y + 2.0, "Слои", engine.TEXT)
+    y += 24.0
+    let count = e.dust.book[k].effect.layers.len()
+    for n in 0..count {
+        let on = e.dust.book[k].effect.layers[n].on
+        if u.button(x, y, 26.0, if on { "+" } else { "-" }, false) { e.dust.book[k].effect.layers[n].on = !on }
+        if u.button(x + 30.0, y, u.wide - 30.0, short_name(e.dust.book[k].effect.layers[n].name, 24), e.layer == n) { e.layer = n }
+        y += 30.0
+    }
+    if u.button(x, y, third, "Добавить", false) && count < 16 {
+        e.dust.book[k].effect.layers.push(engine.Layer { name: "Слой ${count + 1}" })
+        e.layer = count
+    }
+    if u.button(x + third + 4.0, y, third, "Копия", false) && e.layer < count && count < 16 {
+        let l = e.dust.book[k].effect.layers[e.layer].clone()
+        e.dust.book[k].effect.layers.push(move l)
+        e.layer = count
+    }
+    if u.button(x + (third + 4.0) * 2.0, y, third, "Убрать", false) && e.layer < count && count > 1 {
+        let _ = try e.dust.book[k].effect.layers.remove(e.layer)
+        e.layer = 0
+        e.dust.clear()
+    }
+    y += 36.0
+    let n = std.num.min(e.layer, std.num.max(e.dust.book[k].effect.layers.len(), 1) - 1)
+    if n < e.dust.book[k].effect.layers.len() {
+        let l = e.dust.book[k].effect.layers[n].clone()
+        l.name = u.field(907, x, y, u.wide, l.name)
+        y += 32.0
+        if part(mut u, x, mut y, "Откуда и сколько", mut e.closed, 6) {
+            u.text(x, y + 3.0, "Место", engine.DIM)
+            let all: [engine.Source; 4] = [.Point, .Ball, .Box, .Ring]
+            let at: i32 = 0
+            for j in 0..4 { if all[j] == l.source { at = j.to_i32() } }
+            let go = u.pick(x + 76.0, y, u.wide - 76.0, [all[0].title(), all[1].title(), all[2].title(), all[3].title()], at.to_u64())
+            y += 30.0
+            if go != 0 {
+                l.source = all[((at + go + 4) % 4).to_u64()]
+            }
+            if !(l.source is .Point) {
+                l.area = vector(mut u, 210, x, y, "Размер места", l.area, 0.01)
+                y += 56.0
+            }
+            l.rate = row(mut u, 213, x, mut y, "Штук в секунду", l.rate, 0.2, 0.0, 5000.0)
+            l.burst = row(mut u, 214, x, mut y, "Сразу на старте", l.burst.to_f32(), 0.2, 0.0, 5000.0).to_i32()
+            l.delay = row(mut u, 215, x, mut y, "Начать через", l.delay, 0.01, 0.0, 600.0)
+            l.lasts = row(mut u, 216, x, mut y, "Идёт (0: всегда)", l.lasts, 0.01, 0.0, 600.0)
+        }
+        if part(mut u, x, mut y, "Полёт", mut e.closed, 7) {
+            l.life = row(mut u, 217, x, mut y, "Живут, секунд", l.life, 0.01, 0.02, 60.0)
+            l.speed = row(mut u, 218, x, mut y, "Скорость", l.speed, 0.02, -200.0, 200.0)
+            l.spread = row(mut u, 219, x, mut y, "Разброс, °", l.spread, 0.3, 0.0, 180.0)
+            l.mess = row(mut u, 220, x, mut y, "Разнобой", l.mess, 0.005, 0.0, 1.0)
+            l.weight = row(mut u, 221, x, mut y, "Падают (-: вверх)", l.weight, 0.05, -200.0, 200.0)
+            l.drag = row(mut u, 222, x, mut y, "Тормозят", l.drag, 0.02, 0.0, 50.0)
+            l.wind = row(mut u, 223, x, mut y, "Качает ветром", l.wind, 0.02, 0.0, 100.0)
+            l.outward = switch(mut u, x, mut y, if l.outward { "Летят от середины" } else { "Летят вверх" }, l.outward)
+            l.bounce = switch(mut u, x, mut y, if l.bounce { "Отскакивают" } else { "Летят сквозь всё" }, l.bounce)
+            l.stick = switch(mut u, x, mut y, if l.stick { "Летят вместе с объектом" } else { "Остаются, где вылетели" }, l.stick)
+        }
+        if part(mut u, x, mut y, "Вид", mut e.closed, 8) {
+            u.text(x, y + 3.0, "Картинка", engine.DIM)
+            if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Pictures, l.texture) is .Some(name) { l.texture = name }
+            y += 30.0
+            l.size = row(mut u, 230, x, mut y, "Размер в начале", l.size, 0.005, 0.0, 200.0)
+            l.last_size = row(mut u, 231, x, mut y, "Размер в конце", l.last_size, 0.005, 0.0, 200.0)
+            l.color = clamp_color(vector(mut u, 232, x, y, "Цвет в начале", l.color, 0.005))
+            y += 56.0
+            l.last_color = clamp_color(vector(mut u, 235, x, y, "Цвет в конце", l.last_color, 0.005))
+            y += 56.0
+            l.clear = row(mut u, 238, x, mut y, "Непрозрачность", l.clear, 0.005, 0.0, 1.0)
+            l.rise = row(mut u, 239, x, mut y, "Проявляются", l.rise, 0.005, 0.0, 1.0)
+            l.glow = switch(mut u, x, mut y, if l.glow { "Светятся, как огонь" } else { "Обычные, как дым" }, l.glow)
+            l.bright = row(mut u, 240, x, mut y, "Яркость", l.bright, 0.01, 0.0, 20.0)
+            l.stretch = row(mut u, 241, x, mut y, "Вытянуть по полёту", l.stretch, 0.01, 0.0, 20.0)
+            l.turned = switch(mut u, x, mut y, if l.turned { "Повёрнуты как попало" } else { "Стоят ровно" }, l.turned)
+            l.spin = row(mut u, 242, x, mut y, "Крутятся, °/с", l.spin, 1.0, -3600.0, 3600.0)
+            if !e.scene.flat() { l.lies = switch(mut u, x, mut y, if l.lies { "Лежат на земле" } else { "Смотрят в камеру" }, l.lies) }
+            if !l.texture.is_empty() {
+                l.cols = row(mut u, 243, x, mut y, "Кадров в ряд", l.cols.to_f32(), 0.05, 1.0, 64.0).to_i32()
+                l.rows = row(mut u, 244, x, mut y, "Рядов кадров", l.rows.to_f32(), 0.05, 1.0, 64.0).to_i32()
+            }
+        }
+        if part(mut u, x, mut y, "Свет вокруг", mut e.closed, 9) {
+            l.lamp = row(mut u, 250, x, mut y, "Яркость света", l.lamp, 0.02, 0.0, 100.0)
+            if l.lamp > 0.0 { l.lamp_range = row(mut u, 251, x, mut y, "Достаёт на", l.lamp_range, 0.05, 0.1, 200.0) }
+        }
+        e.dust.book[k].effect.layers[n] = move l
+    }
+    y += 6.0
+    if e.dust.book[k].effect != was { e.effect_dirty = true }
+    if e.effect_dirty && !u.down && u.typing != 907 { e.keep_effect(k) }
+}
+
+/// An object without a file of its own keeps the few old numbers.
+priv fn Editor.simple_effect_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    e.scene.entities[i].power = row(mut u, 67, x, mut y, "Штук в секунду", e.scene.entities[i].power, 0.5, 0.0, 1000.0)
+    e.scene.entities[i].range = row(mut u, 68, x, mut y, "Живут, секунд", e.scene.entities[i].range, 0.01, 0.05, 30.0)
+    e.scene.entities[i].speed = row(mut u, 69, x, mut y, "Скорость", e.scene.entities[i].speed, 0.02, 0.0, 100.0)
+    e.scene.entities[i].angle = row(mut u, 66, x, mut y, "Разброс, °", e.scene.entities[i].angle, 0.2, 0.0, 180.0)
+    e.scene.entities[i].weight = row(mut u, 70, x, mut y, "Падают (-: вверх)", e.scene.entities[i].weight, 0.05, -100.0, 100.0)
+    let size = row(mut u, 71, x, mut y, "Размер", e.scene.entities[i].scale.x, 0.005, 0.01, 50.0)
+    e.scene.entities[i].scale = engine.vec3(size, size, size)
+    e.scene.entities[i].glow = switch(mut u, x, mut y, if e.scene.entities[i].glow { "Светятся, как огонь" } else { "Обычные, как дым" }, e.scene.entities[i].glow)
+}

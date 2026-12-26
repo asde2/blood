@@ -1,0 +1,92 @@
+namespace engine
+
+/// A table: a top on four legs, half a step from the ground.
+priv fn table(at: Vec3, body: Body) -> Entity {
+    let e = thing(.Cube, at, vec3(2.0, 1.0, 2.0), body)
+    e.own_body = true
+    e.body_box = HitBox { shift: vec3(0.0, 0.45, 0.0), size: vec3(1.0, 0.1, 1.0) }
+    for (x, z) in [(-0.45f32, -0.45f32), (0.45, -0.45), (-0.45, 0.45), (0.45, 0.45)] { e.body_more.push(HitBox { shift: vec3(x, -0.05, z), size: vec3(0.1, 0.9, 0.1) }) }
+    e
+}
+
+test "a body of several figures has holes" {
+    let c = table(vec3(0.0, 0.5, 0.0), .Static).collider()
+    assert c.parts.len() == 5 && std.f32.abs(c.half.x - 1.0) < 0.001 && std.f32.abs(c.half.y - 0.5) < 0.001
+    // Under the top it is free, at a leg it is not.
+    assert c.surface(vec3(0.0, 0.3, 0.0)).distance > 0.3
+    assert c.surface(vec3(0.9, 0.3, 0.9)).distance < 0.0
+    assert c.surface(vec3(0.0, 1.2, 0.0)).distance > 0.19 && c.surface(vec3(0.0, 1.2, 0.0)).normal.y > 0.99
+    // A ray goes under the table and meets the far leg.
+    assert c.meets(vec3(-5.0, 0.3, 0.0), vec3(1.0, 0.0, 0.0)) is .None
+    assert std.f32.abs((c.meets(vec3(-5.0, 0.3, 0.9), vec3(1.0, 0.0, 0.0)) ?? 0.0) - 4.0) < 0.001
+    assert c.wires().len() == 60
+}
+
+test "balls roll under a table, and a table stands on its legs" {
+    let s = floor()
+    s.entities.push(table(vec3(0.0, 0.5, 0.0), .Static))
+    s.entities.push(thing(.Sphere, vec3(-3.0, 0.3, 0.0), vec3(0.6, 0.6, 0.6), .Dynamic))
+    let w = World.new(s)
+    let _ = w.set_speed(2, vec3(6.0, 0.0, 0.0))
+    for _i in 0..120 { w.step(1.0 / 60.0) }
+    assert w.colliders[2].position.x > 1.5
+    let t = floor()
+    t.entities.push(table(vec3(0.0, 1.0, 0.0), .Dynamic))
+    t.entities.push(thing(.Cube, vec3(0.3, 2.0, 0.0), vec3(0.4, 0.4, 0.4), .Dynamic))
+    let v = World.new(t)
+    for _i in 0..240 { v.step(1.0 / 60.0) }
+    assert std.f32.abs(v.colliders[1].position.y - 0.5) < 0.03 && v.colliders[1].axes[1].y > 0.999
+    assert std.f32.abs(v.colliders[2].position.y - 1.2) < 0.04
+}
+
+test "a body falls over to where it is heavy" {
+    // A pole with a big box high on one side.
+    let s = floor()
+    let e = thing(.Cube, vec3(0.0, 1.02, 0.0), vec3(1.0, 2.0, 1.0), .Dynamic)
+    e.own_body = true
+    e.body_box = HitBox { size: vec3(0.2, 1.0, 0.2) }
+    e.body_more = [HitBox { shift: vec3(0.6, 0.35, 0.0), size: vec3(1.0, 0.3, 1.0) }]
+    s.entities.push(move e)
+    let w = World.new(s)
+    assert w.colliders[1].heart().x > 0.3
+    for _i in 0..240 { w.step(1.0 / 60.0) }
+    assert w.colliders[1].axes[1].x > 0.6
+}
+
+test "figures turn with their object and come back from the handles" {
+    let e = thing(.Cube, vec3(1.0, 2.0, 3.0), vec3(2.0, 2.0, 2.0), .Static)
+    e.rotation = vec3(0.0, 90.0, 0.0)
+    e.own_body = true
+    e.body_box = HitBox { size: vec3(1.0, 0.1, 1.0), turn: vec3(0.0, 0.0, 30.0) }
+    let b = e.box_entity(e.body_box)
+    let h = e.body_box.clone()
+    e.box_back(mut h, b)
+    assert std.f32.abs(h.turn.z - 30.0) < 0.1 && std.f32.abs(h.turn.y) < 0.1 && std.f32.abs(h.size.y - 0.1) < 0.001
+    // The ramp of the body and the box drawn for it are the same.
+    let c = e.collider()
+    let d = b.collider()
+    for p in [vec3(1.0, 2.5, 3.5), vec3(1.0, 1.0, 2.0), vec3(1.5, 2.0, 4.0)] { assert std.f32.abs(c.surface(p).distance - d.surface(p).distance) < 0.002 }
+}
+
+test "a model becomes a few boxes" {
+    // Two bars like the letter L.
+    let d = MeshData { vertices: [], indices: [] }
+    for (at, size) in [(vec3(-0.4, 0.0, 0.0), vec3(0.2, 1.0, 1.0)), (vec3(0.1, -0.4, 0.0), vec3(0.8, 0.2, 1.0))] {
+        let cube = cube_data()
+        let first = (d.vertices.len() / VERTEX_FLOATS).to_u32()
+        for k in 0..cube.vertices.len() {
+            let axis = k % VERTEX_FLOATS
+            let v = cube.vertices[k]
+            d.vertices.push(if axis == 0 { v * size.x + at.x } else if axis == 1 { v * size.y + at.y } else if axis == 2 { v * size.z + at.z } else { v })
+        }
+        for i in cube.indices { d.indices.push(first + i) }
+    }
+    let f = figures_from(d, vec3(1.0, 1.0, 1.0), 8)
+    assert f.len() == 2
+    let e = thing(.Cube, vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0), .Static)
+    e.own_body = true
+    e.body_box = f[0].clone()
+    e.body_more = [f[1].clone()]
+    let c = e.collider()
+    assert c.surface(vec3(0.3, 0.3, 0.0)).distance > 0.4 && c.surface(vec3(-0.4, 0.4, 0.0)).distance < 0.0 && c.surface(vec3(0.4, -0.4, 0.0)).distance < 0.0
+}

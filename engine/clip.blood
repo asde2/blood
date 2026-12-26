@@ -1,0 +1,342 @@
+/// Animation clips: values that change over time, kept as JSON in `assets/animations`.
+///
+/// Places, turns and sizes are kept as differences from how the object stands in the scene,
+/// so one clip works for any object anywhere.
+namespace engine
+
+pub const CLIP_DIR: str = "assets/animations"
+pub const CLIP_END: str = ".anim"
+
+/// What a track changes.
+@derive(Copy, Eq, Show, std.Json)
+pub enum What {
+    /// How far to the object's own right, up and back.
+    Position
+    /// Degrees.
+    Rotation
+    /// Times larger.
+    Size
+    Color
+    /// Light of its own.
+    Glow
+    /// Brightness of a lamp, loudness, particles per second.
+    Power
+    Visible
+    /// The number of a picture on a sheet.
+    Frame
+    /// A file with a picture.
+    Picture
+}
+
+pub const ALL_WHAT: [What; 9] = [.Position, .Rotation, .Size, .Color, .Glow, .Power, .Visible, .Frame, .Picture]
+
+pub fn What.title(w: What) -> str {
+    match w {
+        .Position => "Место"
+        .Rotation => "Поворот"
+        .Size => "Размер"
+        .Color => "Цвет"
+        .Glow => "Свечение"
+        .Power => "Яркость"
+        .Visible => "Видно"
+        .Frame => "Кадр"
+        .Picture => "Картинка"
+    }
+}
+
+/// How a value goes from one key to the next.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Ease {
+    Smooth
+    Line
+    /// Stays until the next key.
+    Step
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Key {
+    pub time: f32
+    pub value: Vec3
+    pub ease: Ease = .Smooth
+    pub text: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Track {
+    /// The name of an object under the one that plays the clip; empty for the object itself.
+    pub target: str = ""
+    pub what: What
+    /// In the order of time.
+    pub keys: Vec<Key>
+}
+
+/// Calls a function of the object's script.
+@derive(Eq, Show, std.Json)
+pub struct Cue {
+    pub time: f32
+    pub method: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Clip {
+    pub version: u32 = 1
+    /// Seconds.
+    pub length: f32 = 1.0
+    pub loops: bool = true
+    pub tracks: Vec<Track> = []
+    pub calls: Vec<Cue> = []
+}
+
+pub struct NamedClip {
+    pub name: str
+    pub clip: Clip
+}
+
+pub fn What.neutral(w: What) -> Vec3 { if w is .Size { vec3(1.0, 1.0, 1.0) } else { vec3(0.0, 0.0, 0.0) } }
+
+/// Whether the track changes where the object is, so it is kept as a difference.
+pub fn What.is_pose(w: What) -> bool { w is .Position | .Rotation | .Size }
+
+pub fn mix(a: Vec3, b: Vec3, k: f32) -> Vec3 { a.add(b.sub(a).scale(k)) }
+
+/// The last key at or before a time, or the first one.
+pub fn Track.key_at(t: Track, time: f32) -> u64 {
+    let at: u64 = 0
+    for i in 0..t.keys.len() { if t.keys[i].time <= time + 0.0001 { at = i } }
+    at
+}
+
+pub fn Track.value(t: Track, time: f32) -> Vec3 {
+    if t.keys.is_empty() { return t.what.neutral() }
+    let i = t.key_at(time)
+    let a = t.keys[i].value
+    if i + 1 >= t.keys.len() || time <= t.keys[i].time { return a }
+    let part = (time - t.keys[i].time) / std.f32.max(t.keys[i + 1].time - t.keys[i].time, 0.0001)
+    let k = match t.keys[i].ease {
+        .Smooth => part * part * (3.0 - 2.0 * part)
+        .Line => part
+        .Step => 0.0
+    }
+    if t.what is .Frame | .Picture | .Visible { return a }
+    mix(a, t.keys[i + 1].value, k)
+}
+
+/// Puts a key at a time, over the one that is there.
+pub fn Track.put(mut t: Track, time: f32, value: Vec3, text: str) {
+    let next: Vec<Key> = []
+    let ease: Ease = if t.what is .Frame | .Picture | .Visible { .Step } else if t.keys.is_empty() { .Smooth } else { t.keys[t.key_at(time)].ease }
+    let done = false
+    for k in t.keys {
+        if std.f32.abs(k.time - time) < 0.005 {
+            next.push(Key { time: k.time, value, ease: k.ease, text: text.clone() })
+            done = true
+            continue
+        }
+        if !done && k.time > time {
+            next.push(Key { time, value, ease, text: text.clone() })
+            done = true
+        }
+        next.push(k.clone())
+    }
+    if !done { next.push(Key { time, value, ease, text: text.clone() }) }
+    t.keys = move next
+}
+
+/// The track of an object for one kind of value.
+pub fn Clip.track(c: Clip, target: str, what: What) -> Option<u64> {
+    for i in 0..c.tracks.len() { if c.tracks[i].what == what && c.tracks[i].target == target { return .Some(i) } }
+    .None
+}
+
+/// Puts a key, with a new track when there is none.
+pub fn Clip.put(mut c: Clip, target: str, what: What, time: f32, value: Vec3, text: str) {
+    let i = c.track(target, what) ?? c.tracks.len()
+    if i == c.tracks.len() {
+        c.tracks.push(Track { target: target.clone(), what, keys: [] })
+        // A pose begins from the object's own one.
+        if what.is_pose() && time > 0.01 { c.tracks[i].put(0.0, what.neutral(), "") }
+    }
+    c.tracks[i].put(time, value, text)
+    if time > c.length { c.length = time }
+}
+
+/// Frames `first` to `last` of a sheet, one after another.
+pub fn Clip.lay_frames(mut c: Clip, target: str, first: i32, last: i32, fps: f32) {
+    let keys: Vec<Key> = []
+    let count = std.num.min(if last >= first { last - first + 1 } else { first - last + 1 }, 1000)
+    for i in 0..count {
+        let frame = if last >= first { first + i } else { first - i }
+        keys.push(Key { time: i.to_f32() / std.f32.max(fps, 0.1), value: vec3(frame.to_f32(), 0.0, 0.0), ease: .Step })
+    }
+    let i = c.track(target, .Frame) ?? c.tracks.len()
+    if i == c.tracks.len() { c.tracks.push(Track { target: target.clone(), what: .Frame, keys: [] }) }
+    c.tracks[i].keys = move keys
+    c.length = count.to_f32() / std.f32.max(fps, 0.1)
+}
+
+/// Keeps a clip read from a file usable.
+priv fn Clip.mend(mut c: Clip) {
+    c.length = if std.f32.is_finite(c.length) { std.f32.clamp(c.length, 0.02, 3600.0) } else { 1.0 }
+    for t in mut c.tracks { t.keys.sort_by { a, b => if a.time < b.time { Ordering.Less } else if a.time > b.time { Ordering.Greater } else { Ordering.Equal } } }
+}
+
+pub fn read_clip(text: str) -> Clip fails { std.json.Bad } {
+    let c = std.json.decode<Clip>(text)?
+    c.mend()
+    c
+}
+
+pub fn load_clip(name: str) -> Option<Clip> needs { std.sys.Fs } {
+    try { .Some(read_clip(std.sys.Fs.read_text("$CLIP_DIR/$name$CLIP_END")?)?) } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => .None
+    }
+}
+
+pub fn Clip.save(c: Clip, name: str) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    std.sys.Fs.make_dir_all(CLIP_DIR)?
+    std.sys.Fs.write_atomic("$CLIP_DIR/$name$CLIP_END", std.bytes.of_str(std.json.format_pretty(std.json.encode(c))?))?
+}
+
+/// Names of all clips, without the ending.
+pub fn clip_names() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for f in files_in(CLIP_DIR, [CLIP_END]) { out.push(f[0..f.len() - CLIP_END.len()].clone()) }
+    out
+}
+
+// --- Poses ----------------------------------------------------------------------
+
+priv fn turned(axes: [Vec3; 3], by: [Vec3; 3]) -> [Vec3; 3] {
+    let out = axes
+    for k in 0..3 { out[k] = axes[0].scale(by[k].x).add(axes[1].scale(by[k].y)).add(axes[2].scale(by[k].z)) }
+    out
+}
+
+priv fn turned_back(axes: [Vec3; 3], by: [Vec3; 3]) -> [Vec3; 3] {
+    turned(axes, [vec3(by[0].x, by[1].x, by[2].x), vec3(by[0].y, by[1].y, by[2].y), vec3(by[0].z, by[1].z, by[2].z)])
+}
+
+/// Three directions made square to each other again.
+priv fn squared(axes: [Vec3; 3]) -> [Vec3; 3] {
+    let x = axes[0].normalized()
+    let z = x.cross(axes[1]).normalized()
+    [x, z.cross(x), z]
+}
+
+pub fn turn_axes(degrees: Vec3) -> [Vec3; 3] {
+    let o = turn_matrix(degrees)
+    [o.axis(0), o.axis(1), o.axis(2)]
+}
+
+/// The difference a clip makes to an object.
+@derive(Copy, Eq, Show)
+pub struct Bend {
+    pub position: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub rotation: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub size: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+}
+
+priv fn safe_size(v: Vec3) -> Vec3 { vec3(std.f32.max(v.x, 0.001), std.f32.max(v.y, 0.001), std.f32.max(v.z, 0.001)) }
+
+/// The pose with a difference put on.
+pub fn Pose.bent(p: Pose, b: Bend) -> Pose {
+    let s = safe_size(b.size)
+    Pose {
+        position: p.position.add(p.axes[0].scale(b.position.x)).add(p.axes[1].scale(b.position.y)).add(p.axes[2].scale(b.position.z))
+        axes: if b.rotation == vec3(0.0, 0.0, 0.0) { p.axes } else { squared(turned(p.axes, turn_axes(b.rotation))) }
+        scale: vec3(p.scale.x * s.x, p.scale.y * s.y, p.scale.z * s.z)
+    }
+}
+
+/// The pose with the same difference taken off.
+pub fn Pose.unbent(p: Pose, b: Bend) -> Pose {
+    let s = safe_size(b.size)
+    let axes = if b.rotation == vec3(0.0, 0.0, 0.0) { p.axes } else { squared(turned_back(p.axes, turn_axes(b.rotation))) }
+    Pose {
+        position: p.position.sub(axes[0].scale(b.position.x)).sub(axes[1].scale(b.position.y)).sub(axes[2].scale(b.position.z))
+        axes
+        scale: vec3(p.scale.x / s.x, p.scale.y / s.y, p.scale.z / s.z)
+    }
+}
+
+priv fn near_angle(v: f32, n: f32) -> f32 { v + std.f32.round((n - v) / 360.0) * 360.0 }
+
+/// The same turn as three other angles, as near as possible to `near`.
+pub fn nearest_angles(a: Vec3, near: Vec3) -> Vec3 {
+    let first = vec3(near_angle(a.x, near.x), near_angle(a.y, near.y), near_angle(a.z, near.z))
+    let second = vec3(near_angle(180.0 - a.x, near.x), near_angle(a.y + 180.0, near.y), near_angle(a.z + 180.0, near.z))
+    if second.sub(near).length() + 0.01 < first.sub(near).length() { second } else { first }
+}
+
+/// The difference between two poses; `near` chooses between equal angles.
+pub fn Pose.bend_to(rest: Pose, now: Pose, near: Vec3) -> Bend {
+    let d = now.position.sub(rest.position)
+    let turn = near
+    if rest.axes != now.axes {
+        let by: [Vec3; 3] = [vec3(0.0, 0.0, 0.0); 3]
+        for k in 0..3 { by[k] = vec3(now.axes[k].dot(rest.axes[0]), now.axes[k].dot(rest.axes[1]), now.axes[k].dot(rest.axes[2])) }
+        turn = nearest_angles(angles(by), near)
+    } else { turn = nearest_angles(vec3(0.0, 0.0, 0.0), near) }
+    Bend {
+        position: vec3(d.dot(rest.axes[0]), d.dot(rest.axes[1]), d.dot(rest.axes[2]))
+        rotation: turn
+        size: vec3(now.scale.x / rest.scale.x, now.scale.y / rest.scale.y, now.scale.z / rest.scale.z)
+    }
+}
+
+/// What a clip does to one object at a time.
+pub fn Clip.bend(c: Clip, target: str, time: f32) -> Bend {
+    let b = Bend {}
+    for t in c.tracks {
+        if t.target != target || !t.what.is_pose() { continue }
+        let v = t.value(time)
+        if t.what is .Position { b.position = v } else if t.what is .Rotation { b.rotation = v } else { b.size = v }
+    }
+    b
+}
+
+/// Changes the settings that are not a pose.
+pub fn Entity.show_track(mut e: Entity, t: Track, time: f32) {
+    if t.keys.is_empty() { return }
+    let v = t.value(time)
+    match t.what {
+        .Color => { e.color = v }
+        .Glow => { e.light = std.f32.max(v.x, 0.0) }
+        .Power => { e.power = std.f32.max(v.x, 0.0) }
+        .Visible => { e.visible = v.x > 0.5 }
+        .Frame => {
+            e.frame = std.f32.max(v.x, 0.0).to_i32()
+            e.fps = 0.0
+        }
+        .Picture => { e.texture = t.keys[t.key_at(time)].text.clone() }
+        _ => {}
+    }
+}
+
+/// The object a track of a clip means, when object `owner` plays it.
+pub fn Scene.track_target(s: Scene, owner: u64, name: str) -> Option<u64> {
+    if name.is_empty() { return .Some(owner) }
+    for k in s.offspring(owner) { if s.entities[k].name == name { return .Some(k) } }
+    .None
+}
+
+/// Shows a scene as it is `time` seconds into a clip. Object `except` keeps its own pose.
+pub fn Scene.pose_by(mut s: Scene, owner: u64, clip: Clip, time: f32, except: Option<u64>) {
+    let all: Vec<u64> = [owner]
+    for k in s.offspring(owner) { all.push(k) }
+    for k in all {
+        let name = if k == owner { "" } else { s.entities[k].name.clone() }
+        let used = false
+        for t in clip.tracks {
+            // Of children with one name the first is meant.
+            if t.target != name || s.track_target(owner, name) != .Some(k) { continue }
+            used = true
+            if !t.what.is_pose() { s.entities[k].show_track(t, time) }
+        }
+        if !used || except == .Some(k) { continue }
+        let was = s.entities[k].pose()
+        let now = was.bent(clip.bend(name, time))
+        s.entities[k].take_pose(was, now)
+        s.hand_down(k, was)
+    }
+}

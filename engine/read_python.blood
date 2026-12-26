@@ -1,0 +1,1353 @@
+/// Reading scripts in Python and GDScript: blocks are made by the space before a line.
+namespace engine
+
+const SNAKE_SIGNS: [str; 24] = [
+    "**=", "//=", "...", "**", "//", "==", "!=", "<=", ">=", "->", ":=", "+=", "-=", "*=", "/=", "%=", "&&", "||",
+    "(", ")", "[", "]", "{", "}",
+]
+
+/// Marks that stand for a new line, and for a block that begins and ends.
+const LINE_END: str = "конец строки"
+const BLOCK_IN: str = "отступ"
+const BLOCK_OUT: str = "конец блока"
+
+/// The place after a text that begins with quotes at `i`; the text itself is between.
+priv fn quoted_end(s: str, i: u64) -> (u64, u64, u64) {
+    let q = s.byte(i)
+    let three = i + 2 < s.len() && s.byte(i + 1) == q && s.byte(i + 2) == q
+    let k = if three { i + 3 } else { i + 1 }
+    let from = k
+    while k < s.len() {
+        if s.byte(k) == '\\' {
+            k += 2
+            continue
+        }
+        if s.byte(k) == q && (!three || (k + 2 < s.len() && s.byte(k + 1) == q && s.byte(k + 2) == q)) { return (from, k, if three { k + 3 } else { k + 1 }) }
+        if s.byte(k) == '\n' && !three { break }
+        k += 1
+    }
+    (from, s.len() + 1, s.len() + 1)
+}
+
+/// `\n` and the like become what they mean.
+pub fn unescaped(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '\\' && i + 1 < s.len() {
+            i += 1
+            let e = s.byte(i)
+            if e != '\n' { b.push_byte(if e == 'n' { '\n' } else if e == 't' { ' ' } else { e }) }
+        } else { b.push_byte(s.byte(i)) }
+        i += 1
+    }
+    b.to_str() ?? ""
+}
+
+/// Reads a number at `i` and answers it with the place after it.
+pub fn number_token(s: str, i: u64, line: u64) -> (Token, u64) fails { ScriptError } {
+    let from = i
+    let k = i
+    if s.byte(k) == '0' && k + 1 < s.len() && (s.byte(k + 1) == 'x' || s.byte(k + 1) == 'X') {
+        k += 2
+        let n: f32 = 0.0
+        while k < s.len() && is_letter_or_digit(s.byte(k)) {
+            let c = s.byte(k)
+            let v: u8 = if is_digit(c) { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { fail ScriptError { line, text: "непонятное число" } }
+            n = n * 16.0 + v.to_f32()
+            k += 1
+        }
+        return (Token { mark: .Number, text: s[from..k].clone(), number: n, line, whole: true }, k)
+    }
+    while k < s.len() && (is_digit(s.byte(k)) || s.byte(k) == '_' || (s.byte(k) == '.' && k + 1 < s.len() && is_digit(s.byte(k + 1))) || (s.byte(k) == '.' && !(k + 1 < s.len() && (s.byte(k + 1) == '.' || is_letter(s.byte(k + 1))))) || ((s.byte(k) == 'e' || s.byte(k) == 'E') && k + 1 < s.len() && (is_digit(s.byte(k + 1)) || s.byte(k + 1) == '-'))) {
+        if s.byte(k) == 'e' || s.byte(k) == 'E' { k += 1 }
+        k += 1
+    }
+    let text = replaced(s[from..k].clone(), "_", "")
+    let v = std.num.parse_f64(if text.ends_with(".") { "${text}0" } else { text }) catch { std.Malformed { .. } => fail ScriptError { line, text: "непонятное число $text" } }
+    (Token { mark: .Number, text: text.clone(), number: v.to_f32(), line, whole: spot(text, ".") is .None }, k)
+}
+
+priv fn is_letter_or_digit(c: u8) -> bool { is_letter(c) || is_digit(c) }
+
+priv fn snake_tokens(s: str, first_line: u64, t: Tongue, inside: bool) -> Vec<Token> fails { ScriptError } {
+    let out: Vec<Token> = []
+    let line = first_line
+    let i: u64 = 0
+    let n = s.len()
+    let open: u64 = if inside { 1 } else { 0 }
+    let levels: Vec<u64> = [0]
+    let fresh = !inside
+    while i < n {
+        if fresh {
+            // How far the line stands from the edge.
+            fresh = false
+            let wide: u64 = 0
+            while i < n && (s.byte(i) == ' ' || s.byte(i) == '\t' || s.byte(i) == 0xEF || s.byte(i) == 0xBB || s.byte(i) == 0xBF) {
+                if s.byte(i) == ' ' { wide += 1 }
+                if s.byte(i) == '\t' { wide += 4 }
+                i += 1
+            }
+            if i >= n { break }
+            if s.byte(i) != '\n' && s.byte(i) != '\r' && s.byte(i) != '#' {
+                if wide > levels[levels.len() - 1] {
+                    levels.push(wide)
+                    out.push(Token { mark: .Sign, text: BLOCK_IN, line })
+                }
+                while wide < levels[levels.len() - 1] {
+                    levels.truncate(levels.len() - 1)
+                    out.push(Token { mark: .Sign, text: BLOCK_OUT, line })
+                }
+                if wide != levels[levels.len() - 1] { fail ScriptError { line, text: "отступ не совпадает со строками выше" } }
+            }
+        }
+        let c = s.byte(i)
+        let next: u8 = if i + 1 < n { s.byte(i + 1) } else { 0 }
+        if c == '\n' {
+            if open == 0 {
+                if !out.is_empty() && !(out[out.len() - 1].mark is .Sign && (out[out.len() - 1].text == LINE_END || out[out.len() - 1].text == BLOCK_IN || out[out.len() - 1].text == BLOCK_OUT)) { out.push(Token { mark: .Sign, text: LINE_END, line }) }
+                fresh = true
+            }
+            line += 1
+            i += 1
+        } else if c == ' ' || c == '\t' || c == '\r' {
+            i += 1
+        } else if c == '#' {
+            while i < n && s.byte(i) != '\n' { i += 1 }
+        } else if c == '\\' && (next == '\n' || next == '\r') {
+            i += if next == '\r' { 3 } else { 2 }
+            line += 1
+        } else if c == '"' || c == '\'' {
+            let (from, to, end) = quoted_end(s, i)
+            if end > n { fail ScriptError { line, text: "текст в кавычках не закрыт" } }
+            out.push(Token { mark: .Text, text: unescaped(s[from..to]), line })
+            for k in from..to { if s.byte(k) == '\n' { line += 1 } }
+            i = end
+        } else if is_letter(c) {
+            let from = i
+            while i < n && is_letter_or_digit(s.byte(i)) { i += 1 }
+            let word = s[from..i].clone()
+            if i < n && (s.byte(i) == '"' || s.byte(i) == '\'') && (word == "f" || word == "F" || word == "r" || word == "b" || word == "u" || word == "rf" || word == "fr") {
+                let (a, b, end) = quoted_end(s, i)
+                if end > n { fail ScriptError { line, text: "текст в кавычках не закрыт" } }
+                out.push(Token { mark: if word == "f" || word == "F" || word == "rf" || word == "fr" { .Woven } else { .Text }, text: s[a..b].clone(), line })
+                for k in a..b { if s.byte(k) == '\n' { line += 1 } }
+                i = end
+            } else { out.push(Token { mark: .Name, text: word, line }) }
+        } else if is_digit(c) || (c == '.' && is_digit(next)) {
+            let (token, end) = number_token(s, i, line)?
+            out.push(move token)
+            i = end
+        } else {
+            let sign = ""
+            for p in 0..24 {
+                let long = SNAKE_SIGNS[p].len()
+                if sign.is_empty() && i + long <= n && s[i..n].starts_with(SNAKE_SIGNS[p]) { sign = SNAKE_SIGNS[p].clone() }
+            }
+            if sign.is_empty() {
+                let known = "+-*/%<>=:;,.!@$$&|"
+                let found = false
+                for k in 0..known.len() { if known.byte(k) == c { found = true } }
+                if !found { fail ScriptError { line, text: "лишний знак в тексте скрипта" } }
+                sign = s[i..i + 1].clone()
+            }
+            if sign == "(" || sign == "[" || sign == "{" { open += 1 }
+            if (sign == ")" || sign == "]" || sign == "}") && open > 0 { open -= 1 }
+            i += sign.len()
+            out.push(Token { mark: .Sign, text: sign, line })
+        }
+    }
+    if !inside {
+        if !out.is_empty() && !(out[out.len() - 1].text == LINE_END) { out.push(Token { mark: .Sign, text: LINE_END, line }) }
+        for _k in 1..levels.len() { out.push(Token { mark: .Sign, text: BLOCK_OUT, line }) }
+    }
+    out.push(Token { mark: .End, text: "конец файла", line })
+    let _ = t
+    out
+}
+
+pub fn read_snake(name: str, text: str, t: Tongue) -> Script fails { ScriptError } {
+    let p = Parser { tokens: snake_tokens(text, 1, t, false)?, script: blank_script(name, t), tongue: t }
+    let _ = p.make(.Empty, 0, 0, 0)
+    p.snake_classes()
+    p.snake_look_ahead()
+    let top: Vec<u64> = []
+    while !(p.tokens[p.at].mark is .End) { p.snake_member(mut top)? }
+    // What functions gave to `self` without a start value.
+    for x in p.known.clone() { if !p.has_field(x) { p.field(x, 0, false, false) } }
+    p.settle()?
+    p.finish(move top)
+    let done = blank_script(name, t)
+    std.mem.swap(mut done, mut p.script)
+    done
+}
+
+const OWN_PARTS: [str; 22] = [
+    "position", "rotation", "localPosition", "localScale", "eulerAngles", "localEulerAngles", "color", "velocity", "visible", "enabled", "parent", "intensity",
+    "volume", "transform", "gameObject", "rigidbody", "name", "tag", "trail", "isGrounded", "childCount", "currentAnimation",
+]
+
+priv fn is_own_part(name: str) -> bool {
+    for x in OWN_PARTS { if x == name { return true } }
+    false
+}
+
+/// Finds the variables of the script before its functions are read, since they stand anywhere.
+pub fn Parser.snake_look_ahead(mut p: Parser) {
+    let depth: u64 = 0
+    let base: u64 = 0
+    let begins = true
+    // Inside a class that is not the script.
+    let away = false
+    for i in 0..p.tokens.len() {
+        let sign = p.tokens[i].mark is .Sign
+        let text = p.tokens[i].text.clone()
+        if sign && text == BLOCK_IN { depth += 1 }
+        if sign && text == BLOCK_OUT {
+            depth -= std.num.min(depth, 1)
+            if depth < base { base = 0 }
+            if depth == 0 { away = false }
+        }
+        if begins && p.tokens[i].mark is .Name && text == "class" && depth == 0 && i + 1 < p.tokens.len() { if p.class_names.contains(p.tokens[i + 1].text) { away = true } else { base = 1 } }
+        if away {
+            begins = sign && (text == LINE_END || text == BLOCK_IN || text == BLOCK_OUT || text == ";")
+            continue
+        }
+        if begins && depth == base && p.tokens[i].mark is .Name && i + 1 < p.tokens.len() && p.tongue is .Python {
+            let after = p.tokens[i + 1].text.clone()
+            if p.tokens[i + 1].mark is .Sign && (after == "=" || after == ":" || after == ",") && text != "else" && text != "try" && !p.known.contains(text) { p.known.push(text.clone()) }
+        }
+        if p.tokens[i].mark is .Name && text == "self" && i + 3 < p.tokens.len() && p.tokens[i + 1].text == "." && (p.tokens[i + 3].text == "=" || p.tokens[i + 3].text == ":") {
+            let field = p.tokens[i + 2].text.clone()
+            if !is_own_part(field) && !p.known.contains(field) && p.tongue is .Python { p.known.push(field) }
+        }
+        begins = sign && (text == LINE_END || text == BLOCK_IN || text == BLOCK_OUT || text == ";")
+    }
+}
+
+pub fn Parser.snake_end(mut p: Parser) fails { ScriptError } {
+    if p.take(";") {
+        let _ = p.take(LINE_END)
+        return
+    }
+    if p.take(LINE_END) || p.is_sign(BLOCK_OUT) || p.tokens[p.at].mark is .End { return }
+    let got = p.tokens[p.at].text.clone()
+    fail ScriptError { line: p.line(), text: "лишнее в строке: $got" }
+}
+
+/// A variable, a function or a command at the edge of the file.
+pub fn Parser.snake_member(mut p: Parser, mut top: Vec<u64>) fails { ScriptError } {
+    let line = p.line()
+    let gd = p.tongue is .GDScript
+    if p.take(LINE_END) || p.take(";") { return }
+    if p.is_sign(BLOCK_IN) { fail ScriptError { line, text: "лишний отступ в начале строки" } }
+    if p.take(BLOCK_OUT) { return }
+    let shown = false
+    let data = false
+    while p.take("@") {
+        let what = p.name()?
+        if what == "dataclass" { data = true }
+        if what == "export" || what.starts_with("export_") { shown = true }
+        if p.is_sign("(") {
+            let depth: u64 = 0
+            while true {
+                if p.is_sign("(") { depth += 1 }
+                if p.is_sign(")") { depth -= 1 }
+                p.step()
+                if depth == 0 || p.tokens[p.at].mark is .End { break }
+            }
+        }
+        let _ = p.take(LINE_END)
+    }
+    if p.is_word("import") || p.is_word("from") || (gd && (p.is_word("extends") || p.is_word("class_name") || p.is_word("signal"))) {
+        while !p.is_sign(LINE_END) && !(p.tokens[p.at].mark is .End) { p.step() }
+        return
+    }
+    if p.is_word("class") && p.class_names.contains(p.peek(1).text) { return p.snake_class(data)? }
+    if p.is_word("class") {
+        // A class around the script is allowed but not needed.
+        p.step()
+        let _ = p.name()?
+        while !p.is_sign(":") && !p.is_sign(LINE_END) && !(p.tokens[p.at].mark is .End) { p.step() }
+        p.need(":")?
+        let _ = p.take(LINE_END)
+        if !p.take(BLOCK_IN) { fail ScriptError { line, text: "после class нужны строки с отступом" } }
+        while !p.is_sign(BLOCK_OUT) && !(p.tokens[p.at].mark is .End) { p.snake_member(mut top)? }
+        let _ = p.take(BLOCK_OUT)
+        return
+    }
+    if p.is_word("async") { fail ScriptError { line, text: "async пока не поддерживается: для пауз есть Invoke и Tween" } }
+    if p.is_word("def") || p.is_word("func") || (p.is_word("static") && p.peek(1).text == "func") {
+        if p.is_word("static") { p.step() }
+        p.step()
+        let name = p.name()?
+        let at = p.snake_function()?
+        p.name_function(at, name, line)?
+        return
+    }
+    if gd && (p.is_word("var") || p.is_word("const") || p.is_word("onready")) {
+        if p.is_word("onready") { p.step() }
+        let fixed = p.is_word("const")
+        p.step()
+        let name = p.name()?
+        let start = p.gd_start()?
+        if p.has_field(name) { fail ScriptError { line, text: "переменная $name уже есть" } }
+        p.field(name, start, shown, fixed)
+        p.snake_end()?
+        return
+    }
+    if gd && p.is_word("enum") {
+        p.step()
+        let c = Choices { name: if p.tokens[p.at].mark is .Name { p.name()? } else { "" }, items: [] }
+        p.need("{")?
+        while !p.is_sign("}") && !(p.tokens[p.at].mark is .End) {
+            if p.tokens[p.at].mark is .Name { c.items.push(p.tokens[p.at].text.clone()) }
+            p.step()
+        }
+        p.need("}")?
+        p.script.enums.push(move c)
+        p.snake_end()?
+        return
+    }
+    // `name = value` for the first time makes a variable of the script.
+    if !gd && p.tokens[p.at].mark is .Name && p.peek(1).mark is .Sign && (p.peek(1).text == "=" || p.peek(1).text == ":") && !p.has_field(p.tokens[p.at].text) && p.peek(2).text != "=" {
+        let name = p.name()?
+        if p.take(":") { p.skip_type() }
+        let start: u64 = 0
+        if p.take("=") { start = p.snake_expression()? }
+        if start != 0 && p.script.nodes[start].op is .Function {
+            let at = p.script.nodes[start].number.to_u64()
+            p.name_function(at, name, line)?
+        } else { p.field(name, start, !name.starts_with("_") && start != 0, false) }
+        p.snake_end()?
+        return
+    }
+    top.push(p.snake_statement()?)
+}
+
+/// The start value of a variable in GDScript, with or without a type.
+pub fn Parser.gd_start(mut p: Parser) -> u64 fails { ScriptError } {
+    let kind = ""
+    if p.take(":=") { return p.snake_expression()? }
+    if p.take(":") {
+        if p.take("=") { return p.snake_expression()? }
+        kind = p.tokens[p.at].text.clone()
+        p.skip_type()
+    }
+    let line = p.line()
+    if p.take("=") { return p.snake_expression()? }
+    if kind == "int" || kind == "float" { return p.count_node(0.0, line) }
+    if kind == "String" { return p.words("", line) }
+    if kind == "bool" { return p.make(.False, 0, 0, line) }
+    0
+}
+
+/// Jumps over a type: `int`, `list[int]`, `float | None`, `"Name"`.
+pub fn Parser.skip_type(mut p: Parser) {
+    let depth: u64 = 0
+    while !(p.tokens[p.at].mark is .End) {
+        if p.tokens[p.at].mark is .Sign {
+            let t = p.tokens[p.at].text.clone()
+            if t == "[" || t == "(" || t == "<" { depth += 1 } else if t == "]" || t == ")" || t == ">" {
+                if depth == 0 { return }
+                depth -= 1
+            } else if depth == 0 && t != "." && t != "|" && t != "&" && t != "?" { return }
+        }
+        p.step()
+    }
+}
+
+/// `(a, b=2):` with the body; answers the place in `methods`.
+pub fn Parser.snake_function(mut p: Parser) -> u64 fails { ScriptError } {
+    let first = p.script.nodes.len()
+    let params: Vec<str> = []
+    let defaults: Vec<u64> = []
+    let rest = false
+    p.need("(")?
+    while !p.is_sign(")") {
+        if p.take("**") { fail ScriptError { line: p.line(), text: "**имя в функции пока не поддерживается" } }
+        if p.take("*") { rest = true }
+        let name = p.name()?
+        let start: u64 = 0
+        if p.take(":=") { start = p.snake_expression()? } else {
+            if p.take(":") { p.skip_type() }
+            if p.take("=") { start = p.snake_expression()? }
+        }
+        // `self` is the object itself.
+        if name != "self" && !(name == "cls" && !p.inside.is_empty()) {
+            params.push(name)
+            defaults.push(start)
+        }
+        if !p.take(",") { break }
+    }
+    p.need(")")?
+    if p.take("->") { p.skip_type() }
+    let line = p.line()
+    p.locals.push(Known { names: [], params: params.clone() })
+    let body = p.snake_block()?
+    let known = p.locals[p.locals.len() - 1].names.clone()
+    p.locals.truncate(p.locals.len() - 1)
+    if !known.is_empty() {
+        // Variables live in the whole function, wherever they first got a value.
+        let list: Vec<u64> = []
+        for text in known { list.push(p.add(Node { op: .Declare, text: text.clone(), c: 2, line, list: [] })) }
+        list.push(body)
+        body = p.add(Node { op: .Block, list, line })
+    }
+    p.close_function(first, params, defaults, rest, body, false)
+}
+
+pub fn Parser.snake_block(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    if !p.take(":") {
+        let got = p.tokens[p.at].text.clone()
+        fail ScriptError { line, text: "здесь нужно двоеточие, а стоит: $got" }
+    }
+    let list: Vec<u64> = []
+    if !p.take(LINE_END) {
+        // `if x: a = 1; b = 2`
+        while true {
+            list.push(p.snake_simple()?)
+            if !p.take(";") { break }
+            if p.is_sign(LINE_END) { break }
+        }
+        p.snake_end()?
+        return p.add(Node { op: .Block, list, line })
+    }
+    if !p.take(BLOCK_IN) { fail ScriptError { line, text: "после двоеточия нужны строки с отступом" } }
+    while !p.is_sign(BLOCK_OUT) && !(p.tokens[p.at].mark is .End) {
+        if p.take(LINE_END) || p.take(";") { continue }
+        list.push(p.snake_statement()?)
+    }
+    let _ = p.take(BLOCK_OUT)
+    p.add(Node { op: .Block, list, line })
+}
+
+/// Notes that a function gives a name a value.
+pub fn Parser.snake_gives(mut p: Parser, name: str) {
+    if p.tongue is .GDScript { return }
+    if p.known.contains(name) { return }
+    if p.locals.is_empty() {
+        p.known.push(name.clone())
+        return
+    }
+    let k = p.locals.len() - 1
+    if !p.locals[k].params.contains(name) && !p.locals[k].names.contains(name) { p.locals[k].names.push(name.clone()) }
+}
+
+pub fn Parser.snake_statement(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    p.depth += 1
+    if p.depth > 60 { fail ScriptError { line, text: "слишком много вложенных блоков" } }
+    let out = p.snake_statement_inside(line)?
+    p.depth -= 1
+    out
+}
+
+pub fn Parser.snake_statement_inside(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    if p.is_sign(BLOCK_IN) { fail ScriptError { line, text: "лишний отступ в начале строки" } }
+    let word = if p.tokens[p.at].mark is .Name { p.tokens[p.at].text.clone() } else { "" }
+    if word == "if" || word == "elif" {
+        p.step()
+        let a = p.snake_expression()?
+        let b = p.snake_block()?
+        let c: u64 = 0
+        if p.is_word("elif") { c = p.snake_statement()? } else if p.is_word("else") {
+            p.step()
+            c = p.snake_block()?
+        }
+        return p.add(Node { op: .If, a, b, c, line, list: [] })
+    }
+    if word == "while" {
+        p.step()
+        let a = p.snake_expression()?
+        let b = p.snake_block()?
+        return p.make(.While, a, b, line)
+    }
+    if word == "for" { return p.snake_for(line)? }
+    if word == "match" && !(p.peek(1).mark is .Sign && (p.peek(1).text == "=" || p.peek(1).text == "." || p.peek(1).text == "(" && p.peek(1).line != line)) { return p.snake_match(line)? }
+    if word == "def" {
+        p.step()
+        let text = p.name()?
+        p.snake_gives(text)
+        let at = p.snake_function()?
+        let a = p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+        let to = p.word(text, line)
+        return p.make(.Set, to, a, line)
+    }
+    if word == "try" {
+        p.step()
+        return p.snake_try(line)?
+    }
+    if word == "with" || word == "async" || word == "yield" || word == "class" { fail ScriptError { line, text: "$word здесь пока не поддерживается" } }
+    let s = p.snake_simple()?
+    p.snake_end()?
+    s
+}
+
+/// `for x in ...:` and `for a, b in ...:`
+pub fn Parser.snake_for(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    p.step()
+    let round = p.take("(")
+    let names: Vec<str> = [p.name()?]
+    if p.take(":") { p.skip_type() }
+    while p.take(",") { names.push(p.name()?) }
+    if round { p.need(")")? }
+    if !p.is_word("in") { fail ScriptError { line, text: "в for нужно слово in: for x in список" } }
+    p.step()
+    // Counting goes without a list.
+    let range = p.is_word("range") && p.peek(1).text == "("
+    let ends: Vec<u64> = []
+    let from: u64 = 0
+    if range {
+        p.step()
+        ends = p.snake_arguments()?
+        if ends.is_empty() || ends.len() > 3 { fail ScriptError { line, text: "range нужны числа: range(10) или range(1, 10)" } }
+    } else {
+        from = p.snake_expression()?
+        if p.is_sign(",") {
+            let list: Vec<u64> = [from]
+            while p.take(",") { list.push(p.snake_expression()?) }
+            from = p.add(Node { op: .MakeList, list, line, number: 1.0 })
+        }
+        if p.tongue is .GDScript { from = p.help(.Range, [from], line) } else { from = p.help(.List, [from], line) }
+    }
+    let item = p.secret()
+    let gives: Vec<u64> = []
+    let gd = p.tongue is .GDScript
+    let value = p.word(item, line)
+    if names.len() > 1 {
+        let n = p.count_node(names.len().to_f32(), line)
+        value = p.help(.Unpack, [value, n], line)
+        let all = p.secret()
+        gives.push(p.add(Node { op: .Declare, text: all.clone(), a: value, line, list: [] }))
+        for k in 0..names.len() {
+            let one = p.at_index(all, k, line)
+            gives.push(p.snake_give(names[k], one, line))
+        }
+    } else { gives.push(p.snake_give(names[0], value, line)) }
+    let _ = gd
+    let body = p.snake_block()?
+    gives.push(body)
+    let b = p.add(Node { op: .Block, list: gives, line })
+    if !range { return p.add(Node { op: .Each, text: item, a: from, b, line, list: [] }) }
+    // let i = from; i < to; i += step
+    let to = p.secret()
+    let step = p.secret()
+    let start = if ends.len() > 1 { ends[0] } else { p.count_node(0.0, line) }
+    let by = if ends.len() > 2 { ends[2] } else { p.count_node(1.0, line) }
+    let first = p.many([
+        p.add(Node { op: .Declare, text: to.clone(), a: ends[if ends.len() > 1 { 1 } else { 0 }], line, list: [] }),
+        p.add(Node { op: .Declare, text: step.clone(), a: by, line, list: [] }),
+        p.add(Node { op: .Declare, text: item.clone(), a: start, line, list: [] }),
+    ], line)
+    p.counting(item, to, step, first, b, false, line)
+}
+
+pub fn Parser.many(mut p: Parser, move list: Vec<u64>, line: u64) -> u64 { p.add(Node { op: .Many, list: move list, line }) }
+
+/// A loop that counts `item` to `to`, up or down; `last` takes the end too.
+pub fn Parser.counting(mut p: Parser, item: str, to: str, step: str, first: u64, body: u64, last: bool, line: u64) -> u64 {
+    let zero = p.count_node(0.0, line)
+    let s1 = p.word(step, line)
+    let up = p.make(.Greater, s1, zero, line)
+    let i1 = p.word(item, line)
+    let t1 = p.word(to, line)
+    let below = p.make(if last { .LessEqual } else { .Less }, i1, t1, line)
+    let above = p.make(if last { .GreaterEqual } else { .Greater }, i1, t1, line)
+    let a = p.add(Node { op: .Choose, a: up, b: below, c: above, line, list: [] })
+    let b = p.make(.AddTo, i1, s1, line)
+    p.add(Node { op: .For, a, b, c: body, line, list: [first] })
+}
+
+/// `name[k]` of a list the engine has made.
+pub fn Parser.at_index(mut p: Parser, name: str, k: u64, line: u64) -> u64 {
+    let of = p.word(name, line)
+    let n = p.count_node(k.to_f32(), line)
+    p.add(Node { op: .Index, a: of, line, list: [n] })
+}
+
+/// The first value of a loop variable: its own in GDScript, one for the function in Python.
+pub fn Parser.snake_give(mut p: Parser, name: str, value: u64, line: u64) -> u64 {
+    if p.tongue is .GDScript { return p.add(Node { op: .Declare, text: name.clone(), a: value, line, list: [] }) }
+    p.snake_gives(name)
+    let to = p.word(name, line)
+    p.make(.Set, to, value, line)
+}
+
+/// `match` becomes a row of questions, so `break` inside still ends the loop around it.
+pub fn Parser.snake_match(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    p.step()
+    let value = p.snake_expression()?
+    p.need(":")?
+    p.need(LINE_END)?
+    if !p.take(BLOCK_IN) { fail ScriptError { line, text: "после match нужны строки с отступом" } }
+    let held = p.secret()
+    let rows: Vec<(u64, u64, u64)> = []
+    while !p.is_sign(BLOCK_OUT) && !(p.tokens[p.at].mark is .End) {
+        let at = p.line()
+        if p.take(LINE_END) { continue }
+        if p.is_word("case") && !(p.tongue is .GDScript) { p.step() } else if !(p.tongue is .GDScript) { fail ScriptError { line: at, text: "внутри match нужно case значение:" } }
+        let ask: u64 = 0
+        while true {
+            if p.is_word("_") {
+                p.step()
+                ask = p.make(.True, 0, 0, at)
+            } else {
+                let w = p.word(held, at)
+                let q = p.snake_sum()?
+                let same = p.make(.Equal, w, q, at)
+                ask = if ask == 0 { same } else { p.make(.Or, ask, same, at) }
+            }
+            if !p.take(",") && !p.take("|") { break }
+        }
+        if p.is_word("if") {
+            p.step()
+            let more = p.snake_expression()?
+            ask = p.make(.And, ask, more, at)
+        }
+        rows.push((ask, p.snake_block()?, at))
+    }
+    let _ = p.take(BLOCK_OUT)
+    let c: u64 = 0
+    let k = rows.len()
+    while k > 0 {
+        k -= 1
+        c = p.add(Node { op: .If, a: rows[k].0, b: rows[k].1, c, line: rows[k].2, list: [] })
+    }
+    let hold = p.add(Node { op: .Declare, text: held, a: value, line, list: [] })
+    p.add(Node { op: .Block, list: if c == 0 { [hold] } else { [hold, c] }, line })
+}
+
+/// One command without a block.
+pub fn Parser.snake_simple(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    let gd = p.tongue is .GDScript
+    let word = if p.tokens[p.at].mark is .Name { p.tokens[p.at].text.clone() } else { "" }
+    if word == "pass" {
+        p.step()
+        return p.make(.Block, 0, 0, line)
+    }
+    if word == "break" || word == "continue" {
+        p.step()
+        return p.make(if word == "break" { .Break } else { .Continue }, 0, 0, line)
+    }
+    if word == "return" {
+        p.step()
+        let a: u64 = 0
+        if !p.is_sign(LINE_END) && !p.is_sign(";") && !p.is_sign(BLOCK_OUT) && !(p.tokens[p.at].mark is .End) { a = p.snake_several()? }
+        return p.make(.Return, a, 0, line)
+    }
+    if word == "global" || word == "nonlocal" {
+        p.step()
+        while true {
+            let name = p.name()?
+            if !p.locals.is_empty() {
+                let k = p.locals.len() - 1
+                if word == "nonlocal" { p.locals[k].params.push(name) } else if !p.known.contains(name) { p.known.push(name) }
+            }
+            if !p.take(",") { break }
+        }
+        return p.make(.Block, 0, 0, line)
+    }
+    if word == "raise" {
+        p.step()
+        let a = if p.is_sign(LINE_END) { p.words("ошибка", line) } else { p.snake_expression()? }
+        return p.make(.Throw, a, 0, line)
+    }
+    if word == "import" || word == "from" {
+        while !p.is_sign(LINE_END) && !(p.tokens[p.at].mark is .End) { p.step() }
+        return p.make(.Block, 0, 0, line)
+    }
+    if word == "del" {
+        p.step()
+        let e = p.snake_postfix()?
+        if !(p.script.nodes[e].op is .Helper) { fail ScriptError { line, text: "del убирает элемент: del список[0]" } }
+        let of = p.script.nodes[e].list[0]
+        let key = p.script.nodes[e].list[1]
+        return p.help(.Remove, [of, key], line)
+    }
+    if gd && (word == "var" || word == "const") {
+        p.step()
+        let text = p.name()?
+        let a = p.gd_start()?
+        return p.add(Node { op: .Declare, text, a, c: if word == "const" { 1 } else { 0 }, line, list: [] })
+    }
+    let e = p.snake_several()?
+    if p.is_sign(":") && p.script.nodes[e].op is .Name {
+        // `count: int = 5`
+        p.step()
+        p.skip_type()
+        if !p.is_sign("=") { return p.make(.Block, 0, 0, line) }
+    }
+    let sign = if p.tokens[p.at].mark is .Sign { p.tokens[p.at].text.clone() } else { "" }
+    if sign == "=" {
+        let targets: Vec<u64> = [e]
+        while p.take("=") { targets.push(p.snake_several()?) }
+        let value = targets[targets.len() - 1]
+        targets.truncate(targets.len() - 1)
+        if targets.len() == 1 { return p.snake_set(targets[0], value, line)? }
+        let held = p.secret()
+        let list: Vec<u64> = [p.add(Node { op: .Declare, text: held.clone(), a: value, line, list: [] })]
+        for t in targets {
+            let w = p.word(held, line)
+            list.push(p.snake_set(t, w, line)?)
+        }
+        return p.add(Node { op: .Block, list, line })
+    }
+    let op: Option<Op> = if sign == "+=" { .Some(.Add) } else if sign == "-=" { .Some(.Subtract) } else if sign == "*=" { .Some(.Multiply) } else if sign == "/=" { .Some(.Divide) } else if sign == "**=" { .Some(.Power) } else { .None }
+    if !(op is .None) || sign == "//=" || sign == "%=" {
+        p.step()
+        let b = p.snake_expression()?
+        let v = if op is .Some(what) { p.make(what, e, b, line) } else { p.help(if sign == "%=" { .Modulo } else { .Floor }, [e, b], line) }
+        return p.snake_set(e, v, line)?
+    }
+    // A text that stands alone is a note.
+    e
+}
+
+/// Gives a value to a name, a part of an object, a place in a list, or to several at once.
+pub fn Parser.snake_set(mut p: Parser, to: u64, value: u64, line: u64) -> u64 fails { ScriptError } {
+    if p.script.nodes[to].op is .MakeList {
+        let targets = p.script.nodes[to].list.clone()
+        let held = p.secret()
+        let n = p.count_node(targets.len().to_f32(), line)
+        let all = p.help(.Unpack, [value, n], line)
+        let list: Vec<u64> = [p.add(Node { op: .Declare, text: held.clone(), a: all, line, list: [] })]
+        for k in 0..targets.len() {
+            let one = p.at_index(held, k, line)
+            list.push(p.snake_set(targets[k], one, line)?)
+        }
+        return p.add(Node { op: .Block, list, line })
+    }
+    if p.script.nodes[to].op is .Helper && p.script.nodes[to].number == Help.Item.code() {
+        let of = p.script.nodes[to].list[0]
+        let key = p.script.nodes[to].list[1]
+        return p.help(.PutItem, [of, key, value], line)
+    }
+    if !(p.script.nodes[to].op is .Name | .Member) { fail ScriptError { line, text: "слева от = должно стоять имя" } }
+    if p.script.nodes[to].op is .Name { p.snake_gives(p.script.nodes[to].text.clone()) }
+    p.make(.Set, to, value, line)
+}
+
+/// `a, b` is a list of two.
+pub fn Parser.snake_several(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    let e = p.snake_expression()?
+    if !p.is_sign(",") { return e }
+    let list: Vec<u64> = [e]
+    while p.take(",") {
+        if p.is_sign("=") || p.is_sign(LINE_END) || p.is_sign(")") { break }
+        list.push(p.snake_expression()?)
+    }
+    p.add(Node { op: .MakeList, list, line, number: 1.0 })
+}
+
+pub fn Parser.snake_expression(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    p.depth += 1
+    if p.depth > 60 { fail ScriptError { line, text: "слишком много вложенных скобок" } }
+    let e: u64 = 0
+    if p.is_word("lambda") {
+        p.step()
+        let first = p.script.nodes.len()
+        let params: Vec<str> = []
+        let defaults: Vec<u64> = []
+        while !p.is_sign(":") {
+            params.push(p.name()?)
+            defaults.push(if p.take("=") { p.snake_expression()? } else { 0 })
+            if !p.take(",") { break }
+        }
+        p.need(":")?
+        let a = p.snake_expression()?
+        let body = p.make(.Return, a, 0, line)
+        let at = p.close_function(first, params, defaults, false, body, true)
+        e = p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+    } else if p.is_word("func") && p.tongue is .GDScript {
+        p.step()
+        // Inside brackets lines have no ends, so only one command fits.
+        let at = p.gd_lambda()?
+        e = p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+    } else {
+        e = p.snake_or()?
+        if p.is_word("if") {
+            p.step()
+            let a = p.snake_or()?
+            if !p.is_word("else") { fail ScriptError { line, text: "после a if условие нужно else" } }
+            p.step()
+            let c = p.snake_expression()?
+            e = p.add(Node { op: .Choose, a, b: e, c, line, list: [] })
+        }
+    }
+    p.depth -= 1
+    e
+}
+
+/// `func(x): command`
+pub fn Parser.gd_lambda(mut p: Parser) -> u64 fails { ScriptError } {
+    let first = p.script.nodes.len()
+    let params: Vec<str> = []
+    let defaults: Vec<u64> = []
+    p.need("(")?
+    while !p.is_sign(")") {
+        params.push(p.name()?)
+        if p.take(":") { p.skip_type() }
+        defaults.push(if p.take("=") { p.snake_expression()? } else { 0 })
+        if !p.take(",") { break }
+    }
+    p.need(")")?
+    if p.take("->") { p.skip_type() }
+    let line = p.line()
+    let body: u64 = 0
+    if p.peek(1).mark is .Sign && p.peek(1).text == LINE_END { body = p.snake_block()? } else {
+        p.need(":")?
+        let list: Vec<u64> = [p.snake_simple()?]
+        while p.take(";") { list.push(p.snake_simple()?) }
+        body = p.add(Node { op: .Block, list, line })
+    }
+    p.close_function(first, params, defaults, false, body, true)
+}
+
+pub fn Parser.snake_or(mut p: Parser) -> u64 fails { ScriptError } {
+    let left = p.snake_and()?
+    while p.is_word("or") || p.is_sign("||") {
+        let line = p.line()
+        p.step()
+        let right = p.snake_and()?
+        left = p.make(.Or, left, right, line)
+    }
+    left
+}
+
+pub fn Parser.snake_and(mut p: Parser) -> u64 fails { ScriptError } {
+    let left = p.snake_not()?
+    while p.is_word("and") || p.is_sign("&&") {
+        let line = p.line()
+        p.step()
+        let right = p.snake_not()?
+        left = p.make(.And, left, right, line)
+    }
+    left
+}
+
+pub fn Parser.snake_not(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    if p.is_word("not") || p.is_sign("!") {
+        p.step()
+        let a = p.snake_not()?
+        return p.make(.Not, a, 0, line)
+    }
+    p.snake_compare()?
+}
+
+/// `0 < x < 5` is two questions.
+pub fn Parser.snake_compare(mut p: Parser) -> u64 fails { ScriptError } {
+    let left = p.snake_sum()?
+    let out: u64 = 0
+    while true {
+        let line = p.line()
+        let text = p.tokens[p.at].text.clone()
+        let one: u64 = 0
+        let right: u64 = 0
+        if p.tokens[p.at].mark is .Name {
+            let no = text == "not" && p.peek(1).text == "in"
+            if text != "in" && text != "is" && !no { break }
+            p.step()
+            if no { p.step() }
+            let isnt = text == "is" && p.is_word("not")
+            if isnt { p.step() }
+            right = p.snake_sum()?
+            one = if text == "is" { p.make(if isnt { .NotEqual } else { .Equal }, left, right, line) } else { p.help(.Contains, [left, right], line) }
+            if no { one = p.make(.Not, one, 0, line) }
+        } else {
+            let op: Op = if text == "<" { .Less } else if text == ">" { .Greater } else if text == "<=" { .LessEqual } else if text == ">=" { .GreaterEqual } else if text == "==" { .Equal } else if text == "!=" { .NotEqual } else { break }
+            p.step()
+            right = p.snake_sum()?
+            one = p.make(op, left, right, line)
+        }
+        out = if out == 0 { one } else { p.make(.And, out, one, line) }
+        left = right
+    }
+    if out == 0 { left } else { out }
+}
+
+pub fn Parser.snake_sum(mut p: Parser) -> u64 fails { ScriptError } {
+    let left = p.snake_product()?
+    while p.is_sign("+") || p.is_sign("-") {
+        let line = p.line()
+        let op: Op = if p.is_sign("+") { .Add } else { .Subtract }
+        p.step()
+        let right = p.snake_product()?
+        left = p.make(op, left, right, line)
+    }
+    left
+}
+
+pub fn Parser.snake_product(mut p: Parser) -> u64 fails { ScriptError } {
+    let left = p.snake_unary()?
+    while p.is_sign("*") || p.is_sign("/") || p.is_sign("//") || p.is_sign("%") {
+        let line = p.line()
+        let sign = p.tokens[p.at].text.clone()
+        p.step()
+        let right = p.snake_unary()?
+        if sign == "/" { left = p.make(.Divide, left, right, line) } else if sign == "//" { left = p.help(.Floor, [left, right], line) } else if sign == "%" { left = p.help(.Modulo, [left, right], line) } else {
+            let plain = p.script.nodes[left].op is .Number | .Member && p.script.nodes[right].op is .Number | .Member | .Name
+            left = if plain { p.make(.Multiply, left, right, line) } else { p.help(.Times, [left, right], line) }
+        }
+    }
+    left
+}
+
+pub fn Parser.snake_unary(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    if p.take("-") {
+        let a = p.snake_unary()?
+        return p.make(.Minus, a, 0, line)
+    }
+    if p.take("+") { return p.snake_unary()? }
+    let a = p.snake_postfix()?
+    if p.take("**") {
+        let b = p.snake_unary()?
+        return p.make(.Power, a, b, line)
+    }
+    a
+}
+
+/// Arguments; `name=value` are gathered into one at the end.
+pub fn Parser.snake_arguments(mut p: Parser) -> Vec<u64> fails { ScriptError } {
+    p.need("(")?
+    let list: Vec<u64> = []
+    let named: Vec<u64> = []
+    while !p.is_sign(")") {
+        let line = p.line()
+        if p.take("*") {
+            let a = p.snake_expression()?
+            list.push(p.make(.Spread, a, 0, line))
+        } else if p.tokens[p.at].mark is .Name && p.peek(1).mark is .Sign && p.peek(1).text == "=" {
+            let text = p.name()?
+            p.step()
+            let a = p.snake_expression()?
+            named.push(p.add(Node { op: .Pair, text, a, line, list: [] }))
+        } else {
+            let from = p.script.nodes.len()
+            let e = p.snake_expression()?
+            list.push(if p.is_word("for") { p.snake_made(e, 0, from, line)? } else { e })
+        }
+        if !p.take(",") { break }
+    }
+    p.need(")")?
+    if !named.is_empty() {
+        let line = p.line()
+        list.push(p.add(Node { op: .MakeObject, list: named, whole: true, line }))
+    }
+    list
+}
+
+/// `[e for x in list if question]`; with `key` it makes pairs for a dictionary.
+pub fn Parser.snake_made(mut p: Parser, e: u64, value: u64, from: u64, line: u64) -> u64 fails { ScriptError } {
+    p.step()
+    let names: Vec<str> = []
+    let round = p.take("(")
+    while true {
+        names.push(p.name()?)
+        if !p.take(",") { break }
+    }
+    if round { p.need(")")? }
+    if !p.is_word("in") { fail ScriptError { line, text: "после for нужно in" } }
+    p.step()
+    let source = p.snake_or()?
+    let list = p.help(.List, [source], line)
+    let ask: u64 = 0
+    while p.is_word("if") {
+        p.step()
+        let a = p.snake_or()?
+        ask = if ask == 0 { a } else { p.make(.And, ask, a, line) }
+    }
+    let more = p.is_word("for")
+    let result = if more { p.snake_made(e, value, from, line)? } else if value != 0 { p.add(Node { op: .MakeList, list: [e, value], line, number: 1.0 }) } else { e }
+    if ask != 0 {
+        let check = p.snake_taker(names, ask, from, line)
+        let call = p.add(Node { op: .Member, text: "filter", a: list, line, list: [] })
+        list = p.add(Node { op: .Call, a: call, list: [check], line })
+    }
+    let make = p.snake_taker(names, result, from, line)
+    let call = p.add(Node { op: .Member, text: "map", a: list, line, list: [] })
+    let out = p.add(Node { op: .Call, a: call, list: [make], line })
+    if more {
+        let flat = p.add(Node { op: .Member, text: "flat", a: out, line, list: [] })
+        out = p.add(Node { op: .Call, a: flat, list: [], line })
+    }
+    out
+}
+
+/// A function of one item whose parts get these names.
+pub fn Parser.snake_taker(mut p: Parser, names: Vec<str>, result: u64, from: u64, line: u64) -> u64 {
+    let back = p.make(.Return, result, 0, line)
+    let at: u64 = 0
+    if names.len() == 1 { at = p.close_function(from, [names[0].clone()], [0], false, back, true) } else {
+        let item = p.secret()
+        let list: Vec<u64> = []
+        for k in 0..names.len() {
+            let one = p.at_index(item, k, line)
+            list.push(p.add(Node { op: .Declare, text: names[k].clone(), a: one, line, list: [] }))
+        }
+        list.push(back)
+        let body = p.add(Node { op: .Block, list, line })
+        at = p.close_function(from, [item], [0], false, body, true)
+    }
+    p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+}
+
+/// `import random` and its functions by their Python names.
+priv fn python_part(owner: str, name: str) -> Option<Help> {
+    if owner == "random" {
+        if name == "random" || name == "uniform" { return .Some(.Between) }
+        if name == "randint" { return .Some(.BetweenWhole) }
+        if name == "choice" { return .Some(.Choice) }
+        if name == "shuffle" { return .Some(.Shuffle) }
+    }
+    .None
+}
+
+priv fn builtin(name: str, t: Tongue) -> Option<Help> {
+    if name == "len" { return .Some(.Length) }
+    if name == "range" { return .Some(.Range) }
+    if name == "print" || name == "prints" { return .Some(.Print) }
+    if name == "str" || name == "repr" { return .Some(.Words) }
+    if name == "float" { return .Some(.Number) }
+    if name == "int" { return .Some(.WholeNumber) }
+    if name == "bool" { return .Some(.Truth) }
+    if name == "min" { return .Some(.Least) }
+    if name == "max" { return .Some(.Most) }
+    if name == "round" { return .Some(.Round) }
+    if t is .GDScript {
+        if name == "randf" || name == "randf_range" { return .Some(.Between) }
+        if name == "randi_range" { return .Some(.BetweenWhole) }
+        return .None
+    }
+    if name == "sum" { return .Some(.Sum) }
+    if name == "sorted" { return .Some(.Sorted) }
+    if name == "reversed" { return .Some(.Reversed) }
+    if name == "enumerate" { return .Some(.Numbered) }
+    if name == "zip" { return .Some(.Zip) }
+    if name == "any" { return .Some(.Any) }
+    if name == "all" { return .Some(.All) }
+    if name == "list" || name == "tuple" { return .Some(.List) }
+    if name == "set" { return .Some(.Unique) }
+    if name == "dict" { return .Some(.Dict) }
+    if name == "type" { return .Some(.Kind) }
+    if name == "pow" { return .Some(.PowerOf) }
+    if name == "chr" { return .Some(.Character) }
+    if name == "ord" { return .Some(.Code) }
+    .None
+}
+
+pub fn Parser.snake_postfix(mut p: Parser) -> u64 fails { ScriptError } {
+    let e = p.snake_primary()?
+    while true {
+        let line = p.line()
+        if p.take(".") {
+            let text = p.name()?
+            // `self.speed` is the variable of the script, `self.position` belongs to the object.
+            if !p.inside.is_empty() && p.script.nodes[e].op is .Name && (p.script.nodes[e].text == "self" || p.script.nodes[e].text == "cls") { p.script.nodes[e].text = if p.script.nodes[e].text == "cls" { p.inside.clone() } else { "this" } } else if p.script.nodes[e].op is .Name && p.script.nodes[e].text == "self" {
+                if text == "transform" || text == "gameObject" || text == "rigidbody" || p.known.contains(text) || p.has_field(text) || p.is_sign("(") || p.tongue is .GDScript && !is_own_part(text) {
+                    e = p.word(text, line)
+                    continue
+                }
+                p.script.nodes[e].text = "transform"
+            }
+            e = p.add(Node { op: .Member, text, a: e, line, list: [] })
+        } else if p.is_sign("(") {
+            let list = p.snake_arguments()?
+            e = p.snake_call(e, move list, line)?
+        } else if p.take("[") {
+            let first: u64 = 0
+            let slice = p.is_sign(":")
+            if !slice { first = p.snake_expression()? }
+            if p.is_sign(":") {
+                let parts: [u64; 3] = [first, 0, 0]
+                for k in 1..3 {
+                    if !p.take(":") { break }
+                    if !p.is_sign(":") && !p.is_sign("]") { parts[k] = p.snake_expression()? }
+                }
+                p.need("]")?
+                let none = p.make(.Null, 0, 0, line)
+                e = p.help(.Slice, [e, if parts[0] == 0 { none } else { parts[0] }, if parts[1] == 0 { none } else { parts[1] }, if parts[2] == 0 { none } else { parts[2] }], line)
+            } else {
+                p.need("]")?
+                e = p.help(.Item, [e, first], line)
+            }
+        } else { break }
+    }
+    if p.script.nodes[e].op is .Name && p.script.nodes[e].text == "self" { p.script.nodes[e].text = if p.inside.is_empty() { "transform" } else { "this" } }
+    e
+}
+
+pub fn Parser.snake_call(mut p: Parser, what: u64, move list: Vec<u64>, line: u64) -> u64 fails { ScriptError } {
+    let t = p.tongue
+    if p.script.nodes[what].op is .Name {
+        let name = p.script.nodes[what].text.clone()
+        if name == "Vector3" || name == "Vector2" || name == "Color" { return p.add(Node { op: .NewVector, text: name, line, list }) }
+        if name == "cls" && !p.inside.is_empty() { p.script.nodes[what].text = p.inside.clone() }
+        if name == "isinstance" && list.len() == 2 && p.script.nodes[list[1]].op is .Name { return p.add(Node { op: .Is, text: p.script.nodes[list[1]].text.clone(), a: list[0], line, list: [] }) }
+        if !p.has_function(name) && !p.known.contains(name) {
+            if builtin(name, t) is .Some(h) { return p.help(h, move list, line) }
+            if (name == "map" || name == "filter") && list.len() == 2 {
+                let of = p.help(.List, [list[1]], line)
+                let to = p.add(Node { op: .Member, text: name, a: of, line, list: [] })
+                return p.add(Node { op: .Call, a: to, list: [list[0]], line })
+            }
+            let math = if name == "abs" || name == "sin" || name == "cos" || name == "tan" || name == "sqrt" || name == "floor" || name == "ceil" || name == "sign" || name == "atan2" || name == "pow" || name == "asin" || name == "acos" || name == "atan" { name.clone() } else { "" }
+            if !math.is_empty() && (t is .GDScript || name == "abs") { return p.static_call("Math", math, move list, line) }
+            if t is .GDScript {
+                if name == "lerp" || name == "clamp" || name == "move_toward" { return p.static_call("Mathf", if name == "lerp" { "Lerp" } else if name == "clamp" { "Clamp" } else { "MoveTowards" }, move list, line) }
+                if name == "deg_to_rad" || name == "rad_to_deg" {
+                    let k = p.make(.Number, 0, 0, line)
+                    p.script.nodes[k].number = if name == "deg_to_rad" { std.f32.PI / 180.0 } else { 180.0 / std.f32.PI }
+                    return p.make(.Multiply, list[0], k, line)
+                }
+                if name == "queue_free" {
+                    let me = p.word("gameObject", line)
+                    let to = p.word("Destroy", line)
+                    return p.add(Node { op: .Call, a: to, list: [me], line })
+                }
+                if name == "get_node" { return p.static_call("GameObject", "Find", move list, line) }
+                if name == "randomize" { return p.make(.Null, 0, 0, line) }
+            }
+        }
+    }
+    if p.script.nodes[what].op is .Member {
+        let owner = p.script.nodes[what].a
+        let name = p.script.nodes[what].text.clone()
+        if p.script.nodes[owner].op is .Name && t is .Python {
+            let from = p.script.nodes[owner].text.clone()
+            if python_part(from, name) is .Some(h) { return p.help(h, move list, line) }
+            if from == "math" {
+                if name == "radians" || name == "degrees" {
+                    let k = p.make(.Number, 0, 0, line)
+                    p.script.nodes[k].number = if name == "radians" { std.f32.PI / 180.0 } else { 180.0 / std.f32.PI }
+                    return p.make(.Multiply, list[0], k, line)
+                }
+                if name == "fmod" { return p.make(.Rest, list[0], list[1], line) }
+                return p.static_call("Math", if name == "fabs" { "abs" } else { name }, move list, line)
+            }
+        }
+        if t is .GDScript && name == "queue_free" {
+            let to = p.word("Destroy", line)
+            return p.add(Node { op: .Call, a: to, list: [owner], line })
+        }
+    }
+    p.add(Node { op: .Call, a: what, line, list })
+}
+
+pub fn Parser.static_call(mut p: Parser, owner: str, name: str, move list: Vec<u64>, line: u64) -> u64 {
+    let of = p.word(owner, line)
+    let to = p.add(Node { op: .Member, text: name.clone(), a: of, line, list: [] })
+    p.add(Node { op: .Call, a: to, list: move list, line })
+}
+
+/// Whether the script has a function of this name anywhere.
+pub fn Parser.has_function(p: Parser, name: str) -> bool {
+    for i in 1..p.tokens.len() {
+        if p.tokens[i].mark is .Name && p.tokens[i].text == name && p.tokens[i - 1].mark is .Name && (p.tokens[i - 1].text == "def" || p.tokens[i - 1].text == "func" || p.tokens[i - 1].text == "function" || p.tokens[i - 1].text == "fn") { return true }
+    }
+    false
+}
+
+pub fn Parser.snake_primary(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    let text = p.tokens[p.at].text.clone()
+    let gd = p.tongue is .GDScript
+    match p.tokens[p.at].mark {
+        .Number => {
+            let number = p.tokens[p.at].number
+            let whole = p.tokens[p.at].whole
+            p.step()
+            p.add(Node { op: .Number, number, whole, line, list: [] })
+        }
+        .Text => {
+            p.step()
+            // Texts that stand side by side are one.
+            while p.tokens[p.at].mark is .Text {
+                let more = p.tokens[p.at].text.clone()
+                text = "$text$more"
+                p.step()
+            }
+            p.words(text, line)
+        }
+        .Woven => {
+            p.step()
+            p.snake_woven(text, line)?
+        }
+        .Name => {
+            p.step()
+            if text == "True" || (gd && text == "true") { return p.make(.True, 0, 0, line) }
+            if text == "False" || (gd && text == "false") { return p.make(.False, 0, 0, line) }
+            if text == "None" || (gd && text == "null") { return p.make(.Null, 0, 0, line) }
+            if text == "true" || text == "false" || text == "null" { fail ScriptError { line, text: "в Python пишут True, False и None" } }
+            if text == "super" && !p.inside.is_empty() { return p.snake_super(line)? }
+            if text == "PI" && gd { return p.math_part("PI", line) }
+            if text == "math" && p.is_sign(".") && (p.peek(1).text == "pi" || p.peek(1).text == "inf" || p.peek(1).text == "tau") {
+                p.step()
+                let part = p.name()?
+                if part == "inf" { return p.word("Infinity", line) }
+                let pi = p.math_part("PI", line)
+                if part == "pi" { return pi }
+                let two = p.count_node(2.0, line)
+                return p.make(.Multiply, pi, two, line)
+            }
+            // Bare names of the object's own parts, as in Godot.
+            if gd && is_own_part(text) && text != "transform" && text != "gameObject" && text != "rigidbody" && !p.has_field(text) {
+                let me = p.word("transform", line)
+                return p.add(Node { op: .Member, text, a: me, line, list: [] })
+            }
+            p.word(text, line)
+        }
+        _ => {
+            if gd && p.take("$") {
+                // `$Door` and `$"Big door"` look for an object.
+                let name = p.tokens[p.at].text.clone()
+                p.step()
+                let what = p.words(name, line)
+                return p.static_call("GameObject", "Find", [what], line)
+            }
+            if gd && p.take("&") { return p.snake_primary()? }
+            if p.take("(") {
+                if p.take(")") { return p.add(Node { op: .MakeList, list: [], line, number: 1.0 }) }
+                let from = p.script.nodes.len()
+                let e = p.snake_several()?
+                if p.is_word("for") { e = p.snake_made(e, 0, from, line)? }
+                p.need(")")?
+                return e
+            }
+            if p.take("[") {
+                let list: Vec<u64> = []
+                while !p.is_sign("]") {
+                    let at = p.line()
+                    let from = p.script.nodes.len()
+                    if p.take("*") {
+                        let a = p.snake_expression()?
+                        list.push(p.make(.Spread, a, 0, at))
+                    } else {
+                        let e = p.snake_expression()?
+                        if p.is_word("for") {
+                            e = p.snake_made(e, 0, from, at)?
+                            p.need("]")?
+                            return e
+                        }
+                        list.push(e)
+                    }
+                    if !p.take(",") { break }
+                }
+                p.need("]")?
+                return p.add(Node { op: .MakeList, list, line, number: 1.0 })
+            }
+            if p.take("{") { return p.snake_dict(line)? }
+            fail ScriptError { line, text: "здесь нужно значение, а стоит: $text" }
+        }
+    }
+}
+
+pub fn Parser.math_part(mut p: Parser, name: str, line: u64) -> u64 {
+    let of = p.word("Mathf", line)
+    p.add(Node { op: .Member, text: name.clone(), a: of, line, list: [] })
+}
+
+/// `{"a": 1}`, `{1, 2}` and `{k: v for ...}`
+pub fn Parser.snake_dict(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    let list: Vec<u64> = []
+    let plain: Vec<u64> = []
+    while !p.is_sign("}") {
+        let at = p.line()
+        if p.take("**") {
+            let a = p.snake_expression()?
+            list.push(p.make(.Spread, a, 0, at))
+        } else {
+            let from = p.script.nodes.len()
+            // `{ name = 1 }` is fine in GDScript.
+            if p.tongue is .GDScript && p.tokens[p.at].mark is .Name && p.peek(1).text == "=" {
+                let text = p.name()?
+                p.step()
+                let a = p.snake_expression()?
+                list.push(p.add(Node { op: .Pair, text, a, line: at, list: [] }))
+                if !p.take(",") { break }
+                continue
+            }
+            let key = p.snake_expression()?
+            if p.take(":") {
+                let a = p.snake_expression()?
+                if p.is_word("for") {
+                    let made = p.snake_made(key, a, from, at)?
+                    p.need("}")?
+                    return p.help(.Dict, [made], line)
+                }
+                list.push(p.add(Node { op: .Pair, a, b: key, line: at, list: [] }))
+            } else { plain.push(key) }
+        }
+        if !p.take(",") { break }
+    }
+    p.need("}")?
+    if !plain.is_empty() {
+        let all = p.add(Node { op: .MakeList, list: plain, line, number: 1.0 })
+        return p.help(.Unique, [all], line)
+    }
+    p.add(Node { op: .MakeObject, line, list })
+}
+
+/// `f"text {value:.2f} text"` becomes a sum of texts.
+pub fn Parser.snake_woven(mut p: Parser, s: str, line: u64) -> u64 fails { ScriptError } {
+    let sum = p.words("", line)
+    let i: u64 = 0
+    let from: u64 = 0
+    while i <= s.len() {
+        let c: u8 = if i < s.len() { s.byte(i) } else { 0 }
+        if i < s.len() && (c == '{' || c == '}') && i + 1 < s.len() && s.byte(i + 1) == c {
+            let piece = p.words(unescaped(s[from..i + 1]), line)
+            sum = p.make(.Add, sum, piece, line)
+            i += 2
+            from = i
+            continue
+        }
+        if i == s.len() || c == '{' {
+            let piece = p.words(unescaped(s[from..i]), line)
+            sum = p.make(.Add, sum, piece, line)
+            if i == s.len() { break }
+            let start = i + 1
+            let depth: u64 = 0
+            let shape_at: Option<u64> = .None
+            i += 1
+            while i < s.len() {
+                let d = s.byte(i)
+                if d == '\'' || d == '"' {
+                    let (_a, _b, end) = quoted_end(s, i)
+                    i = end
+                    continue
+                }
+                if d == '(' || d == '[' || d == '{' { depth += 1 }
+                if d == '}' && depth == 0 { break }
+                if d == ')' || d == ']' || d == '}' { depth -= std.num.min(depth, 1) }
+                if d == ':' && depth == 0 && shape_at is .None { shape_at = .Some(i) }
+                i += 1
+            }
+            if i >= s.len() { fail ScriptError { line, text: "скобка { в тексте не закрыта" } }
+            let to = shape_at ?? i
+            let rest = std.mem.replace(mut p.tokens, snake_tokens(s[start..to], line, p.tongue, true)?)
+            let at = p.at
+            p.at = 0
+            let e = p.snake_expression()?
+            if p.is_sign("=") || p.is_sign("!") { p.step() }
+            p.tokens = move rest
+            p.at = at
+            if shape_at is .Some(k) {
+                let way = p.words(s[k + 1..i], line)
+                e = p.help(.Format, [way, e], line)
+            } else { e = p.help(.Words, [e], line) }
+            sum = p.make(.Add, sum, e, line)
+            i += 1
+            from = i
+            continue
+        }
+        i += 1
+    }
+    sum
+}

@@ -1,0 +1,283 @@
+/// The network when the engine keeps its hands off, and the word of the host.
+namespace engine
+
+pub struct Table {
+    games: Vec<Game>
+    lib: Library
+}
+
+pub fn Table.run(mut p: Table, steps: u64) {
+    for _k in 0..steps {
+        for a in 0..p.games.len() {
+            for (socket, bytes) in std.mem.replace(mut p.games[a].net.outbox, []) {
+                let b: u64 = if a == 0 { socket.to_u64() } else { 0 }
+                let back: i32 = if a == 0 { 1 } else { a.to_i32() }
+                if bytes.is_empty() {
+                    // The last words come first.
+                    p.games[b].net_read(p.lib, Input.none(), 0.0)
+                    p.games[b].net_gone(back)
+                } else { p.games[b].net.inbox.push((back, bytes.clone())) }
+            }
+        }
+        for n in 0..p.games.len() {
+            p.games[n].net_read(p.lib, Input.none(), 0.02)
+            p.games[n].update(Controls {}, 0.02)
+            p.games[n].think(p.lib, Input.none(), 0.02)
+            p.games[n].net_write(p.lib, 0.02)
+        }
+    }
+}
+
+pub fn Table.join(mut p: Table, n: u64) {
+    p.games[n].net_connecting()
+    p.games[0].net_came(n.to_i32())
+    p.games[n].net_came(1)
+}
+
+/// The floor, a player, a shared box in the air, a template of a shot, and the script of the table.
+priv fn table_scene() -> Scene {
+    let s = floor()
+    s.entities[0].name = "Пол"
+    let me = thing(.Cube, vec3(0.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Walker)
+    me.name = "Игрок"
+    me.script = "me.js"
+    me.online = .Player
+    s.entities.push(move me)
+    let box = thing(.Cube, vec3(5.0, 4.0, 5.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    box.name = "Ящик"
+    box.script = "me.js"
+    box.online = .Shared
+    s.entities.push(move box)
+    let shot = thing(.Sphere, vec3(0.0, 9.0, 0.0), vec3(0.2, 0.2, 0.2), .Ghost)
+    shot.name = "Пуля"
+    shot.prefab = true
+    s.entities.push(move shot)
+    let table = thing(.Cube, vec3(0.0, 20.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    table.name = "Стол"
+    table.script = "table.js"
+    s.entities.push(move table)
+    s.entities.push(Entity.fresh("Камера", .Camera, vec3(0.0, 3.0, 9.0), false))
+    s
+}
+
+const PIECE: str = "export let hp = 5; export let gold = 1; let secret = 0; let turns = 0; function Update() { turns += 1; } function Add(n) { hp += n; } function Place(x) { transform.position = new Vector3(x, 2, 2); } function Set(n) { hp = n; gold = n; secret = n; } function Only() { Network.Sync(gameObject, { move: false, only: ['secret'] }); }"
+
+priv fn desk_of(count: u64, script: str, manual: bool) -> Table {
+    let p = Table { games: [], lib: Library { scripts: [parse_script("me.js", PIECE), parse_script("table.js", script)] } }
+    for _n in 0..count { p.games.push(start_game(table_scene(), "a.json", [], p.lib)) }
+    if manual { for g in mut p.games { g.net.rules.set_all(false) } }
+    p.run(2)
+    p.games[0].net_open()
+    p.run(2)
+    p
+}
+
+pub fn Table.does(mut p: Table, n: u64, i: u64, what: str, args: Vec<Value>) {
+    for m in 0..p.games[n].minds.len() { if p.games[n].minds[m].object == i { p.games[n].call_with(p.lib, m, Input.none(), what, args.clone()) } }
+}
+
+pub fn Table.field(p: Table, n: u64, i: u64, name: str) -> str {
+    if p.games[n].field_of(i, name) is .Some((m, k)) { p.games[n].text_of(p.games[n].minds[m].slots[k].value) } else { "?" }
+}
+
+pub fn Table.calm(p: Table) -> bool {
+    for g in p.games { for x in g.log { if x.bad { return false } } }
+    true
+}
+
+priv fn count_of(g: Game, name: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..g.scene.entities.len() { if g.scene.entities[i].name == name && !g.gone[i] { n += 1 } }
+    n
+}
+
+test "by hand: the engine only connects and carries messages" {
+    let script = "let got = ''; let ready = 0; function OnPlayerReady(id) { ready = id; } function OnMessage(name, value, from) { got += name + value + '/' + from + ' '; } function Say(to) { Network.Send('а', 7, to); } function All() { Network.Send('всем', [1, 2]); } function Many() { Network.Send('трём', true, [1, 2, 3]); } function Quick(n) { Network.SendFast('б', n); }"
+    let p = desk_of(3, script, true)
+    // The rules of a guest do not matter: those of the host come with the welcome.
+    p.games[2].net.rules.set_all(true)
+    p.join(1)
+    p.run(10)
+    p.join(2)
+    p.run(10)
+    assert p.calm() && p.field(0, 4, "ready") == "3"
+    for n in 0..3 {
+        // Nobody has made players or taken things away, and every script runs on every computer.
+        assert count_of(p.games[n], "Игрок") == 1 && p.games[n].owner_of(2) == 0 && !p.games[n].foreign(2)
+        assert p.field(n, 2, "turns") != "0"
+        assert !p.games[n].net.rules.objects && !p.games[n].net.rules.fields
+    }
+    p.does(0, 2, "Place", [.Number(40.0)])
+    p.does(0, 2, "Set", [.Number(9.0)])
+    p.run(10)
+    assert p.games[1].world.colliders[2].position.x < 6.0 && p.field(1, 2, "hp") == "5"
+    // To the host, to one, to all others, to a list with the one who sends.
+    p.does(1, 4, "Say", [.Number(1.0)])
+    p.does(1, 4, "Say", [.Number(3.0)])
+    p.does(2, 4, "All", [])
+    p.run(4)
+    assert p.field(0, 4, "got") == "а7/2 всем[1, 2]/3 " && p.field(1, 4, "got") == "всем[1, 2]/3 " && p.field(2, 4, "got") == "а7/2 "
+    p.does(1, 4, "Many", [])
+    p.run(4)
+    for n in 0..3 { assert p.field(n, 4, "got").ends_with("трёмtrue/2 ") }
+    // Of quick messages the one that comes late is dropped.
+    p.does(1, 4, "Quick", [.Number(1.0)])
+    p.does(1, 4, "Quick", [.Number(2.0)])
+    let n = p.games[1].net.outbox.len()
+    p.games[1].net.outbox.swap(n - 1, n - 2)
+    p.run(4)
+    assert p.field(0, 4, "got").ends_with("б2/2 ") && !p.field(0, 4, "got").contains("б1/2")
+    // When the first goes, what it left stays.
+    assert p.games[0].net.players.len() == 3
+}
+
+test "by hand: one thing is given to the engine, another made without an owner" {
+    let script = "function Give(who) { Network.SetOwner(GameObject.Find('Ящик'), who); } let shot = null; function Shoot(owner) { shot = Network.Spawn('Пуля', new Vector3(1, 2, 3), owner); } function Away() { Network.Destroy(shot); }"
+    let p = desk_of(3, script, true)
+    p.join(1)
+    p.run(10)
+    p.does(0, 4, "Give", [.Number(2.0)])
+    p.run(6)
+    assert p.games[0].owner_of(2) == 2 && !p.games[1].foreign(2) && p.games[0].foreign(2)
+    p.does(0, 4, "Shoot", [.Number(0.0)])
+    p.run(4)
+    // Who comes later hears about both.
+    p.join(2)
+    p.run(10)
+    assert p.games[2].owner_of(2) == 2 && p.games[2].foreign(2)
+    for n in 0..3 { assert count_of(p.games[n], "Пуля") == 1 }
+    let i = p.games[2].scene.entities.len() - 1
+    assert p.games[2].owner_of(i) == 0 && p.games[2].number_of(i) != 0
+    // Nothing is told about the box, for all of that is off, until its script wants it.
+    p.does(1, 2, "Place", [.Number(-7.0)])
+    p.run(30)
+    assert p.games[0].world.colliders[2].position.x > 4.0
+    p.does(1, 2, "Only", [])
+    p.does(1, 2, "Set", [.Number(3.0)])
+    p.run(20)
+    assert p.field(0, 2, "secret") == "3" && p.field(2, 2, "secret") == "3" && p.field(0, 2, "hp") == "5"
+    p.does(0, 4, "Away", [])
+    p.run(4)
+    for n in 0..3 { assert count_of(p.games[n], "Пуля") == 0 }
+    // Back to nobody.
+    p.does(0, 4, "Give", [.Number(0.0)])
+    p.run(4)
+    for n in 0..3 { assert p.games[n].owner_of(2) == 0 && !p.games[n].foreign(2) }
+    assert p.calm()
+}
+
+const GUARD: str = "let got = ''; let why = ''; function OnDisconnected(w) { why = w; } function OnMessage(name) { got += name; } function AllowJoin(id, data) { if (data == 'вор') return 'Ворам нельзя'; return data != null; } function AllowMessage(name) { return name != 'мат'; } function AllowSet(name) { return name != 'счёт'; } function AllowCall(target, name) { return name != 'Add'; } function AllowMove(target, position) { return position.x < 20; } function AllowChange(target, name, value) { return name != 'gold' || value < 100; } function AllowSpawn(name, position, from) { return position.y < 50; } function AllowDestroy() { return false; } function AllowOwner() { return false; } function Say(w) { Network.Send(w, 0); } function Score(n) { Network.Set('счёт', n); Network.Set('день', n); } function Boom(y) { Network.Spawn('Пуля', new Vector3(0, y, 0)); } function Take() { Network.SetOwner(GameObject.Find('Ящик')); } function Kill() { Network.Destroy(GameObject.Find('Ящик')); } function Hit() { GameObject.Find('Ящик').Rpc('Add', 5); }"
+
+test "the host decides who comes and what is allowed" {
+    let p = desk_of(3, GUARD, false)
+    let card = Parcel { bytes: [] }
+    p.games[1].pack_value(mut card, .Text("вор"), 0)
+    p.games[1].net.card = card.bytes.clone()
+    p.join(1)
+    p.run(6)
+    assert p.games[1].net.id == 0 && p.field(1, 4, "why") == "Ворам нельзя"
+    p.games[1].net.outbox.clear()
+    p.join(2)
+    p.run(6)
+    // Without a card it is only "no".
+    assert p.games[2].net.id == 0 && p.field(2, 4, "why") == "Хозяин игры не пустил"
+    let good = Parcel { bytes: [] }
+    p.games[1].pack_value(mut good, .Text("Кот"), 0)
+    for n in [1u64, 2] {
+        p.games[n].net.card = good.bytes.clone()
+        p.join(n)
+        p.run(20)
+        assert p.games[n].net.id != 0
+    }
+    let f = Frame { locals: [], answer: .Null }
+    let who = p.games[2].net.players[1].to_f32()
+    let name = p.games[2].call_network(p.lib, Input.none(), "Info", [.Number(who)], f)?
+    assert name is .Text(t) && t == "Кот"
+    p.does(1, 4, "Say", [.Text("мат")])
+    p.does(1, 4, "Say", [.Text("привет")])
+    p.run(4)
+    assert p.field(0, 4, "got") == "привет" && p.field(2, 4, "got") == "привет"
+    p.does(1, 4, "Score", [.Number(5.0)])
+    p.run(4)
+    for n in 0..3 {
+        let score: Value = .Null
+        let day: Value = .Null
+        for (key, v) in p.games[n].net.vars { if key == "счёт" { score = v.clone() } else if key == "день" { day = v.clone() } }
+        assert score is .Null && day is .Number(x) && x == 5.0
+    }
+    p.does(1, 4, "Hit", [])
+    p.does(1, 4, "Take", [])
+    p.does(1, 4, "Kill", [])
+    p.does(1, 4, "Boom", [.Number(5.0)])
+    p.does(1, 4, "Boom", [.Number(90.0)])
+    p.run(8)
+    for n in 0..3 {
+        assert count_of(p.games[n], "Ящик") == 1 && p.games[n].owner_of(2) == 1 && count_of(p.games[n], "Пуля") == 1
+        if n != 1 { assert p.field(n, 2, "hp") == "5" }
+    }
+    // Our own player runs too far: the host puts it back, and the others never see it there.
+    let mine: u64 = 0
+    for i in p.games[1].first_count..p.games[1].scene.entities.len() { if p.games[1].scene.entities[i].name == "Игрок" && !p.games[1].foreign(i) { mine = i } }
+    let number = p.games[1].number_of(mine)
+    p.does(1, mine, "Place", [.Number(4.0)])
+    p.run(20)
+    p.does(1, mine, "Place", [.Number(900.0)])
+    p.does(1, mine, "Set", [.Number(500.0)])
+    p.run(20)
+    assert p.games[1].world.colliders[mine].position.x < 5.0 && p.field(1, mine, "gold") == "1" && p.field(1, mine, "hp") == "500"
+    for n in [0u64, 2] {
+        let .Some(i) = p.games[n].by_number(number) else { assert false; return }
+        assert std.f32.abs(p.games[n].world.colliders[i].position.x - 4.0) < 0.1 && p.field(n, i, "gold") == "1" && p.field(n, i, "hp") == "500"
+    }
+    assert p.calm()
+}
+
+test "single habits can be switched off, and everybody has the clock of the host" {
+    let script = "let scene = ''; function OnHostScene(name) { scene = name; } function Off() { Network.Rules({ leave: false, scene: false, delay: 0, rate: 60 }); } function Hear() { Network.On('к', (v, from) => { scene += v + ':' + from; }); } function Say() { Network.Send('к', 'я', 1); } function Bad() { Network.Rules({ foo: 1 }); }"
+    let p = desk_of(3, script, false)
+    p.does(0, 4, "Off", [])
+    p.games[0].net.clock = 100.0
+    p.join(1)
+    p.run(80)
+    p.join(2)
+    p.run(80)
+    assert p.games[1].net.rules.rate == 60 && p.games[2].net.rules.delay == 0.0 && p.games[1].net.rules.players
+    for n in [1u64, 2] { assert std.f32.abs(p.games[n].net.clock + p.games[n].net.ahead - p.games[0].net.clock) < 0.06 }
+    assert count_of(p.games[0], "Игрок") == 3
+    // The first guest goes; its player stays and is moved by the host now.
+    p.games[0].net_gone(1)
+    p.games[1].net_gone(1)
+    p.run(10)
+    assert count_of(p.games[0], "Игрок") == 3 && count_of(p.games[2], "Игрок") == 3
+    // Its own rules are back.
+    assert p.games[1].net.rules == NetRules {}
+    // The host goes to another scene alone.
+    let next = start_game(table_scene(), "b.json", [], p.lib)
+    next.net_from(p.games[0])
+    p.games[0] = move next
+    p.run(10)
+    assert p.games[2].next_scene is .None && p.field(2, 4, "scene") == p.games[0].name
+    // Messages reach it all the same.
+    p.does(0, 4, "Hear", [])
+    p.does(2, 4, "Say", [])
+    p.run(4)
+    assert p.field(0, 4, "scene") == "я:3" && p.calm()
+    // Alone a message to number 1 comes back.
+    p.does(1, 4, "Hear", [])
+    p.does(1, 4, "Say", [])
+    assert p.field(1, 4, "scene") == "я:1"
+    p.does(1, 4, "Bad", [])
+    assert !p.calm()
+}
+
+test "rules survive bytes and files" {
+    let r = NetRules { players: false, clips: false, rate: 33, delay: 0.25 }
+    let p = Parcel { bytes: [] }
+    r.write(mut p)
+    let o = Opener { bytes: p.bytes.clone() }
+    assert read_rules(mut o) == r && !o.bad
+    assert std.json.decode<Project>("{\"name\":\"А\"}")?.net == NetRules {}
+    let wild = NetRules { rate: 9999, delay: 50.0 }
+    wild.sane()
+    assert wild.rate == 120 && wild.delay == 1.0
+}

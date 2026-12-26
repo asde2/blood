@@ -1,0 +1,138 @@
+/// The window «Сборка»: the finished game for every system.
+namespace editor
+
+@derive(Copy, Eq)
+pub enum Target {
+    Windows
+    Linux
+    Web
+    Android
+    Mac
+    IPhone
+    Server
+}
+
+const TARGETS: [Target; 7] = [.Windows, .Linux, .Web, .Android, .Mac, .IPhone, .Server]
+
+pub struct BuildPad {
+    /// What is about to be built; the frame before says so.
+    pub next: Option<Target> = .None
+    wait: u32 = 0
+    /// What came out, by the places in `TARGETS`.
+    done: [str; 7] = ["", "", "", "", "", "", ""]
+}
+
+pub fn Target.title(t: Target) -> str {
+    match t {
+        .Windows => "Windows"
+        .Linux => "Linux и Steam Deck"
+        .Web => "Браузер"
+        .Android => "Android"
+        .Mac => "Mac"
+        .IPhone => "iPhone и iPad"
+        .Server => "Сервер"
+    }
+}
+
+priv fn Target.about(t: Target) -> str {
+    match t {
+        .Windows => "Папка с программой. Для Steam, itch.io или друга"
+        .Linux => "Архив с программой. Proton и Wine не нужны"
+        .Web => "Страница: itch.io, свой сайт, значок на телефоне без магазина"
+        .Android => "Файл .apk, готовый к установке на телефон или планшет"
+        .Mac => "Программа для Intel и Apple Silicon"
+        .IPhone => "Проект для Xcode: приложение из него собирают только на Mac"
+        .Server => "Программа без окна, к которой подключаются игроки. Windows и Linux"
+    }
+}
+
+priv fn Target.folder(t: Target) -> str {
+    match t {
+        .Windows => engine.PACKED_DIR.clone()
+        .Linux => engine.LINUX_DIR.clone()
+        .Web => engine.WEB_DIR.clone()
+        .Android => engine.ANDROID_DIR.clone()
+        .Mac => engine.MAC_DIR.clone()
+        .IPhone => engine.IPHONE_DIR.clone()
+        .Server => engine.SERVER_DIR.clone()
+    }
+}
+
+/// Begins to make the game for one system. The work itself waits until the words about it are seen.
+pub fn Editor.build(mut e: Editor, t: Target) {
+    if !(e.builds.next is .None) { return }
+    e.say("Собираю: ${t.title()}...")
+    e.builds.next = .Some(t)
+    e.builds.wait = 2
+}
+
+/// Call it in every frame: makes what was asked for. The folder with the game opens afterwards.
+pub fn Editor.build_now(mut e: Editor) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    if e.builds.next is .Some(t) {
+        if e.builds.wait == 0 {
+            e.builds.next = .None
+            e.make_game(t)
+        } else { e.builds.wait -= 1 }
+    }
+}
+
+priv fn Editor.make_game(mut e: Editor, t: Target) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    if t is .Server && !e.project.online() {
+        e.say("Сначала включи мультиплеер: Проект, Настройки проекта")
+        return
+    }
+    if e.dirty { e.save() }
+    if e.dirty { return }
+    let dir = t.folder()
+    let place: u64 = 0
+    for k in 0..7 { if TARGETS[k] == t { place = k } }
+    let minutes = (std.sys.Clock.wall().ns / 60_000_000_000).to_u64()
+    try {
+        e.project.save()?
+        let file = match t {
+            .Windows => {
+                engine.pack_game(ENGINE_DIR, e.project.exe_name())?
+                e.packed = true
+                e.project.exe_name()
+            }
+            .Linux => engine.pack_linux(ENGINE_DIR, e.project.name)?
+            .Web => engine.pack_web(ENGINE_DIR, e.project, minutes)?
+            .Android => engine.pack_android(ENGINE_DIR, e.project, minutes)?
+            .Mac => engine.pack_mac(ENGINE_DIR, e.project, minutes)?
+            .IPhone => engine.pack_iphone(ENGINE_DIR, e.project, minutes)?
+            .Server => {
+                engine.pack_server(ENGINE_DIR)?
+                "сервер"
+            }
+        }
+        e.builds.done[place] = "Готово: $dir, $file"
+        e.say("Готово: $file в папке $dir внутри проекта")
+        e.wants = .Some(Wanted { path: dir.clone(), folder: true })
+    } catch {
+        std.sys.IoError { .. } | std.os.Errno => {
+            e.builds.done[place] = ""
+            e.say(if t is .Windows | .Server { "Не удалось собрать: закрой запущенную игру или сервер и попробуй ещё раз" } else { "Не удалось собрать: рядом с редактором не хватает его файлов или место занято" })
+        }
+    }
+}
+
+pub fn Editor.build_panel(mut e: Editor, mut u: engine.Ui) needs { std.sys.Fs } {
+    let y: f32 = 76.0
+    u.text(30.0, y, "Готовая игра складывается в папку проекта. Там же лежит записка, как её запустить или выложить.", engine.DIM)
+    y += 36.0
+    let wide = std.f32.min(u.width - 60.0, 1000.0)
+    for k in 0..7 {
+        let t = TARGETS[k]
+        if t is .Server && !e.project.online() { continue }
+        u.rect(30.0, y, wide, 56.0, engine.PANEL)
+        u.text(46.0, y + 8.0, t.title(), engine.TEXT)
+        let now = e.builds.next is .Some(x) && x == t
+        let ready = !e.builds.done[k].is_empty()
+        u.text(46.0, y + 30.0, if now { "Собираю..." } else if ready { e.builds.done[k].clone() } else { t.about() }, if now || ready { engine.TEXT } else { engine.DIM })
+        if u.button(30.0 + wide - 126.0, y + 15.0, 110.0, if ready { "Заново" } else { "Собрать" }, now) && e.builds.next is .None {
+            e.build(t)
+        }
+        if ready && u.button(30.0 + wide - 242.0, y + 15.0, 110.0, "Папка", false) { e.wants = .Some(Wanted { path: t.folder(), folder: true }) }
+        y += 64.0
+    }
+}

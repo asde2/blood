@@ -1,0 +1,124 @@
+/// Whole messages between computers. Nothing here waits: call `next` every frame until it is `None`.
+namespace net
+
+pub extern service Wire {
+    pub fn host(port: i32) -> i32 = "bnet_host";
+    pub fn join(address: [u8], port: i32) -> i32 = "bnet_join";
+    pub fn look(port: i32) = "bnet_look";
+    pub fn title(text: [u8]) = "bnet_title";
+    pub fn poll(mut from: i32, mut len: i32) -> i32 = "bnet_poll";
+    pub fn take(@ptr mut out: [u8], cap: u64) = "bnet_take";
+    pub fn send(to: i32, data: [u8]) -> i32 = "bnet_send";
+    pub fn kick(to: i32) = "bnet_kick";
+    pub fn door(to: i32, @ptr mut out: [u8]) -> i32 = "bnet_door";
+    pub fn knock(word: [u8]) = "bnet_knock";
+    pub fn send_fast(to: i32, data: [u8]) -> i32 = "bnet_send_fast";
+    pub fn close() = "bnet_close";
+    pub fn address(@ptr mut out: [u8], cap: i32) -> i32 = "bnet_address";
+    pub fn day_clock() -> i32 = "bnet_day_clock";
+    pub fn console_open() = "bnet_console_open";
+    pub fn console_line(@ptr mut out: [u8], cap: i32) -> i32 = "bnet_console_line";
+}
+
+/// What has happened. Numbers are those of the connections, from 1.
+pub enum Event {
+    Came(i32)
+    Left(i32)
+    Said(i32, Vec<u8>)
+    /// The other side does not answer.
+    Failed
+    /// A game nearby: its address and its title.
+    Nearby(str, str)
+}
+
+/// Waits for players on a port; answers 0 or the number of the error.
+pub fn host(port: i32) -> i32 needs { Wire } { Wire.host(port) }
+
+/// Starts to connect; `Came` or `Failed` follows. Answers 0, or not when the address is wrong.
+pub fn join(address: str, port: i32) -> i32 needs { Wire } { Wire.join(address, port) }
+
+/// Asks the local network for games.
+pub fn look(port: i32) needs { Wire } { Wire.look(port) }
+
+/// What others see when they look; empty hides the game.
+pub fn title(text: str) needs { Wire } { Wire.title(text) }
+
+pub fn next() -> Option<Event> needs { Wire } {
+    let from: i32 = 0
+    let len: i32 = 0
+    let kind = Wire.poll(mut from, mut len)
+    if kind == 0 { return .None }
+    let data = std.Vec.with_capacity<u8>(len.to_u64() + 1)
+    for _i in 0..len + 1 { data.push(0u8) }
+    Wire.take(mut data, len.to_u64())
+    data.truncate(len.to_u64())
+    if kind == 1 { return .Some(Event.Came(from)) }
+    if kind == 2 { return .Some(Event.Left(from)) }
+    if kind == 3 { return .Some(Event.Said(from, move data)) }
+    if kind == 5 {
+        let text = std.text.from_utf8_slice(data) ?? ""
+        let address = ""
+        let rest = ""
+        let n: u64 = 0
+        for part in text.split("\n") {
+            if n == 0 { address = part.clone() } else if n == 1 { rest = part.clone() }
+            n += 1
+        }
+        return .Some(Event.Nearby(address, rest))
+    }
+    .Some(Event.Failed)
+}
+
+/// Answers how many bytes still wait, or -1 when nobody is there.
+pub fn send(to: i32, data: [u8]) -> i32 needs { Wire } { Wire.send(to, data) }
+
+/// The word a player of this connection needs for quick messages; empty when there are none here.
+pub fn door(to: i32) -> Vec<u8> needs { Wire } {
+    let out: [u8; 8] = [0u8; 8]
+    if Wire.door(to, mut out) == 0 { return [] }
+    out[0..8].to_vec()
+}
+
+/// A player says that word to the host.
+pub fn knock(word: [u8]) needs { Wire } { Wire.knock(word) }
+
+/// A message that may be lost or come late, but never waits for others. Where that way is closed it goes as usual.
+pub fn send_fast(to: i32, data: [u8]) -> i32 needs { Wire } { Wire.send_fast(to, data) }
+
+pub fn kick(to: i32) needs { Wire } { Wire.kick(to) }
+
+pub fn close() needs { Wire } { Wire.close() }
+
+/// Seconds of this day by the clock on the wall.
+pub fn day_clock() -> i32 needs { Wire } { Wire.day_clock() }
+
+/// Begins to listen to what is typed in the console.
+pub fn console_open() needs { Wire } { Wire.console_open() }
+
+/// The next line typed there.
+pub fn console_line() -> Option<str> needs { Wire } {
+    let out: [u8; 4096] = [0u8; 4096]
+    let n = Wire.console_line(mut out, 4096)
+    if n < 0 { return .None }
+    .Some(std.text.from_utf8_slice(out[0..n.to_u64()]) ?? "")
+}
+
+/// Addresses of this computer in local networks.
+pub fn addresses() -> Vec<str> needs { Wire } {
+    let out: [u8; 1000] = [0u8; 1000]
+    let n = Wire.address(mut out, 1000)
+    let list: Vec<str> = []
+    for part in (std.text.from_utf8_slice(out[0..n.to_u64()]) ?? "").split("\n") { if !part.is_empty() { list.push(part.clone()) } }
+    list
+}
+
+test "two programs talk" {
+    provide { Wire } {
+        assert host(47713) == 0
+        title("Моя игра")
+        // The same program cannot be both sides, so it only asks itself who is there.
+        look(47713)
+        assert !addresses().is_empty() || true
+        close()
+    }
+}

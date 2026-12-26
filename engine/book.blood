@@ -1,0 +1,235 @@
+/// Letters of fonts from files, drawn once for every size and kept in one picture.
+namespace engine
+
+const BOOK_SIDE: u64 = 1024
+
+priv struct Letter {
+    /// Where it stands in the picture.
+    x: u64
+    y: u64
+    w: u64
+    h: u64
+    left: f32
+    top: f32
+}
+
+priv struct Patch { x: u64, y: u64, w: u64, h: u64, dots: Vec<u8> }
+
+pub struct Book {
+    pub faces: Vec<Face> = []
+    /// Names of fonts that somebody asked for and that are not read yet, and those that cannot be.
+    pub asked: Vec<str> = []
+    pub bad: Vec<str> = []
+    /// A letter that no font here has was drawn: the program can look for a font with it.
+    pub lost: Option<u32> = .None
+    /// Other places to look for letters: fonts of the computer, for the editor.
+    pub more: Vec<str> = []
+    swept: bool = false
+    /// These many fonts at the end are only for letters that others do not have.
+    pub spare: u64 = 0
+    letters: Vec<Letter> = []
+    known: std.Map<u64, u64>
+    fresh: Vec<Patch> = []
+    x: u64 = 0
+    y: u64 = 0
+    row: u64 = 0
+    full: bool = false
+    pub texture: Option<gles.Texture> = .None
+}
+
+pub fn Book.new() -> Book { Book { known: std.Map.new() } }
+
+/// The number of a font by the name of its file without the ending. Unknown fonts are asked for.
+pub fn Book.find(mut b: Book, name: str) -> Option<u64> {
+    if name.is_empty() { return .None }
+    for i in 0..b.faces.len() { if b.faces[i].name == name { return .Some(i) } }
+    if !b.asked.contains(name) && !b.bad.contains(name) { b.asked.push(name.clone()) }
+    .None
+}
+
+/// The font that has a letter: the wanted one first.
+pub fn Book.holder(b: Book, want: Option<u64>, c: u32) -> Option<u64> {
+    if want is .Some(i) { if i < b.faces.len() && b.faces[i].has(c) { return .Some(i) } }
+    for i in 0..b.faces.len() { if b.faces[i].has(c) { return .Some(i) } }
+    .None
+}
+
+/// Reads the fonts that were asked for.
+pub fn Book.fetch(mut b: Book) needs { std.sys.Fs } {
+    if b.lost is .Some(c) {
+        b.lost = .None
+        if !b.swept {
+            // Any font of the project may have it, then those of the computer.
+            b.swept = true
+            for f in files_in(FONT_DIR, FONT_ENDINGS) {
+                let known = false
+                for x in b.faces { if x.name == bare_name(f) { known = true } }
+                if !known { let _ = b.add(bare_name(f), "$FONT_DIR/$f", true) }
+            }
+        }
+        while b.holder(.None, c) is .None && !b.more.is_empty() {
+            let path = b.more.remove(0) catch { _ => break }
+            let _ = b.add(path, path, true)
+        }
+    }
+    if b.asked.is_empty() { return }
+    let all = files_in(FONT_DIR, FONT_ENDINGS)
+    for name in std.mem.replace(mut b.asked, []) {
+        let done = false
+        for f in all {
+            if done || bare_name(f) != name { continue }
+            done = b.add(name, "$FONT_DIR/$f", false)
+        }
+        if !done { b.bad.push(name.clone()) }
+    }
+}
+
+/// Reads one file; a spare one is used only for letters that others do not have.
+pub fn Book.add(mut b: Book, name: str, path: str, spare: bool) -> bool needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) ?? []
+    if data.len() < 100 { return false }
+    let .Some(f) = read_face(name, move data) else { return false }
+    if spare {
+        b.faces.push(move f)
+        b.spare += 1
+    } else {
+        // Numbers of fonts change, and letters are kept by them.
+        let _ = try b.faces.insert(b.faces.len() - b.spare, move f)
+        b.forget()
+    }
+    true
+}
+
+/// Files may have changed.
+pub fn Book.reload(mut b: Book) {
+    b.faces = []
+    b.spare = 0
+    b.bad = []
+    b.asked = []
+    b.swept = false
+    b.forget()
+}
+
+pub fn Book.forget(mut b: Book) {
+    b.letters = []
+    b.known = std.Map.new()
+    b.fresh = []
+    b.x = 0
+    b.y = 0
+    b.row = 0
+    b.full = false
+}
+
+pub fn bare_name(file: str) -> str {
+    let end = file.len()
+    let from: u64 = 0
+    for i in 0..file.len() {
+        if file.byte(i) == '/' { from = i + 1 }
+        if file.byte(i) == '.' { end = i }
+    }
+    if end <= from { return file.clone() }
+    file[from..end].clone()
+}
+
+/// Where a letter stands in the picture; `None` is an empty one or no room.
+priv fn Book.letter(mut b: Book, face: u64, c: u32, size: u64) -> Option<u64> {
+    let key = (face << 40) | (c.to_u64() << 16) | size
+    if (try b.known.get(key)) is .Ok(i) { return if i == 0 { .None } else { .Some(i - 1) } }
+    let .Some(g) = b.faces[face].draw(c, size.to_f32()) else {
+        b.known.insert(key, 0)
+        return .None
+    }
+    // Rows of four points are what the video card takes.
+    let wide = (g.w + 3) / 4 * 4
+    if b.x + wide + 4 > BOOK_SIDE {
+        b.x = 0
+        b.y += b.row + 1
+        b.row = 0
+    }
+    if b.y + g.h + 1 > BOOK_SIDE || wide + 4 > BOOK_SIDE {
+        b.full = true
+        return .None
+    }
+    let dots: Vec<u8> = Vec.with_capacity(wide * g.h)
+    for y in 0..g.h { for x in 0..wide { dots.push(if x < g.w { g.dots[y * g.w + x] } else { 0 }) } }
+    b.fresh.push(Patch { x: b.x, y: b.y, w: wide, h: g.h, dots: move dots })
+    b.letters.push(Letter { x: b.x, y: b.y, w: g.w, h: g.h, left: g.left, top: g.top })
+    b.x += wide + 4
+    b.row = std.num.max(b.row, g.h)
+    b.known.insert(key, b.letters.len())
+    .Some(b.letters.len() - 1)
+}
+
+/// Gives new letters to the video card.
+pub fn Book.upload(mut b: Book) needs { gles.Gles, gles.Shim } {
+    if !b.fresh.is_empty() {
+        if b.texture is .None {
+            let t = gles.Texture.create()
+            t.bind(.Texture2D)
+            let empty: Vec<u8> = Vec.with_capacity(BOOK_SIDE * BOOK_SIDE)
+            for _i in 0..BOOK_SIDE * BOOK_SIDE { empty.push(0) }
+            t.upload_2d(0, .R8, BOOK_SIDE.to_i32(), BOOK_SIDE.to_i32(), .Red, .U8, empty)
+            t.set_filter(.Texture2D, .Linear, .Linear)
+            t.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+            b.texture = .Some(t)
+        }
+        if b.texture is .Some(t) { for p in b.fresh { t.sub_upload_2d(0, p.x.to_i32(), p.y.to_i32(), p.w.to_i32(), p.h.to_i32(), .Red, .U8, p.dots) } }
+        b.fresh = []
+    }
+}
+
+/// After the frame: a full picture begins again.
+pub fn Book.turn_page(mut b: Book) { if b.full { b.forget() } }
+
+// --- Words ---------------------------------------------------------------------
+
+/// How wide a text is with a font. `size` is the height of a line, as in `UI.Text`.
+pub fn Ui.words_width(mut u: Ui, font: str, s: str, size: f32) -> f32 {
+    let want = u.book.find(font)
+    if want is .None { return text_width(s) * size / LETTER }
+    let w: f32 = 0.0
+    for c in s.chars() { w += if u.book.holder(want, c) is .Some(f) { u.book.faces[f].step(c) * size * EM } else { glyph_step(glyph_index(c)) * size / LETTER } }
+    w
+}
+
+/// Letters of a font are this part of the height of a line.
+pub const EM: f32 = 0.70
+/// And stand on a line this far from its top.
+const BASE: f32 = 0.75
+
+/// Words with a font of the project; an empty name is the font of the engine.
+pub fn Ui.words(mut u: Ui, font: str, x: f32, y: f32, s: str, size: f32, c: Rgba) {
+    let want = u.book.find(font)
+    if want is .None {
+        u.title(x, y, s, size / LETTER, c)
+        return
+    }
+    let px = x
+    for code in s.chars() {
+        if u.book.holder(want, code) is .Some(f) {
+            u.put_letter(f, code, px, y, size, c)
+            px += u.book.faces[f].step(code) * size * EM
+        } else {
+            u.put_old_letter(px, y, code, size / LETTER, c)
+            px += glyph_step(glyph_index(code)) * size / LETTER
+        }
+    }
+}
+
+/// One letter of a font: `y` is the top of the line.
+pub fn Ui.put_letter(mut u: Ui, face: u64, code: u32, x: f32, y: f32, size: f32, c: Rgba) {
+    // Drawn as large as it is seen, so it is sharp.
+    let real = size * EM * u.zoom
+    let dots = std.f32.clamp(std.f32.round(real), 6.0, 160.0)
+    let .Some(i) = u.book.letter(face, code, dots.to_u64()) else { return }
+    let l = u.book.letters[i]
+    let k = size * EM / dots
+    let side = BOOK_SIDE.to_f32()
+    let line = std.f32.round((y + size * BASE) * u.zoom) / u.zoom
+    let left = std.f32.round(x * u.zoom) / u.zoom
+    u.quad(left + l.left * k, line - l.top * k, l.w.to_f32() * k, l.h.to_f32() * k, [l.x.to_f32() / side, l.y.to_f32() / side, l.w.to_f32() / side, l.h.to_f32() / side], c, BOOK_LETTER)
+}
+
+test "names of fonts" {
+    assert bare_name("a/b/Inter.v2.ttf") == "Inter.v2" && bare_name("Inter") == "Inter" && bare_name("x.otf") == "x"
+}

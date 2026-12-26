@@ -1,0 +1,253 @@
+{
+ "languages": [
+  "ru",
+  "en"
+ ],
+ "rows": [
+  {
+   "key": "trader",
+   "texts": [
+    "Торговец",
+    "Trader"
+   ]
+  },
+  {
+   "key": "talk_hint",
+   "texts": [
+    "E: поговорить",
+    "E: talk"
+   ]
+  },
+  {
+   "key": "t_hello",
+   "texts": [
+    "Привет, путник! За теми воротами лежит клад, а ключ есть только у меня. Отдам за 5 монет.",
+    "Hello, traveller! There is a treasure behind that gate, and only I have the key. Five coins and it is yours."
+   ]
+  },
+  {
+   "key": "t_buy",
+   "texts": [
+    "Держи 5 монет",
+    "Here are five coins"
+   ]
+  },
+  {
+   "key": "t_poor",
+   "texts": [
+    "У меня пока {Игрок.coins} {Игрок.coins|монета|монеты|монет}",
+    "I have only {Игрок.coins} {Игрок.coins|coin|coins} so far"
+   ]
+  },
+  {
+   "key": "t_who",
+   "texts": [
+    "А почему ты сам не заберёшь клад?",
+    "Why not take the treasure yourself?"
+   ]
+  },
+  {
+   "key": "t_bye",
+   "texts": [
+    "Я пойду",
+    "I have to go"
+   ]
+  },
+  {
+   "key": "t_sold",
+   "texts": [
+    "Приятно иметь с тобой дело. Ворота прямо за домами.",
+    "A pleasure. The gate is right behind the houses."
+   ]
+  },
+  {
+   "key": "t_later",
+   "texts": [
+    "Собери монеты на поляне, их там семь.",
+    "Pick up the coins on the lawn, there are seven of them."
+   ]
+  },
+  {
+   "key": "t_story",
+   "texts": [
+    "Мне за прилавком спокойнее. Там, говорят, гремит.",
+    "I like it better behind my counter. They say it rumbles there."
+   ]
+  },
+  {
+   "key": "t_luck",
+   "texts": [
+    "Удачи!",
+    "Good luck!"
+   ]
+  },
+  {
+   "key": "t_come",
+   "texts": [
+    "Заходи, если передумаешь.",
+    "Come back if you change your mind."
+   ]
+  },
+  {
+   "key": "t_go",
+   "texts": [
+    "Ключ у тебя, иди к воротам!",
+    "You have the key, go to the gate!"
+   ]
+  },
+  {
+   "key": "gate_closed",
+   "texts": [
+    "Ворота заперты. Ключ, кажется, у торговца",
+    "The gate is locked. The trader seems to have the key"
+   ]
+  },
+  {
+   "key": "c_start",
+   "texts": [
+    "Маленькая деревня, большие ворота и ни одной живой души. Кроме торговца.",
+    "A small village, a big gate and not a living soul. Except the trader."
+   ]
+  },
+  {
+   "key": "c_key",
+   "texts": [
+    "Ключ поворачивается с трудом...",
+    "The key turns with difficulty..."
+   ]
+  },
+  {
+   "key": "c_gold",
+   "texts": [
+    "Так вот что они прятали!",
+    "So that is what they were hiding!"
+   ]
+  },
+  {
+   "key": "goal_coins",
+   "texts": [
+    "Собери 5 монет",
+    "Collect 5 coins"
+   ]
+  },
+  {
+   "key": "goal_trader",
+   "texts": [
+    "Поговори с торговцем",
+    "Talk to the trader"
+   ]
+  },
+  {
+   "key": "goal_gate",
+   "texts": [
+    "Иди к воротам",
+    "Go to the gate"
+   ]
+  },
+  {
+   "key": "pause",
+   "texts": [
+    "Пауза",
+    "Paused"
+   ]
+  },
+  {
+   "key": "go_on",
+   "texts": [
+    "Продолжить",
+    "Continue"
+   ]
+  },
+  {
+   "key": "settings",
+   "texts": [
+    "Настройки",
+    "Settings"
+   ]
+  },
+  {
+   "key": "quit",
+   "texts": [
+    "Выход",
+    "Quit"
+   ]
+  },
+  {
+   "key": "sounds",
+   "texts": [
+    "Звуки",
+    "Sounds"
+   ]
+  },
+  {
+   "key": "music",
+   "texts": [
+    "Музыка",
+    "Music"
+   ]
+  },
+  {
+   "key": "mouse",
+   "texts": [
+    "Мышь",
+    "Mouse"
+   ]
+  },
+  {
+   "key": "quality",
+   "texts": [
+    "Качество",
+    "Quality"
+   ]
+  },
+  {
+   "key": "language",
+   "texts": [
+    "Язык",
+    "Language"
+   ]
+  },
+  {
+   "key": "low",
+   "texts": [
+    "Низко",
+    "Low"
+   ]
+  },
+  {
+   "key": "medium",
+   "texts": [
+    "Средне",
+    "Medium"
+   ]
+  },
+  {
+   "key": "high",
+   "texts": [
+    "Высоко",
+    "High"
+   ]
+  },
+  {
+   "key": "ultra",
+   "texts": [
+    "Ультра",
+    "Ultra"
+   ]
+  },
+  {
+   "key": "done",
+   "texts": [
+    "Готово",
+    "Done"
+   ]
+  },
+  {
+   "key": "no_save",
+   "texts": [
+    "Такого сохранения нет",
+    "There is no such save"
+   ]
+  }
+ ]
+}

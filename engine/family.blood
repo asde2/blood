@@ -1,0 +1,372 @@
+/// Groups: objects that follow another one. All places are kept in the world,
+/// so a change of a parent is handed down to its children.
+namespace engine
+
+/// Where something is, how it is turned, and its size.
+@derive(Copy, Eq, Show)
+pub struct Pose {
+    pub position: Vec3
+    pub axes: [Vec3; 3]
+    pub scale: Vec3
+}
+
+pub fn Entity.pose(e: Entity) -> Pose {
+    let o = e.orientation()
+    Pose { position: e.position, axes: [o.axis(0), o.axis(1), o.axis(2)], scale: e.scale }
+}
+
+priv fn along(axes: [Vec3; 3], v: Vec3) -> Vec3 { axes[0].scale(v.x).add(axes[1].scale(v.y)).add(axes[2].scale(v.z)) }
+
+priv fn against(axes: [Vec3; 3], v: Vec3) -> Vec3 { vec3(v.dot(axes[0]), v.dot(axes[1]), v.dot(axes[2])) }
+
+/// A point of the world as the pose sees it.
+pub fn Pose.inward(p: Pose, v: Vec3) -> Vec3 {
+    let q = against(p.axes, v.sub(p.position))
+    vec3(q.x / std.f32.max(p.scale.x, MIN_SCALE), q.y / std.f32.max(p.scale.y, MIN_SCALE), q.z / std.f32.max(p.scale.z, MIN_SCALE))
+}
+
+pub fn Pose.outward(p: Pose, v: Vec3) -> Vec3 { p.position.add(along(p.axes, vec3(v.x * p.scale.x, v.y * p.scale.y, v.z * p.scale.z))) }
+
+/// Where a child goes when its parent goes from `from` to `to`.
+pub fn Pose.carried(child: Pose, from: Pose, to: Pose) -> Pose {
+    let out = child
+    out.position = to.outward(from.inward(child.position))
+    if from.axes != to.axes {
+        for k in 0..3 { out.axes[k] = along(to.axes, against(from.axes, child.axes[k])) }
+    }
+    if from.scale != to.scale {
+        let r = vec3(to.scale.x / from.scale.x, to.scale.y / from.scale.y, to.scale.z / from.scale.z)
+        let n: [f32; 3] = [1.0; 3]
+        for k in 0..3 {
+            let a = against(from.axes, child.axes[k])
+            n[k] = vec3(a.x * r.x, a.y * r.y, a.z * r.z).length()
+        }
+        out.scale = sane_scale(vec3(child.scale.x * n[0], child.scale.y * n[1], child.scale.z * n[2]))
+    }
+    out
+}
+
+/// Gives an object the place, turn and size of a pose. The angles change only when the turn does.
+pub fn Entity.take_pose(mut e: Entity, was: Pose, now: Pose) {
+    e.position = now.position
+    e.scale = now.scale
+    if was.axes != now.axes { e.rotation = angles(now.axes) }
+}
+
+pub fn Entity.parent_index(e: Entity) -> Option<u64> { if e.parent < 0 { .None } else { .Some(e.parent.to_u64()) } }
+
+/// Drops parents that cannot be right: missing ones and rings.
+pub fn Scene.mend_family(mut s: Scene) {
+    let n = s.entities.len()
+    for i in 0..n {
+        let k = s.entities[i].parent
+        if k < 0 { continue }
+        let steps: u64 = 0
+        while k >= 0 && k.to_u64() < n && k.to_u64() != i && steps <= n {
+            k = s.entities[k.to_u64()].parent
+            steps += 1
+        }
+        if k >= 0 { s.entities[i].parent = -1 }
+    }
+}
+
+pub fn Scene.children(s: Scene, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0..s.entities.len() { if s.entities[k].parent == i.to_i32() { out.push(k) } }
+    out
+}
+
+/// All children, their children and so on; parents come first.
+pub fn Scene.offspring(s: Scene, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.entities.is_empty() { return out }
+    let at: u64 = 0
+    let now = i
+    while true {
+        for k in s.children(now) { out.push(k) }
+        if at >= out.len() { return out }
+        now = out[at]
+        at += 1
+    }
+    out
+}
+
+/// Whether `a` is `b` or stands somewhere above it.
+pub fn Scene.holds(s: Scene, a: u64, b: u64) -> bool {
+    let k: i32 = b.to_i32()
+    while k >= 0 {
+        if k.to_u64() == a { return true }
+        k = s.entities[k.to_u64()].parent
+    }
+    false
+}
+
+/// Hidden in the editor, alone or with something above it.
+pub fn Scene.unseen(s: Scene, i: u64) -> bool {
+    let k: i32 = i.to_i32()
+    while k >= 0 {
+        if s.entities[k.to_u64()].unseen { return true }
+        k = s.entities[k.to_u64()].parent
+    }
+    false
+}
+
+/// Clicks in the editor go past it: it is hidden there or locked.
+pub fn Scene.kept_back(s: Scene, i: u64) -> bool {
+    let k: i32 = i.to_i32()
+    while k >= 0 {
+        if s.entities[k.to_u64()].unseen || s.entities[k.to_u64()].locked { return true }
+        k = s.entities[k.to_u64()].parent
+    }
+    false
+}
+
+/// Whether an object and everything above it is switched on.
+pub fn Scene.shown(s: Scene, i: u64) -> bool {
+    let k: i32 = i.to_i32()
+    while k >= 0 {
+        if !s.entities[k.to_u64()].visible { return false }
+        k = s.entities[k.to_u64()].parent
+    }
+    true
+}
+
+/// Whether an object is a template or a part of one.
+pub fn Scene.is_template(s: Scene, i: u64) -> bool {
+    let k: i32 = i.to_i32()
+    while k >= 0 {
+        if s.entities[k.to_u64()].prefab { return true }
+        k = s.entities[k.to_u64()].parent
+    }
+    false
+}
+
+/// Moves the children after object `i` has left the pose `was`.
+pub fn Scene.hand_down(mut s: Scene, i: u64, was: Pose) {
+    let now = s.entities[i].pose()
+    if now == was { return }
+    for k in s.offspring(i) {
+        let old = s.entities[k].pose()
+        s.entities[k].take_pose(old, old.carried(was, now))
+    }
+}
+
+/// Takes objects out of the list. Their children stay and move one step up.
+pub fn Scene.take_out(mut s: Scene, which: Vec<u64>) {
+    let place: Vec<i32> = []
+    let left: i32 = 0
+    for i in 0..s.entities.len() {
+        if which.contains(i) { place.push(-1) } else {
+            place.push(left)
+            left += 1
+        }
+    }
+    let kept: Vec<Entity> = []
+    for i in 0..s.entities.len() {
+        if place[i] < 0 { continue }
+        let k = s.entities[i].parent
+        while k >= 0 && place[k.to_u64()] < 0 { k = s.entities[k.to_u64()].parent }
+        let e = s.entities[i].clone()
+        e.parent = if k < 0 { -1 } else { place[k.to_u64()] }
+        kept.push(move e)
+    }
+    s.entities = move kept
+}
+
+/// The corners of the space a group takes: least and most coordinates of its members.
+pub fn Scene.bounds(s: Scene, i: u64) -> Option<(Vec3, Vec3)> {
+    let least = vec3(std.f32.INFINITY, std.f32.INFINITY, std.f32.INFINITY)
+    let most = least.scale(-1.0)
+    let any = false
+    for k in s.offspring(i) {
+        if s.entities[k].shape is .Group { continue }
+        any = true
+        let p = s.entities[k].pose()
+        let half = vec3(0.0, 0.0, 0.0)
+        for a in 0..3 {
+            let size = component_of(p.scale, a) * 0.5
+            half = half.add(vec3(std.f32.abs(p.axes[a].x), std.f32.abs(p.axes[a].y), std.f32.abs(p.axes[a].z)).scale(size))
+        }
+        let lo = p.position.sub(half)
+        let hi = p.position.add(half)
+        least = vec3(std.f32.min(least.x, lo.x), std.f32.min(least.y, lo.y), std.f32.min(least.z, lo.z))
+        most = vec3(std.f32.max(most.x, hi.x), std.f32.max(most.y, hi.y), std.f32.max(most.z, hi.z))
+    }
+    if any { .Some((least, most)) } else { .None }
+}
+
+pub fn component_of(v: Vec3, axis: u64) -> f32 { if axis == 0 { v.x } else if axis == 1 { v.y } else { v.z } }
+
+// --- While the game runs --------------------------------------------------------
+
+/// Where an object is now.
+pub fn Game.pose(g: Game, i: u64) -> Pose {
+    Pose { position: g.world.colliders[i].position, axes: g.world.colliders[i].axes, scale: g.sizes[i] }
+}
+
+/// The children of an object that are in the level.
+pub fn Game.children(g: Game, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in g.kids[i] { if !g.gone[k] && !g.scene.entities[k].block { out.push(k) } }
+    out
+}
+
+/// Puts an object under another one, or under none.
+pub fn Game.adopt(mut g: Game, i: u64, parent: Option<u64>) {
+    if g.scene.entities[i].parent_index() is .Some(old) {
+        let rest: Vec<u64> = []
+        for k in g.kids[old] { if k != i { rest.push(k) } }
+        g.kids[old] = move rest
+    }
+    g.scene.entities[i].parent = -1
+    let .Some(p) = parent else { return }
+    if g.scene.holds(i, p) { return }
+    if g.kids[p].is_empty() {
+        g.past[p] = g.pose(p)
+        if !g.heads.contains(p) { g.heads.push(p) }
+    }
+    g.scene.entities[i].parent = p.to_i32()
+    g.kids[p].push(i)
+}
+
+/// Moves children after their parents. Cheap when nothing moved.
+pub fn Game.follow(mut g: Game) {
+    for h in 0..g.heads.len() {
+        let i = g.heads[h]
+        // The others are reached from above.
+        if g.scene.entities[i].parent < 0 { g.follow_from(i) }
+    }
+}
+
+priv fn Game.follow_from(mut g: Game, i: u64) {
+    let was = g.past[i]
+    let now = g.pose(i)
+    let moved = was != now
+    g.past[i] = now
+    for n in 0..g.kids[i].len() {
+        let k = g.kids[i][n]
+        // Loose bodies go their own way.
+        if moved && g.world.speed_of(k) is .None {
+            let from = g.world.colliders[k].position
+            g.take_pose(k, g.pose(k).carried(was, now))
+            let v = g.world.colliders[k].position.sub(from).scale(1.0 / std.f32.max(g.last_step, 0.001))
+            g.world.colliders[k].velocity = if v.length() < 60.0 { v } else { vec3(0.0, 0.0, 0.0) }
+            g.carried[k] = true
+        } else if g.carried[k] {
+            g.world.colliders[k].velocity = vec3(0.0, 0.0, 0.0)
+            g.carried[k] = false
+        }
+        if !g.kids[k].is_empty() { g.follow_from(k) }
+    }
+}
+
+/// Puts an object where a pose is.
+pub fn Game.take_pose(mut g: Game, i: u64, p: Pose) {
+    if p.scale != g.sizes[i] { g.resize(i, p.scale) }
+    g.world.colliders[i].axes = p.axes
+    if p.position != g.world.colliders[i].position { g.place(i, p.position) }
+}
+
+/// The place of an object as its parent sees it.
+pub fn Game.local_position(g: Game, i: u64) -> Vec3 {
+    let p = g.world.colliders[i].position
+    if g.scene.entities[i].parent_index() is .Some(k) { g.pose(k).inward(p) } else { p }
+}
+
+pub fn Game.set_local_position(mut g: Game, i: u64, v: Vec3) {
+    let p = if g.scene.entities[i].parent_index() is .Some(k) { g.pose(k).outward(v) } else { v }
+    g.place(i, p)
+}
+
+/// The turn of an object as its parent sees it, in degrees.
+pub fn Game.local_angles(g: Game, i: u64) -> Vec3 {
+    let axes = g.world.colliders[i].axes
+    if g.scene.entities[i].parent_index() is .Some(k) {
+        let above = g.world.colliders[k].axes
+        for n in 0..3 { axes[n] = against(above, axes[n]) }
+    }
+    angles(axes)
+}
+
+pub fn Game.set_local_angles(mut g: Game, i: u64, degrees: Vec3) {
+    let o = turn_matrix(degrees)
+    let axes: [Vec3; 3] = [o.axis(0), o.axis(1), o.axis(2)]
+    if g.scene.entities[i].parent_index() is .Some(k) {
+        let above = g.world.colliders[k].axes
+        for n in 0..3 { axes[n] = along(above, axes[n]) }
+    }
+    g.world.colliders[i].axes = axes
+}
+
+/// Switches an object and everything under it on or off.
+pub fn Game.set_active(mut g: Game, i: u64, on: bool) {
+    g.net_active(i, on)
+    g.off[i] = !on
+    let family: Vec<u64> = [i]
+    let at: u64 = 0
+    while at < family.len() {
+        for k in g.kids[family[at]] { family.push(k) }
+        at += 1
+    }
+    for k in family {
+        let hidden = false
+        let up: i32 = k.to_i32()
+        while up >= 0 {
+            if g.off[up.to_u64()] { hidden = true }
+            up = g.scene.entities[up.to_u64()].parent
+        }
+        if hidden && !g.gone[k] { g.erase(k) }
+        if !hidden && g.gone[k] {
+            g.gone[k] = false
+            g.fates[k].dead = false
+            g.world.colliders[k].solid = g.is_solid(k)
+            // What fell before falls again.
+            if g.scene.entities[k].body is .Dynamic && !g.foreign(k) { g.world.loosen(k) }
+        }
+    }
+}
+
+/// Whether others bump into an object. Parts of something that walks or falls do not hold it up.
+pub fn Game.is_solid(g: Game, i: u64) -> bool {
+    if g.scene.entities[i].body is .Ghost || g.scene.entities[i].shape.is_device() { return false }
+    if g.scene.entities[i].body is .Dynamic { return true }
+    let up = g.scene.entities[i].parent
+    while up >= 0 {
+        if g.scene.entities[up.to_u64()].body is .Walker | .Dynamic { return false }
+        up = g.scene.entities[up.to_u64()].parent
+    }
+    true
+}
+
+/// A copy of an object with everything under it; answers all of them, the object itself first.
+pub fn Game.spawn_family(mut g: Game, i: u64, position: Vec3) -> Vec<u64> {
+    let was = g.pose(i)
+    let from: Vec<u64> = [i]
+    let at: u64 = 0
+    while at < from.len() {
+        for k in g.kids[from[at]] { if !g.off[k] { from.push(k) } }
+        at += 1
+    }
+    let to = was
+    to.position = position
+    let out: Vec<u64> = []
+    let parents: Vec<i32> = []
+    for k in from { parents.push(g.scene.entities[k].parent) }
+    for n in 0..from.len() {
+        let k = from[n]
+        let p = if n == 0 { to } else { g.pose(k).carried(was, to) }
+        let e = g.scene.entities[k].clone()
+        e.parent = -1
+        e.scale = p.scale
+        let c = g.spawn_copy(e, p.position)
+        g.world.colliders[c].axes = p.axes
+        g.fates[c].from = k.to_i32()
+        g.fates[c].born = true
+        out.push(c)
+    }
+    for n in 1..from.len() {
+        for m in 0..n { if from[m].to_i32() == parents[n] { g.adopt(out[n], .Some(out[m])) } }
+        g.world.colliders[out[n]].solid = g.is_solid(out[n])
+    }
+    out
+}

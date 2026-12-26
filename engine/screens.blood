@@ -1,0 +1,552 @@
+/// Screens put together in the editor: menus, health bars, shops. A screen is a file in `assets/screens`,
+/// a tree of parts, each held by a side of the one it lies in.
+namespace engine
+
+pub const SCREEN_DIR: str = "assets/screens"
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum WidgetKind {
+    Panel
+    Words
+    Button
+    Picture
+    /// Shows how much of something there is.
+    Bar
+    Slider
+    /// On or off.
+    Switch
+    Field
+    /// One of several words, with arrows.
+    Choice
+    /// These put what lies in them one after another.
+    Row
+    Column
+    Grid
+    /// A column that can be longer than its place.
+    Scroll
+}
+
+pub const PARTS_ALL: [WidgetKind; 13] = [.Panel, .Words, .Button, .Picture, .Bar, .Slider, .Switch, .Field, .Choice, .Row, .Column, .Grid, .Scroll]
+pub const PART_TITLES: [str; 13] = ["Панель", "Надпись", "Кнопка", "Картинка", "Полоска", "Ползунок", "Галочка", "Поле ввода", "Выбор", "Ряд", "Столбец", "Сетка", "Прокрутка"]
+
+pub fn WidgetKind.number(p: WidgetKind) -> u64 {
+    for k in 0..13 { if PARTS_ALL[k] == p { return k } }
+    0
+}
+
+pub fn WidgetKind.title(p: WidgetKind) -> str { PART_TITLES[p.number()].clone() }
+
+pub fn WidgetKind.holds_many(p: WidgetKind) -> bool { p is .Row | .Column | .Grid | .Scroll }
+
+pub fn WidgetKind.pressed(p: WidgetKind) -> bool { p is .Button | .Slider | .Switch | .Field | .Choice }
+
+/// What a button does.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Deed {
+    Nothing
+    Open
+    /// Opens another screen instead of this one.
+    Change
+    Close
+    Scene
+    Again
+    Quit
+    /// What is written in the words of `facts.blood`.
+    Do
+    Event
+    Save
+    Load
+    Language
+    Link
+    Talk
+    Film
+}
+
+pub const DEEDS: [Deed; 15] = [.Nothing, .Open, .Change, .Close, .Scene, .Again, .Quit, .Do, .Event, .Save, .Load, .Language, .Link, .Talk, .Film]
+pub const DEED_TITLES: [str; 15] = ["Ничего", "Открыть экран поверх", "Перейти на экран", "Закрыть этот экран", "Начать сцену", "Начать сцену заново", "Выйти из игры", "Выполнить действие", "Послать сигнал", "Сохранить игру", "Загрузить сохранение", "Сменить язык", "Открыть ссылку", "Начать диалог", "Включить катсцену"]
+
+pub fn Deed.number(d: Deed) -> u64 {
+    for k in 0..15 { if DEEDS[k] == d { return k } }
+    0
+}
+
+/// To which side of its place a part is held.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Hold {
+    Low
+    Middle
+    High
+    /// To both, so it grows with its place: then the size is the margin on the other side.
+    Both
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Widget {
+    pub id: u32
+    /// 0 is the screen itself.
+    pub parent: u32 = 0
+    pub kind: WidgetKind = .Panel
+    pub name: str = ""
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 200.0
+    pub h: f32 = 50.0
+    pub across: Hold = .Low
+    pub along: Hold = .Low
+    pub text: str = ""
+    pub size: f32 = 24.0
+    pub font: str = ""
+    /// 0 left, 1 middle, 2 right.
+    pub align: i32 = 1
+    pub ink: Vec3 = Vec3 { x: 0.95, y: 0.95, z: 0.95 }
+    pub color: Vec3 = Vec3 { x: 0.12, y: 0.12, z: 0.13 }
+    pub clear: f32 = 1.0
+    /// The color under the pointer, and how much larger it gets.
+    pub hot: Vec3 = Vec3 { x: 0.24, y: 0.24, z: 0.26 }
+    pub swell: f32 = 1.0
+    pub round: f32 = 10.0
+    pub edge: f32 = 0.0
+    pub edge_color: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub shade: f32 = 0.0
+    pub picture: str = ""
+    /// Sides of the picture that are not stretched, in points of the picture.
+    pub slice: f32 = 0.0
+    pub hidden: bool = false
+    /// Shown only while this holds.
+    pub when: str = ""
+    /// What a bar shows, and what a slider, a switch, a field and a choice change.
+    pub value: str = ""
+    pub least: f32 = 0.0
+    pub most: f32 = 1.0
+    /// Words of a choice: `low=Низко, high=Высоко`.
+    pub options: str = ""
+    pub deed: Deed = .Nothing
+    pub deed_text: str = ""
+    pub sound: str = ""
+    pub gap: f32 = 8.0
+    /// Things side by side in a grid.
+    pub columns: i32 = 4
+    /// The first part in it is shown once for every thing of this list.
+    pub each: str = ""
+    /// Not touched by the mouse in the editor.
+    pub locked: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Screenful {
+    pub wide: f32 = 1280.0
+    pub high: f32 = 720.0
+    /// Opened when a scene begins: in every one, or only in these, with commas.
+    pub at_start: bool = false
+    pub scenes: str = ""
+    /// Time stands still while it is open.
+    pub stops: bool = false
+    /// The cursor is shown.
+    pub mouse: bool = false
+    /// Opens and closes it.
+    pub key: str = ""
+    /// 0 at once, 1 from nothing, 2 from below, 3 from the left, 4 grows.
+    pub enter: i32 = 1
+    pub seconds: f32 = 0.2
+    /// Darkness behind it.
+    pub dark: f32 = 0.0
+    pub widgets: Vec<Widget> = []
+}
+
+pub struct NamedScreen {
+    pub name: str
+    pub file: Screenful
+}
+
+pub fn Screenful.copied(s: Screenful) -> Screenful {
+    let out = Screenful { wide: s.wide, high: s.high, at_start: s.at_start, scenes: s.scenes.clone(), stops: s.stops, mouse: s.mouse, key: s.key.clone(), enter: s.enter, seconds: s.seconds, dark: s.dark }
+    for w in s.widgets { out.widgets.push(w.copied()) }
+    out
+}
+
+pub fn Widget.copied(w: Widget) -> Widget {
+    Widget {
+        id: w.id, parent: w.parent, kind: w.kind, name: w.name.clone(), x: w.x, y: w.y, w: w.w, h: w.h, across: w.across, along: w.along
+        text: w.text.clone(), size: w.size, font: w.font.clone(), align: w.align, ink: w.ink, color: w.color, clear: w.clear, hot: w.hot, swell: w.swell
+        round: w.round, edge: w.edge, edge_color: w.edge_color, shade: w.shade, picture: w.picture.clone(), slice: w.slice, hidden: w.hidden, when: w.when.clone()
+        value: w.value.clone(), least: w.least, most: w.most, options: w.options.clone(), deed: w.deed, deed_text: w.deed_text.clone(), sound: w.sound.clone()
+        gap: w.gap, columns: w.columns, each: w.each.clone(), locked: w.locked,
+    }
+}
+
+pub fn load_screens() -> Vec<NamedScreen> needs { std.sys.Fs } {
+    let out: Vec<NamedScreen> = []
+    for f in files_in(SCREEN_DIR, [".json"]) {
+        let text = std.sys.Fs.read_text("$SCREEN_DIR/$f") ?? ""
+        if (try std.json.decode<Screenful>(text)) is .Ok(s) { out.push(NamedScreen { name: bare_name(f), file: s.copied() }) }
+    }
+    out
+}
+
+pub fn Screenful.save(s: Screenful, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(SCREEN_DIR)?
+    std.sys.Fs.write_atomic("$SCREEN_DIR/$name.json", std.bytes.of_str(std.json.encode(s)))?
+}
+
+pub fn Screenful.at(s: Screenful, id: u32) -> Option<u64> {
+    for i in 0..s.widgets.len() { if s.widgets[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Screenful.new_id(s: Screenful) -> u32 {
+    let n: u32 = 1
+    for w in s.widgets { if w.id >= n { n = w.id + 1 } }
+    n
+}
+
+/// Whether one part lies in another, at any depth.
+pub fn Screenful.inside(s: Screenful, id: u32, of: u32) -> bool {
+    let now = id
+    for _k in 0..64 {
+        if now == of { return true }
+        let .Some(i) = s.at(now) else { return false }
+        now = s.widgets[i].parent
+        if now == 0 { return false }
+    }
+    false
+}
+
+// --- Where everything stands -----------------------------------------------------
+
+/// A part as it is on the screen now: one part of the file can be there many times.
+pub struct Live {
+    /// Its place in `Screenful.widgets`.
+    pub of: u64
+    /// The place in the same list of the one it lies in; -1 is the screen.
+    pub up: i64 = -1
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    /// Only this part of it is seen: left, top, right, bottom.
+    pub seen: [f32; 4] = [-1.0e6, -1.0e6, 1.0e6, 1.0e6]
+    /// Which thing of a list it shows; -1 is none.
+    pub item: i64 = -1
+    pub text: str = ""
+    pub picture: str = ""
+    /// Of a bar and a slider, or 1 for a switch that is on.
+    pub part: f32 = 0.0
+    pub hot: bool = false
+    pub typing: bool = false
+    /// How much longer than its place a scrolled column is.
+    pub longer: f32 = 0.0
+}
+
+/// Puts the parts of a screen in their places. `lives` has every parent before its children.
+/// `scroll` says for every part of the file how far it is scrolled.
+pub fn Screenful.arrange(s: Screenful, mut lives: Vec<Live>, wide: f32, high: f32, scroll: Vec<f32>) {
+    let n = lives.len()
+    let kids: Vec<Vec<u64>> = []
+    for _i in 0..n { kids.push([]) }
+    for i in 0..n { if lives[i].up >= 0 { kids[lives[i].up.to_u64()].push(i) } }
+    for i in 0..n { if lives[i].up < 0 { s.stand(mut lives, i, 0.0, 0.0, wide, high) } }
+    for i in 0..n {
+        let of = lives[i].of
+        let kind = s.widgets[of].kind
+        let (x, y, w, h) = (lives[i].x, lives[i].y, lives[i].w, lives[i].h)
+        let seen = lives[i].seen
+        if kind is .Scroll { seen = [std.f32.max(seen[0], x), std.f32.max(seen[1], y), std.f32.min(seen[2], x + w), std.f32.min(seen[3], y + h)] }
+        let gap = s.widgets[of].gap
+        let pen: f32 = 0.0
+        let row: f32 = 0.0
+        let nth: u64 = 0
+        let columns = std.num.max(s.widgets[of].columns, 1).to_u64()
+        for k in kids[i] {
+            let m = lives[k].of
+            lives[k].seen = seen
+            match kind {
+                .Row => {
+                    s.stand(mut lives, k, x + pen, y, s.widgets[m].w, h)
+                    lives[k].x = x + pen
+                    lives[k].w = s.widgets[m].w
+                    pen += s.widgets[m].w + gap
+                }
+                .Column | .Scroll => {
+                    s.stand(mut lives, k, x, y, w, s.widgets[m].h)
+                    lives[k].y = y + pen - (if of < scroll.len() { scroll[of] } else { 0.0 })
+                    lives[k].h = s.widgets[m].h
+                    pen += s.widgets[m].h + gap
+                }
+                .Grid => {
+                    if nth > 0 && nth % columns == 0 {
+                        pen = 0.0
+                        y += row + gap
+                        row = 0.0
+                    }
+                    lives[k].x = x + pen
+                    lives[k].y = y
+                    lives[k].w = s.widgets[m].w
+                    lives[k].h = s.widgets[m].h
+                    pen += s.widgets[m].w + gap
+                    row = std.f32.max(row, s.widgets[m].h)
+                }
+                _ => s.stand(mut lives, k, x, y, w, h)
+            }
+            nth += 1
+        }
+        if kind is .Scroll { lives[i].longer = std.f32.max(pen - gap - h, 0.0) }
+    }
+}
+
+/// One part in the box it lies in.
+priv fn Screenful.stand(s: Screenful, mut lives: Vec<Live>, i: u64, x: f32, y: f32, w: f32, h: f32) {
+    let m = lives[i].of
+    let (px, pw) = held(s.widgets[m].across, s.widgets[m].x, s.widgets[m].w, w)
+    let (py, ph) = held(s.widgets[m].along, s.widgets[m].y, s.widgets[m].h, h)
+    lives[i].x = x + px
+    lives[i].y = y + py
+    lives[i].w = pw
+    lives[i].h = ph
+}
+
+/// Where something begins and how long it is, by how it is held.
+pub fn held(how: Hold, at: f32, size: f32, room: f32) -> (f32, f32) {
+    match how {
+        .Low => (at, size)
+        .Middle => (room * 0.5 + at - size * 0.5, size)
+        .High => (room - at - size, size)
+        .Both => (at, std.f32.max(room - at - size, 0.0))
+    }
+}
+
+/// The same place held in another way.
+pub fn rehold(from: Hold, to: Hold, at: f32, size: f32, room: f32) -> (f32, f32) {
+    let (p, s) = held(from, at, size, room)
+    match to {
+        .Low => (p, s)
+        .Middle => (p + s * 0.5 - room * 0.5, s)
+        .High => (room - p - s, s)
+        .Both => (p, room - p - s)
+    }
+}
+
+/// Every part once, parents before children, as the editor shows them.
+pub fn Screenful.plain(s: Screenful) -> Vec<Live> {
+    let out: Vec<Live> = []
+    s.grow(mut out, 0, -1)
+    out
+}
+
+priv fn Screenful.grow(s: Screenful, mut out: Vec<Live>, parent: u32, up: i64) {
+    if out.len() > 3000 { return }
+    for i in 0..s.widgets.len() {
+        if s.widgets[i].parent != parent { continue }
+        out.push(Live { of: i, up, text: s.widgets[i].text.clone(), picture: s.widgets[i].picture.clone(), part: if s.widgets[i].kind is .Bar | .Slider { 0.6 } else { 0.0 } })
+        let me = out.len().to_i64() - 1
+        // A list shows some of its things, so one can see what it will be like.
+        let times: u64 = if s.widgets[i].each.is_empty() || !s.widgets[i].kind.holds_many() { 1 } else { 6 }
+        for _k in 0..times { s.grow(mut out, s.widgets[i].id, me) }
+    }
+}
+
+// --- Drawing -------------------------------------------------------------------
+
+/// Breaks a text into lines that fit.
+pub fn Ui.wrapped(mut u: Ui, font: str, text: str, size: f32, room: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        if u.words_width(font, line, size) <= room {
+            out.push(line.clone())
+            continue
+        }
+        let now = ""
+        for word in line.split(" ") {
+            let next = if now.is_empty() { word.clone() } else { "$now $word" }
+            if now.is_empty() || u.words_width(font, next, size) <= room { now = next } else {
+                out.push(now)
+                now = word.clone()
+            }
+            // Chinese and Japanese have no spaces.
+            while u.words_width(font, now, size) > room && text_length(now) > 1 {
+                let part = ""
+                let rest = ""
+                for c in now.chars() {
+                    let more = typed_into(part, c, 10_000)
+                    if rest.is_empty() && (part.is_empty() || u.words_width(font, more, size) <= room) { part = more } else { rest = typed_into(rest, c, 10_000) }
+                }
+                out.push(part)
+                now = rest
+            }
+        }
+        out.push(now)
+    }
+    out
+}
+
+/// A picture whose sides are not stretched.
+pub fn Ui.sliced(mut u: Ui, t: gles.Texture, x: f32, y: f32, w: f32, h: f32, side: f32, size: (f32, f32), k: f32, c: Rgba) {
+    if side <= 0.0 || size.0 < 1.0 || size.1 < 1.0 {
+        u.picture(t, x, y, w, h, [0.0, 0.0, 1.0, 1.0], c)
+        return
+    }
+    let e = std.f32.min(side * k, std.f32.min(w, h) * 0.5)
+    let tx = std.f32.min(side / size.0, 0.5)
+    let ty = std.f32.min(side / size.1, 0.5)
+    let xs: [f32; 4] = [x, x + e, x + w - e, x + w]
+    let ys: [f32; 4] = [y, y + e, y + h - e, y + h]
+    let us: [f32; 4] = [0.0, tx, 1.0 - tx, 1.0]
+    let vs: [f32; 4] = [0.0, ty, 1.0 - ty, 1.0]
+    for j in 0..3 { for i in 0..3 { if xs[i + 1] > xs[i] && ys[j + 1] > ys[j] { u.picture(t, xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j], [us[i], vs[j], us[i + 1] - us[i], vs[j + 1] - vs[j]], c) } } }
+}
+
+/// How a screen is put on the window: `k` window units for one of its own, moved by `x` and `y`.
+@derive(Copy)
+pub struct Lens {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub k: f32 = 1.0
+    pub clear: f32 = 1.0
+}
+
+/// A screen fits into the window, and takes all of it.
+pub fn Screenful.lens(s: Screenful, wide: f32, high: f32) -> Lens { Lens { k: std.f32.max(std.f32.min(wide / std.f32.max(s.wide, 50.0), high / std.f32.max(s.high, 50.0)), 0.05) } }
+
+pub fn Ui.draw_screen(mut u: Ui, s: Screenful, lives: Vec<Live>, assets: Assets, at: Lens) {
+    let framed = false
+    for l in lives {
+        let k = at.k
+        let kind = s.widgets[l.of].kind
+        let tight = l.seen[2] < 1.0e5
+        if tight && (l.y + l.h < l.seen[1] || l.y > l.seen[3]) { continue }
+        if tight {
+            u.frame_in(at.x + l.seen[0] * k, at.y + l.seen[1] * k, (l.seen[2] - l.seen[0]) * k, (l.seen[3] - l.seen[1]) * k)
+            framed = true
+        } else if framed {
+            u.frame_out()
+            framed = false
+        }
+        let clear = s.widgets[l.of].clear * at.clear
+        let grow = if l.hot && kind is .Button { s.widgets[l.of].swell } else { 1.0 }
+        let w = l.w * k * grow
+        let h = l.h * k * grow
+        let x = at.x + (l.x + l.w * 0.5) * k - w * 0.5
+        let y = at.y + (l.y + l.h * 0.5) * k - h * 0.5
+        let body = s.widgets[l.of].color
+        if l.hot && (kind is .Button | .Choice | .Switch | .Field) { body = s.widgets[l.of].hot }
+        let fill = tinted(body, clear)
+        let edge = if s.widgets[l.of].edge > 0.0 { tinted(s.widgets[l.of].edge_color, clear) } else { fill }
+        let ink = tinted(s.widgets[l.of].ink, at.clear)
+        let round = s.widgets[l.of].round * k
+        let shade = s.widgets[l.of].shade
+        if shade > 0.0 { for n in 0..9 {
+            let m = (n + 1).to_f32() * 3.5 * k
+            let dark = Rgba { r: 0.0, g: 0.0, b: 0.0, a: shade * 0.055 * at.clear }
+            u.box(x - m, y - m + 8.0 * k, w + m * 2.0, h + m * 2.0, round + m, dark, dark)
+        } }
+        let size = s.widgets[l.of].size * k * grow
+        match kind {
+            .Panel | .Button | .Field | .Choice => {
+                if !l.picture.is_empty() {
+                    let tint = if l.hot && kind is .Button { tinted(vec3(1.0, 1.0, 1.0), clear) } else { tinted(if kind is .Button { vec3(0.88, 0.88, 0.88) } else { vec3(1.0, 1.0, 1.0) }, clear) }
+                    if assets.texture(l.picture) is .Some(t) { u.sliced(t, x, y, w, h, s.widgets[l.of].slice, assets.picture_size(l.picture) ?? (1.0, 1.0), k, tint) }
+                } else if clear > 0.0 { u.edged(x, y, w, h, round, fill, edge, s.widgets[l.of].edge * k) }
+            }
+            .Picture => {
+                if assets.texture(l.picture) is .Some(t) { u.sliced(t, x, y, w, h, s.widgets[l.of].slice, assets.picture_size(l.picture) ?? (1.0, 1.0), k, fill) } else if l.picture.is_empty() { u.box(x, y, w, h, round, fill, edge) }
+            }
+            .Bar | .Slider => {
+                u.edged(x, y, w, h, round, fill, edge, s.widgets[l.of].edge * k)
+                let full = tinted(if l.hot && kind is .Slider { s.widgets[l.of].hot } else { s.widgets[l.of].hot }, clear)
+                let m = std.f32.max(s.widgets[l.of].edge * k, 0.0)
+                if l.part > 0.003 { u.box(x + m, y + m, std.f32.max((w - m * 2.0) * std.f32.min(l.part, 1.0), 1.0), h - m * 2.0, std.f32.min(std.f32.max(round - m, 0.0), (w - m * 2.0) * l.part * 0.5), full, full) }
+                if kind is .Slider {
+                    let r = std.f32.min(h * 0.62, 16.0 * k)
+                    let cx = x + std.f32.clamp(w * l.part, r * 0.5, w - r * 0.5)
+                    if l.hot { u.box(cx - r * 0.85, y + h * 0.5 - r * 0.85, r * 1.7, r * 1.7, r, tinted(vec3(1.0, 1.0, 1.0), 0.2 * at.clear), tinted(vec3(1.0, 1.0, 1.0), 0.2 * at.clear)) }
+                    u.box(cx - r * 0.5, y + h * 0.5 - r * 0.5, r, r, r * 0.5, ink, ink)
+                }
+            }
+            .Switch => {
+                let b = std.f32.min(h, 40.0 * k)
+                let by = y + (h - b) * 0.5
+                u.edged(x, by, b, b, std.f32.min(round, b * 0.5), fill, edge, s.widgets[l.of].edge * k)
+                if l.part > 0.5 {
+                    u.line(Point { x: x + b * 0.24, y: by + b * 0.52 }, Point { x: x + b * 0.43, y: by + b * 0.71 }, b * 0.12, ink)
+                    u.line(Point { x: x + b * 0.41, y: by + b * 0.71 }, Point { x: x + b * 0.77, y: by + b * 0.30 }, b * 0.12, ink)
+                }
+                let line = u.shortened_words(s.widgets[l.of].font, l.text, size, w - b - 12.0 * k)
+                u.words(s.widgets[l.of].font, x + b + 12.0 * k, y + (h - size * 1.12) * 0.5, line, size, ink)
+                continue
+            }
+            _ => { if !(s.widgets[l.of].color == vec3(0.12, 0.12, 0.13)) || s.widgets[l.of].edge > 0.0 { u.edged(x, y, w, h, round, fill, edge, s.widgets[l.of].edge * k) } }
+        }
+        if kind is .Scroll && l.longer > 0.0 {
+            let part = h / (h + l.longer * k)
+            let thin = tinted(vec3(1.0, 1.0, 1.0), 0.25 * at.clear)
+            u.box(x + w - 5.0 * k, y + (h - h * part) * l.part, 4.0 * k, h * part, 2.0 * k, thin, thin)
+        }
+        if kind is .Choice {
+            let r = 6.0 * k
+            for (cx, dir) in [(x + 20.0 * k, 1.0f32), (x + w - 20.0 * k, -1.0f32)] {
+                u.line(Point { x: cx + dir * r * 0.5, y: y + h * 0.5 - r }, Point { x: cx - dir * r * 0.5, y: y + h * 0.5 }, 2.5 * k, ink)
+                u.line(Point { x: cx - dir * r * 0.5, y: y + h * 0.5 }, Point { x: cx + dir * r * 0.5, y: y + h * 0.5 + r }, 2.5 * k, ink)
+            }
+        }
+        if kind is .Picture || kind.holds_many() || (l.text.is_empty() && !l.typing) { continue }
+        let font = s.widgets[l.of].font.clone()
+        let pad = if kind is .Words { 0.0 } else if kind is .Choice { 36.0 * k } else { 12.0 * k }
+        let room = std.f32.max(w - pad * 2.0, 1.0)
+        let align = s.widgets[l.of].align
+        let text = if kind is .Field { u.fitting_end(font, l.text, size, room) } else { l.text.clone() }
+        let lines = if kind is .Words | .Panel | .Button { u.wrapped(font, text, size, room) } else { text.split("\u{1}") }
+        let step = size * 1.12
+        let top = y + (h - step * lines.len().to_f32()) * 0.5
+        if kind is .Words && step * lines.len().to_f32() > h { top = y }
+        for n in 0..lines.len() {
+            let wide = u.words_width(font, lines[n], size)
+            let px = x + pad + (if align == 0 { 0.0 } else if align == 1 { (room - wide) * 0.5 } else { room - wide })
+            let py = top + n.to_f32() * step
+            // A thin shadow keeps bare words readable on any picture.
+            if kind is .Words | .Bar { u.words(font, px + 1.0, py + 1.0, lines[n], size, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.5 * at.clear }) }
+            u.words(font, px, py, lines[n], size, ink)
+            if l.typing && n + 1 == lines.len() { u.rect(px + wide + 1.0, py + size * 0.08, std.f32.max(2.0 * k, 1.0), size, ink) }
+        }
+    }
+    if framed { u.frame_out() }
+}
+
+pub fn tinted(c: Vec3, a: f32) -> Rgba { Rgba { r: c.x, g: c.y, b: c.z, a } }
+
+/// A box with an edge of any width.
+pub fn Ui.edged(mut u: Ui, x: f32, y: f32, w: f32, h: f32, round: f32, c: Rgba, edge: Rgba, wide: f32) {
+    if wide <= 0.0 {
+        u.box(x, y, w, h, round, c, c)
+        return
+    }
+    if wide <= 1.5 {
+        u.box(x, y, w, h, round, c, edge)
+        return
+    }
+    if c.a >= 0.99 {
+        u.box(x, y, w, h, round, edge, edge)
+        u.box(x + wide, y + wide, w - wide * 2.0, h - wide * 2.0, std.f32.max(round - wide, 0.0), c, c)
+        return
+    }
+    // Under a clear body the edge would be seen through: rings instead.
+    u.box(x, y, w, h, round, c, edge)
+    let n = std.f32.min(wide, 12.0).to_u64()
+    let none = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    for i in 1..n { u.box(x + i.to_f32(), y + i.to_f32(), w - 2.0 * i.to_f32(), h - 2.0 * i.to_f32(), std.f32.max(round - i.to_f32(), 0.0), none, edge) }
+}
+
+pub fn Ui.shortened_words(mut u: Ui, font: str, text: str, size: f32, room: f32) -> str {
+    if u.words_width(font, text, size) <= room { return text.clone() }
+    let out = text.clone()
+    while !out.is_empty() && u.words_width(font, "$out…", size) > room { out = typed_into(out, 8, 10_000) }
+    "$out…"
+}
+
+pub fn Ui.fitting_end(mut u: Ui, font: str, text: str, size: f32, room: f32) -> str {
+    let out = text.clone()
+    while !out.is_empty() && u.words_width(font, out, size) > room {
+        let from: u64 = 1
+        while from < out.len() && !out.is_char_boundary(from) { from += 1 }
+        out = out[from..out.len()].clone()
+    }
+    out
+}

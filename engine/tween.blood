@@ -1,0 +1,238 @@
+/// Smooth changes in one line, and signals between scripts.
+namespace engine
+
+/// A change that goes on by itself.
+pub struct Glide {
+    id: f32
+    /// The object, or nothing for `Tween.Value`.
+    object: Option<u64>
+    what: u8
+    from: Vec3
+    to: Vec3
+    age: f32 = 0.0
+    time: f32
+    ease: u8
+    then: Option<u64> = .None
+    /// Gets the number every frame.
+    each: Option<u64> = .None
+    swing: bool = false
+    back: bool = false
+}
+
+const EASES: [str; 9] = ["inOut", "linear", "in", "out", "back", "elastic", "bounce", "outBack", "outElastic"]
+
+/// The part of the way at a part of the time.
+pub fn eased(t: f32, ease: u8) -> f32 {
+    let u = 1.0 - t
+    match ease {
+        1 => t
+        2 => t * t * t
+        3 => 1.0 - u * u * u
+        4 | 7 => 1.0 + 2.70158 * (t - 1.0) * (t - 1.0) * (t - 1.0) + 1.70158 * (t - 1.0) * (t - 1.0)
+        5 | 8 => if t <= 0.0 { 0.0 } else if t >= 1.0 { 1.0 } else { std.f32.pow(2.0, -10.0 * t) * std.f32.sin((t * 10.0 - 0.75) * std.f32.TAU / 3.0) + 1.0 }
+        6 => {
+            let n: f32 = 7.5625
+            let d: f32 = 2.75
+            if t < 1.0 / d { n * t * t } else if t < 2.0 / d {
+                let x = t - 1.5 / d
+                n * x * x + 0.75
+            } else if t < 2.5 / d {
+                let x = t - 2.25 / d
+                n * x * x + 0.9375
+            } else {
+                let x = t - 2.625 / d
+                n * x * x + 0.984375
+            }
+        }
+        _ => t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// `Tween.Move(object, place, seconds, "out", then)` and the others.
+pub fn Game.call_tween(mut g: Game, m: u64, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Stop" || name == "PingPong" {
+        need_count(args, 1, 1, f, name)?
+        if name == "Stop" {
+            for k in 0..g.minds.len() {
+                let list = std.mem.replace(mut g.minds[k].glides, [])
+                match args[0] {
+                    .Number(id) => list.retain { t => t.id != id }
+                    .Object(o) => list.retain { t => t.object != .Some(o) }
+                    _ => {}
+                }
+                g.minds[k].glides = move list
+            }
+            return .Null
+        }
+        let id = as_number(args[0], f)?
+        for t in mut g.minds[m].glides { if t.id == id { t.swing = true } }
+        return .Number(id)
+    }
+    let kinds: [str; 5] = ["Move", "Rotate", "Scale", "Color", "Value"]
+    let what: u8 = 255
+    for k in 0..5 { if kinds[k] == name { what = k.to_u8() } }
+    if what == 255 { fail wrong(f, "у Tween нет $name${hinted(name, names_of("Tween"))}") }
+    if args.len() < 3 || args.len() > 6 { fail wrong(f, if what == 4 { "нужны начало, конец, секунды и функция: Tween.Value(0, 1, 2, x => ...)" } else { "нужны объект, куда и секунды: Tween.$name(gameObject, new Vector3(0, 5, 0), 1)" }) }
+    let object: Option<u64> = .None
+    let from = vec3(0.0, 0.0, 0.0)
+    let to = vec3(0.0, 0.0, 0.0)
+    if what == 4 {
+        from.x = as_number(args[0], f)?
+        to.x = as_number(args[1], f)?
+    } else {
+        let .Object(i) = args[0] else { fail wrong(f, "первым у Tween.$name идёт объект") }
+        object = .Some(i)
+        to = if name == "Scale" && args[1] is .Number(n) { vec3(n, n, n) } else { finite(as_vector(args[1], f)?, f)? }
+        if name == "Scale" { to = sane_scale(to) }
+        from = match what {
+            0 => g.world.colliders[i].position
+            1 => angles(g.world.colliders[i].axes)
+            2 => g.sizes[i]
+            _ => g.scene.entities[i].color
+        }
+    }
+    let time = std.f32.clamp(as_number(args[2], f)?, 0.0001, 100_000.0)
+    let ease: u8 = 0
+    let calls: Vec<u64> = []
+    for k in 3..args.len() {
+        match args[k] {
+            .Text(t) => {
+                let found = false
+                for n in 0..9 {
+                    if EASES[n] == t {
+                        ease = n.to_u8()
+                        found = true
+                    }
+                }
+                if !found { fail wrong(f, "движение бывает \"linear\", \"in\", \"out\", \"inOut\", \"back\", \"elastic\", \"bounce\"") }
+            }
+            .Func(q) => calls.push(q)
+            .Null => {}
+            _ => fail wrong(f, "после секунд идут вид движения в кавычках и функция")
+        }
+    }
+    let each: Option<u64> = .None
+    let then: Option<u64> = .None
+    if what == 4 {
+        if calls.is_empty() { fail wrong(f, "Tween.Value нужна функция, которая получит число: x => ...") }
+        each = .Some(calls[0])
+        if calls.len() > 1 { then = .Some(calls[1]) }
+    } else if !calls.is_empty() { then = .Some(calls[0]) }
+    if object is .Some(i) {
+        // The new change of the same thing wins.
+        for k in 0..g.minds.len() {
+            let list = std.mem.replace(mut g.minds[k].glides, [])
+            list.retain { t => t.object != .Some(i) || t.what != what }
+            g.minds[k].glides = move list
+        }
+    }
+    if g.minds[m].glides.len() > 500 { fail wrong(f, "слишком много плавных движений сразу") }
+    g.timer_id += 1.0
+    g.minds[m].glides.push(Glide { id: g.timer_id, object, what, from, to, time, ease, then, each })
+    .Number(g.timer_id)
+}
+
+/// Moves the smooth changes of a script on.
+pub fn Game.glide(mut g: Game, l: Library, m: u64, input: Input, dt: f32) {
+    if g.minds[m].glides.is_empty() || dt <= 0.0 { return }
+    let list = std.mem.replace(mut g.minds[m].glides, [])
+    let calls: Vec<(u64, Option<f32>)> = []
+    for t in mut list {
+        t.age += dt
+        let part = eased(std.f32.min(t.age / t.time, 1.0), t.ease)
+        let now = if t.back { t.to.add(t.from.sub(t.to).scale(part)) } else { t.from.add(t.to.sub(t.from).scale(part)) }
+        if t.object is .Some(i) {
+            if g.gone[i] {
+                t.age = t.time + 1.0
+                t.swing = false
+                t.then = .None
+                continue
+            }
+            match t.what {
+                0 => g.place(i, now)
+                1 => g.set_turn(i, now)
+                2 => g.resize(i, sane_scale(now))
+                _ => { g.scene.entities[i].color = now }
+            }
+        }
+        if t.each is .Some(q) { calls.push((q, .Some(now.x))) }
+        if t.age >= t.time {
+            if t.swing {
+                t.age -= t.time
+                t.back = !t.back
+            } else if t.then is .Some(q) { calls.push((q, .None)) }
+        }
+    }
+    list.retain { t => t.swing || t.age < t.time }
+    // Functions can start new ones meanwhile.
+    for t in move std.mem.replace(mut g.minds[m].glides, []) { list.push(move t) }
+    g.minds[m].glides = move list
+    for (q, n) in calls { g.call_back(l, m, input, q, if n is .Some(x) { [.Number(x)] } else { [] }) }
+}
+
+/// Calls a function kept by script `m`; an error stops that script.
+pub fn Game.call_back(mut g: Game, l: Library, m: u64, input: Input, q: u64, move args: Vec<Value>) {
+    if m >= g.minds.len() || g.minds[m].broken || g.gone[g.minds[m].object] { return }
+    let f = Frame { locals: [], answer: .Null }
+    try { let _ = g.call_function(l, mut f, input, q, move args, .None)? } catch {
+        ScriptError { line, text } => g.break_mind(l, m, line, text)
+    }
+}
+
+/// `Events.On("дверь", x => ...)`, `Events.Emit("дверь", 5)`, `Events.Off("дверь")`.
+pub fn Game.call_events(mut g: Game, m: u64, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    need_count(args, 1, 2, f, name)?
+    let word = as_text(args[0], f)?
+    match name {
+        "On" => {
+            if args.len() != 2 || !(args[1] is .Func(_)) { fail wrong(f, "нужна функция: Events.On(\"$word\", x => ...)") }
+            if args[1] is .Func(q) { g.minds[m].ears.push((word, q)) }
+        }
+        "Off" => {
+            let list = std.mem.replace(mut g.minds[m].ears, [])
+            list.retain { e => e.0 != word }
+            g.minds[m].ears = move list
+        }
+        "Emit" => {
+            if g.news.len() > 1000 { fail wrong(f, "слишком много сигналов за один кадр") }
+            g.news.push((word, if args.len() == 2 { args[1].clone() } else { .Null }))
+        }
+        _ => fail wrong(f, "у Events есть On, Off и Emit")
+    }
+    .Null
+}
+
+/// Brings the signals of this frame to those who listen. New ones wait for the next frame.
+pub fn Game.deliver(mut g: Game, l: Library, input: Input) {
+    if g.news.is_empty() { return }
+    for (word, v) in move std.mem.replace(mut g.news, []) {
+        for m in 0..g.minds.len() {
+            let calls: Vec<u64> = []
+            for (name, q) in g.minds[m].ears { if name == word { calls.push(q) } }
+            for q in calls { g.call_back(l, m, input, q, [v.clone()]) }
+        }
+    }
+}
+
+test "tweens and signals" {
+    assert eased(0.0, 5) == 0.0 && eased(1.0, 6) == 1.0 && std.f32.abs(eased(1.0, 4) - 1.0) < 0.001 && std.f32.abs(eased(0.5, 0) - 0.5) < 0.001
+    let scene = Scene.sample()
+    scene.entities[1].script = "a.js"
+    scene.entities[2].script = "b.js"
+    let a = "let n = 0; function Start() { Tween.Move(gameObject, new Vector3(10, 1, 0), 1, 'linear', () => Events.Emit('готово', 7)); Tween.Value(0, 4, 0.5, x => { n = x; }); }"
+    let b = "let got = 0; function Start() { Events.On('готово', x => { got = x; Debug.Log('пришло ' + x); Tween.PingPong(Tween.Scale(gameObject, 3, 0.5)); }); }"
+    let l = Library { scripts: [parse_script("a.js", a), parse_script("b.js", b)] }
+    let g = start_game(move scene, "a.json", [], l)
+    for _k in 0..25 {
+        g.update(Controls {}, 0.02)
+        g.think(l, Input.none(), 0.02)
+    }
+    let half = g.world.colliders[1].position.x
+    for _k in 0..40 {
+        g.update(Controls {}, 0.02)
+        g.think(l, Input.none(), 0.02)
+    }
+    assert half > 3.0 && half < 7.0 && std.f32.abs(g.world.colliders[1].position.x - 10.0) < 0.01
+    assert g.sizes[2].x > 1.05 && g.minds[1].glides.len() == 1 && g.minds[0].glides.is_empty()
+    assert !g.log.is_empty() && g.log[0].text == "пришло 7"
+}

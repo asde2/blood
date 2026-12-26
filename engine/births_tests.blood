@@ -1,0 +1,152 @@
+/// Objects made by scripts, stocks, other scripts and messages about mistakes.
+namespace engine
+
+priv fn play_with(scripts: Vec<(str, str)>, move s: Scene, frames: u64) -> Game {
+    let l = Library { scripts: [] }
+    for (name, text) in scripts { l.scripts.push(parse_script(name, text)) }
+    let g = Game.new(move s)
+    g.materials.push(Named { name: "Золото", material: Material { shine: 0.9 } })
+    g.wake_scripts(l)
+    for _k in 0..frames {
+        g.update(STAY, 1.0 / 60.0)
+        g.think(l, Input.none(), 1.0 / 60.0)
+    }
+    g
+}
+
+priv fn hall(script: str) -> Scene {
+    let s = floor()
+    let a = thing(.Cube, vec3(0.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Static)
+    a.name = "Главный"
+    a.script = script.clone()
+    s.entities.push(move a)
+    let b = thing(.Sphere, vec3(0.0, 5.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    b.name = "Пуля"
+    b.prefab = true
+    b.script = "Shot.js"
+    s.entities.push(move b)
+    let c = thing(.Cube, vec3(0.0, 6.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    c.name = "Хвост"
+    c.parent = s.entities.len().to_i32() - 1
+    c.script = "Part.js"
+    s.entities.push(move c)
+    s
+}
+
+
+test "objects are made in one call" {
+    let g = play_with([("a.js", """
+        function Start() {
+            const box = GameObject.Create("Cube", new Vector3(3, 8, 0), {
+                name: "Ящик", scale: 2, color: Color.red, body: "Dynamic", material: "Золото", tag: "Loot",
+                script: "Shot", fields: { speed: 7 }
+            });
+            console.log(box.name, box.speed, box.body, box.localScale.x, box.shine);
+            const e = new GameObject("Пустышка", { parent: box });
+            console.log(e.name, e.parent.name, box.childCount);
+            const p = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            console.log(p.name, p.position);
+            const b = Instantiate("Пуля", new Vector3(1, 2, 3), { color: Color.white, speed: 3 });
+            console.log(b.speed, b.position, b.childCount);
+        }
+        """), ("Shot.js", "export let speed = 1; function OnSpawn() { console.log('появился ' + name + ' ' + speed); }"), ("Part.js", "")], hall("a.js"), 30)
+    let all = ""
+    for x in g.log { all = "$all${x.text}\n" }
+    assert all == "Ящик 7 Dynamic 2 0.9\nПустышка Ящик 1\nSphere (0, 0, 0)\n3 (1, 2, 3) 1\nпоявился Ящик 7\nпоявился Пуля 3\n"
+    // The box has fallen.
+    let i = g.find_named("Ящик") ?? 0
+    assert g.world.colliders[i].position.y < 7.5 && !(g.world.speed_of(i) is .None)
+}
+
+test "children go away with their parent and are told about it" {
+    let g = play_with([("a.js", """
+        let b = null;
+        function Start() { b = Instantiate("Пуля", new Vector3(1, 2, 3)); setTimeout(() => Destroy(b), 100); }
+        function Update() { if (Time.frameCount > 20) { console.log(b == null, b ? "есть" : "нет"); enabled = false; Update = null; } }
+        """), ("Shot.js", "function OnDestroy() { console.log('нет пули'); }"), ("Part.js", "function OnSpawn() { console.log('хвост'); } function OnDestroy() { console.log('нет хвоста'); }")], hall("a.js"), 19)
+    let all = ""
+    for x in g.log { all = "$all${x.text}\n" }
+    assert all == "хвост\nнет хвоста\nнет пули\n"
+}
+
+test "a stock gives the same objects again" {
+    let g = play_with([("a.js", """
+        let n = 0;
+        function Start() { Pool.Warm("Пуля", 5); console.log(Pool.Count("Пуля")); }
+        function Update() {
+            const b = Pool.Get("Пуля", new Vector3(n, 2, 0), { speed: n });
+            Pool.Return(b, 0.1);
+            n++;
+        }
+        """), ("Shot.js", "export let speed = 1; let life = 0; function Update() { life++; if (life > 20) console.log('старый'); }"), ("Part.js", "")], hall("a.js"), 300)
+    assert g.log.len() == 1 && g.log[0].text == "5"
+    // Seven or eight fly at once, two objects each.
+    assert g.scene.entities.len() - g.first_count <= 20
+    let flying: u64 = 0
+    for i in g.first_count..g.scene.entities.len() { if !g.gone[i] { flying += 1 } }
+    assert flying >= 10 && flying <= 18
+}
+
+test "places of destroyed objects are used again" {
+    let g = play_with([("a.js", """
+        let kept = [];
+        function Update() {
+            const b = Instantiate("Пуля", new Vector3(0, 2, 0));
+            if (kept.length < 3) kept.push(b);
+            Destroy(b, 0.05);
+        }
+        """), ("Shot.js", ""), ("Part.js", "")], hall("a.js"), 600)
+    assert g.log.is_empty()
+    assert g.scene.entities.len() - g.first_count < 120
+    // The three that a script remembers have not become others.
+    let still: u64 = 0
+    for p in g.piles { for v in p.items { if v is .Object(i) { if g.gone[i] && !g.fates[i].vacant { still += 1 } } } }
+    assert still >= 3
+}
+
+test "scripts reach into each other" {
+    let g = play_with([("a.js", """
+        function Start() {
+            console.log(Shot.speed, Shot.Twice(4));
+            Shot.speed = 5;
+            const s = GameObject.Find("Стрелок").GetComponent("Shot");
+            console.log(s.speed, gameObject.GetComponent("Shot") == null, FindObjectsOfType("Shot").length);
+            AddComponent("Part", { n: 3 });
+            console.log(GetComponent("Part").n);
+        }
+        """), ("Shot.js", "let speed = 1; function Twice(x) { return x * 2 + speed; }"), ("Part.js", "export let n = 1;")], {
+        let s = hall("a.js")
+        let e = thing(.Cube, vec3(4.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Static)
+        e.name = "Стрелок"
+        e.script = "Shot.js"
+        s.entities.push(move e)
+        s
+    }, 2)
+    assert g.log.len() == 3
+    assert g.log[0].text == "1 9" && g.log[1].text == "5 true 1" && g.log[2].text == "3"
+}
+
+test "mistakes come with a hint" {
+    let cases: Vec<(str, str)> = [
+        ("health -= helth;", "неизвестное имя helth. Может, health?")
+        ("console.log(deltaTime);", "неизвестное имя deltaTime. Пиши: Time.deltaTime")
+        ("console.log(velocity);", "неизвестное имя velocity. Пиши: transform.velocity")
+        ("console.log(speed);", "неизвестное имя speed. Такая переменная есть в скрипте Shot.js: Shot.speed")
+        ("console.log(Shot.speed);", "скрипт Shot есть, но в сцене сейчас нет объекта с ним")
+        ("console.log(health.x);", "health это число 3, у него нет .x. Координаты есть у Vector3: transform.position.x")
+        ("console.log(target.position);", "target сейчас пусто (null), поэтому .position взять неоткуда. Перетащи объект в поле target справа в редакторе")
+        ("console.log(GameObject.Find('Кто').position);", "GameObject.Find(...) сейчас пусто (null), поэтому .position взять неоткуда: такой объект не нашёлся")
+        ("transform.positon = Vector3.zero;", "у объекта «Главный» нет positon, который можно менять. Может, position?")
+        ("transform.Lookat(Vector3.zero);", "у объекта «Главный» нет функции Lookat. Большие и маленькие буквы важны: LookAt")
+        ("Instantiate('Пули');", "нет объекта с именем Пули. Может, Пуля?")
+        ("GameObject.Create('Куп');", "нет вида Куп. Есть: Cube, Sphere, Cylinder, Cone, Plane, Model, Sprite, Text, Light, Spot, Particles, Sound, Group, Empty")
+        ("Input.GetKeydown('w');", "у Input нет GetKeydown. Большие и маленькие буквы важны: GetKeyDown")
+        ("Distance(1, 2);", "неизвестная функция Distance. Пиши: Vector3.Distance(...)")
+        ("SetMaterial('золото');", "нет материала золото. Большие и маленькие буквы важны: Золото")
+        ("Play('Бег');", "нет анимации Бег: в проекте и в модели нет ни одной")
+    ]
+    for (code, want) in cases {
+        let g = play_with([("a.js", "export let target = null; let health = 3;\nfunction Start() { $code }"), ("Shot.js", "let speed = 1;"), ("Part.js", "")], hall("a.js"), 1)
+        assert last_line(g) == "a.js, строка 2: $want"
+    }
+}

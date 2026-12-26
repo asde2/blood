@@ -1,0 +1,18 @@
+/// `rack`: MIDI keyboards, and instruments and effects of other people (VST3 and CLAP).
+Package {
+    name: "rack"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["brack_*"]
+        windows: Link {
+            c_sources: ["midi.c", "plugins.c"]
+            c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN"]
+            libs: ["winmm", "ole32"]
+        }
+        linux: Link {
+            c_sources: ["midi.c", "plugins.c"]
+            c_flags: ["-std=gnu11"]
+            libs: ["dl"]
+        }
+    }
+}

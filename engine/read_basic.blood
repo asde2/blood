@@ -1,0 +1,1039 @@
+/// Visual Basic: its words are turned into those of JavaScript. A line is a command, and every block has its own end.
+namespace engine
+
+const BASIC_WORDS: str = "imports option namespace module class structure enum interface sub function property get set end public private protected friend shared overrides overridable mustoverride notoverridable mustinherit notinheritable readonly const dim static withevents shadows partial inherits implements new as of optional byval byref paramarray if then else elseif for each in to step next while wend do loop until select case try catch finally throw return exit continue with call redim preserve and or not andalso orelse xor mod is isnot nothing true false me mybase myclass typeof from when addressof handles using"
+
+pub fn Turn.turn_basic(mut w: Turn) fails { ScriptError } {
+    w.one_spelling(BASIC_WORDS)
+    // `:` joins commands in one line.
+    for k in 0..w.all.len() { if w.all[k].mark is .Sign && w.at(k) == ":" { w.all[k].text = ";" } }
+    w.basic_ends()?
+    w.basic_known()
+    while !w.is_end(w.i) { w.basic_member()? }
+    let rest = std.mem.replace(mut w.out, std.mem.replace(mut w.heads, []))
+    w.add_all(rest)
+}
+
+/// Finds the end of every block.
+pub fn Turn.basic_ends(mut w: Turn) fails { ScriptError } {
+    w.ends = []
+    for _k in 0..w.all.len() { w.ends.push(0) }
+    let open: Vec<u64> = []
+    for k in 0..w.all.len() {
+        if !(w.all[k].mark is .Name) { continue }
+        let x = w.at(k)
+        let last = if k > 0 { w.at(k - 1) } else { ";" }
+        if last == "." || last == "exit" || last == "continue" || (last == "end" && k > 1) || last == "mustoverride" { continue }
+        let starts = k == 0 || last == ";"
+        let closes = (x == "end" && w.is_name(k + 1) && starts) || (starts && (x == "next" || x == "loop" || x == "wend"))
+        if closes {
+            let what = if x == "end" { w.at(k + 1) } else if x == "next" { "for" } else if x == "loop" { "do" } else { "while" }
+            if open.is_empty() || w.at(open[open.len() - 1]) != what { fail ScriptError { line: w.all[k].line, text: if open.is_empty() { "лишнее $x" } else { "здесь закрывается $what, а открыт ${w.at(open[open.len() - 1])}" } } }
+            w.ends[open[open.len() - 1]] = k
+            open.truncate(open.len() - 1)
+            continue
+        }
+        let line = w.find(k, w.all.len(), [";"])
+        let opens = match x {
+            "if" => starts && w.at(line - 1) == "then"
+            "while" | "for" | "select" | "try" | "with" | "do" => starts
+            "class" | "module" | "structure" | "enum" | "interface" | "namespace" => is_one_of("; public private friend partial mustinherit notinheritable shared", last) || k == 0
+            "sub" | "function" => (w.at(k + 1) != "(" || w.at(w.close(k + 1) + 1) == ";" || (w.at(w.close(k + 1) + 1) == "as" && w.at(w.close(k + 1) + 3) == ";")) && !w.basic_bare(k)
+            "property" => w.basic_long_property(k)
+            "get" => starts && w.at(k + 1) == ";"
+            "set" => starts && (w.at(k + 1) == "(" || w.at(k + 1) == ";")
+            _ => false
+        }
+        if opens { open.push(k) }
+    }
+    if !open.is_empty() {
+        let k = open[open.len() - 1]
+        let x = w.at(k)
+        fail ScriptError { line: w.all[k].line, text: "$x не закрыт: нужно ${if x == "for" { "Next" } else if x == "do" { "Loop" } else { "End ${recased(x[0..1], true)}${x[1..x.len()]}" }}" }
+    }
+}
+
+/// A function that is only announced, in an interface.
+priv fn Turn.basic_bare(w: Turn, k: u64) -> bool {
+    let a = k
+    while a > 0 && w.at(a - 1) != ";" { a -= 1 }
+    for q in a..k { if w.at(q) == "mustoverride" { return true } }
+    false
+}
+
+priv fn Turn.basic_long_property(w: Turn, k: u64) -> bool {
+    let line = w.find(k, w.all.len(), [";"])
+    let q = line
+    while w.at(q) == ";" { q += 1 }
+    w.at(q) == "get" || w.at(q) == "set"
+}
+
+priv fn Turn.basic_known(mut w: Turn) {
+    for k in 0..w.all.len() {
+        if !w.is_name(k + 1) { continue }
+        if (w.at(k) == "class" || w.at(k) == "structure") && w.ends[k] > k { w.classes.push(w.at(k + 1)) }
+    }
+}
+
+/// The end of the line, also when a block begins in it.
+priv fn Turn.basic_line(w: Turn) -> u64 { if w.here() == ";" { w.i } else { w.find(w.i + 1, w.all.len(), [";"]) } }
+
+priv fn Turn.basic_top(w: Turn) -> bool { w.class.is_empty() || w.class == "·own" }
+
+priv fn Turn.basic_member(mut w: Turn) fails { ScriptError } {
+    if w.skip(";") { return }
+    if w.here() == "<" {
+        // `<SerializeField>`
+        w.i = w.angles(w.i)
+        return
+    }
+    let x = w.here()
+    if is_one_of("imports option implements inherits", x) {
+        w.i = w.basic_line()
+        return
+    }
+    if (x == "namespace" || x == "module") && w.ends[w.i] > w.i {
+        // What is inside belongs to the script.
+        let end = w.ends[w.i]
+        w.i = w.basic_line()
+        while w.i < end { w.basic_member()? }
+        w.i = end + 2
+        return
+    }
+    let shown = false
+    let still = false
+    let fixed = false
+    let any = false
+    while is_one_of("public private protected friend shared overrides overridable mustoverride notoverridable mustinherit notinheritable readonly const dim static withevents shadows partial", w.here()) {
+        let y = w.here()
+        if y == "public" { shown = true }
+        if y == "shared" { still = true }
+        if y == "const" || y == "readonly" { fixed = true }
+        if y == "mustoverride" {
+            w.i = w.basic_line()
+            return
+        }
+        any = true
+        w.i += 1
+    }
+    let y = w.here()
+    if y == "module" { return w.basic_member()? }
+    if y == "class" || y == "structure" { return w.basic_class()? }
+    if y == "interface" {
+        w.i = w.ends[w.i] + 2
+        return
+    }
+    if y == "enum" {
+        let end = w.ends[w.i]
+        let was = std.mem.replace(mut w.out, [])
+        w.put("enum")
+        w.put_name(w.after(1))
+        w.put("{")
+        w.i = w.basic_line()
+        let first = true
+        while w.i < end {
+            if w.skip(";") { continue }
+            if !first { w.put(",") }
+            first = false
+            w.pass()
+            w.i = w.basic_line()
+        }
+        w.put("}")
+        let made = std.mem.replace(mut w.out, move was)
+        for z in made { w.heads.push(z.clone()) }
+        w.i = end + 2
+        return
+    }
+    if y == "sub" || y == "function" { return w.basic_function(still)? }
+    if y == "property" {
+        if w.ends[w.i] > w.i { return w.basic_property(still)? }
+        w.i += 1
+    }
+    if !w.is_name(w.i) || !any && y != "property" { fail w.wrong("здесь может быть только Public x As Single, Sub, Function или Class, а стоит: ${w.here()}. Команды пиши внутри Sub Start()") }
+    let end = w.basic_line()
+    while w.i < end {
+        let top = w.basic_top()
+        if still && !top { w.put("static") }
+        if top && shown && !fixed { w.put("export") }
+        if w.class.is_empty() { w.put(if fixed { "const" } else { "let" }) }
+        w.basic_variable(end)?
+        w.put(";")
+        if !w.skip(",") { break }
+    }
+    w.i = end
+}
+
+/// `name(5) As Integer = 3`
+priv fn Turn.basic_variable(mut w: Turn, end: u64) fails { ScriptError } {
+    let name = w.take_name()?
+    w.put_name(name)
+    w.put("=")
+    let size: (u64, u64) = (0, 0)
+    let list = false
+    if w.here() == "(" {
+        list = true
+        let stop = w.close(w.i)
+        size = (w.i + 1, stop)
+        w.i = stop + 1
+    }
+    let kind = w.i + 1
+    let typed = w.skip("as")
+    if typed && w.here() == "new" {
+        w.basic_new(w.find(w.i, end, [",", "="]))?
+        return
+    }
+    if typed { w.i = w.basic_type_end(w.i) }
+    if w.skip("=") {
+        let stop = w.find(w.i, end, [","])
+        return w.expr(stop)?
+    }
+    if list && size.1 > size.0 {
+        // The number is the last place, not the count.
+        for _p in w.pieces(size.0, size.1) { w.put("·Times ( [") }
+        if typed { w.basic_zero(kind) } else { w.put("null") }
+        let sizes = w.pieces(size.0, size.1)
+        let k = sizes.len()
+        while k > 0 {
+            k -= 1
+            w.put("] , (")
+            w.expr_to(sizes[k].0, sizes[k].1)?
+            w.put(") + 1 )")
+        }
+    } else if list || (typed && w.at(w.basic_type_end(kind) - 1) == ")" && w.at(kind) != "List") { w.put("[ ]") } else if typed { w.basic_zero(kind) } else { w.put("null") }
+}
+
+priv fn Turn.basic_zero(mut w: Turn, k: u64) {
+    let low = recased(w.at(k), false)
+    if is_one_of("integer long short byte single double decimal uinteger", low) { w.put_number(0.0) } else if low == "boolean" { w.put("false") } else if low == "string" || low == "char" { w.put_text("") } else { w.put("null") }
+}
+
+/// After a type: `List(Of Integer)`, `Integer()`, `System.Single`.
+priv fn Turn.basic_type_end(w: Turn, from: u64) -> u64 {
+    let k = from + 1
+    while w.at(k) == "." { k += 2 }
+    while w.at(k) == "(" || w.at(k) == "?" { k = if w.at(k) == "(" { w.close(k) + 1 } else { k + 1 } }
+    k
+}
+
+priv fn Turn.basic_class(mut w: Turn) fails { ScriptError } {
+    let end = w.ends[w.i]
+    w.i += 1
+    let name = w.take_name()?
+    w.i = w.basic_line()
+    let parent = ""
+    let k = w.i
+    while w.at(k) == ";" { k += 1 }
+    if w.at(k) == "inherits" { parent = w.at(w.find(k, w.all.len(), [";"]) - 1) }
+    let own = is_script_parent(parent)
+    let around = std.mem.replace(mut w.out, [])
+    w.put("class")
+    w.put_name(name)
+    if !parent.is_empty() {
+        w.put("extends")
+        w.put_name(if own { "Script" } else { parent })
+    }
+    w.put("{")
+    let old = (std.mem.replace(mut w.class, if own { "·own" } else { name.clone() }), std.mem.replace(mut w.class_name, name.clone()))
+    while w.i < end { w.basic_member()? }
+    w.class = old.0
+    w.class_name = old.1
+    w.i = end + 2
+    w.put("}")
+    let made = std.mem.replace(mut w.out, move around)
+    if w.class.is_empty() { w.add_all(made) } else { for y in made { w.heads.push(y.clone()) } }
+}
+
+/// `(ByVal a As Integer, Optional b As String = "")`
+priv fn Turn.basic_params(mut w: Turn) -> Vec<str> fails { ScriptError } {
+    let names: Vec<str> = []
+    w.put("(")
+    if w.here() == "(" {
+        let end = w.close(w.i)
+        for (a, b) in w.pieces(w.i + 1, end) {
+            if !names.is_empty() { w.put(",") }
+            let k = a
+            while is_one_of("optional byval byref paramarray", w.at(k)) {
+                if w.at(k) == "paramarray" { w.put("...") }
+                k += 1
+            }
+            w.put_name(w.at(k))
+            names.push(w.at(k))
+            let eq = w.find(k, b, ["="])
+            if eq < b {
+                w.put("=")
+                w.expr_to(eq + 1, b)?
+            }
+        }
+        w.i = end + 1
+    }
+    w.put(")")
+    names
+}
+
+priv fn Turn.basic_function(mut w: Turn, still: bool) fails { ScriptError } {
+    let end = w.ends[w.i]
+    let gives = w.here() == "function"
+    w.i += 1
+    let name = w.take_name()?
+    if w.here() == "(" && w.after(1) == "of" { w.i = w.close(w.i) + 1 }
+    if still && !w.basic_top() { w.put("static") }
+    if name == "new" { w.put("constructor") } else {
+        w.put("function")
+        w.put_name(if name == "Main" { "Start" } else { name })
+    }
+    let params = w.basic_params()?
+    w.i = w.basic_line()
+    // `Name = value` gives the answer in the old way.
+    let old_way = false
+    if gives { for k in w.i..end { if w.at(k) == name && w.at(k + 1) == "=" && w.at(k - 1) == ";" { old_way = true } } }
+    let old = (std.mem.replace(mut w.result, if old_way { name.clone() } else { "" }), std.mem.replace(mut w.locals, params))
+    w.put("{")
+    if old_way { w.put("let ·result = null ;") }
+    w.basic_lines(end)?
+    if old_way { w.put("return ·result ;") }
+    w.put("}")
+    w.result = old.0
+    w.locals = old.1
+    w.i = end + 2
+}
+
+priv fn Turn.basic_property(mut w: Turn, still: bool) fails { ScriptError } {
+    let end = w.ends[w.i]
+    w.i += 1
+    let name = w.take_name()?
+    w.i = w.basic_line()
+    while w.i < end {
+        let x = w.here()
+        if w.ends[w.i] == 0 {
+            w.i += 1
+            continue
+        }
+        let stop = w.ends[w.i]
+        w.i += 1
+        if still { w.put("static") }
+        w.put(x)
+        w.put_name(name)
+        if x == "set" && w.here() != "(" { w.put("( value )") } else { let _ = w.basic_params()? }
+        w.put("{")
+        w.basic_lines(stop)?
+        w.put("}")
+        w.i = stop + 2
+    }
+    w.i = end + 2
+}
+
+// --- Lines ---------------------------------------------------------------------------
+
+priv fn Turn.basic_lines(mut w: Turn, end: u64) fails { ScriptError } {
+    while w.i < end { if !w.skip(";") { w.basic_statement(w.basic_line())? } }
+}
+
+/// A command that ends at `end` at the latest.
+priv fn Turn.basic_statement(mut w: Turn, end: u64) fails { ScriptError } {
+    let line = w.line()
+    w.depth += 1
+    if w.depth > 60 { fail ScriptError { line, text: "слишком много вложенных блоков" } }
+    w.basic_command(end)?
+    w.depth -= 1
+}
+
+priv fn Turn.basic_command(mut w: Turn, end: u64) fails { ScriptError } {
+    let x = w.here()
+    let close = w.ends[w.i]
+    if x == "if" { return w.basic_if(end)? }
+    if x == "for" && close > w.i {
+        w.i += 1
+        let line = w.basic_line()
+        if w.skip("each") {
+            let name = w.take_name()?
+            if w.skip("as") { w.i = w.basic_type_end(w.i) }
+            w.need("in")?
+            w.put("for ( const")
+            w.put_name(name)
+            w.put("of ·Each (")
+            w.expr_to(w.i, line)?
+            w.put(") ) {")
+        } else {
+            let name = w.take_name()?
+            if w.skip("as") { w.i = w.basic_type_end(w.i) }
+            w.need("=")?
+            let mid = w.find(w.i, line, ["to"])
+            if mid >= line { fail w.wrong("For пишут так: For i = 0 To 9") }
+            let step = w.find(mid, line, ["step"])
+            let down = step < line && w.at(step + 1) == "-"
+            w.put("for ( let")
+            w.put_name(name)
+            w.put("=")
+            w.expr_to(w.i, mid)?
+            w.put(";")
+            w.put_name(name)
+            w.put(if down { ">= (" } else { "<= (" })
+            w.expr_to(mid + 1, step)?
+            w.put(") ;")
+            w.put_name(name)
+            w.put("+= (")
+            if step < line { w.expr_to(step + 1, line)? } else { w.put("1") }
+            w.put(") ) {")
+        }
+        w.i = line
+        w.basic_lines(close)?
+        w.put("}")
+        w.i = w.find(close, w.all.len(), [";"])
+        return
+    }
+    if x == "while" && close > w.i {
+        let line = w.basic_line()
+        w.put("while (")
+        w.expr_to(w.i + 1, line)?
+        w.put(") {")
+        w.i = line
+        w.basic_lines(close)?
+        w.put("}")
+        w.i = w.find(close, w.all.len(), [";"])
+        return
+    }
+    if x == "do" && close > w.i {
+        let line = w.basic_line()
+        let first = w.after(1)
+        let last = w.at(close + 1)
+        if first == "while" || first == "until" {
+            w.put(if first == "while" { "while (" } else { "while ( ! (" })
+            w.expr_to(w.i + 2, line)?
+            w.put(if first == "while" { ") {" } else { ") ) {" })
+        } else { w.put(if last == "while" || last == "until" { "do {" } else { "while ( true ) {" }) }
+        w.i = line
+        w.basic_lines(close)?
+        w.put("}")
+        let stop = w.find(close, w.all.len(), [";"])
+        if last == "while" || last == "until" {
+            w.i = close
+            w.put(if last == "while" { "while (" } else { "while ( ! (" })
+            w.expr_to(close + 2, stop)?
+            w.put(if last == "while" { ") ;" } else { ") ) ;" })
+        }
+        w.i = stop
+        return
+    }
+    if x == "select" { return w.basic_select()? }
+    if x == "try" && close > w.i {
+        w.i += 1
+        let saves = w.find(w.i, close, ["catch", "finally"])
+        w.put("try {")
+        w.basic_lines(saves)?
+        w.put("}")
+        if w.here() == "catch" {
+            let line = w.basic_line()
+            let name = if w.is_name(w.i + 1) && w.i + 1 < line { w.after(1) } else { "·error" }
+            w.put("catch (")
+            w.put_name(name)
+            w.put(") {")
+            w.i = line
+            let next = w.find(w.i, close, ["catch", "finally"])
+            if w.at(next) == "catch" && next < close {
+                w.i = next
+                fail w.wrong("второй Catch пока не поддерживается: проверь вид ошибки внутри одного")
+            }
+            w.basic_lines(next)?
+            w.put("}")
+        }
+        if w.skip("finally") {
+            w.put("finally {")
+            w.basic_lines(close)?
+            w.put("}")
+        }
+        w.i = close + 2
+        return
+    }
+    if x == "with" && close > w.i {
+        let line = w.basic_line()
+        let held = w.secret()
+        w.put("{ const")
+        w.put_name(held)
+        w.put("=")
+        w.expr_to(w.i + 1, line)?
+        w.put(";")
+        let was = std.mem.replace(mut w.around, held)
+        w.i = line
+        w.basic_lines(close)?
+        w.around = was
+        w.put("}")
+        w.i = close + 2
+        return
+    }
+    if x == "dim" || x == "const" || x == "static" {
+        w.i += 1
+        if x == "static" { fail w.wrong("Static внутри Sub пока не поддерживается: заведи переменную снаружи") }
+        while w.i < end {
+            // `Dim a, b As Integer`
+            let names: Vec<str> = []
+            let k = w.i
+            while w.is_name(k) && w.at(k + 1) == "," && w.is_name(k + 2) {
+                names.push(w.at(k))
+                k += 2
+            }
+            for y in names {
+                w.put("let")
+                w.put_name(y)
+                w.put("=")
+                if w.at(k + 1) == "as" { w.basic_zero(k + 2) } else { w.put("null") }
+                w.put(";")
+            }
+            w.i = k
+            w.put("let")
+            w.basic_variable(end)?
+            w.put(";")
+            if !w.skip(",") { break }
+        }
+        w.i = end
+        return
+    }
+    if x == "return" || x == "throw" {
+        w.i += 1
+        w.put(x)
+        if end > w.i { w.expr(end)? } else if x == "throw" { w.put("·error") }
+        w.put(";")
+        w.i = end
+        return
+    }
+    if x == "exit" || x == "continue" {
+        let what = w.after(1)
+        w.put(if x == "continue" { "continue" } else if what == "sub" || what == "function" || what == "property" { if w.result.is_empty() { "return" } else { "return ·result" } } else { "break" })
+        w.put(";")
+        w.i = end
+        return
+    }
+    if x == "redim" {
+        w.i += 1
+        let _ = w.skip("preserve")
+        let name = w.take_name()?
+        w.put_name(name)
+        w.put("= ·Resize (")
+        w.put_name(name)
+        w.put(", (")
+        w.expr_to(w.i + 1, w.close(w.i))?
+        w.put(") + 1 ) ;")
+        w.i = end
+        return
+    }
+    if x == "call" { w.i += 1 }
+    let op = w.find(w.i, end, ["=", "+=", "-=", "*=", "/=", "&="])
+    if op < end && op > w.i {
+        let index = w.at(op - 1) == ")"
+        let put_left = op
+        if op == w.i + 1 && w.here() == w.result { w.put("·result") } else if index {
+            // `list(3) = x`
+            let open = w.i
+            while w.close(open) != op - 1 || w.at(open) != "(" { open += 1 }
+            put_left = open
+            w.expr_to(w.i, open)?
+            for (a, b) in w.pieces(open + 1, op - 1) {
+                w.put("[")
+                w.expr_to(a, b)?
+                w.put("]")
+            }
+        } else { w.expr_to(w.i, op)? }
+        let _ = put_left
+        if w.at(op) == "&=" {
+            w.put("=")
+            w.expr_to(w.i, op)?
+            w.put("·. (")
+            w.expr_to(op + 1, end)?
+            w.put(")")
+        } else {
+            w.put(w.at(op))
+            w.expr_to(op + 1, end)?
+        }
+        w.put(";")
+        w.i = end
+        return
+    }
+    if x == "end" || x == "next" || x == "loop" || x == "else" { fail w.wrong("здесь не к месту: $x") }
+    // `Print x` and `Jump` are calls without brackets.
+    let bare = w.is_name(end - 1) && !is_one_of("true false nothing", w.at(end - 1))
+    let k = w.i + 1
+    while w.at(k) == "." && w.is_name(k + 1) { k += 2 }
+    if k < end && w.is_name(w.i) && !(w.all[k].mark is .Sign && w.at(k) != "{") && x != "me" {
+        w.expr_to(w.i, k)?
+        w.put("(")
+        w.expr_to(k, end)?
+        w.put(") ;")
+        w.i = end
+        return
+    }
+    w.expr(end)?
+    if bare { w.put("( )") }
+    w.put(";")
+    w.i = end
+}
+
+priv fn Turn.basic_if(mut w: Turn, end: u64) fails { ScriptError } {
+    let close = w.ends[w.i]
+    let then = w.find(w.i + 1, end, ["then"])
+    w.put("if (")
+    w.expr_to(w.i + 1, then)?
+    w.put(") {")
+    if close == 0 {
+        // All in one line.
+        w.i = std.num.min(then + 1, end)
+        let other = w.find(w.i, end, ["else"])
+        w.basic_statement(other)?
+        w.put("}")
+        if other < end {
+            w.i = other + 1
+            w.put("else {")
+            w.basic_statement(end)?
+            w.put("}")
+        }
+        w.i = end
+        return
+    }
+    w.i = then + 1
+    while true {
+        let next = w.find(w.i, close, ["elseif", "else"])
+        // `else` of a short `If` inside stays with it.
+        while next < close && w.at(next - 1) != ";" { next = w.find(next + 1, close, ["elseif", "else"]) }
+        w.basic_lines(next)?
+        w.put("}")
+        if next >= close { break }
+        w.i = next + 1
+        if w.at(next) == "elseif" || (w.at(next) == "else" && w.here() == "if") {
+            if w.at(next) == "else" { w.i += 1 }
+            let line = w.basic_line()
+            let stop = w.find(w.i, line, ["then"])
+            w.put("else if (")
+            w.expr_to(w.i, stop)?
+            w.put(") {")
+            w.i = line
+            continue
+        }
+        w.put("else {")
+        w.basic_lines(close)?
+        w.put("}")
+        break
+    }
+    w.i = close + 2
+}
+
+priv fn Turn.basic_select(mut w: Turn) fails { ScriptError } {
+    let close = w.ends[w.i]
+    w.i += 1
+    let _ = w.skip("case")
+    let line = w.basic_line()
+    let held = w.secret()
+    w.put("{ let")
+    w.put_name(held)
+    w.put("=")
+    w.expr_to(w.i, line)?
+    w.put(";")
+    w.i = line
+    let first = true
+    while w.i < close {
+        if w.skip(";") { continue }
+        w.need("case")?
+        let head = w.basic_line()
+        if w.here() == "else" { w.put(if first { "{" } else { "else {" }) } else {
+            w.put(if first { "if (" } else { "else if (" })
+            let one = true
+            for (a, b) in w.pieces(w.i, head) {
+                if !one { w.put("||") }
+                one = false
+                w.put("(")
+                w.put_name(held)
+                let mid = w.find(a, b, ["to"])
+                let from = if w.at(a) == "is" { a + 1 } else { a }
+                if mid < b {
+                    w.put("·in ·Span (")
+                    w.expr_to(a, mid)?
+                    w.put(",")
+                    w.expr_to(mid + 1, b)?
+                    w.put(", true )")
+                } else if is_one_of("< > <= >= <> =", w.at(from)) {
+                    w.put(if w.at(from) == "<>" { "!==" } else if w.at(from) == "=" { "===" } else { w.at(from) })
+                    w.expr_to(from + 1, b)?
+                } else {
+                    w.put("===")
+                    w.expr_to(a, b)?
+                }
+                w.put(")")
+            }
+            w.put(") {")
+        }
+        first = false
+        w.i = head
+        let next = w.find(w.i, close, ["case"])
+        w.basic_lines(next)?
+        w.put("}")
+    }
+    w.i = close + 2
+    w.put("}")
+}
+
+// --- Values --------------------------------------------------------------------------
+
+/// `New List(Of Integer) From {1, 2}`, `New Unit("Кот") With {.hp = 3}`, `New Integer() {1, 2}`
+priv fn Turn.basic_new(mut w: Turn, end: u64) fails { ScriptError } {
+    w.i += 1
+    let kind = w.take_name()?
+    while w.here() == "." && w.is_name(w.i + 1) {
+        kind = w.after(1)
+        w.i += 2
+    }
+    if w.here() == "(" && w.after(1) == "of" { w.i = w.close(w.i) + 1 }
+    let low = recased(kind, false)
+    let open = w.here() == "(" && w.i < end
+    let from = w.i + 1
+    let stop = if open { w.close(w.i) } else { w.i }
+    if open { w.i = stop + 1 }
+    if w.here() == "{" && w.i < end {
+        // An array with its values.
+        return w.basic_list()?
+    }
+    let given = w.i < end && w.skip("from")
+    if low == "dictionary" {
+        w.put("·Dict ( [")
+        if given {
+            let last = w.close(w.i)
+            w.expr_to(w.i + 1, last)?
+            w.i = last + 1
+        }
+        w.put("] )")
+        return
+    }
+    if is_one_of("list queue stack hashset arraylist sortedlist linkedlist", low) && !w.classes.contains(kind) {
+        if given { return w.basic_list()? }
+        if open && stop > from {
+            w.put("·List (")
+            w.expr_to(from, stop)?
+            w.put(")")
+        } else { w.put("[ ]") }
+        return
+    }
+    if low == "random" {
+        w.put("{ Next : ( a , b ) => b == null ? ·BetweenWhole ( 0 , a - 1 ) : ·BetweenWhole ( a , b - 1 ) , NextDouble : ( ) => Random . value }")
+        return
+    }
+    let with = w.i < end && w.here() == "with" && w.after(1) == "{"
+    let held = ""
+    if with {
+        held = w.secret()
+        w.put("·do { const")
+        w.put_name(held)
+        w.put("=")
+    }
+    if !(kind == "Vector3" || kind == "Vector2" || kind == "Color") { w.put("new") }
+    w.put_name(if (kind.ends_with("Exception") || kind.ends_with("Error")) && !w.classes.contains(kind) && !is_error_name(kind) { "Exception" } else { kind })
+    w.put("(")
+    if open { w.arguments(from, stop, ":=")? }
+    w.put(")")
+    if with {
+        w.put(";")
+        let last = w.close(w.i + 1)
+        for (a, b) in w.pieces(w.i + 2, last) {
+            w.put_name(held)
+            w.put(".")
+            w.put_name(w.at(a + 1))
+            w.put("=")
+            w.expr_to(a + 3, b)?
+            w.put(";")
+        }
+        w.put("return")
+        w.put_name(held)
+        w.put("; }")
+        w.i = last + 1
+    }
+}
+
+/// `{1, 2}`
+priv fn Turn.basic_list(mut w: Turn) fails { ScriptError } {
+    let end = w.close(w.i)
+    w.put("[")
+    w.expr_to(w.i + 1, end)?
+    w.put("]")
+    w.i = end + 1
+}
+
+pub fn Turn.basic_expr(mut w: Turn, end: u64) fails { ScriptError } {
+    let from = w.i
+    if w.find(from, end, [","]) < end {
+        let first = true
+        for (a, b) in w.pieces(from, end) {
+            if !first { w.put(",") }
+            first = false
+            w.expr_to(a, b)?
+        }
+        w.i = end
+        return
+    }
+    while w.i < end {
+        let x = w.here()
+        let next = w.after(1)
+        let last = w.before()
+        let member = last == "." || last == "?."
+        if w.is_name(w.i) {
+            if !member { if w.basic_word(x, next, end)? { continue } }
+            w.i += 1
+            w.put_name(x)
+            if w.here() == "(" && w.after(1) == "of" { w.i = w.close(w.i) + 1 }
+            if w.here() == "(" && w.i < end {
+                let stop = w.close(w.i)
+                w.put("(")
+                w.arguments(w.i + 1, stop, ":=")?
+                w.put(")")
+                w.i = stop + 1
+            }
+            continue
+        }
+        if w.all[w.i].mark is .Sign {
+            if x == "(" {
+                let stop = w.close(w.i)
+                w.put("(")
+                w.expr_to(w.i + 1, stop)?
+                w.put(")")
+                w.i = stop + 1
+                continue
+            }
+            if x == "{" {
+                w.basic_list()?
+                continue
+            }
+            if x == "." && w.wants() && !w.around.is_empty() {
+                // `.hp` inside `With`.
+                w.put_name(w.around.clone())
+                w.pass()
+                continue
+            }
+            let sign = if x == "=" { "===" } else if x == "<>" { "!==" } else if x == "&" { "·." } else if x == "\\" { "·/" } else if x == "^" { "**" } else { "" }
+            if !sign.is_empty() {
+                w.i += 1
+                w.put(sign)
+                continue
+            }
+        }
+        w.pass()
+    }
+}
+
+/// Functions of Basic that are the same under another name here.
+const BASIC_CALLS: [(str, str); 27] = [
+    ("cint", "·Round"), ("clng", "·Round"), ("csng", "·Number"), ("cdbl", "·Number"), ("cstr", "·Words"), ("cbool", "·Truth"), ("int", "Math . floor"), ("fix", "·WholeNumber"), ("val", "·Number"), ("str", "·Words"), ("len", "·Length"), ("msgbox", "·Print"),
+    ("print", "·Print"), ("abs", "Math . abs"), ("sqr", "Math . sqrt"), ("sqrt", "Math . sqrt"), ("sin", "Math . sin"), ("cos", "Math . cos"), ("tan", "Math . tan"), ("chr", "·Character"), ("asc", "·Code"), ("round", "·Round"), ("ubound", "·Last"),
+    ("floor", "Math . floor"), ("max", "Math . max"), ("min", "Math . min"), ("exp", "Math . exp"),
+]
+
+priv fn Turn.basic_word(mut w: Turn, x: str, next: str, end: u64) -> bool fails { ScriptError } {
+    let way = if x == "nothing" { "null" } else if x == "me" || x == "myclass" { "this" } else if x == "and" || x == "andalso" { "&&" } else if x == "or" || x == "orelse" { "||" } else if x == "xor" || x == "isnot" { "!==" } else if x == "is" { "===" } else if x == "mod" { "%" } else { "" }
+    if !way.is_empty() {
+        w.i += 1
+        w.put(way)
+        return true
+    }
+    if x == "not" {
+        // It takes the whole comparison.
+        let stop = w.find(w.i + 1, end, ["and", "andalso", "or", "orelse", "xor"])
+        w.put("! (")
+        w.expr_to(w.i + 1, stop)?
+        w.put(")")
+        w.i = stop
+        return true
+    }
+    if x == "typeof" {
+        let mid = w.find(w.i, end, ["is", "isnot"])
+        w.put(if w.at(mid) == "is" { "( (" } else { "( ! ( (" })
+        w.expr_to(w.i + 1, mid)?
+        w.put(") instanceof")
+        w.put_name(w.at(mid + 1))
+        w.put(if w.at(mid) == "is" { ")" } else { ") )" })
+        w.i = w.basic_type_end(mid + 1)
+        return true
+    }
+    if x == "new" {
+        w.basic_new(end)?
+        return true
+    }
+    if x == "addressof" {
+        w.i += 1
+        if w.here() == "me" { w.i += 2 }
+        w.put("·&${w.take_name()?}")
+        return true
+    }
+    if x == "mybase" {
+        w.i += 2
+        let name = w.take_name()?
+        w.put("super")
+        if name != "new" {
+            w.put(".")
+            w.put_name(name)
+        }
+        w.put("(")
+        if w.here() == "(" && w.i < end {
+            let stop = w.close(w.i)
+            w.arguments(w.i + 1, stop, ":=")?
+            w.i = stop + 1
+        }
+        w.put(")")
+        return true
+    }
+    if x == "function" || x == "sub" {
+        // `Function(x) x * 2`, `Sub(x) ... End Sub`
+        let close = w.ends[w.i]
+        w.i += 1
+        let params = w.basic_params()?
+        let old = (std.mem.replace(mut w.locals, params), std.mem.replace(mut w.result, ""))
+        if w.here() == "as" { w.i = w.basic_type_end(w.i + 1) }
+        w.put("=> {")
+        if close > w.i {
+            w.basic_lines(close)?
+            w.i = close + 2
+        } else if x == "function" {
+            w.put("return")
+            w.expr_to(w.i, end)?
+            w.put(";")
+            w.i = end
+        } else { w.basic_statement(end)? }
+        w.put("}")
+        w.locals = old.0
+        w.result = old.1
+        return true
+    }
+    if x == "if" && next == "(" {
+        let stop = w.close(w.i + 1)
+        let parts = w.pieces(w.i + 2, stop)
+        w.put("( (")
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(if parts.len() > 2 { ") ? (" } else { ") ?? (" })
+        w.expr_to(parts[1].0, parts[1].1)?
+        if parts.len() > 2 {
+            w.put(") : (")
+            w.expr_to(parts[2].0, parts[2].1)?
+        }
+        w.put(") )")
+        w.i = stop + 1
+        return true
+    }
+    let low = recased(x, false)
+    if is_one_of("vbcrlf vbnewline vblf", low) {
+        w.i += 1
+        w.put_text("\n")
+        return true
+    }
+    if w.owns.contains(x) { return false }
+    if low == "rnd" {
+        w.i += 1
+        if w.here() == "(" && w.i < end { w.i = w.close(w.i) + 1 }
+        w.put("Random . value")
+        return true
+    }
+    if next == "." {
+        let name = recased(w.after(2), false)
+        let open = w.i + 3
+        let called = w.at(open) == "("
+        if low == "math" {
+            w.i += 3
+            w.put(if name == "pi" { "Math . PI" } else if name == "ceiling" { "Math . ceil" } else { "Math . $name" })
+            return true
+        }
+        if low == "console" && called {
+            w.as_call(if name == "write" { "·Echo" } else { "·Print" }, open)?
+            return true
+        }
+        if low == "debug" && (name == "print" || name == "writeline") && called {
+            w.as_call("·Print", open)?
+            return true
+        }
+        if low == "environment" && name == "newline" {
+            w.i += 3
+            w.put_text("\n")
+            return true
+        }
+        if (name == "parse" || name == "maxvalue") && is_one_of("integer single double long decimal", low) {
+            if name == "maxvalue" {
+                w.i += 3
+                w.put("Infinity")
+            } else { w.as_call(if low == "integer" || low == "long" { "·WholeNumber" } else { "·Number" }, open)? }
+            return true
+        }
+        if low == "string" && called {
+            let stop = w.close(open)
+            let parts = w.pieces(open + 1, stop)
+            if name == "format" {
+                w.put("·Format (")
+                w.put_text("{}")
+                w.put(",")
+                w.expr_to(open + 1, stop)?
+                w.put(")")
+            } else if name == "join" {
+                w.put("(")
+                w.expr_to(parts[1].0, parts[1].1)?
+                w.put(") . join (")
+                w.expr_to(parts[0].0, parts[0].1)?
+                w.put(")")
+            } else if name.starts_with("isnullor") {
+                w.put("( ! (")
+                w.expr_to(open + 1, stop)?
+                w.put(") )")
+            } else { return false }
+            w.i = stop + 1
+            return true
+        }
+    }
+    if low == "string" && next == "." && recased(w.after(2), false) == "empty" {
+        w.i += 3
+        w.put_text("")
+        return true
+    }
+    if next != "(" || w.after(2) == "of" { return false }
+    let open = w.i + 1
+    let stop = w.close(open)
+    let parts = w.pieces(open + 1, stop)
+    if low == "ctype" || low == "directcast" || low == "trycast" || low == "isnothing" {
+        w.put(if low == "isnothing" { "( (" } else { "(" })
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(if low == "isnothing" { ") == null )" } else { ")" })
+        w.i = stop + 1
+        return true
+    }
+    if is_one_of("ucase lcase trim replace split", low) {
+        w.as_method(if low == "ucase" { "toUpper" } else if low == "lcase" { "toLower" } else { low }, open)?
+        return true
+    }
+    if is_one_of("mid left right instr", low) && parts.len() > 1 {
+        w.put("( (")
+        w.expr_to(parts[0].0, parts[0].1)?
+        if low == "instr" {
+            w.put(") . indexOf (")
+            w.expr_to(parts[1].0, parts[1].1)?
+            w.put(") + 1 )")
+        } else if low == "right" {
+            w.put(") . slice ( - (")
+            w.expr_to(parts[1].0, parts[1].1)?
+            w.put(") ) )")
+        } else {
+            w.put(") . substr (")
+            if low == "left" { w.put("0 ,") } else {
+                w.put("(")
+                w.expr_to(parts[1].0, parts[1].1)?
+                w.put(") - 1")
+                if parts.len() > 2 { w.put(",") }
+            }
+            if low == "left" { w.expr_to(parts[1].0, parts[1].1)? } else if parts.len() > 2 { w.expr_to(parts[2].0, parts[2].1)? }
+            w.put(") )")
+        }
+        w.i = stop + 1
+        return true
+    }
+    if low == "format" && parts.len() == 2 {
+        // `Format(x, 2)` is what `{x:F2}` in a text becomes.
+        w.put("(")
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(") . toString (")
+        w.expr_to(parts[1].0, parts[1].1)?
+        w.put(")")
+        w.i = stop + 1
+        return true
+    }
+    for (old, new) in BASIC_CALLS { if old == low {
+        w.as_call(new, open)?
+        return true
+    } }
+    false
+}

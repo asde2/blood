@@ -1,0 +1,85 @@
+/// The icon of a game, made from any picture.
+namespace engine
+
+/// Pixels for every size of an icon, or `None` when the picture cannot be read.
+pub fn load_icon(name: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    if name.is_empty() { return .None }
+    let out: Option<Vec<u8>> = try {
+        let picture = image.decode(std.sys.Fs.read("$TEXTURE_DIR/$name")?, image.Caps {})?
+        .Some(icon_pixels(picture.pixels, picture.w.to_u64(), picture.h.to_u64()))
+    } catch {
+        std.sys.IoError { .. } => .None
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None
+    }
+    out
+}
+
+/// The picture as one square of this size, or `None` when it cannot be read.
+pub fn square_icon(name: str, size: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    if name.is_empty() { return .None }
+    let out: Option<Vec<u8>> = try {
+        let picture = image.decode(std.sys.Fs.read("$TEXTURE_DIR/$name")?, image.Caps {})?
+        let dots: Vec<u8> = []
+        icon_square(mut dots, picture.pixels, picture.w.to_u64(), picture.h.to_u64(), size)
+        .Some(dots)
+    } catch {
+        std.sys.IoError { .. } => .None
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None
+    }
+    out
+}
+
+/// Every size of `gles.ICON_SIZES`, the picture in the middle of a clear square.
+priv fn icon_pixels(from: Vec<u8>, w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for s in 0..6 { icon_square(mut out, from, w, h, gles.ICON_SIZES[s]) }
+    out
+}
+
+priv fn icon_square(mut out: Vec<u8>, from: Vec<u8>, w: u64, h: u64, size: u64) {
+    let side = std.num.max(w, h)
+    let left = (side - w) / 2
+    let top = (side - h) / 2
+    for y in 0..size {
+        for x in 0..size {
+            // The average of the part of the picture under this pixel.
+            let x0 = x * side / size
+            let y0 = y * side / size
+            let x1 = std.num.max((x + 1) * side / size, x0 + 1)
+            let y1 = std.num.max((y + 1) * side / size, y0 + 1)
+            // A few points of a large part are enough.
+            let step = std.num.max((x1 - x0) / 8, 1)
+            let sum: [u64; 4] = [0; 4]
+            let n: u64 = 0
+            let v = y0
+            while v < y1 {
+                let u = x0
+                while u < x1 {
+                    n += 1
+                    if u >= left && u < left + w && v >= top && v < top + h {
+                        let at = ((v - top) * w + u - left) * 4
+                        let a = from[at + 3].to_u64()
+                        for c in 0..3 { sum[c] += from[at + c].to_u64() * a }
+                        sum[3] += a
+                    }
+                    u += step
+                }
+                v += step
+            }
+            for c in 0..3 { out.push(if sum[3] == 0 { 0 } else { (sum[c] / sum[3]).to_u8() }) }
+            out.push((sum[3] / n).to_u8())
+        }
+    }
+}
+
+test "an icon keeps the picture in the middle" {
+    // Two pixels side by side: red and half clear green.
+    let i = icon_pixels([255, 0, 0, 255, 0, 255, 0, 128], 2, 1)
+    let total: u64 = 0
+    for s in 0..6 { total += gles.ICON_SIZES[s] * gles.ICON_SIZES[s] * 4 }
+    assert i.len() == total
+    let row: u64 = 8 * 16 * 4
+    // One row of a 2x2 square is the picture, the other is clear.
+    let up = i[3 * 16 * 4 + 3]
+    assert up == 255 || i[row + 3 * 16 * 4 + 3] == 255
+}

@@ -1,0 +1,807 @@
+/// Classes of scripts, `try` and taking values apart, for JavaScript and every language that is turned into it.
+namespace engine
+
+/// `class name extends parent { }` of a script. Its functions are among the others as `name.function`.
+pub struct Class {
+    pub name: str
+    pub parent: str = ""
+    /// Variables with the nodes of their start values; 0 is nothing.
+    pub fields: Vec<(str, u64)>
+    line: u64 = 0
+    /// Its functions: nodes from and to, functions from and to.
+    spans: Vec<(u64, u64, u64, u64)>
+}
+
+const SCRIPT_PARENTS: [str; 10] = ["Script", "MonoBehaviour", "NetworkBehaviour", "Behaviour", "Component", "Node", "Node2D", "Node3D", "Actor", "ScriptBehaviour"]
+
+const ERROR_PARENTS: [str; 13] = ["runtime_error", "logic_error", "invalid_argument", "exception", "Error", "Exception", "RuntimeException", "TypeError", "RangeError", "StandardError", "RuntimeError", "IllegalStateException", "IllegalArgumentException"]
+
+/// Whether a class with such a parent is the script itself.
+pub fn is_script_parent(name: str) -> bool {
+    for x in SCRIPT_PARENTS { if x == name { return true } }
+    false
+}
+
+pub fn is_error_name(name: str) -> bool {
+    for x in ERROR_PARENTS { if x == name { return true } }
+    false
+}
+
+pub fn Script.class(s: Script, name: str) -> Option<u64> {
+    for i in 0..s.classes.len() { if s.classes[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// The function `name` of a class or of those it comes from.
+pub fn Script.class_method(s: Script, from: str, name: str) -> Option<u64> {
+    let at = from.clone()
+    for _k in 0..20 {
+        let .Some(c) = s.class(at) else { return .None }
+        if s.method("$at.$name") is .Some(i) { return .Some(i) }
+        at = s.classes[c].parent.clone()
+    }
+    .None
+}
+
+/// Whether class `from` is `name` or comes from it.
+pub fn Script.comes_from(s: Script, from: str, name: str) -> bool {
+    let at = from.clone()
+    for _k in 0..20 {
+        if at == name || (is_error_name(at) && is_error_name(name)) { return true }
+        let .Some(c) = s.class(at) else { return false }
+        at = s.classes[c].parent.clone()
+    }
+    false
+}
+
+/// Languages where a class may call its own things without `this`.
+pub fn Tongue.quiet_this(t: Tongue) -> bool { !(t is .JavaScript | .TypeScript | .Php | .Go | .Blood | .Rust | .Python | .Lua) }
+
+/// `<T>` after a name.
+pub fn Parser.skip_angles(mut p: Parser) {
+    if !p.is_sign("<") { return }
+    let depth: u64 = 0
+    while !(p.tokens[p.at].mark is .End) {
+        if p.is_sign("<") { depth += 1 }
+        if p.is_sign(">") { depth -= 1 }
+        p.step()
+        if depth == 0 { return }
+    }
+}
+
+/// `class Name extends Parent { ... }` from the word `class`.
+pub fn Parser.js_class(mut p: Parser) fails { ScriptError } {
+    let line = p.line()
+    p.step()
+    let name = p.name()?
+    p.skip_angles()
+    let parent = ""
+    if p.is_word("extends") {
+        p.step()
+        parent = p.name()?
+        while p.take(".") { parent = p.name()? }
+        p.skip_angles()
+    }
+    if p.is_word("implements") { while !p.is_sign("{") && !(p.tokens[p.at].mark is .End) { p.step() } }
+    let stem = script_stem(p.script.name)
+    let own = is_script_parent(parent) || (parent.is_empty() && name == stem)
+    if own && p.script.class("·own") is .Some(_) { fail ScriptError { line, text: "класс-скрипт в файле может быть только один" } }
+    for c in p.script.classes { if c.name == name { fail ScriptError { line, text: "класс $name уже есть" } } }
+    p.need("{")?
+    let c = Class { name: if own { "·own" } else { name.clone() }, parent: if own { "" } else { parent }, fields: [], line, spans: [] }
+    let outer = std.mem.replace(mut p.inside, c.name.clone())
+    while !p.is_sign("}") {
+        if p.tokens[p.at].mark is .End { fail ScriptError { line, text: "скобка { у класса $name не закрыта" } }
+        if p.take(";") { continue }
+        p.js_part(mut c, own)?
+    }
+    p.need("}")?
+    p.inside = move outer
+    p.script.classes.push(move c)
+}
+
+priv fn is_part_word(w: str) -> bool {
+    for x in ["public", "private", "protected", "static", "readonly", "abstract", "override", "declare", "accessor", "export", "get", "set", "let", "const", "var", "function", "async"] { if x == w { return true } }
+    false
+}
+
+/// One variable or function of a class.
+priv fn Parser.js_part(mut p: Parser, mut c: Class, own: bool) fails { ScriptError } {
+    let line = p.line()
+    let still = false
+    let shown = own && p.tongue is .JavaScript | .TypeScript
+    let way = ""
+    let fixed = false
+    while true {
+        if p.take("@") {
+            let _ = p.name()?
+            if p.is_sign("(") { p.at = std.num.min(closing(p.tokens, p.at) + 1, p.tokens.len() - 1) }
+            shown = own
+            continue
+        }
+        if !(p.tokens[p.at].mark is .Name) || !is_part_word(p.tokens[p.at].text) { break }
+        let after = p.peek(1).text.clone()
+        if p.peek(1).mark is .Sign && (after == "(" || after == "=" || after == ";" || after == ":" || after == "}") { break }
+        let w = p.tokens[p.at].text.clone()
+        if w == "async" { fail ScriptError { line, text: "async пока не поддерживается: для пауз есть setTimeout" } }
+        if w == "static" { still = true }
+        if w == "get" || w == "set" { way = "$w " }
+        if w == "private" || w == "protected" { shown = false }
+        if w == "export" { shown = own }
+        if w == "const" || w == "readonly" { fixed = true }
+        p.step()
+    }
+    if p.take("#") { shown = false }
+    if p.is_sign("[") || p.is_sign("*") { fail ScriptError { line, text: "такое имя в классе пока не поддерживается: нужно обычное" } }
+    let name = if p.tokens[p.at].mark is .Text { p.tokens[p.at].text.clone() } else { "" }
+    if name.is_empty() { name = p.name()? } else { p.step() }
+    if p.take("?") {}
+    if p.is_sign("(") || p.is_sign("<") {
+        let first = p.script.nodes.len()
+        let from = p.script.methods.len()
+        if p.tongue is .TypeScript && p.is_bare_head() {
+            // `abstract go(): void;`
+            while !p.is_sign(";") && !p.is_sign("}") && !(p.on_new_line() && p.line() != line) && !(p.tokens[p.at].mark is .End) { p.step() }
+            return
+        }
+        p.kept = []
+        let at = p.js_function(false)?
+        if name == "constructor" { for x in p.kept.clone() { c.fields.push((x.clone(), 0)) } }
+        if own {
+            if name == "constructor" { name = "Awake" }
+            if way.is_empty() { p.name_function(at, name, line)? } else if way == "get " { p.script.methods[at].name = "get $name" } else { fail ScriptError { line, text: "set у класса-скрипта не работает: сделай обычную функцию" } }
+        } else {
+            let full = "${c.name}.$way$name"
+            p.js_no_twin(full, line)?
+            p.script.methods[at].name = full
+        }
+        c.spans.push((first, p.script.nodes.len(), from, p.script.methods.len()))
+        return
+    }
+    while true {
+        let first = p.script.nodes.len()
+        let from = p.script.methods.len()
+        p.maybe_shape()
+        let start: u64 = 0
+        if p.take("=") { start = p.js_expression()? }
+        if own || still {
+            let full = if own { name.clone() } else { "${c.name}.$name" }
+            if p.has_field(full) { fail ScriptError { line, text: "переменная $name уже есть" } }
+            p.field(full, start, shown, fixed && start != 0)
+        } else {
+            for f in c.fields { if f.0 == name { fail ScriptError { line, text: "переменная $name уже есть" } } }
+            c.fields.push((name.clone(), start))
+        }
+        c.spans.push((first, p.script.nodes.len(), from, p.script.methods.len()))
+        if !p.take(",") { break }
+        name = p.name()?
+    }
+    p.js_end()?
+}
+
+/// Whether a function here has no body.
+priv fn Parser.is_bare_head(p: Parser) -> bool {
+    let k = p.at
+    while k < p.tokens.len() && p.tokens[k].text != "(" { k += 1 }
+    k = closing(p.tokens, k) + 1
+    while k < p.tokens.len() {
+        if p.tokens[k].mark is .Sign && p.tokens[k].text == "{" { return false }
+        if p.tokens[k].mark is .End || p.tokens[k].text == ";" || p.tokens[k].text == "}" || p.tokens[k].line > p.tokens[k - 1].line { return true }
+        k += 1
+    }
+    true
+}
+
+/// `fields`, `functions` of the class and of those it comes from.
+priv fn Parser.members_of(p: Parser, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = name.clone()
+    for _k in 0..20 {
+        let .Some(c) = p.script.class(at) else { break }
+        for f in p.script.classes[c].fields { out.push(f.0.clone()) }
+        let head = "$at."
+        for m in p.script.methods { if m.name.starts_with(head) {
+            let word = m.name[head.len()..m.name.len()].clone()
+            if word.starts_with("get ") || word.starts_with("set ") { word = word[4..word.len()].clone() }
+            if word != "constructor" { out.push(word) }
+        } }
+        for f in p.script.fields { if f.name.starts_with(head) { out.push(f.name[head.len()..f.name.len()].clone()) } }
+        at = p.script.classes[c].parent.clone()
+    }
+    out
+}
+
+/// Whether the class being read comes from `name`.
+pub fn Parser.is_parent(p: Parser, name: str) -> bool { p.inside != name && p.script.comes_from(p.inside, name) }
+
+/// Whether what follows `Item x` are values and not parameters: `Item x(3, "a");`
+pub fn Parser.is_typed_start(p: Parser) -> bool {
+    let end = closing(p.tokens, p.at)
+    p.tokens[std.num.min(end + 1, p.tokens.len() - 1)].text == ";" && p.peek(1).text != ")" && !(p.peek(1).mark is .Name && p.peek(2).mark is .Name)
+}
+
+/// The static thing `name` of a class with the name it is kept under.
+priv fn Parser.still(p: Parser, class: str, name: str) -> Option<str> {
+    let at = class.clone()
+    for _k in 0..20 {
+        let .Some(c) = p.script.class(at) else { return .None }
+        let full = "$at.$name"
+        if p.has_field(full) || !(p.script.method(full) is .None) { return .Some(full) }
+        at = p.script.classes[c].parent.clone()
+    }
+    .None
+}
+
+/// After everything is read: calls of classes, their static things and `this` that was left out.
+pub fn Parser.settle(mut p: Parser) fails { ScriptError } {
+    p.settle_counted()
+    for x in std.mem.replace(mut p.far, []) {
+        let .Some(c) = p.script.class(x.0) else { fail ScriptError { line: p.script.nodes[x.1.0].line, text: "нет класса ${x.0}, которому принадлежит функция" } }
+        p.script.classes[c].spans.push(x.1)
+    }
+    if p.script.classes.is_empty() {
+        p.settle_bare()
+        p.settle_errors()
+        return
+    }
+    p.settle_errors()
+    for c in p.script.classes {
+        if !c.parent.is_empty() && p.script.class(c.parent) is .None && !is_error_name(c.parent) { fail ScriptError { line: c.line, text: "нет класса ${c.parent}, от которого идёт ${c.name}" } }
+    }
+    let bare = !(p.tongue is .JavaScript | .TypeScript)
+    for k in 0..p.script.classes.len() {
+        let name = p.script.classes[k].name.clone()
+        let own = name == "·own"
+        let members = p.members_of(name)
+        let spans = p.script.classes[k].spans.clone()
+        for span in spans {
+            if own { p.settle_own(span)? } else if p.tongue.quiet_this() { p.settle_this(name, span, members) }
+        }
+    }
+    p.settle_bare()
+    for k in 0..p.script.nodes.len() {
+        let a = p.script.nodes[k].a
+        if bare && p.script.nodes[k].op is .Call && p.script.nodes[a].op is .Name {
+            let name = p.script.nodes[a].text.clone()
+            if p.script.class(name) is .Some(_) && p.script.method(name) is .None {
+                p.script.nodes[k].op = .Build
+                p.script.nodes[k].text = name
+            }
+        }
+        if bare && p.script.nodes[k].op is .Call && p.script.nodes[a].op is .Member && p.script.nodes[a].text == "new" {
+            // `Item.new(3)` of GDScript
+            let of = p.script.nodes[a].a
+            let name = p.script.nodes[of].text.clone()
+            if p.script.nodes[of].op is .Name && p.script.class(name) is .Some(_) && p.script.method("$name.new") is .None {
+                p.script.nodes[k].op = .Build
+                p.script.nodes[k].text = name
+            }
+        }
+        if p.script.nodes[k].op is .Member && p.script.nodes[a].op is .Name {
+            if p.still(p.script.nodes[a].text, p.script.nodes[k].text) is .Some(full) {
+                p.script.nodes[k].op = .Name
+                p.script.nodes[k].text = full
+                p.script.nodes[k].a = 0
+            }
+        }
+    }
+    p.script.classes.retain { c => c.name != "·own" }
+}
+
+/// `Exception("text")` without `new`.
+priv fn Parser.settle_errors(mut p: Parser) {
+    if p.tongue is .JavaScript | .TypeScript { return }
+    for k in 0..p.script.nodes.len() {
+        if !(p.script.nodes[k].op is .Call) { continue }
+        let a = p.script.nodes[k].a
+        if !(p.script.nodes[a].op is .Name) { continue }
+        let name = p.script.nodes[a].text.clone()
+        if is_error_name(name) && p.script.method(name) is .None && p.script.class(name) is .None {
+            p.script.nodes[k].op = .Build
+            p.script.nodes[k].text = name
+        }
+    }
+}
+
+/// `jump` alone is a call in Ruby, Pascal and Basic. `·&jump` is the function itself.
+pub fn Parser.settle_bare(mut p: Parser) {
+    if !p.tongue.calls_bare() { return }
+    let count = p.script.nodes.len()
+    let called: Vec<bool> = []
+    for _k in 0..count { called.push(false) }
+    for k in 0..count { if p.script.nodes[k].op is .Call { called[p.script.nodes[k].a] = true } }
+    let own: Vec<str> = []
+    for m in p.script.methods { for x in m.params { own.push(x.clone()) } }
+    for n in p.script.nodes { if n.op is .Declare | .Each | .Try && !(p.script.nodes[n.a].op is .Function) { own.push(n.text.clone()) } }
+    for k in 0..count {
+        if called[k] || !(p.script.nodes[k].op is .Name) { continue }
+        let name = p.script.nodes[k].text.clone()
+        if name.starts_with("·&") {
+            p.script.nodes[k].text = name[3..name.len()].clone()
+            continue
+        }
+        let known = false
+        for x in p.renamed { if x.0 == name { known = true } }
+        if (p.script.method(name) is .None && !known) || own.contains(name) || p.has_field(name) { continue }
+        let line = p.script.nodes[k].line
+        let a = p.word(name, line)
+        p.script.nodes[k].op = .Call
+        p.script.nodes[k].text = ""
+        p.script.nodes[k].a = a
+    }
+}
+
+/// `half` of the script with `get half() { }` is its call.
+priv fn Parser.settle_counted(mut p: Parser) {
+    let names: Vec<str> = []
+    for m in p.script.methods { if m.name.starts_with("get ") { names.push(m.name[4..m.name.len()].clone()) } }
+    if names.is_empty() { return }
+    let count = p.script.nodes.len()
+    for k in 0..count {
+        if !(p.script.nodes[k].op is .Name) || !names.contains(p.script.nodes[k].text) { continue }
+        let line = p.script.nodes[k].line
+        let a = p.word("get ${p.script.nodes[k].text}", line)
+        p.script.nodes[k].op = .Call
+        p.script.nodes[k].text = ""
+        p.script.nodes[k].a = a
+    }
+}
+
+/// `this.speed` of the script itself is `speed`.
+priv fn Parser.settle_own(mut p: Parser, span: (u64, u64, u64, u64)) fails { ScriptError } {
+    let engine = names_of("object")
+    for k in span.0..span.1 {
+        if !(p.script.nodes[k].op is .Member) { continue }
+        let a = p.script.nodes[k].a
+        if !(p.script.nodes[a].op is .Name) || p.script.nodes[a].text != "this" { continue }
+        let name = p.script.nodes[k].text.clone()
+        let known = p.has_field(name) || !(p.script.method(name) is .None)
+        for x in p.renamed { if x.0 == name { known = true } }
+        if !known && !engine.contains(name) {
+            // `this.hp = 3` makes a variable when something is put there.
+            for q in span.0..span.1 { if p.script.nodes[q].op is .Set && p.script.nodes[q].a == k { known = true } }
+            if known { p.field(name, 0, false, false) }
+        }
+        if known {
+            p.script.nodes[k].op = .Name
+            p.script.nodes[k].a = 0
+        }
+    }
+}
+
+/// `hp` inside a function of a class with a variable `hp` is `this.hp`.
+priv fn Parser.settle_this(mut p: Parser, class: str, span: (u64, u64, u64, u64), members: Vec<str>) {
+    let own: Vec<str> = []
+    for m in span.2..span.3 { for x in p.script.methods[m].params { own.push(x.clone()) } }
+    for k in span.0..span.1 { if p.script.nodes[k].op is .Declare | .Each | .Try { own.push(p.script.nodes[k].text.clone()) } }
+    let changed = false
+    for k in span.0..span.1 {
+        if !(p.script.nodes[k].op is .Name) { continue }
+        let name = p.script.nodes[k].text.clone()
+        if own.contains(name) || !members.contains(name) { continue }
+        if p.still(class, name) is .Some(full) && p.has_field(full) {
+            p.script.nodes[k].text = full
+            continue
+        }
+        let line = p.script.nodes[k].line
+        let a = p.word("this", line)
+        p.script.nodes[k].op = .Member
+        p.script.nodes[k].a = a
+        changed = true
+    }
+    if changed { for m in span.2..span.3 { if !p.script.methods[m].uses.contains("this") { p.script.methods[m].uses.push("this") } } }
+}
+
+// --- Taking apart ----------------------------------------------------------------
+
+/// `{ a, b: c = 1 }` and `[a, b, ...rest]`; every name gets the node of its value. `from` is a name that holds the whole.
+pub fn Parser.js_pattern(mut p: Parser, from: str) -> Vec<(str, u64)> fails { ScriptError } {
+    let out: Vec<(str, u64)> = []
+    let line = p.line()
+    let square = p.is_sign("[")
+    p.step()
+    let end = if square { "]" } else { "}" }
+    let k: u64 = 0
+    while !p.is_sign(end) {
+        if p.tokens[p.at].mark is .End { fail ScriptError { line, text: "скобка не закрыта, нужна $end" } }
+        if square && p.take(",") {
+            k += 1
+            continue
+        }
+        if p.take("...") {
+            if !square { fail ScriptError { line, text: "... внутри { } слева от = пока не поддерживается" } }
+            let name = p.name()?
+            let whole = p.word(from, line)
+            let first = p.count_node(k.to_f32(), line)
+            let none = p.make(.Null, 0, 0, line)
+            out.push((name, p.help(.Slice, [whole, first, none, none], line)))
+            break
+        }
+        let value: u64 = 0
+        let name = ""
+        if square { value = p.at_index(from, k, line) } else {
+            name = p.name()?
+            let whole = p.word(from, line)
+            value = p.add(Node { op: .Member, text: name.clone(), a: whole, line, list: [] })
+        }
+        if square || p.take(":") {
+            if p.is_sign("[") || p.is_sign("{") {
+                let held = p.secret()
+                let inner = p.js_pattern(held)?
+                value = p.pattern_other(value, line)?
+                out.push((held, value))
+                for x in inner { out.push((x.0.clone(), x.1)) }
+                k += 1
+                if !p.take(",") { break }
+                continue
+            }
+            name = p.name()?
+        }
+        value = p.pattern_other(value, line)?
+        out.push((name, value))
+        k += 1
+        if !p.take(",") { break }
+    }
+    p.need(end)?
+    out
+}
+
+priv fn Parser.pattern_other(mut p: Parser, value: u64, line: u64) -> u64 fails { ScriptError } {
+    if !p.take("=") { return value }
+    let other = p.js_expression()?
+    p.make(.Coalesce, value, other, line)
+}
+
+/// Declares what a pattern found.
+pub fn Parser.declares(mut p: Parser, parts: Vec<(str, u64)>, fixed: u64, line: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in parts { out.push(p.add(Node { op: .Declare, text: x.0.clone(), a: x.1, c: fixed, line, list: [] })) }
+    out
+}
+
+/// Whether `[a, b] = ...` stands here.
+pub fn Parser.is_swap(p: Parser) -> bool {
+    if !p.is_sign("[") { return false }
+    let end = closing(p.tokens, p.at)
+    end + 1 < p.tokens.len() && p.tokens[end + 1].mark is .Sign && p.tokens[end + 1].text == "="
+}
+
+/// `[a, b.c] = [b.c, a]`
+pub fn Parser.js_swap(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    p.need("[")?
+    let targets = p.js_items("]")?
+    p.need("]")?
+    p.need("=")?
+    let a = p.js_expression()?
+    let held = p.secret()
+    let list: Vec<u64> = [p.add(Node { op: .Declare, text: held.clone(), a, line, list: [] })]
+    for k in 0..targets.len() {
+        let to = targets[k]
+        if p.script.nodes[to].op is .Name && p.script.nodes[to].text == "_" { continue }
+        p.need_target(to, line)?
+        let v = p.at_index(held, k, line)
+        list.push(p.make(.Set, to, v, line))
+    }
+    p.add(Node { op: .Many, list, line })
+}
+
+// --- try --------------------------------------------------------------------------
+
+/// `try { } catch (e) { } finally { }` after the word `try`.
+pub fn Parser.js_try(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    let a = p.js_block()?
+    let b: u64 = 0
+    let c: u64 = 0
+    let text = ""
+    if p.is_word("catch") {
+        p.step()
+        if p.take("(") {
+            text = p.name()?
+            p.maybe_shape()
+            p.need(")")?
+        }
+        b = p.js_block()?
+    }
+    if p.is_word("finally") {
+        p.step()
+        c = p.js_block()?
+    }
+    if b == 0 && c == 0 { fail ScriptError { line, text: "после try { } нужно catch (e) { }" } }
+    p.add(Node { op: .Try, text, a, b, c, line, list: [] })
+}
+
+/// What an error says.
+pub fn Game.error_text(g: Game, v: Value) -> str {
+    if v is .List(i) { if g.piles[i].map { if g.map_value(i, "message") is .Some(x) { return g.text_of(x) } } }
+    g.text_of(v)
+}
+
+pub fn Game.make_error(mut g: Game, name: str, message: str) -> Value {
+    let v = g.map_of([("message", .Text(message.clone())), ("name", .Text(name.clone()))])
+    if v is .List(i) { g.piles[i].class = "Error" }
+    v
+}
+
+pub fn Game.run_try(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, at: u64) -> Flow fails { ScriptError } {
+    let s = g.minds[m].script
+    let base = f.locals.len()
+    let depth = f.depth
+    let mind = g.minds[m].script
+    g.thrown = .None
+    let bad: Option<ScriptError> = .None
+    let flow: Flow = .Next
+    try { flow = g.execute(l, m, mut f, input, l.scripts[s].nodes[at].a)? } catch {
+        ScriptError { line, text } => { bad = .Some(ScriptError { line, text: text.clone() }) }
+    }
+    let first = std.mem.replace(mut bad, .None)
+    if first is .Some(e) {
+        f.locals.truncate(base)
+        f.depth = depth
+        if m < g.minds.len() { g.minds[m].script = mind }
+        let b = l.scripts[s].nodes[at].b
+        if b == 0 { bad = .Some(ScriptError { line: e.line, text: e.text.clone() }) } else {
+            let v: Value = .Null
+            let known = false
+            if g.thrown is .Some(x) { if x.0 == e.text {
+                v = x.1.clone()
+                known = true
+            } }
+            if !known {
+                v = g.make_error("Error", e.text)
+                if v is .List(i) { g.set_map(i, "line", .Number(e.line.to_f32()), f)? }
+            }
+            g.thrown = .None
+            f.locals.push(Slot { name: l.scripts[s].nodes[at].text.clone(), value: move v, kind: 0, whole: false })
+            try { flow = g.execute(l, m, mut f, input, b)? } catch {
+                ScriptError { line, text } => { bad = .Some(ScriptError { line, text: text.clone() }) }
+            }
+            f.locals.truncate(base)
+            f.depth = depth
+        }
+    }
+    let c = l.scripts[s].nodes[at].c
+    if c != 0 {
+        let answer = f.answer.clone()
+        let last = g.execute(l, m, mut f, input, c)?
+        if !(last is .Next) { return last }
+        f.answer = move answer
+    }
+    if bad is .Some(e) { fail ScriptError { line: e.line, text: e.text.clone() } }
+    flow
+}
+
+// --- Objects of classes -------------------------------------------------------------
+
+/// The script of an object that made a function or a thing of a class.
+pub fn Game.home_of(g: Game, l: Library, owner: u64, script: u64) -> Option<u64> {
+    let near: Option<u64> = .None
+    for m in 0..g.minds.len() {
+        if g.minds[m].object != owner || g.minds[m].over { continue }
+        if g.minds[m].script == script { return .Some(m) }
+        if script < l.scripts.len() && g.minds[m].file == l.scripts[script].name || near is .None { near = .Some(m) }
+    }
+    near
+}
+
+/// `new Name(...)`
+pub fn Game.build(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, name: str, move args: Vec<Value>) -> Value fails { ScriptError } {
+    let s = g.minds[m].script
+    if is_error_name(name) && l.scripts[s].class(name) is .None { return g.make_error(name, if args.is_empty() { "" } else { g.text_of(args[0]) }) }
+    if name == "Map" || name == "Set" {
+        let v = if name == "Map" { g.map_of([]) } else { g.loose_list([], false) }
+        let .List(i) = v else { return v }
+        g.piles[i].class = name.clone()
+        g.piles[i].script = s
+        if !args.is_empty() {
+            for x in g.each_of(args[0], f)? {
+                if name == "Set" { if g.index_of(i, x) < 0 { g.piles[i].items.push(x.clone()) } } else if x is .List(q) { if g.piles[q].items.len() == 2 { g.set_map(i, g.text_of(g.piles[q].items[0]), g.piles[q].items[1].clone(), f)? } }
+            }
+        }
+        return v
+    }
+    if l.scripts[s].class(name) is .None {
+        let known = ""
+        for c in l.scripts[s].classes { known = if known.is_empty() { c.name.clone() } else { "$known, ${c.name}" } }
+        fail wrong(f, if known.is_empty() { "нет класса $name: здесь есть Vector3, Vector2, Color, Array, Map, Set и твои class" } else { "нет класса $name, есть: $known" })
+    }
+    let made = g.map_of([])
+    let .List(i) = made else { return .Null }
+    g.piles[i].class = name.clone()
+    g.piles[i].script = s
+    g.piles[i].owner = g.minds[m].object
+    let chain: Vec<u64> = []
+    let at = name.clone()
+    for _k in 0..20 {
+        let .Some(c) = l.scripts[s].class(at) else { break }
+        chain.push(c)
+        at = l.scripts[s].classes[c].parent.clone()
+    }
+    if is_error_name(at) {
+        g.set_map(i, "message", .Text(if args.is_empty() { "" } else { g.text_of(args[0]) }), f)?
+        g.set_map(i, "name", .Text(name.clone()), f)?
+    }
+    let k = chain.len()
+    while k > 0 {
+        k -= 1
+        let c = chain[k]
+        for q in 0..l.scripts[s].classes[c].fields.len() {
+            let start = l.scripts[s].classes[c].fields[q].1
+            let v: Value = .Null
+            if start != 0 {
+                let outer = std.mem.replace(mut f.locals, [Slot { name: "this", value: made.clone(), kind: 0, whole: false }])
+                v = g.evaluate(l, m, mut f, input, start) catch {
+                    ScriptError { line, text } => {
+                        f.locals = move outer
+                        fail ScriptError { line, text }
+                    }
+                }
+                f.locals = move outer
+            }
+            g.set_map(i, l.scripts[s].classes[c].fields[q].0.clone(), move v, f)?
+        }
+    }
+    if l.scripts[s].class_method(name, "constructor") is .Some(code) {
+        let _ = g.run_js(l, m, mut f, input, code, move args, [Slot { name: "this", value: made.clone(), kind: 0, whole: false }])?
+    }
+    made
+}
+
+/// A function of a class with its thing. `None` when there is no such function.
+pub fn Game.call_part(mut g: Game, l: Library, mut f: Frame, input: Input, i: u64, name: str, move args: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    if g.piles[i].class.is_empty() { return .None }
+    let class = g.piles[i].class.clone()
+    if class == "Map" || class == "Set" { return g.call_map(l, mut f, input, i, name, args)? }
+    if name == "getMessage" || name == "what" || name == "message" || name == "Error" || name == "toString" { if g.map_value(i, "message") is .Some(v) { return .Some(v) } }
+    let script = g.piles[i].script
+    if script >= l.scripts.len() { return .None }
+    let .Some(code) = l.scripts[script].class_method(class, name) else { return .None }
+    let .Some(m) = g.home_of(l, g.piles[i].owner, script) else { fail wrong(f, "объекта, которому принадлежит $class, уже нет") }
+    let now = g.minds[m].script
+    g.minds[m].script = script
+    let out: Value = g.run_js(l, m, mut f, input, code, move args, [Slot { name: "this", value: .List(i), kind: 0, whole: false }]) catch {
+        ScriptError { line, text } => {
+            if m < g.minds.len() { g.minds[m].script = now }
+            fail ScriptError { line, text }
+        }
+    }
+    if m < g.minds.len() { g.minds[m].script = now }
+    .Some(out)
+}
+
+/// `thing.name` of a class when there is no such variable: `get name()`, or the function itself.
+pub fn Game.read_part_of(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, i: u64, name: str) -> Option<Value> fails { ScriptError } {
+    if g.piles[i].class.is_empty() { return .None }
+    if g.piles[i].class == "Map" || g.piles[i].class == "Set" { return if name == "size" || name == "length" || name == "Count" { .Some(.Number(g.piles[i].items.len().to_f32())) } else { .None } }
+    if !(g.map_value(i, name) is .None) { return .None }
+    if name == "Message" || name == "StackTrace" { return g.map_value(i, "message") }
+    let script = g.piles[i].script
+    if script >= l.scripts.len() { return .None }
+    let class = g.piles[i].class.clone()
+    if !(l.scripts[script].class_method(class, "get $name") is .None) { return g.call_part(l, mut f, input, i, "get $name", [])? }
+    let .Some(code) = l.scripts[script].class_method(class, name) else { return .None }
+    // Ruby and Pascal call without brackets.
+    if l.scripts[g.minds[m].script].tongue.calls_bare() { return g.call_part(l, mut f, input, i, name, [])? }
+    let home = g.home_of(l, g.piles[i].owner, script) ?? m
+    .Some(g.function_value(home, code, ["this"], [.List(i)]))
+}
+
+/// `super(...)` and `super.name(...)`
+pub fn Game.call_super(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, at: u64) -> Value fails { ScriptError } {
+    let s = g.minds[m].script
+    let args = g.values(l, m, mut f, input, at)?
+    f.line = l.scripts[s].nodes[at].line
+    let class = l.scripts[s].nodes[l.scripts[s].nodes[at].a].text.clone()
+    let name = l.scripts[s].nodes[at].text.clone()
+    let own = g.read_name(l, m, f, "this")?
+    let .List(i) = own else { return .Null }
+    let .Some(c) = l.scripts[s].class(class) else { return .Null }
+    let parent = l.scripts[s].classes[c].parent.clone()
+    if l.scripts[s].class_method(parent, name) is .Some(code) {
+        return g.run_js(l, m, mut f, input, code, move args, [Slot { name: "this", value: .List(i), kind: 0, whole: false }])?
+    }
+    if name == "constructor" {
+        if !args.is_empty() && l.scripts[s].comes_from(class, "Error") { g.set_map(i, "message", .Text(g.text_of(args[0])), f)? }
+        return .Null
+    }
+    fail wrong(f, "у класса $parent нет функции $name")
+}
+
+/// `x instanceof Name`, `x is Name`
+pub fn Game.is_of(g: Game, l: Library, v: Value, kind: str) -> bool {
+    let low = recased(kind, false)
+    match v {
+        .Null => low == "null" || low == "nil" || low == "nothing"
+        .Number(n) => low == "number" || low == "float" || low == "double" || low == "float64" || low == "single" || low == "num" || low == "cgfloat" || low == "float32" || low == "numeric" || ((low == "int" || low == "integer" || low == "long") && n == std.f32.trunc(n))
+        .Text(_) => low == "string" || low == "str" || low == "char"
+        .Flag(_) => low == "bool" || low == "boolean" || low == "trueclass" || low == "falseclass"
+        .Func(_) => low == "function" || low == "proc" || low == "closure" || low == "callable"
+        .Vector(_) => low == "vector3" || low == "vector2" || low == "color"
+        .Object(_) => low == "gameobject" || low == "transform" || low == "object" || low == "collider"
+        .Box(i) => g.is_of(l, g.piles[i].items[0], kind)
+        .List(i) => {
+            if !g.piles[i].map { return low == "array" || low == "list" || low == "object" || low == "mutablelist" || low == "collection" || (low == "set" && g.piles[i].class == "Set") }
+            if low == "object" || low == "any" { return true }
+            let class = g.piles[i].class.clone()
+            if class.is_empty() || class == "Map" { return low == "map" || low == "dictionary" || low == "hash" || low == "dict" }
+            if is_error_name(class) && is_error_name(kind) { return true }
+            g.piles[i].script < l.scripts.len() && l.scripts[g.piles[i].script].comes_from(class, kind)
+        }
+    }
+}
+
+/// `Map` and `Set` of JavaScript.
+priv fn Game.call_map(mut g: Game, l: Library, mut f: Frame, input: Input, i: u64, name: str, args: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    let n = args.len()
+    let set = !g.piles[i].map
+    let at: Option<u64> = .None
+    if n > 0 {
+        if set {
+            let k = g.index_of(i, args[0])
+            if k >= 0 { at = .Some(k.to_u64()) }
+        } else {
+            let key = g.text_of(args[0])
+            for k in 0..g.piles[i].keys.len() { if g.piles[i].keys[k] == key { at = .Some(k) } }
+        }
+    }
+    if name == "has" || (set && (name == "includes" || name == "contains" || name == "include?" || name == "Contains" || name == "exists")) { return .Some(.Flag(!(at is .None))) }
+    if name == "get" && !set { return .Some(if at is .Some(k) { g.piles[i].items[k].clone() } else { .Null }) }
+    if name == "set" && n == 2 && !set {
+        g.set_map(i, g.text_of(args[0]), args[1].clone(), f)?
+        return .Some(.List(i))
+    }
+    if (name == "add" || name == "insert" || name == "Add") && n == 1 && set {
+        if at is .None {
+            g.grow_check(i, 1, f)?
+            g.piles[i].items.push(args[0].clone())
+        }
+        return .Some(.List(i))
+    }
+    if name == "delete" || (set && (name == "remove" || name == "Remove")) {
+        let .Some(k) = at else { return .Some(.Flag(false)) }
+        let _ = try g.piles[i].items.remove(k)
+        if !set { let _ = try g.piles[i].keys.remove(k) }
+        return .Some(.Flag(true))
+    }
+    if name == "clear" {
+        g.piles[i].items.clear()
+        g.piles[i].keys.clear()
+        return .Some(.Null)
+    }
+    if name == "values" || (set && name == "keys") { return .Some(g.loose_list(g.piles[i].items.clone(), false)) }
+    if name == "keys" { return .Some(g.loose_list(g.keys_of(.List(i), f)?, false)) }
+    if name == "entries" && !set {
+        let out: Vec<Value> = []
+        for k in 0..g.piles[i].keys.len() { out.push(g.loose_list([.Text(g.piles[i].keys[k].clone()), g.piles[i].items[k].clone()], false)) }
+        return .Some(g.loose_list(move out, false))
+    }
+    if name == "forEach" && n == 1 {
+        let .Func(q) = args[0] else { fail wrong(f, "forEach нужна функция") }
+        let items = g.piles[i].items.clone()
+        let keys = g.piles[i].keys.clone()
+        for k in 0..items.len() {
+            let key: Value = if set { items[k].clone() } else { .Text(keys[k].clone()) }
+            let _ = g.call_function(l, mut f, input, q, [items[k].clone(), key], .None)?
+        }
+        return .Some(.Null)
+    }
+    if l.scripts[g.piles[i].script].tongue.turned() { return .None }
+    fail wrong(f, "у ${g.piles[i].class} нет функции $name")
+}
+
+/// A `Map` in `for (const [k, v] of map)`.
+pub fn Game.as_row(mut g: Game, v: Value, t: Tongue) -> Value {
+    let .List(i) = v else { return v.clone() }
+    if g.piles[i].class != "Map" && !(t.typed() && g.piles[i].map && g.piles[i].class.is_empty()) { return v.clone() }
+    let out: Vec<Value> = []
+    for k in 0..g.piles[i].keys.len() { out.push(g.loose_list([.Text(g.piles[i].keys[k].clone()), g.piles[i].items[k].clone()], false)) }
+    g.loose_list(move out, false)
+}
+
+/// `set name(x)` of a class; answers whether there is one.
+pub fn Game.call_setter(mut g: Game, l: Library, mut f: Frame, input: Input, i: u64, name: str, v: Value) -> bool fails { ScriptError } {
+    let script = g.piles[i].script
+    if script >= l.scripts.len() || l.scripts[script].class_method(g.piles[i].class, "set $name") is .None { return false }
+    let _ = g.call_part(l, mut f, input, i, "set $name", [v.clone()])?
+    true
+}

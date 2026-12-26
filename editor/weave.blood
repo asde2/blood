@@ -1,0 +1,537 @@
+/// The canvas where nodes of a material are placed and joined.
+namespace editor
+
+@derive(Copy, Eq)
+pub enum Grab {
+    None
+    Pan
+    Knots
+    Band
+    /// A new line from an output, or into an input that is looking for one.
+    Out { id: i32, pin: i32 }
+    In { id: i32, pin: i32 }
+}
+
+pub struct Canvas {
+    pub pan_x: f32 = 60.0
+    pub pan_y: f32 = 60.0
+    pub zoom: f32 = 1.0
+    pub picked: Vec<i32> = []
+    grab: Grab = .None
+    last_x: f32 = 0.0
+    last_y: f32 = 0.0
+    band_x: f32 = 0.0
+    band_y: f32 = 0.0
+    /// The list of new nodes: where it is, where the node goes, and what is typed.
+    adding: bool = false
+    add_x: f32 = 0.0
+    add_y: f32 = 0.0
+    find: str = ""
+    at: u64 = 0
+    /// The line that waits for the new node.
+    waits: Grab = .None
+    past: Vec<engine.Graph> = []
+    future: Vec<engine.Graph> = []
+    steady: engine.Graph = engine.Graph {}
+    copied: engine.Graph = engine.Graph {}
+    /// The output shown on the shape instead of the material.
+    pub peek: Option<(i32, i32)> = .None
+    pub wants_fit: bool = true
+}
+
+const KNOT_WIDE: f32 = 178.0
+const KNOT_HEAD: f32 = 25.0
+const KNOT_ROW: f32 = 20.0
+const KNOT_FIELD: u64 = 985
+
+priv fn group_color(group: str) -> engine.Rgba {
+    let c: (f32, f32, f32) = if group == "Значения" { (0.42, 0.42, 0.45) } else if group == "Картинки" { (0.62, 0.28, 0.26) } else if group == "Где" { (0.20, 0.46, 0.42) } else if group == "Поверхность" { (0.24, 0.36, 0.62) } else if group == "Узоры" { (0.55, 0.40, 0.16) } else if group == "Математика" { (0.28, 0.44, 0.26) } else if group == "Цвет" { (0.50, 0.28, 0.52) } else { (0.62, 0.62, 0.64) }
+    engine.Rgba { r: c.0, g: c.1, b: c.2, a: 1.0 }
+}
+
+priv fn port_color(p: engine.Port) -> engine.Rgba {
+    match p {
+        .Number | .Formula => engine.gray(0.72)
+        .Pair => engine.Rgba { r: 0.45, g: 0.82, b: 0.55 }
+        .Vector => engine.Rgba { r: 0.50, g: 0.62, b: 0.98 }
+        .Color => engine.Rgba { r: 0.95, g: 0.80, b: 0.35 }
+        .Any => engine.Rgba { r: 0.55, g: 0.85, b: 0.90 }
+        .Picture => engine.Rgba { r: 0.92, g: 0.50, b: 0.45 }
+    }
+}
+
+priv fn knot_high(kind: engine.NodeKind) -> f32 {
+    let picture = false
+    for i in kind.inputs { if i.kind is .Picture { picture = true } }
+    KNOT_HEAD + (kind.inputs.len() + kind.outs.len()).to_f32() * KNOT_ROW + 7.0 + if picture { 58.0 } else { 0.0 }
+}
+
+/// Where a round pin is, in units of the graph.
+priv fn pin_place(n: engine.Knot, kind: engine.NodeKind, input: bool, k: u64) -> (f32, f32) {
+    let row = if input { kind.outs.len() + k } else { k }
+    (n.x + if input { 0.0 } else { KNOT_WIDE }, n.y + KNOT_HEAD + (row.to_f32() + 0.5) * KNOT_ROW + 2.0)
+}
+
+priv fn curve(mut u: engine.Ui, a: engine.Point, b: engine.Point, wide: f32, c: engine.Rgba) {
+    let bend = std.f32.clamp(std.f32.abs(b.x - a.x) * 0.5, 24.0, 140.0)
+    let was = a
+    for k in 1..17 {
+        let t = k.to_f32() / 16.0
+        let s = 1.0 - t
+        let x = s * s * s * a.x + 3.0 * s * s * t * (a.x + bend) + 3.0 * s * t * t * (b.x - bend) + t * t * t * b.x
+        let y = s * s * s * a.y + 3.0 * s * s * t * a.y + 3.0 * s * t * t * b.y + t * t * t * b.y
+        let p = engine.Point { x, y }
+        u.line(was, p, wide, c)
+        was = p
+    }
+}
+
+/// Nodes stand in columns by how far they are from the material.
+pub fn Editor.arrange_knots(mut e: Editor) {
+    let depth: Vec<(i32, u64)> = []
+    for n in e.lab.graph.nodes { depth.push((n.id, 0)) }
+    for _round in 0..e.lab.graph.nodes.len() {
+        for w in e.lab.graph.wires {
+            let to: u64 = 0
+            for d in depth { if d.0 == w.to { to = d.1 } }
+            for d in mut depth { if d.0 == w.from && d.1 < to + 1 { d.1 = to + 1 } }
+        }
+    }
+    let deepest: u64 = 0
+    for d in depth { deepest = std.num.max(deepest, d.1) }
+    let tops: Vec<f32> = []
+    for _k in 0..deepest + 1 { tops.push(0.0) }
+    // Those that stood higher stay higher.
+    let order: Vec<(f32, i32)> = []
+    for n in e.lab.graph.nodes { order.push((n.y, n.id)) }
+    for i in 0..order.len() { for j in i + 1..order.len() { if order[j].0 < order[i].0 {
+        let t = order[i]
+        order[i] = order[j]
+        order[j] = t
+    } } }
+    for o in order {
+        let .Some(n) = e.lab.graph.at(o.1) else { continue }
+        let level: u64 = 0
+        for d in depth { if d.0 == o.1 { level = d.1 } }
+        let high: f32 = 80.0
+        if engine.kind_at(e.lab.kinds, e.lab.graph.nodes[n].kind) is .Some(k) { high = knot_high(e.lab.kinds[k]) }
+        e.lab.graph.nodes[n].x = (deepest - level).to_f32() * (KNOT_WIDE + 56.0)
+        e.lab.graph.nodes[n].y = tops[level]
+        tops[level] += high + 22.0
+    }
+    e.lab.canvas.wants_fit = true
+}
+
+priv fn Editor.fit_knots(mut e: Editor, w: f32, h: f32) {
+    e.lab.canvas.wants_fit = false
+    if e.lab.graph.nodes.is_empty() { return }
+    let a = engine.Point { x: 1.0e9, y: 1.0e9 }
+    let b = engine.Point { x: -1.0e9, y: -1.0e9 }
+    for n in e.lab.graph.nodes {
+        let high: f32 = 80.0
+        if engine.kind_at(e.lab.kinds, n.kind) is .Some(k) { high = knot_high(e.lab.kinds[k]) }
+        a = engine.Point { x: std.f32.min(a.x, n.x), y: std.f32.min(a.y, n.y) }
+        b = engine.Point { x: std.f32.max(b.x, n.x + KNOT_WIDE), y: std.f32.max(b.y, n.y + high) }
+    }
+    let z = std.f32.clamp(std.f32.min((w - 60.0) / (b.x - a.x), (h - 60.0) / (b.y - a.y)), 0.3, 1.0)
+    e.lab.canvas.zoom = z
+    e.lab.canvas.pan_x = (w - (b.x - a.x) * z) * 0.5 - a.x * z
+    e.lab.canvas.pan_y = (h - (b.y - a.y) * z) * 0.5 - a.y * z
+}
+
+priv fn Editor.new_knot(mut e: Editor, key: str) {
+    let id = e.lab.graph.free_id()
+    let .Some(k) = engine.kind_at(e.lab.kinds, key) else { return }
+    e.lab.graph.nodes.push(engine.Knot { id, kind: key.clone(), x: e.lab.canvas.add_x, y: e.lab.canvas.add_y })
+    e.lab.canvas.picked = [id]
+    // The line that was let go in the empty place comes here.
+    match e.lab.canvas.waits {
+        .Out { id: from, pin } => {
+            for i in 0..e.lab.kinds[k].inputs.len() {
+                if e.lab.kinds[k].inputs[i].kind is .Picture | .Formula { continue }
+                let _ = e.lab.graph.join(engine.Wire { from, out: pin, to: id, input: i.to_i32() })
+                break
+            }
+        }
+        .In { id: to, pin } => { if !e.lab.kinds[k].outs.is_empty() { let _ = e.lab.graph.join(engine.Wire { from: id, out: 0, to, input: pin }) } }
+        _ => {}
+    }
+    e.lab.canvas.waits = .None
+}
+
+/// The list of nodes that can be added, found by letters.
+priv fn Editor.knot_menu(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, x: f32, y: f32, w: f32, h: f32) {
+    let sx = std.f32.min(x + e.lab.canvas.add_x * e.lab.canvas.zoom + e.lab.canvas.pan_x, x + w - 316.0)
+    let sy = std.f32.max(std.f32.min(y + e.lab.canvas.add_y * e.lab.canvas.zoom + e.lab.canvas.pan_y, y + h - 390.0), y + 4.0)
+    let enter = u.typing == KNOT_FIELD && was_typed(u.typed, 13)
+    u.box(sx, sy, 312.0, 384.0, 8.0, engine.RAISED, engine.BRIGHT_EDGE)
+    e.lab.canvas.find = u.field(KNOT_FIELD, sx + 8.0, sy + 8.0, 296.0, e.lab.canvas.find)
+    if e.lab.canvas.find.is_empty() { u.text(sx + 18.0, sy + 11.0, "Найти узел", engine.DIM) }
+    let find = engine.recased(e.lab.canvas.find, false)
+    let shown: Vec<u64> = []
+    for k in 0..e.lab.kinds.len() {
+        if e.lab.kinds[k].key == engine.OUT_NODE { continue }
+        let words = engine.recased("${e.lab.kinds[k].key} ${e.lab.kinds[k].title} ${e.lab.kinds[k].group} ${e.lab.kinds[k].help}", false)
+        if find.is_empty() || words.contains(find) { shown.push(k) }
+    }
+    // A name that begins with the letters comes first.
+    if !find.is_empty() { for i in 0..shown.len() { if engine.recased(e.lab.kinds[shown[i]].title, false).starts_with(find) {
+        let k = shown[i]
+        let j = i
+        while j > 0 && !engine.recased(e.lab.kinds[shown[j - 1]].title, false).starts_with(find) {
+            shown[j] = shown[j - 1]
+            j -= 1
+        }
+        shown[j] = k
+    } } }
+    let rows: u64 = 13
+    if keys.hit(gles.KEY_DOWN) { e.lab.canvas.at += 1 }
+    if keys.hit(gles.KEY_UP) && e.lab.canvas.at > 0 { e.lab.canvas.at -= 1 }
+    if u.over(sx, sy, 312.0, 384.0) && keys.wheel != 0 { e.lab.canvas.at = if keys.wheel > 0 { e.lab.canvas.at - std.num.min(e.lab.canvas.at, 3) } else { e.lab.canvas.at + 3 } }
+    if e.lab.canvas.at >= shown.len() { e.lab.canvas.at = if shown.is_empty() { 0 } else { shown.len() - 1 } }
+    let first = if e.lab.canvas.at >= rows { e.lab.canvas.at + 1 - rows } else { 0 }
+    let chosen: Option<u64> = .None
+    let help = ""
+    for r in 0..rows {
+        let i = first + r
+        if i >= shown.len() { break }
+        let k = shown[i]
+        let ry = sy + 42.0 + r.to_f32() * 24.0
+        let hot = u.over(sx + 6.0, ry, 300.0, 24.0)
+        if hot && (u.delta_x != 0.0 || u.pressed) { e.lab.canvas.at = i }
+        if i == e.lab.canvas.at {
+            u.box(sx + 6.0, ry, 300.0, 23.0, 4.0, engine.ACCENT, engine.BRIGHT_EDGE)
+            help = e.lab.kinds[k].help.clone()
+        }
+        u.box(sx + 14.0, ry + 7.0, 9.0, 9.0, 2.0, group_color(e.lab.kinds[k].group), group_color(e.lab.kinds[k].group))
+        u.text(sx + 30.0, ry + 1.0, engine.shortened(e.lab.kinds[k].title, 168.0), engine.TEXT)
+        let group = e.lab.kinds[k].group.clone()
+        u.text(sx + 298.0 - engine.text_width(group), ry + 1.0, group, engine.DIM)
+        if hot && u.pressed { chosen = .Some(k) }
+    }
+    if shown.is_empty() { u.text(sx + 18.0, sy + 48.0, "Такого узла нет", engine.DIM) }
+    u.text(sx + 12.0, sy + 358.0, engine.shortened(help, 290.0), engine.DIM)
+    if enter && !shown.is_empty() { chosen = .Some(shown[e.lab.canvas.at]) }
+    if chosen is .Some(k) {
+        e.lab.canvas.adding = false
+        u.typing = 0
+        u.active = 1
+        e.new_knot(e.lab.kinds[k].key.clone())
+        return
+    }
+    if keys.hit(gles.KEY_ESCAPE) || (u.pressed && !u.over(sx, sy, 312.0, 384.0)) {
+        e.lab.canvas.adding = false
+        e.lab.canvas.waits = .None
+        u.typing = 0
+        if u.pressed { u.active = 1 }
+        return
+    }
+    u.typing = KNOT_FIELD
+}
+
+pub fn Editor.open_knot_menu(mut e: Editor, mut u: engine.Ui, gx: f32, gy: f32, waits: Grab) {
+    e.lab.canvas.adding = true
+    e.lab.canvas.add_x = gx
+    e.lab.canvas.add_y = gy
+    e.lab.canvas.find = ""
+    e.lab.canvas.at = 0
+    e.lab.canvas.waits = waits
+    u.typing = KNOT_FIELD
+}
+
+pub fn Editor.copy_knots(mut e: Editor) {
+    let g = engine.Graph {}
+    for n in e.lab.graph.nodes { if e.lab.canvas.picked.contains(n.id) && n.kind != engine.OUT_NODE { g.nodes.push(n.clone()) } }
+    for w in e.lab.graph.wires { if !(g.at(w.from) is .None) && !(g.at(w.to) is .None) { g.wires.push(w) } }
+    if !g.nodes.is_empty() { e.lab.canvas.copied = move g }
+}
+
+pub fn Editor.paste_knots(mut e: Editor, dx: f32, dy: f32) {
+    let base = e.lab.graph.free_id()
+    let from = e.lab.canvas.copied.clone()
+    let least: i32 = 1_000_000
+    for n in from.nodes { least = std.num.min(least, n.id) }
+    e.lab.canvas.picked = []
+    for n in from.nodes {
+        let x = n.clone()
+        x.id = n.id - least + base
+        x.x += dx
+        x.y += dy
+        e.lab.canvas.picked.push(x.id)
+        e.lab.graph.nodes.push(move x)
+    }
+    for w in from.wires { e.lab.graph.wires.push(engine.Wire { from: w.from - least + base, out: w.out, to: w.to - least + base, input: w.input }) }
+}
+
+/// Undo keeps the whole graph after every finished change.
+priv fn Editor.keep_knots(mut e: Editor, u: engine.Ui) {
+    if u.down || u.typing != 0 || e.lab.graph == e.lab.canvas.steady { return }
+    if e.lab.canvas.past.len() >= 100 { let _ = try e.lab.canvas.past.remove(0) }
+    let was = std.mem.replace(mut e.lab.canvas.steady, e.lab.graph.clone())
+    e.lab.canvas.past.push(move was)
+    e.lab.canvas.future = []
+}
+
+priv fn Editor.undo_knots(mut e: Editor, back: bool) {
+    let old = if back { e.lab.canvas.past.pop() catch { NotFound { .. } => return } } else { e.lab.canvas.future.pop() catch { NotFound { .. } => return } }
+    let now = std.mem.replace(mut e.lab.graph, move old)
+    if back { e.lab.canvas.future.push(move now) } else { e.lab.canvas.past.push(move now) }
+    e.lab.canvas.steady = e.lab.graph.clone()
+    e.lab.canvas.picked = []
+}
+
+/// A new graph takes the place of the old one, and undo brings that back.
+pub fn Editor.put_graph(mut e: Editor, move g: engine.Graph, fresh: bool) {
+    e.lab.graph = move g
+    e.lab.canvas.picked = []
+    e.lab.canvas.peek = .None
+    e.lab.canvas.wants_fit = true
+    if fresh {
+        e.lab.canvas.past = []
+        e.lab.canvas.future = []
+        e.lab.canvas.steady = e.lab.graph.clone()
+    }
+}
+
+/// One frame of the canvas in the given place of the window.
+pub fn Editor.knot_canvas(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, assets: engine.Assets, x: f32, y: f32, w: f32, h: f32, wheel: i32) {
+    u.rect(x, y, w, h, engine.gray(0.048))
+    if e.lab.canvas.wants_fit { e.fit_knots(w, h) }
+    let z = e.lab.canvas.zoom
+    let step = 32.0 * z
+    // Points of a grid.
+    if step > 14.0 {
+        let gx = x + std.f32.rem_euclid(e.lab.canvas.pan_x, step)
+        while gx < x + w {
+            let gy = y + std.f32.rem_euclid(e.lab.canvas.pan_y, step)
+            while gy < y + h {
+                u.rect(gx, gy, 1.5, 1.5, engine.gray(0.13))
+                gy += step
+            }
+            gx += step
+        }
+    }
+    let inside = u.over(x, y, w, h) && !e.lab.canvas.adding && !u.dropdown.open
+    let mx = (u.mouse_x - x - e.lab.canvas.pan_x) / z
+    let my = (u.mouse_y - y - e.lab.canvas.pan_y) / z
+    if inside && wheel != 0 && u.active == 0 {
+        let to = std.f32.clamp(z * std.f32.exp(0.12 * wheel.to_f32()), 0.25, 1.6)
+        e.lab.canvas.pan_x = u.mouse_x - x - mx * to
+        e.lab.canvas.pan_y = u.mouse_y - y - my * to
+        e.lab.canvas.zoom = to
+    }
+
+
+    let ox = x + e.lab.canvas.pan_x
+    let oy = y + e.lab.canvas.pan_y
+    // Lines first, under the boxes.
+    for l in e.lab.graph.wires {
+        let .Some(a) = e.lab.graph.at(l.from) else { continue }
+        let .Some(b) = e.lab.graph.at(l.to) else { continue }
+        let .Some(ka) = engine.kind_at(e.lab.kinds, e.lab.graph.nodes[a].kind) else { continue }
+        let .Some(kb) = engine.kind_at(e.lab.kinds, e.lab.graph.nodes[b].kind) else { continue }
+        if l.out.to_u64() >= e.lab.kinds[ka].outs.len() || l.input.to_u64() >= e.lab.kinds[kb].inputs.len() { continue }
+        let p = pin_place(e.lab.graph.nodes[a], e.lab.kinds[ka], false, l.out.to_u64())
+        let q = pin_place(e.lab.graph.nodes[b], e.lab.kinds[kb], true, l.input.to_u64())
+        let on = e.lab.canvas.picked.contains(l.from) || e.lab.canvas.picked.contains(l.to)
+        let c = port_color(e.lab.kinds[ka].outs[l.out.to_u64()].kind)
+        curve(mut u, engine.Point { x: ox + p.0 * z, y: oy + p.1 * z }, engine.Point { x: ox + q.0 * z, y: oy + q.1 * z }, std.f32.max(if on { 3.0 } else { 2.0 } * z, 1.2), if on { c } else { engine.Rgba { r: c.r * 0.7, g: c.g * 0.7, b: c.b * 0.7, a: 1.0 } })
+    }
+    // What is under the mouse: a pin, a box or nothing.
+    let pin: Grab = .None
+    let box: Option<i32> = .None
+    for n in e.lab.graph.nodes {
+        let .Some(k) = engine.kind_at(e.lab.kinds, n.kind) else { continue }
+        if mx >= n.x && mx < n.x + KNOT_WIDE && my >= n.y && my < n.y + knot_high(e.lab.kinds[k]) { box = .Some(n.id) }
+        for i in 0..e.lab.kinds[k].inputs.len() {
+            if e.lab.kinds[k].inputs[i].kind is .Picture | .Formula { continue }
+            let p = pin_place(n, e.lab.kinds[k], true, i)
+            if std.f32.hypot(mx - p.0, my - p.1) < 11.0 { pin = .In { id: n.id, pin: i.to_i32() } }
+        }
+        for i in 0..e.lab.kinds[k].outs.len() {
+            let p = pin_place(n, e.lab.kinds[k], false, i)
+            if std.f32.hypot(mx - p.0, my - p.1) < 11.0 { pin = .Out { id: n.id, pin: i.to_i32() } }
+        }
+    }
+    for n in e.lab.graph.nodes {
+        let .Some(k) = engine.kind_at(e.lab.kinds, n.kind) else { continue }
+        e.knot_box(mut u, assets, n, e.lab.kinds[k], ox + n.x * z, oy + n.y * z, z, pin)
+    }
+    // The line that is being pulled.
+    let pull = e.lab.canvas.grab
+    let loose: Option<(engine.Point, engine.Point, engine.Rgba)> = .None
+    let mouse = engine.Point { x: u.mouse_x, y: u.mouse_y }
+    match pull {
+        .Out { id, pin: i } => { if e.lab.graph.at(id) is .Some(n) { if engine.kind_at(e.lab.kinds, e.lab.graph.nodes[n].kind) is .Some(k) {
+            let p = pin_place(e.lab.graph.nodes[n], e.lab.kinds[k], false, i.to_u64())
+            loose = .Some((engine.Point { x: ox + p.0 * z, y: oy + p.1 * z }, mouse, port_color(e.lab.kinds[k].outs[i.to_u64()].kind)))
+        } } }
+        .In { id, pin: i } => { if e.lab.graph.at(id) is .Some(n) { if engine.kind_at(e.lab.kinds, e.lab.graph.nodes[n].kind) is .Some(k) {
+            let p = pin_place(e.lab.graph.nodes[n], e.lab.kinds[k], true, i.to_u64())
+            loose = .Some((mouse, engine.Point { x: ox + p.0 * z, y: oy + p.1 * z }, port_color(e.lab.kinds[k].inputs[i.to_u64()].kind)))
+        } } }
+        _ => {}
+    }
+    if loose is .Some((a, b, c)) { curve(mut u, a, b, 2.5, c) }
+    if pull is .Band {
+        let bx = std.f32.min(e.lab.canvas.band_x, u.mouse_x)
+        let by = std.f32.min(e.lab.canvas.band_y, u.mouse_y)
+        u.box(bx, by, std.f32.abs(u.mouse_x - e.lab.canvas.band_x), std.f32.abs(u.mouse_y - e.lab.canvas.band_y), 2.0, engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.06 }, engine.BRIGHT_EDGE)
+    }
+    // Pressing.
+    let more = keys.held(gles.KEY_SHIFT) || keys.held(gles.KEY_CONTROL)
+    if inside && u.pressed && u.active == 0 {
+        u.active = 5020
+        e.lab.canvas.last_x = mx
+        e.lab.canvas.last_y = my
+        match pin {
+            .Out { .. } => { e.lab.canvas.grab = pin }
+            .In { id, pin: i } => {
+                // A line that is there is taken off and goes on from its beginning.
+                if e.lab.graph.wire_to(id, i) is .Some(l) {
+                    e.lab.graph.wires.retain { v => v != l }
+                    e.lab.canvas.grab = .Out { id: l.from, pin: l.out }
+                } else { e.lab.canvas.grab = pin }
+            }
+            _ => {
+                if box is .Some(id) {
+                    let on = e.lab.canvas.picked.contains(id)
+                    if more { if on { e.lab.canvas.picked.retain { v => v != id } } else { e.lab.canvas.picked.push(id) } } else if !on { e.lab.canvas.picked = [id] }
+                    e.lab.canvas.grab = .Knots
+                    if keys.held(gles.KEY_ALT) {
+                        e.copy_knots()
+                        e.paste_knots(0.0, 0.0)
+                    }
+                } else {
+                    if !more { e.lab.canvas.picked = [] }
+                    e.lab.canvas.grab = .Band
+                    e.lab.canvas.band_x = u.mouse_x
+                    e.lab.canvas.band_y = u.mouse_y
+                }
+            }
+        }
+    }
+    if e.lab.canvas.grab is .Knots && u.down {
+        for n in mut e.lab.graph.nodes { if e.lab.canvas.picked.contains(n.id) {
+            n.x += mx - e.lab.canvas.last_x
+            n.y += my - e.lab.canvas.last_y
+        } }
+        e.lab.canvas.last_x = mx
+        e.lab.canvas.last_y = my
+    }
+    if u.released || (!u.down && !(e.lab.canvas.grab is .None | .Pan)) {
+        match e.lab.canvas.grab {
+            .Out { id, pin: i } => {
+                if pin is .In { id: to, pin: input } { if !e.lab.graph.join(engine.Wire { from: id, out: i, to, input }) { e.say("Так получится круг, это нельзя") } } else if inside && box is .None { e.open_knot_menu(mut u, mx, my, e.lab.canvas.grab) }
+            }
+            .In { id, pin: i } => {
+                if pin is .Out { id: from, pin: out } { if !e.lab.graph.join(engine.Wire { from, out, to: id, input: i }) { e.say("Так получится круг, это нельзя") } } else if inside && box is .None { e.open_knot_menu(mut u, mx - KNOT_WIDE, my, e.lab.canvas.grab) }
+            }
+            .Band => {
+                let ax = std.f32.min((e.lab.canvas.band_x - ox) / z, mx)
+                let bx = std.f32.max((e.lab.canvas.band_x - ox) / z, mx)
+                let ay = std.f32.min((e.lab.canvas.band_y - oy) / z, my)
+                let by = std.f32.max((e.lab.canvas.band_y - oy) / z, my)
+                for n in e.lab.graph.nodes { if n.x + KNOT_WIDE > ax && n.x < bx && n.y + 40.0 > ay && n.y < by && !e.lab.canvas.picked.contains(n.id) && bx - ax > 4.0 { e.lab.canvas.picked.push(n.id) } }
+            }
+            _ => {}
+        }
+        e.lab.canvas.grab = .None
+    }
+    // The right button moves the canvas; a click with it opens the list of nodes.
+    if inside && u.right && e.lab.canvas.grab is .None {
+        e.lab.canvas.grab = .Pan
+        e.lab.canvas.band_x = u.mouse_x
+        e.lab.canvas.band_y = u.mouse_y
+        e.lab.canvas.last_x = u.mouse_x
+        e.lab.canvas.last_y = u.mouse_y
+    }
+    if e.lab.canvas.grab is .Pan {
+        e.lab.canvas.pan_x += u.mouse_x - e.lab.canvas.last_x
+        e.lab.canvas.pan_y += u.mouse_y - e.lab.canvas.last_y
+        e.lab.canvas.last_x = u.mouse_x
+        e.lab.canvas.last_y = u.mouse_y
+        if !e.right_down {
+            e.lab.canvas.grab = .None
+            if std.f32.hypot(u.mouse_x - e.lab.canvas.band_x, u.mouse_y - e.lab.canvas.band_y) < 4.0 { e.open_knot_menu(mut u, mx, my, .None) }
+        }
+    }
+    if u.typing == 0 && !e.lab.canvas.adding {
+        if keys.hit(gles.KEY_DELETE) {
+            for id in e.lab.canvas.picked.clone() { if e.lab.graph.at(id) is .Some(n) { if e.lab.graph.nodes[n].kind != engine.OUT_NODE { e.lab.graph.remove(id) } } }
+            e.lab.canvas.picked = []
+        }
+        let ctrl = keys.held(gles.KEY_CONTROL)
+        if ctrl && keys.hit(gles.KEY_Z) { e.undo_knots(true) }
+        if ctrl && keys.hit(gles.KEY_Y) { e.undo_knots(false) }
+        if ctrl && keys.hit(gles.KEY_C) { e.copy_knots() }
+        if ctrl && keys.hit(gles.KEY_V) { e.paste_knots(40.0, 40.0) }
+        if ctrl && keys.hit(gles.KEY_D) {
+            e.copy_knots()
+            e.paste_knots(40.0, 40.0)
+        }
+        if ctrl && keys.hit(gles.KEY_A) {
+            e.lab.canvas.picked = []
+            for n in e.lab.graph.nodes { e.lab.canvas.picked.push(n.id) }
+        }
+        if !ctrl && keys.hit(gles.KEY_F) { e.lab.canvas.wants_fit = true }
+        if keys.hit(gles.KEY_SPACE) && inside { e.open_knot_menu(mut u, mx, my, .None) }
+    }
+    e.keep_knots(u)
+    if e.lab.canvas.adding { e.knot_menu(mut u, keys, x, y, w, h) }
+}
+
+/// One node.
+priv fn Editor.knot_box(e: Editor, mut u: engine.Ui, assets: engine.Assets, n: engine.Knot, kind: engine.NodeKind, x: f32, y: f32, z: f32, hot: Grab) {
+    let high = knot_high(kind) * z
+    let wide = KNOT_WIDE * z
+    let on = e.lab.canvas.picked.contains(n.id)
+    let bad = e.lab.bad == n.id
+    let c = group_color(kind.group)
+    let edge = if bad { engine.RED } else if on { engine.gray(0.92) } else { engine.gray(0.22) }
+    u.box(x, y, wide, high, 7.0 * z, engine.gray(0.105), edge)
+    u.box(x + 1.0, y + 1.0, wide - 2.0, (KNOT_HEAD - 2.0) * z, 6.0 * z, engine.Rgba { r: c.r * 0.72, g: c.g * 0.72, b: c.b * 0.72, a: 1.0 }, engine.Rgba { r: c.r * 0.72, g: c.g * 0.72, b: c.b * 0.72, a: 1.0 })
+    // Letters smaller than this cannot be read, so they are not drawn.
+    let words = z > 0.42
+    let title = if n.name.is_empty() { kind.title.clone() } else { n.name.clone() }
+    if words { u.title(x + 9.0 * z, y + 2.5 * z, engine.shortened(title, KNOT_WIDE - 18.0), z, engine.TEXT) }
+    let dot = 4.5 * z
+    for k in 0..kind.outs.len() {
+        let p = pin_place(n, kind, false, k)
+        let py = y + (p.1 - n.y) * z
+        let mine = hot == .Out { id: n.id, pin: k.to_i32() }
+        let r = if mine { dot * 1.5 } else { dot }
+        u.box(x + wide - r, py - r, r * 2.0, r * 2.0, r, port_color(kind.outs[k].kind), engine.gray(0.03))
+        if words {
+            let t = kind.outs[k].title.clone()
+            u.title(x + wide - 11.0 * z - engine.text_width(t) * z, py - 10.0 * z, t, z, engine.gray(0.82))
+        }
+    }
+    for k in 0..kind.inputs.len() {
+        let p = pin_place(n, kind, true, k)
+        let py = y + (p.1 - n.y) * z
+        let port = kind.inputs[k].kind
+        if !(port is .Picture | .Formula) {
+            let mine = hot == .In { id: n.id, pin: k.to_i32() }
+            let r = if mine { dot * 1.5 } else { dot }
+            u.box(x - r, py - r, r * 2.0, r * 2.0, r, port_color(port), engine.gray(0.03))
+        }
+        if words { u.title(x + 11.0 * z, py - 10.0 * z, engine.shortened(kind.inputs[k].title, 96.0), z, engine.gray(0.7)) }
+        if !(e.lab.graph.wire_to(n.id, k.to_i32()) is .None) { continue }
+        let v = n.value(kind, k)
+        if port is .Color {
+            let q = engine.numbers_in(v)
+            u.box(x + wide - 40.0 * z, py - 7.0 * z, 30.0 * z, 14.0 * z, 3.0 * z, engine.Rgba { r: std.f32.min(q.x, 1.0), g: std.f32.min(q.y, 1.0), b: std.f32.min(q.z, 1.0) }, engine.gray(0.4))
+        } else if words && !v.starts_with("@") && !(port is .Picture) {
+            let t = engine.shortened(v, 60.0)
+            u.title(x + wide - 10.0 * z - engine.text_width(t) * z, py - 10.0 * z, t, z, engine.DIM)
+        }
+        if port is .Picture {
+            let s = 54.0 * z
+            let px = x + (wide - s) * 0.5
+            let by = y + high - s - 5.0 * z
+            u.box(px - 1.0, by - 1.0, s + 2.0, s + 2.0, 3.0, engine.gray(0.04), engine.gray(0.25))
+            if assets.texture(v) is .Some(t) { u.picture(t, px, by, s, s, [0.0, 0.0, 1.0, 1.0], engine.gray(1.0)) }
+        }
+    }
+}

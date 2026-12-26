@@ -1,0 +1,718 @@
+/// A running level: walking, cameras, and everything that moves.
+namespace engine
+
+/// Keys and mouse of one frame.
+@derive(Copy)
+pub struct Controls {
+    /// -1 to 1.
+    pub forward: f32 = 0.0
+    pub right: f32 = 0.0
+    /// Radians.
+    pub look_x: f32 = 0.0
+    pub look_y: f32 = 0.0
+}
+
+pub struct Shout {
+    pub sound: str
+    pub place: Vec3
+    pub power: f32
+    /// 0 is heard everywhere.
+    pub range: f32
+    pub pitch: f32 = 1.0
+}
+
+/// An object with the physics «Ходит».
+pub struct Legs {
+    /// From the feet up to the place of the object.
+    pub lift: f32
+    pub index: u64
+    pub body: Walker
+    /// Where a script moves it in this frame.
+    pub wish: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Height of the jump it was asked for, and since when.
+    pub jump: f32 = 0.0
+    pub jump_age: f32 = 1.0
+}
+
+pub struct Game {
+    /// Grows while scripts create objects.
+    pub scene: Scene
+    pub handy: Handy = Handy {}
+    /// What was thrown last and what it says.
+    thrown: Option<(str, Value)> = .None
+    pub words: Words = Words {}
+    pub screens: Screens = Screens {}
+    pub talk: Talking = Talking {}
+    pub film: Filming = Filming {}
+    /// For SetMaterial.
+    pub materials: Vec<Named> = []
+    /// Its name, without `.json`.
+    pub name: str = ""
+    pub world: World
+    pub legs: Vec<Legs>
+    /// The place in `legs` of every object, or -1.
+    priv leg_of: Vec<i32>
+    /// What became of every object, and free places for new ones.
+    pub fates: Vec<Fate> = []
+    pub vacant: Vec<u64> = []
+    pub lost: u64 = 0
+    /// Objects kept ready by `Pool`.
+    pub pools: Vec<Stock> = []
+    /// Objects that go away after some seconds.
+    /// The last value: whether it goes back into its stock.
+    pub doomed: Vec<(u64, f32, bool)> = []
+    /// How many objects there were at the start.
+    pub first_count: u64
+    /// Particles in the air.
+    pub dust: Dust
+    pub shake_power: f32 = 0.0
+    /// Ways of `MoveTo`, and searches made in this frame.
+    pub routes: Vec<Route> = []
+    pub searches: u64 = 0
+    pub show_paths: bool = false
+    /// Signals nobody has heard yet.
+    pub news: Vec<(str, Value)> = []
+    pub tails: Vec<Tail> = []
+    /// Trembling of the gamepad: how strong and how long.
+    pub buzz: f32 = 0.0
+    /// Buttons and sliders of scripts in this frame, and the one the gamepad has chosen.
+    pub areas: Vec<Area> = []
+    pub focus: Focus = Focus {}
+    pub nudge: f32 = 0.0
+    /// Runs on a Steam Deck.
+    pub on_deck: bool = false
+    pub buzz_left: f32 = 0.0
+    /// How fast time goes for scripts and physics; 0 stops it.
+    pub speed: f32 = 1.0
+    /// Scripts let the pointer go, for a menu.
+    pub free_mouse: bool = false
+    /// A script asked to hide the cursor, with whatever camera.
+    pub script_mouse: bool = false
+    /// Playing with others.
+    pub net: Net = Net {}
+    /// Keys of every hand in this frame, how each turns its camera, and cameras turned apart.
+    pub hands: Vec<Input> = []
+    pub hand_look: Vec<(f32, f32)> = []
+    pub turns: Vec<Turned> = []
+    /// The camera being drawn now, and the object whose script runs.
+    pub view: Option<u64> = .None
+    pub thinking: u64 = 0
+    /// The slider the mouse holds.
+    pub grip: Option<(f32, f32)> = .None
+    /// Scripts ask for Escape themselves.
+    pub wants_escape: bool = false
+    /// Lines around all bodies and hitboxes.
+    pub show_boxes: bool = false
+    pub shake_time: f32 = 0.0
+    pub shake_left: f32 = 0.0
+    /// Sounds at a place.
+    pub shouts: Vec<Shout>
+    /// The scene a script asks for; the program changes scenes.
+    pub next_scene: Option<str> = .None
+    pub quit: bool = false
+    /// Cameras that look with the eyes of an object: it is not drawn for them.
+    pub eyes_of: Vec<(u64, u64)> = []
+    /// Values that stay when the scene changes and when the game is closed.
+    pub saved: Vec<Setting>
+    pub saved_changed: bool = false
+    pub saves: SaveBox = SaveBox {}
+    /// What scripts see as Settings; the program does what they ask. And what it was at the start.
+    pub options: Options = Options {}
+    pub first_options: Options = Options {}
+    pub time: f32 = 0.0
+    /// Objects that are not in the level now, by index.
+    pub gone: Vec<bool>
+    /// Speed given by scripts to objects without physics.
+    pub drift: Vec<Vec3>
+    /// Switched off by SetActive, apart from what a parent does.
+    pub off: Vec<bool>
+    /// The size of every object now.
+    pub sizes: Vec<Vec3>
+    /// The children of every object; those that have some are in `heads`, with their last pose in `past`.
+    pub kids: Vec<Vec<u64>>
+    pub heads: Vec<u64> = []
+    pub past: Vec<Pose>
+    /// Objects carried by their parents in the last frame.
+    pub carried: Vec<bool>
+    /// Playing animations.
+    pub acts: Vec<Act> = []
+    /// How far an animation moves the picture of a walking object.
+    pub sway: Vec<Vec3>
+    /// Running scripts.
+    pub minds: Vec<Mind>
+    pub labels: Vec<Label>
+    /// Lines of Debug.DrawRay.
+    pub lines: Vec<DrawnLine> = []
+    /// Tile maps changed in this frame.
+    pub new_maps: Vec<u64> = []
+    /// Newest last: output of Debug.Log and script errors.
+    pub log: Vec<LogLine>
+    pub sounds: Vec<str>
+    pub random: u32 = 2463534242
+    /// Arrays and lists of scripts, and places in `piles` that are free again.
+    pub piles: Vec<Pile> = []
+    pub spare: Vec<u64> = []
+    /// So many piles are kept before looking for forgotten ones.
+    pub pile_limit: u64 = 256
+    /// The last number given to a timer.
+    pub timer_id: f32 = 0.0
+    /// Seconds of the last update.
+    pub last_step: f32 = 0.0
+    /// Where the mouse has turned the view.
+    yaw: f32 = 0.0
+    pitch: f32 = 0.0
+}
+
+/// The space an object takes when it walks.
+priv fn walker_of(e: Entity, position: Vec3, skip: u64) -> Walker {
+    let s = e.scale
+    let lower: f32 = 0.0
+    if e.own_body {
+        let c = e.collider()
+        s = c.half.scale(2.0)
+        lower = c.shift.y
+    }
+    let wide = if e.shape is .Sprite && !e.own_body { s.x * 0.8 } else { std.f32.max(s.x, s.z) }
+    Walker {
+        position: vec3(position.x, position.y + lower - s.y * 0.5, position.z)
+        radius: std.f32.max(std.f32.min(wide, s.y) * 0.5, 0.05)
+        height: s.y
+        skip: .Some(skip)
+        around: []
+    }
+}
+
+pub fn Game.new(move scene: Scene) -> Game {
+    scene.add_blocks()
+    scene.add_zones()
+    let world = World.new(scene)
+    let legs: Vec<Legs> = []
+    let shouts: Vec<Shout> = []
+    let gone: Vec<bool> = []
+    let leg_of: Vec<i32> = []
+    let drift: Vec<Vec3> = []
+    let off: Vec<bool> = []
+    let sizes: Vec<Vec3> = []
+    let kids: Vec<Vec<u64>> = []
+    let past: Vec<Pose> = []
+    let carried: Vec<bool> = []
+    let sway: Vec<Vec3> = []
+    for i in 0..scene.entities.len() {
+        let template = scene.is_template(i)
+        gone.push(template)
+        off.push(false)
+        sizes.push(scene.entities[i].scale)
+        kids.push([])
+        past.push(scene.entities[i].pose())
+        carried.push(false)
+        sway.push(vec3(0.0, 0.0, 0.0))
+        leg_of.push(-1)
+        drift.push(vec3(0.0, 0.0, 0.0))
+        if template {
+            world.colliders[i].solid = false
+            continue
+        }
+        let p = scene.entities[i].position
+        if scene.entities[i].body is .Walker {
+            leg_of[i] = legs.len().to_i32()
+            legs.push(Legs { index: i, body: walker_of(scene.entities[i], p, i), lift: p.y - walker_of(scene.entities[i], p, i).position.y })
+        }
+        if scene.entities[i].shape is .Speaker && !scene.entities[i].loops && scene.entities[i].visible {
+            shouts.push(Shout { sound: scene.entities[i].sound.clone(), place: p, power: scene.entities[i].power, range: scene.entities[i].range })
+        }
+    }
+    let count = scene.entities.len()
+    let g = Game { scene, world, legs, leg_of, shouts, gone, drift, off, sizes, kids, past, carried, sway, first_count: count, minds: [], labels: [], log: [], sounds: [], dust: Dust.new(), saved: [] }
+    for _i in 0..count { g.fates.push(Fate {}) }
+    for i in 0..count {
+        if g.scene.entities[i].parent_index() is .Some(p) {
+            g.kids[p].push(i)
+            if !g.heads.contains(p) { g.heads.push(p) }
+            if !g.gone[i] { g.world.colliders[i].solid = g.is_solid(i) }
+        }
+    }
+    // The view starts where the target is turned.
+    if g.camera_index() is .Some(c) {
+        if g.target_of(c) is .Some(t) { g.yaw = -radians(g.scene.entities[t].rotation.y) }
+    }
+    g.move_cameras(0.0)
+    g
+}
+
+/// The place in `legs` of an object that walks.
+pub fn Game.legs_of(g: Game, i: u64) -> Option<u64> {
+    if g.leg_of[i] < 0 { .None } else { .Some(g.leg_of[i].to_u64()) }
+}
+
+/// How far a collider is from the skin of a walking object; negative when they overlap.
+pub fn Game.gap(g: Game, walker: u64, i: u64) -> f32 {
+    let best = std.f32.INFINITY
+    for k in 0..3 {
+        best = std.f32.min(best, g.world.colliders[i].surface(g.legs[walker].body.sphere(g.legs[walker].body.position, k)).distance)
+    }
+    best - g.legs[walker].body.radius
+}
+
+/// Whether two objects touch.
+pub fn Game.touch(g: Game, a: u64, b: u64) -> bool {
+    if g.legs_of(a) is .Some(k) { return g.gap(k, b) < 0.06 }
+    if g.legs_of(b) is .Some(k) { return g.gap(k, a) < 0.06 }
+    g.world.touching(a, b, 0.04)
+}
+
+pub fn Game.update(mut g: Game, c: Controls, dt: f32) {
+    if dt <= 0.0 { return }
+    let dt = dt * g.speed
+    if dt <= 0.0 {
+        g.last_step = 0.0
+        return
+    }
+    g.time += dt
+    g.last_step = dt
+    if g.steers() {
+        g.yaw += c.look_x
+        g.pitch = std.f32.clamp(g.pitch + c.look_y, -1.4, 1.4)
+    }
+    g.turn_views(dt)
+    g.world.refresh()
+    g.world.step(dt)
+    g.walk(dt)
+    g.follow()
+    g.move_cameras(dt)
+    g.blow(dt)
+    g.draw_tails()
+    g.buzz_left = std.f32.max(g.buzz_left - dt, 0.0)
+}
+
+priv fn Game.walk(mut g: Game, dt: f32) {
+    for k in 0..g.legs.len() {
+        let i = g.legs[k].index
+        if g.gone[i] || g.foreign(i) { continue }
+        let wish = g.legs[k].wish
+        g.legs[k].wish = vec3(0.0, 0.0, 0.0)
+        if g.world.from_above() {
+            g.legs[k].body.slide(mut g.world, vec3(wish.x, wish.y, 0.0), dt)
+        } else {
+            g.legs[k].jump_age += dt
+            if g.world.flat { wish.z = 0.0 }
+            let speed = std.f32.sqrt(2.0 * std.f32.max(g.world.gravity * g.legs[k].jump, 0.0))
+            // A little early is still a jump.
+            if g.legs[k].body.walk(mut g.world, wish, g.legs[k].jump_age < 0.12 && speed > 0.0, speed, dt) { g.legs[k].jump_age = 1.0 }
+        }
+        // Loose things in the way are carried along, not stopped.
+        let v = g.legs[k].body.velocity
+        g.world.colliders[i].velocity = vec3(v.x, if g.world.from_above() { v.y } else { 0.0 }, v.z)
+        g.world.colliders[i].position = g.legs[k].body.position.add(vec3(0.0, g.legs[k].lift, 0.0))
+        if g.net.id != 0 && wish.length() > 0.1 { g.claim_near(i) }
+    }
+}
+
+/// Takes an object out of the level.
+pub fn Game.erase(mut g: Game, i: u64) {
+    g.gone[i] = true
+    g.world.colliders[i].solid = false
+    g.drift[i] = vec3(0.0, 0.0, 0.0)
+    g.world.drop_body(i)
+    g.world.wake_near(g.world.colliders[i].position, g.world.colliders[i].radius() + 0.5)
+}
+
+/// Adds a copy of an object while the level runs and answers its index.
+pub fn Game.spawn_copy(mut g: Game, e: Entity, position: Vec3) -> u64 {
+    if !g.vacant.is_empty() {
+        let i = g.vacant.pop() catch { NotFound { .. } => 0 }
+        g.put_copy(e, position, i)
+        return i
+    }
+    let copy = e.clone()
+    copy.position = position
+    copy.prefab = false
+    g.fates.push(Fate {})
+    g.off.push(false)
+    g.sizes.push(copy.scale)
+    g.kids.push([])
+    g.past.push(copy.pose())
+    g.carried.push(false)
+    g.sway.push(vec3(0.0, 0.0, 0.0))
+    let i = g.scene.entities.len()
+    g.leg_of.push(-1)
+    if copy.body is .Walker {
+        g.leg_of[i] = g.legs.len().to_i32()
+        g.legs.push(Legs { index: i, body: walker_of(copy, position, i), lift: position.y - walker_of(copy, position, i).position.y })
+    }
+    g.world.add(copy.collider(), copy.body is .Dynamic)
+    g.scene.entities.push(move copy)
+    g.gone.push(false)
+    g.drift.push(vec3(0.0, 0.0, 0.0))
+    i
+}
+
+/// Puts a copy in the place of an object that is no more.
+pub fn Game.put_copy(mut g: Game, e: Entity, position: Vec3, i: u64) {
+    let copy = e.clone()
+    copy.position = position
+    copy.prefab = false
+    g.forget_object(i)
+    g.fates[i] = Fate {}
+    g.off[i] = false
+    g.sizes[i] = copy.scale
+    g.past[i] = copy.pose()
+    g.carried[i] = false
+    g.sway[i] = vec3(0.0, 0.0, 0.0)
+    g.drift[i] = vec3(0.0, 0.0, 0.0)
+    if copy.body is .Walker {
+        g.leg_of[i] = g.legs.len().to_i32()
+        g.legs.push(Legs { index: i, body: walker_of(copy, position, i), lift: position.y - walker_of(copy, position, i).position.y })
+    }
+    g.world.renew(i, copy.collider(), copy.body is .Dynamic)
+    g.scene.entities[i] = move copy
+    g.gone[i] = false
+}
+
+/// Nothing in the level is tied to this object any more.
+pub fn Game.forget_object(mut g: Game, i: u64) {
+    for k in g.kids[i].clone() { g.adopt(k, .None) }
+    g.adopt(i, .None)
+    g.drop_legs(i)
+    g.acts.retain { a => a.object != i }
+    g.tails.retain { t => t.object != i }
+    g.heads.retain { h => h != i }
+    g.doomed.retain { d => d.0 != i }
+}
+
+/// The object does not walk any more.
+pub fn Game.drop_legs(mut g: Game, i: u64) {
+    let .Some(k) = g.legs_of(i) else { return }
+    g.leg_of[i] = -1
+    let _ = try g.legs.swap_remove(k)
+    if k < g.legs.len() { g.leg_of[g.legs[k].index] = k.to_i32() }
+}
+
+/// Gives an object another kind of physics.
+pub fn Game.set_body(mut g: Game, i: u64, body: Body) {
+    if g.scene.entities[i].body == body { return }
+    g.scene.entities[i].body = body
+    g.drop_legs(i)
+    g.world.drop_body(i)
+    g.drift[i] = vec3(0.0, 0.0, 0.0)
+    g.world.colliders[i].velocity = vec3(0.0, 0.0, 0.0)
+    if body is .Walker {
+        let e = g.scene.entities[i].clone()
+        e.scale = g.sizes[i]
+        let p = g.world.colliders[i].position
+        let w = walker_of(e, p, i)
+        g.leg_of[i] = g.legs.len().to_i32()
+        g.legs.push(Legs { index: i, body: w, lift: p.y - w.position.y })
+    }
+    if body is .Dynamic && !g.gone[i] { g.world.loosen(i) }
+    g.world.colliders[i].solid = !g.gone[i] && g.is_solid(i)
+}
+
+/// Puts an object somewhere.
+pub fn Game.place(mut g: Game, i: u64, position: Vec3) {
+    g.world.colliders[i].position = position
+    if g.legs_of(i) is .Some(k) {
+        g.legs[k].body.position = position.sub(vec3(0.0, g.legs[k].lift, 0.0))
+        g.legs[k].body.grounded = false
+    }
+    g.world.wake_near(position, g.world.colliders[i].radius())
+}
+
+/// Changes the size of an object.
+pub fn Game.resize(mut g: Game, i: u64, scale: Vec3) {
+    g.sizes[i] = scale
+    let e = g.scene.entities[i].clone()
+    e.scale = scale
+    g.world.colliders[i].fit(e)
+    if g.legs_of(i) is .Some(k) {
+        let now = walker_of(e, g.world.colliders[i].position, i)
+        g.legs[k].body.position = now.position
+        g.legs[k].body.radius = now.radius
+        g.legs[k].body.height = now.height
+        g.legs[k].lift = g.world.colliders[i].position.y - now.position.y
+    }
+}
+
+/// The camera in use: the first one that is switched on.
+pub fn Game.camera_index(g: Game) -> Option<u64> {
+    for i in 0..g.scene.entities.len() {
+        if g.scene.entities[i].shape is .Camera && g.scene.entities[i].visible && !g.gone[i] { return .Some(i) }
+    }
+    .None
+}
+
+/// The living object a camera looks after.
+pub fn Game.target_of(g: Game, camera: u64) -> Option<u64> {
+    if g.scene.entities[camera].watch is .Fixed {
+        // A script leads the camera: its variable `target` says after whom.
+        if g.field_of(camera, "target") is .Some((m, k)) { if g.minds[m].slots[k].value is .Object(t) { return if g.gone[t] { .None } else { .Some(t) } } }
+        return .None
+    }
+    if g.scene.entities[camera].target.is_empty() { return .None }
+    let other: Option<u64> = .None
+    for i in 0..g.scene.entities.len() {
+        if g.gone[i] || i == camera || g.scene.entities[i].name != g.scene.entities[camera].target { continue }
+        // Of the players with this name, the camera looks after ours.
+        if !g.foreign(i) { return .Some(i) }
+        if other is .None { other = .Some(i) }
+    }
+    other
+}
+
+/// Whether the mouse turns the view, so it must be captured.
+pub fn Game.steers(g: Game) -> bool {
+    if g.world.flat || g.free_mouse || g.screen_mouse() || g.talk_holds() || (g.film.on && g.film.film.holds) { return false }
+    for i in g.views() {
+        if !(g.scene.entities[i].watch is .Eyes | .Behind) { continue }
+        if g.target_of(i) is .Some(t) { if g.hand_of(t) is .All | .Letters { return true } }
+    }
+    false
+}
+
+/// Whether the cursor is hidden and kept in the window: for a camera that the mouse turns,
+/// or because a script asked for it.
+pub fn Game.captures(g: Game) -> bool { !g.world.flat && !g.free_mouse && !g.screen_mouse() && !g.talk_holds() && (g.script_mouse || g.steers()) }
+
+/// What `Cursor.visible` and `Cursor.lockState` do.
+pub fn Game.show_cursor(mut g: Game, on: bool) {
+    g.free_mouse = on
+    g.script_mouse = !on
+}
+
+/// Moves cameras to where they should be; `dt` 0 puts them there at once.
+pub fn Game.move_cameras(mut g: Game, dt: f32) {
+    for i in 0..g.scene.entities.len() {
+        if !(g.scene.entities[i].shape is .Camera) || g.gone[i] { continue }
+        let .Some(t) = g.target_of(i) else { continue }
+        let center = g.world.colliders[t].position
+        let watch = g.scene.entities[i].watch
+        if watch is .Fixed { continue }
+        if watch is .Follow || g.world.flat {
+            // The distance they had in the editor.
+            let goal = center.add(g.scene.entities[i].position.sub(g.scene.entities[t].position))
+            let now = g.world.colliders[i].position
+            let part = if dt > 0.0 { 1.0 - std.f32.exp(-12.0 * dt) } else { 1.0 }
+            g.world.colliders[i].position = now.add(goal.sub(now).scale(part))
+            continue
+        }
+        let (yaw, pitch) = g.turned(i)
+        let c = Camera { position: center.add(vec3(0.0, (g.world.colliders[t].look ?? g.world.colliders[t].half).y * 0.82, 0.0)), yaw, pitch }
+        if watch is .Behind {
+            c.pitch = std.f32.min(pitch - 0.25, 0.5)
+            let far = std.f32.clamp(g.scene.entities[i].zoom, 0.5, 100.0)
+            // Come closer when a wall is in the way.
+            let free = g.world.clear_path(c.position, c.position.sub(c.forward().scale(far)), 0.2, .Some(t))
+            c.position = c.position.sub(c.forward().scale(far * free))
+        }
+        let f = c.forward()
+        let r = f.cross(vec3(0.0, 1.0, 0.0)).normalized()
+        g.world.colliders[i].position = c.position
+        g.world.colliders[i].axes = [r, r.cross(f), f.scale(-1.0)]
+    }
+}
+
+/// What the camera of the level sees now.
+pub fn Game.camera(g: Game) -> Camera {
+    if g.film.camera is .Some(c) { return c }
+    let .Some(i) = g.eye_now() else {
+        if g.world.flat { return Camera { position: vec3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, flat: 10.0 } }
+        return Camera { position: vec3(0.0, 3.0, 9.0), yaw: 0.0, pitch: -0.2 }
+    }
+    g.shaken(camera_from(g.scene.entities[i], g.world.colliders[i].position, g.world.colliders[i].axes[2], g.world.flat))
+}
+
+/// The view of a camera object at a place; `back` is its own z axis.
+pub fn camera_from(e: Entity, p: Vec3, back: Vec3, flat: bool) -> Camera {
+    if flat { return Camera { position: vec3(p.x, p.y, 0.0), yaw: 0.0, pitch: 0.0, flat: std.f32.clamp(e.zoom, 0.5, 1000.0) } }
+    Camera {
+        position: p
+        yaw: std.f32.atan2(-back.x, back.z)
+        pitch: std.f32.clamp(std.f32.asin(std.f32.clamp(-back.y, -1.0, 1.0)), -1.55, 1.55)
+        fov: e.angle
+    }
+}
+
+/// Light, sky and fog as they are now.
+pub fn Game.mood(g: Game) -> Mood {
+    let m = g.scene.mood()
+    for i in 0..g.scene.entities.len() {
+        if g.gone[i] || !(g.scene.entities[i].shape is .Sun | .Lamp | .Spot) || !g.scene.shown(i) { continue }
+        let axes = turned_for_plane(g.scene.entities[i], g.world.colliders[i].axes, g.world.flat)
+        if light_of(g.scene.entities[i], g.world.colliders[i].position, axes) is .Some(l) { m.lights.push(l) }
+    }
+    g.dust.lights(mut m.lights)
+    m
+}
+
+/// The object whose eyes the camera uses; it is not drawn.
+priv fn Game.eyes(g: Game) -> Option<u64> {
+    if !(g.film.camera is .None) { return .None }
+    let .Some(c) = g.eye_now() else { return .None }
+    for e in g.eyes_of { if e.0 == c && !g.gone[e.1] { return .Some(e.1) } }
+    if g.world.flat || !(g.scene.entities[c].watch is .Eyes) { return .None }
+    g.target_of(c)
+}
+
+/// Texts that stand in the level.
+pub fn Game.texts(mut g: Game, mut u: Ui) {
+    u.voice = g.handy.font.clone()
+    let c = g.camera()
+    let eyes = g.eyes()
+    for i in 0..g.scene.entities.len() {
+        if !(g.scene.entities[i].shape is .Text) || g.gone[i] || !g.scene.shown(i) { continue }
+        let p = g.world.colliders[i].position
+        if !g.world.flat && g.world.clear_path(c.position, p, 0.05, eyes) < 1.0 { continue }
+        let words = g.spoken(g.scene.entities[i].text.clone())
+        world_text(mut u, c, words, p, g.scene.entities[i].scale.y, g.scene.entities[i].color)
+    }
+}
+
+/// What is at a point of the window: the nearest object, or in 2D the uppermost.
+pub fn Game.under(g: Game, x: f32, y: f32, width: f32, height: f32) -> Option<u64> {
+    let ray = g.camera().ray(x, y, width.to_i32(), height.to_i32())
+    let best: Option<u64> = .None
+    let nearest: f32 = 300.0
+    let eyes = g.eyes()
+    let level: i32 = -2_000_000_000
+    for i in 0..g.scene.entities.len() {
+        let kind = g.scene.entities[i].shape
+        if g.gone[i] || eyes == .Some(i) || g.scene.entities[i].block || (kind.is_device() && !(kind is .Text)) { continue }
+        if kind is .Tiles {
+            let (x, y) = tile_cell(g.pose(i), ray.origin)
+            if g.world.flat && g.scene.entities[i].order >= level && g.scene.entities[i].tiles.get(x, y) >= 0 {
+                level = g.scene.entities[i].order
+                best = .Some(i)
+            }
+            continue
+        }
+        if g.world.flat {
+            let p = vec3(ray.origin.x, ray.origin.y, g.world.colliders[i].position.z)
+            let order = if kind is .Text { 1_000_000_000 } else { g.scene.entities[i].order }
+            if order >= level && g.world.colliders[i].surface(p).distance <= 0.0 {
+                level = order
+                best = .Some(i)
+            }
+            continue
+        }
+        if kind is .Land {
+            if g.world.colliders[i].meets(ray.origin, ray.dir) is .Some(t) {
+                if t < nearest {
+                    nearest = t
+                    best = .Some(i)
+                }
+            }
+            continue
+        }
+        // Step along the ray by the distance that is surely free.
+        let t: f32 = 0.0
+        for _step in 0..64 {
+            let d = g.world.colliders[i].surface(ray.at(t)).distance
+            if d < 0.01 {
+                nearest = t
+                best = .Some(i)
+                break
+            }
+            t += d * 0.9
+            if t >= nearest { break }
+        }
+    }
+    best
+}
+
+pub fn Game.items(g: Game, mut assets: Assets) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let eyes = g.eyes()
+    for i in 0..g.scene.entities.len() {
+        if g.gone[i] || g.scene.entities[i].block || g.scene.entities[i].shape.is_device() || !g.scene.shown(i) { continue }
+        let first = out.len()
+        let model = g.world.model(i)
+        let s = g.sway[i]
+        model.m[12] += s.x
+        model.m[13] += s.y
+        model.m[14] += s.z
+        let moves = Moves {}
+        if g.scene.entities[i].shape is .Model {
+            if g.act_of(i) is .Some(k) {
+                if g.acts[k].bones { moves = Moves { clip: g.acts[k].clip.clone(), time: g.acts[k].time, before: g.acts[k].before.clone(), before_time: g.acts[k].before_time, share: g.acts[k].share } }
+            }
+        }
+        assets.put(g.scene.entities[i], model, g.time, moves, mut out)
+        // Those whose eyes we use see only their shadow.
+        if eyes == .Some(i) { for k in first..out.len() { out[k].hidden = true } }
+    }
+    out
+}
+
+/// Cuts a text into lines that are not wider than `wide`. A word that does not fit alone is cut too.
+pub fn folded(s: str, wide: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in s.split(" ") {
+        let next = if line.is_empty() { word.clone() } else { "$line $word" }
+        if text_width(next) <= wide {
+            line = next
+            continue
+        }
+        if !line.is_empty() { out.push(line.clone()) }
+        line = ""
+        for c in word.chars() {
+            let more = typed_into(line, c, 1_000_000)
+            if text_width(more) > wide && !line.is_empty() {
+                out.push(line.clone())
+                line = typed_into("", c, 1_000_000)
+            } else { line = more }
+        }
+    }
+    if !line.is_empty() || out.is_empty() { out.push(line) }
+    out
+}
+
+/// The last lines of Debug.Log and errors, for the editor.
+pub fn Game.console(g: Game, mut u: Ui) {
+    let wide = std.f32.min(u.width - 24.0, 860.0)
+    let count = std.num.min(g.log.len(), 8)
+    let rows: Vec<(str, bool)> = []
+    for k in 0..count {
+        let i = g.log.len() - count + k
+        let times = g.log[i].times
+        let line = g.log[i].text.clone()
+        if times > 1 { line = "$line  (x$times)" }
+        for part in folded(line, wide - 16.0) { rows.push((part.clone(), g.log[i].bad)) }
+    }
+    if rows.is_empty() { return }
+    // Long messages must not cover the whole picture: the newest stay.
+    let first = if rows.len() > 14 { rows.len() - 14 } else { 0 }
+    let h = (rows.len() - first).to_f32() * 22.0 + 12.0
+    let y = u.height - 40.0 - h
+    u.rect(12.0, y, wide, h, Rgba { r: 0.03, g: 0.03, b: 0.03, a: 0.80 })
+    for k in first..rows.len() { u.text(20.0, y + 6.0 + (k - first).to_f32() * 22.0, rows[k].0, if rows[k].1 { RED } else { TEXT }) }
+}
+
+test "long messages are folded" {
+    let s = "EventButton.js, строка 9: неизвестное имя color (сначала объяви: let color = 0;). Пиши: transform.color"
+    let all = folded(s, 300.0)
+    let back = ""
+    for x in all {
+        assert text_width(x) <= 300.0
+        back = if back.is_empty() { x.clone() } else { "$back $x" }
+    }
+    assert all.len() > 1 && back == s
+    assert folded("", 100.0) == [""] && folded("ааааааааааааааааааааааааааааа", 60.0).len() > 2 && folded("да", 300.0) == ["да"]
+}
+
+/// Reads the keyboard and the captured mouse.
+pub fn read_controls(window: gles.Window, keys: Keys, sensitivity: f32, dt: f32) -> Controls needs { gles.Win } {
+    let (dx, dy) = window.mouse_delta()
+    let c = Controls { look_x: dx.to_f32() * 0.0025 * sensitivity, look_y: -dy.to_f32() * 0.0025 * sensitivity }
+    if keys.held(gles.KEY_W) || keys.held(gles.KEY_UP) { c.forward += 1.0 }
+    if keys.held(gles.KEY_S) || keys.held(gles.KEY_DOWN) { c.forward -= 1.0 }
+    if keys.held(gles.KEY_D) || keys.held(gles.KEY_RIGHT) { c.right += 1.0 }
+    if keys.held(gles.KEY_A) || keys.held(gles.KEY_LEFT) { c.right -= 1.0 }
+    if keys.pad.on {
+        c.right = std.f32.clamp(c.right + keys.pad.lx, -1.0, 1.0)
+        c.forward = std.f32.clamp(c.forward + keys.pad.ly, -1.0, 1.0)
+        // Slow near the middle for aiming, fast at the edge.
+        c.look_x += keys.pad.rx * std.f32.abs(keys.pad.rx) * 3.2 * sensitivity * dt
+        c.look_y += keys.pad.ry * std.f32.abs(keys.pad.ry) * 2.2 * sensitivity * dt
+    }
+    c
+}

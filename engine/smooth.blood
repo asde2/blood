@@ -1,0 +1,686 @@
+/// Smooth edges and bigger pictures: everything that happens between the drawn scene and the window.
+///
+/// The scene can be drawn smaller than the window and made bigger by one of the ways of `Enlarge`.
+/// Those that look at earlier frames (`Temporal`, `Dlss`, `Fsr`) smooth the edges by themselves.
+namespace engine
+
+/// How stairs on edges are hidden when it is not done by samples (MSAA).
+@derive(Copy, Eq, Show, std.Json)
+pub enum EdgeKind {
+    None
+    Fxaa
+    Smaa
+    Taa
+}
+
+/// How a small picture fills a big window.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Enlarge {
+    /// Just stretched.
+    Plain
+    /// Along the edges, one frame at a time, after AMD FSR 1.
+    Sharp
+    /// Gathers details from earlier frames; for every video card.
+    Temporal
+    /// NVIDIA DLSS, for GeForce RTX.
+    Dlss
+    /// AMD FSR 4 or 3, whichever the video card can.
+    Fsr
+}
+
+pub const EDGE_NAMES: [str; 4] = ["none", "fxaa", "smaa", "taa"]
+pub const ENLARGE_NAMES: [str; 5] = ["none", "sharp", "temporal", "dlss", "fsr"]
+
+pub fn EdgeKind.of(n: u64) -> EdgeKind { match n { 1 => .Fxaa, 2 => .Smaa, 3 => .Taa, _ => .None } }
+pub fn EdgeKind.number(k: EdgeKind) -> u64 { match k { .None => 0, .Fxaa => 1, .Smaa => 2, .Taa => 3 } }
+pub fn Enlarge.of(n: u64) -> Enlarge { match n { 1 => .Sharp, 2 => .Temporal, 3 => .Dlss, 4 => .Fsr, _ => .Plain } }
+pub fn Enlarge.number(k: Enlarge) -> u64 { match k { .Plain => 0, .Sharp => 1, .Temporal => 2, .Dlss => 3, .Fsr => 4 } }
+
+/// Whether earlier frames are needed.
+pub fn Quality.looks_back(q: Quality) -> bool { q.edges is .Taa || q.enlarge is .Temporal | .Dlss | .Fsr }
+
+/// Whether only Direct3D 11 can do it.
+pub fn Quality.wants_direct3d(q: Quality) -> bool { q.enlarge is .Dlss | .Fsr }
+
+/// Where inside a pixel frame `n` looks, from -0.5 to 0.5: the sequence of Halton, which never clumps.
+pub fn jitter_of(n: u64, count: u64) -> (f32, f32) {
+    let i = n % std.num.max(count, 1) + 1
+    (halton(i, 2) - 0.5, halton(i, 3) - 0.5)
+}
+
+priv fn halton(start: u64, base: u64) -> f32 {
+    let i = start
+    let part: f32 = 1.0
+    let sum: f32 = 0.0
+    while i > 0 {
+        part /= base.to_f32()
+        sum += part * (i % base).to_f32()
+        i /= base
+    }
+    sum
+}
+
+/// How many places to look at: more when the picture grows more.
+pub fn jitter_count(small: i32, big: i32) -> u64 {
+    let k = big.to_f32() / std.num.max(small, 1).to_f32()
+    std.f32.clamp(std.f32.ceil(8.0 * k * k), 8.0, 128.0).to_u64()
+}
+
+const POST_HEAD: str = """
+#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+in vec2 v_uv;
+out vec4 o_color;
+"""
+
+/// After FXAA 3.11 of Timothy Lottes: finds how an edge runs and mixes across it.
+const FXAA_MAIN: str = """
+uniform sampler2D u_picture;
+uniform vec4 u_size;
+float bright(vec2 uv) { return dot(textureLod(u_picture, uv, 0.0).rgb, vec3(0.299, 0.587, 0.114)); }
+void main() {
+    vec2 px = u_size.xy;
+    vec3 here = textureLod(u_picture, v_uv, 0.0).rgb;
+    float m = dot(here, vec3(0.299, 0.587, 0.114));
+    float d = bright(v_uv + vec2(0.0, -px.y));
+    float u = bright(v_uv + vec2(0.0, px.y));
+    float l = bright(v_uv + vec2(-px.x, 0.0));
+    float r = bright(v_uv + vec2(px.x, 0.0));
+    float low = min(m, min(min(d, u), min(l, r)));
+    float high = max(m, max(max(d, u), max(l, r)));
+    float range = high - low;
+    if (range < max(0.0312, high * 0.125)) {
+        o_color = vec4(here, 1.0);
+        return;
+    }
+    float dl = bright(v_uv - px);
+    float ur = bright(v_uv + px);
+    float ul = bright(v_uv + vec2(-px.x, px.y));
+    float dr = bright(v_uv + vec2(px.x, -px.y));
+    float du = d + u;
+    float lr = l + r;
+    float left = dl + ul;
+    float right = dr + ur;
+    float below = dl + dr;
+    float above = ul + ur;
+    float level = abs(left - 2.0 * l) + abs(du - 2.0 * m) * 2.0 + abs(right - 2.0 * r);
+    float upright = abs(above - 2.0 * u) + abs(lr - 2.0 * m) * 2.0 + abs(below - 2.0 * d);
+    bool flat_edge = level >= upright;
+    float one = flat_edge ? d : l;
+    float two = flat_edge ? u : r;
+    float g1 = one - m;
+    float g2 = two - m;
+    bool first = abs(g1) >= abs(g2);
+    float slope = 0.25 * max(abs(g1), abs(g2));
+    float step1 = flat_edge ? px.y : px.x;
+    float middle;
+    if (first) {
+        step1 = -step1;
+        middle = 0.5 * (one + m);
+    } else {
+        middle = 0.5 * (two + m);
+    }
+    vec2 at = v_uv;
+    if (flat_edge) at.y += step1 * 0.5; else at.x += step1 * 0.5;
+    vec2 way = flat_edge ? vec2(px.x, 0.0) : vec2(0.0, px.y);
+    vec2 a = at - way;
+    vec2 b = at + way;
+    float ea = bright(a) - middle;
+    float eb = bright(b) - middle;
+    bool end_a = abs(ea) >= slope;
+    bool end_b = abs(eb) >= slope;
+    for (int i = 0; i < 12 && !(end_a && end_b); i++) {
+        float far = i < 4 ? 1.0 : (i < 8 ? 2.0 : (i < 11 ? 4.0 : 8.0));
+        if (!end_a) {
+            a -= way * far;
+            ea = bright(a) - middle;
+            end_a = abs(ea) >= slope;
+        }
+        if (!end_b) {
+            b += way * far;
+            eb = bright(b) - middle;
+            end_b = abs(eb) >= slope;
+        }
+    }
+    float da = flat_edge ? v_uv.x - a.x : v_uv.y - a.y;
+    float db = flat_edge ? b.x - v_uv.x : b.y - v_uv.y;
+    bool near_a = da < db;
+    float shift = -min(da, db) / (da + db) + 0.5;
+    bool darker = m < middle;
+    bool good = ((near_a ? ea : eb) < 0.0) != darker;
+    float mix1 = good ? shift : 0.0;
+    float around = (2.0 * (du + lr) + left + right) / 12.0;
+    float s = clamp(abs(around - m) / range, 0.0, 1.0);
+    s = (-2.0 * s + 3.0) * s * s;
+    float mix2 = s * s * 0.6;
+    float most = max(mix1, mix2);
+    vec2 from = v_uv;
+    if (flat_edge) from.y += most * step1; else from.x += most * step1;
+    o_color = vec4(textureLod(u_picture, from, 0.0).rgb, 1.0);
+}
+"""
+
+/// After EASU of AMD FidelityFX FSR 1 (MIT license, Copyright (C) 2021 Advanced Micro Devices, Inc.):
+/// twelve neighbours, stretched along the edge.
+const ENLARGE_MAIN: str = """
+uniform sampler2D u_picture;
+uniform vec4 u_size;
+float luma(vec3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
+vec3 texel(vec2 at) { return texelFetch(u_picture, ivec2(clamp(at, vec2(0.0), u_size.zw - 1.0)), 0).rgb; }
+void tap(inout vec3 sum, inout float all, vec2 off, vec2 dir, vec2 len, float lob, float clp, vec3 c) {
+    vec2 v = vec2(off.x * dir.x + off.y * dir.y, off.x * -dir.y + off.y * dir.x) * len;
+    float d2 = min(dot(v, v), clp);
+    float wb = 0.4 * d2 - 1.0;
+    float wa = lob * d2 - 1.0;
+    wb *= wb;
+    wa *= wa;
+    wb = 1.5625 * wb - 0.5625;
+    float w = wb * wa;
+    sum += c * w;
+    all += w;
+}
+void feel(inout vec2 dir, inout float len, float w, float a, float b, float c, float d, float e) {
+    float dx = d - b;
+    float lx = max(abs(d - c), abs(c - b));
+    dir.x += dx * w;
+    lx = lx > 0.0 ? clamp(abs(dx) / lx, 0.0, 1.0) : 0.0;
+    len += lx * lx * w;
+    float dy = e - a;
+    float ly = max(abs(e - c), abs(c - a));
+    dir.y += dy * w;
+    ly = ly > 0.0 ? clamp(abs(dy) / ly, 0.0, 1.0) : 0.0;
+    len += ly * ly * w;
+}
+void main() {
+    vec2 pp = v_uv * u_size.zw - 0.5;
+    vec2 at = floor(pp);
+    pp -= at;
+    vec3 b = texel(at + vec2(0.0, -1.0));
+    vec3 c = texel(at + vec2(1.0, -1.0));
+    vec3 e = texel(at + vec2(-1.0, 0.0));
+    vec3 f = texel(at);
+    vec3 g = texel(at + vec2(1.0, 0.0));
+    vec3 h = texel(at + vec2(2.0, 0.0));
+    vec3 i = texel(at + vec2(-1.0, 1.0));
+    vec3 j = texel(at + vec2(0.0, 1.0));
+    vec3 k = texel(at + vec2(1.0, 1.0));
+    vec3 l = texel(at + vec2(2.0, 1.0));
+    vec3 n = texel(at + vec2(0.0, 2.0));
+    vec3 o = texel(at + vec2(1.0, 2.0));
+    float bl = luma(b), cl = luma(c), el = luma(e), fl = luma(f), gl = luma(g), hl = luma(h);
+    float il = luma(i), jl = luma(j), kl = luma(k), ll = luma(l), nl = luma(n), ol = luma(o);
+    vec2 dir = vec2(0.0);
+    float len = 0.0;
+    feel(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bl, el, fl, gl, jl);
+    feel(dir, len, pp.x * (1.0 - pp.y), cl, fl, gl, hl, kl);
+    feel(dir, len, (1.0 - pp.x) * pp.y, fl, il, jl, kl, nl);
+    feel(dir, len, pp.x * pp.y, gl, jl, kl, ll, ol);
+    float d2 = dot(dir, dir);
+    dir = d2 < 1.0 / 32768.0 ? vec2(1.0, 0.0) : dir * inversesqrt(d2);
+    len = len * 0.5;
+    len *= len;
+    float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));
+    vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    float lob = 0.5 + (0.21 - 0.5) * len;
+    float clp = 1.0 / lob;
+    vec3 low = min(min(f, g), min(j, k));
+    vec3 high = max(max(f, g), max(j, k));
+    vec3 sum = vec3(0.0);
+    float all = 0.0;
+    tap(sum, all, vec2(0.0, -1.0) - pp, dir, len2, lob, clp, b);
+    tap(sum, all, vec2(1.0, -1.0) - pp, dir, len2, lob, clp, c);
+    tap(sum, all, vec2(-1.0, 1.0) - pp, dir, len2, lob, clp, i);
+    tap(sum, all, vec2(0.0, 1.0) - pp, dir, len2, lob, clp, j);
+    tap(sum, all, -pp, dir, len2, lob, clp, f);
+    tap(sum, all, vec2(-1.0, 0.0) - pp, dir, len2, lob, clp, e);
+    tap(sum, all, vec2(1.0, 1.0) - pp, dir, len2, lob, clp, k);
+    tap(sum, all, vec2(2.0, 1.0) - pp, dir, len2, lob, clp, l);
+    tap(sum, all, vec2(2.0, 0.0) - pp, dir, len2, lob, clp, h);
+    tap(sum, all, vec2(1.0, 0.0) - pp, dir, len2, lob, clp, g);
+    tap(sum, all, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, o);
+    tap(sum, all, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, n);
+    o_color = vec4(min(high, max(low, sum / all)), 1.0);
+}
+"""
+
+/// After RCAS of AMD FidelityFX FSR 1 (MIT license): sharper, but never brighter or darker than the neighbours.
+const SHARPEN_MAIN: str = """
+uniform sampler2D u_picture;
+uniform vec4 u_size;
+uniform float u_sharp;
+void main() {
+    vec3 b = textureLod(u_picture, v_uv + vec2(0.0, -u_size.y), 0.0).rgb;
+    vec3 d = textureLod(u_picture, v_uv + vec2(-u_size.x, 0.0), 0.0).rgb;
+    vec3 e = textureLod(u_picture, v_uv, 0.0).rgb;
+    vec3 f = textureLod(u_picture, v_uv + vec2(u_size.x, 0.0), 0.0).rgb;
+    vec3 h = textureLod(u_picture, v_uv + vec2(0.0, u_size.y), 0.0).rgb;
+    vec3 low = min(min(b, d), min(f, h));
+    vec3 high = max(max(b, d), max(f, h));
+    vec3 a1 = min(low, e) / max(4.0 * high, vec3(0.0001));
+    vec3 a2 = (1.0 - max(high, e)) / min(4.0 * low - 4.0, vec3(-0.0001));
+    vec3 a = max(-a1, a2);
+    float lobe = max(-0.1875, min(max(a.r, max(a.g, a.b)), 0.0)) * u_sharp;
+    o_color = vec4((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 1.0);
+}
+"""
+
+/// Mixes the new frame into what earlier frames have gathered, at the size of the window.
+const GATHER_MAIN: str = """
+uniform sampler2D u_picture;
+uniform sampler2D u_move;
+uniform sampler2D u_old;
+uniform sampler2D u_far;
+// Half a pixel aside at most, in pixels of the small picture.
+uniform vec2 u_jitter;
+// 1 when there is nothing to look back at.
+uniform float u_fresh;
+vec3 squeeze(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+vec3 release(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 0.0005); }
+vec3 split(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
+vec3 join(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+vec3 old(vec2 uv, vec2 size) {
+    // Catmull-Rom in five looks keeps old frames sharp.
+    vec2 at = uv * size;
+    vec2 t1 = floor(at - 0.5) + 0.5;
+    vec2 f = at - t1;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    vec2 t0 = (t1 - 1.0) / size;
+    vec2 t3 = (t1 + 2.0) / size;
+    vec2 t12 = (t1 + w2 / w12) / size;
+    vec4 c = vec4(textureLod(u_old, vec2(t12.x, t0.y), 0.0).rgb, 1.0) * (w12.x * w0.y)
+        + vec4(textureLod(u_old, vec2(t0.x, t12.y), 0.0).rgb, 1.0) * (w0.x * w12.y)
+        + vec4(textureLod(u_old, t12, 0.0).rgb, 1.0) * (w12.x * w12.y)
+        + vec4(textureLod(u_old, vec2(t3.x, t12.y), 0.0).rgb, 1.0) * (w3.x * w12.y)
+        + vec4(textureLod(u_old, vec2(t12.x, t3.y), 0.0).rgb, 1.0) * (w12.x * w3.y);
+    return max(c.rgb / c.a, vec3(0.0));
+}
+void main() {
+    ivec2 most = textureSize(u_picture, 0) - 1;
+    vec2 small = vec2(most + 1);
+    vec2 big = vec2(textureSize(u_old, 0));
+    vec2 grow = big / small;
+    // This point in the shifted small picture.
+    vec2 p = v_uv * small + u_jitter;
+    ivec2 c = ivec2(floor(p));
+    vec3 sum = vec3(0.0);
+    vec3 plain = vec3(0.0);
+    vec3 square = vec3(0.0);
+    vec3 low = vec3(9.0);
+    vec3 high = vec3(-9.0);
+    float all = 0.0;
+    float nearest = 2.0;
+    ivec2 front = c;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            ivec2 at = clamp(c + ivec2(x, y), ivec2(0), most);
+            vec3 q = split(squeeze(max(texelFetch(u_picture, at, 0).rgb, vec3(0.0))));
+            vec2 off = (vec2(c + ivec2(x, y)) + 0.5 - p) * min(grow, vec2(1.6));
+            float w = exp(-2.2 * dot(off, off));
+            sum += q * w;
+            all += w;
+            plain += q;
+            square += q * q;
+            low = min(low, q);
+            high = max(high, q);
+            float z = texelFetch(u_far, at, 0).r;
+            if (z < nearest) {
+                nearest = z;
+                front = at;
+            }
+        }
+    }
+    vec3 now = sum / all;
+    // How close the nearest real sample is, in pixels of the window.
+    vec2 off = (vec2(c) + 0.5 - p) * grow;
+    float close = max(exp(-1.1 * dot(off, off)), 0.02);
+    vec2 move = texelFetch(u_move, front, 0).xy;
+    vec2 from = v_uv + move;
+    float speed = length(move * big);
+    vec4 result;
+    if (u_fresh > 0.5 || from.x < 0.0 || from.y < 0.0 || from.x > 1.0 || from.y > 1.0) {
+        result = vec4(now, close);
+    } else {
+        vec3 middle = plain / 9.0;
+        vec3 spread = sqrt(max(square / 9.0 - middle * middle, vec3(0.0)));
+        float loose = mix(1.5, 1.0, clamp(speed / 8.0, 0.0, 1.0));
+        vec3 a = max(low, middle - spread * loose);
+        vec3 b = min(high, middle + spread * loose);
+        a = min(a, now);
+        b = max(b, now);
+        vec3 h = split(squeeze(old(from, big)));
+        // Pull what does not fit towards the middle of what is possible.
+        vec3 core = (a + b) * 0.5;
+        vec3 half_size = (b - a) * 0.5 + 0.0002;
+        vec3 v = h - core;
+        vec3 k = abs(v) / half_size;
+        float over = max(k.x, max(k.y, k.z));
+        if (over > 1.0) h = core + v / over;
+        float count = textureLod(u_old, from, 0.0).a;
+        float cap = mix(12.0, 5.0, clamp(speed / 24.0, 0.0, 1.0));
+        count = min(count, cap);
+        if (over > 1.0) count = min(count, mix(cap, 2.0, clamp((over - 1.0) * 0.5, 0.0, 1.0)));
+        float share = close / (count + close);
+        result = vec4(mix(h, now, share), count + close);
+    }
+    o_color = vec4(release(max(join(result.xyz), vec3(0.0))), result.w);
+}
+"""
+
+/// Moves and depth in one picture, for programs outside of OpenGL ES.
+const PACK_MAIN: str = """
+uniform sampler2D u_picture;
+uniform sampler2D u_far;
+void main() {
+    ivec2 at = ivec2(gl_FragCoord.xy);
+    o_color = vec4(texelFetch(u_picture, at, 0).xy, texelFetch(u_far, at, 0).r, 1.0);
+}
+"""
+
+test "the camera looks all over a pixel" {
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    for n in 0..16 {
+        let (a, b) = jitter_of(n, 16)
+        assert a >= -0.5 && a <= 0.5 && b >= -0.5 && b <= 0.5
+        x += a
+        y += b
+    }
+    assert std.f32.abs(x / 16.0) < 0.06 && std.f32.abs(y / 16.0) < 0.06
+    assert jitter_of(3, 16) == jitter_of(19, 16)
+    assert jitter_count(960, 1920) == 32 && jitter_count(1920, 1920) == 8
+}
+
+test "names of smoothing go both ways" {
+    for i in 0..4 { assert EdgeKind.of(i).number() == i }
+    for i in 0..5 { assert Enlarge.of(i).number() == i }
+    let q = Quality {}
+    assert !q.looks_back() && !q.wants_direct3d()
+    q.enlarge = .Dlss
+    assert q.looks_back() && q.wants_direct3d()
+}
+
+// --- In the renderer -------------------------------------------------------------
+
+/// Finds what has moved since the frame before and tells the video card where it was.
+/// The answer has a number for every item: its first row in the list, counted from 1.
+pub fn Renderer.find_moved(mut r: Renderer, items: Vec<Item>) -> Vec<u32> needs { gles.Gles, gles.Shim } {
+    let out = std.Vec.with_capacity<u32>(items.len())
+    let rows: Vec<f32> = []
+    let have = !r.fresh && !r.before.is_empty()
+    for k in 0..items.len() {
+        let at: u32 = 0
+        if have && k < r.before[0].items.len() && r.before[0].items[k].0 == items[k].mesh.id() {
+            let m = r.before[0].items[k].1.m
+            let n = items[k].model.m
+            // Something far away is another thing in the same place of the list.
+            let gone = std.f32.abs(m[12] - n[12]) + std.f32.abs(m[13] - n[13]) + std.f32.abs(m[14] - n[14])
+            if m != n && gone < 8.0 {
+                at = (rows.len() / 4 + 1).to_u32()
+                for q in 0..3 { for c in 0..4 { rows.push(m[c * 4 + q]) } }
+            }
+        }
+        out.push(at)
+    }
+    if !rows.is_empty() {
+        let lines = (rows.len() / 4 + 1023) / 1024
+        while rows.len() < lines * 4096 { rows.push(0.0) }
+        r.before_rows.upload_2d_f32(0, .Rgba32f, 1024, lines.to_i32(), .Rgba, .Float, rows)
+    }
+    r.before_rows.bind_unit(4, .Texture2D)
+    out
+}
+
+/// Remembers this frame for the next one.
+pub fn Renderer.keep(mut r: Renderer, camera: Camera, view: Mat4, items: Vec<Item>, bones: Vec<f32>) {
+    let list = std.Vec.with_capacity<(u64, Mat4)>(items.len())
+    for i in items { list.push((i.mesh.id(), i.model)) }
+    r.before = [Before { view, eye: camera.position, ahead: camera.forward(), items: move list, bones: bones.clone() }]
+}
+
+/// A finished picture between two steps.
+pub fn Renderer.page(mut r: Renderer, k: u64, width: i32, height: i32) -> Small needs { gles.Gles } {
+    if r.pages[k] is .Some(p) {
+        if p.width == width && p.height == height { return p }
+        p.frame.destroy()
+        p.texture.destroy()
+    }
+    let texture = gles.Texture.create()
+    texture.bind(.Texture2D)
+    texture.storage_2d(1, .Rgba8, width, height)
+    texture.set_filter(.Texture2D, .Linear, .Linear)
+    texture.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+    let frame = gles.Framebuffer.create()
+    frame.bind()
+    frame.attach_texture(.Color(0), texture, 0)
+    let p = Small { frame, texture, width, height }
+    r.pages[k] = .Some(p)
+    p
+}
+
+const STEP_COPY: u64 = 0
+const STEP_FXAA: u64 = 1
+const STEP_SMAA: u64 = 2
+const STEP_SMAA_WEIGHTS: u64 = 3
+const STEP_SMAA_BLEND: u64 = 4
+const STEP_ENLARGE: u64 = 5
+const STEP_SHARPEN: u64 = 6
+const STEP_GATHER: u64 = 7
+const STEP_PACK: u64 = 8
+
+const COPY_MAIN: str = """
+uniform sampler2D u_picture;
+void main() { o_color = vec4(texture(u_picture, v_uv).rgb, 1.0); }
+"""
+
+priv fn step_text(k: u64) -> str {
+    match k {
+        1 => joined([POST_HEAD, FXAA_MAIN])
+        2 => joined([SMAA_HEAD, SMAA_EDGES])
+        3 => joined([SMAA_HEAD, SMAA_WEIGHTS])
+        4 => joined([SMAA_HEAD, SMAA_BLEND])
+        5 => joined([POST_HEAD, ENLARGE_MAIN])
+        6 => joined([POST_HEAD, SHARPEN_MAIN])
+        7 => joined([POST_HEAD, GATHER_MAIN])
+        8 => joined([POST_HEAD, PACK_MAIN])
+        _ => joined([POST_HEAD, COPY_MAIN])
+    }
+}
+
+/// The program of a step, made when it is needed for the first time.
+pub fn Renderer.step(mut r: Renderer, k: u64) -> Paint needs { gles.Gles, gles.Shim } {
+    if r.steps[k] is .Some(p) { return p }
+    let made: Paint = try { Paint.create((COVER_VERTEX.trim().clone(), step_text(k)))? } catch { _ => r.last }
+    r.steps[k] = .Some(made)
+    made
+}
+
+/// What happens to the finished picture on its way to the window.
+pub fn Renderer.plan_steps(r: Renderer, back: bool, other_size: bool) -> Vec<u64> {
+    let q = r.quality
+    let out: Vec<u64> = []
+    if back {
+        if q.sharp > 0.01 { out.push(STEP_SHARPEN) }
+        return out
+    }
+    if q.edges is .Fxaa { out.push(STEP_FXAA) }
+    if q.edges is .Smaa { out.push(STEP_SMAA) }
+    if q.scale < 0.999 && !(q.enlarge is .Plain) && other_size {
+        out.push(STEP_ENLARGE)
+        if q.sharp > 0.01 { out.push(STEP_SHARPEN) }
+    } else if !out.is_empty() && other_size { out.push(STEP_COPY) }
+    out
+}
+
+/// Takes out what belongs to a camera and puts away what belonged to the last one.
+pub fn Renderer.enter(mut r: Renderer, slot: u64) {
+    if slot == r.slot { return }
+    while r.kept.len() <= std.num.max(slot, r.slot) {
+        let pages: Vec<Option<Small>> = []
+        for _k in 0..6 { pages.push(.None) }
+        r.kept.push(Kept { pages })
+    }
+    let was = r.slot
+    r.kept[was].targets = std.mem.replace(mut r.targets, std.mem.replace(mut r.kept[slot].targets, []))
+    r.kept[was].before = std.mem.replace(mut r.before, std.mem.replace(mut r.kept[slot].before, []))
+    r.kept[was].old = std.mem.replace(mut r.old, std.mem.replace(mut r.kept[slot].old, []))
+    r.kept[was].pages = std.mem.replace(mut r.pages, std.mem.replace(mut r.kept[slot].pages, []))
+    r.kept[was].fresh = r.fresh
+    r.fresh = r.kept[slot].fresh
+    r.slot = slot
+}
+
+/// Draws over everything with a program that reads `from`.
+pub fn Renderer.pass(mut r: Renderer, k: u64, from: gles.Texture, small: (i32, i32), big: (i32, i32)) needs { gles.Gles, gles.Shim } {
+    let p = r.step(k)
+    p.program.use()
+    if r.at_window { gles.viewport(r.corner.0, r.corner.1, big.0, big.1) } else { gles.viewport(0, 0, big.0, big.1) }
+    if p.program.uniform("u_size") is .Some(s) { s.set_vec4(1.0 / small.0.to_f32(), 1.0 / small.1.to_f32(), small.0.to_f32(), small.1.to_f32()) }
+    set_f32(p.program.uniform("u_sharp"), r.quality.sharp)
+    from.bind_unit(0, .Texture2D)
+    r.cover()
+}
+
+pub fn Renderer.walk_steps(mut r: Renderer, steps: Vec<u64>, width: i32, height: i32, big_width: i32, big_height: i32) needs { gles.Gles, gles.Shim } {
+    let from = r.page(0, width, height).texture
+    let now = (width, height)
+    let big = (big_width, big_height)
+    for n in 0..steps.len() {
+        let k = steps[n]
+        let to = if k == STEP_FXAA || k == STEP_SMAA { now } else { big }
+        let end = n + 1 == steps.len()
+        if k == STEP_SMAA {
+            if r.smaa.is_empty() {
+                let (area, search) = smaa_pictures()
+                r.smaa = [area, search]
+            }
+            let edges = r.page(4, now.0, now.1)
+            edges.frame.bind()
+            gles.clear_color(gles.Color.rgb(0.0, 0.0, 0.0))
+            gles.clear(gles.GL_COLOR_BUFFER_BIT)
+            r.pass(STEP_SMAA, from, now, now)
+            let weights = r.page(5, now.0, now.1)
+            weights.frame.bind()
+            edges.texture.bind_unit(1, .Texture2D)
+            r.smaa[0].bind_unit(2, .Texture2D)
+            r.smaa[1].bind_unit(3, .Texture2D)
+            r.pass(STEP_SMAA_WEIGHTS, from, now, now)
+            weights.texture.bind_unit(1, .Texture2D)
+            k = STEP_SMAA_BLEND
+        }
+        let next = from
+        r.at_window = end
+        if end { gles.Framebuffer.unbind() } else {
+            let p = r.page(n + 1, to.0, to.1)
+            p.frame.bind()
+            next = p.texture
+        }
+        r.pass(k, from, now, to)
+        r.at_window = false
+        from = next
+        now = to
+    }
+}
+
+/// How the picture gets its size, for the counter in the corner; empty when nothing is special.
+pub fn Renderer.picture_note(r: Renderer) -> str {
+    if r.targets.is_empty() { return "" }
+    let t = r.targets[0]
+    let q = r.quality
+    if !r.outer.is_empty() { return "${t.width}x${t.height}   ${r.note}" }
+    if q.wants_direct3d() && !r.note.is_empty() { return "${t.width}x${t.height}   ${r.note}" }
+    let way = match q.enlarge {
+        .Plain => match q.edges { .None => "", .Fxaa => "FXAA", .Smaa => "SMAA", .Taa => "TAA" }
+        .Sharp => "чёткий апскейлер"
+        _ => "апскейлер по кадрам"
+    }
+    if q.scale == 1.0 && way.is_empty() { return "" }
+    "${t.width}x${t.height}   $way"
+}
+
+pub fn Renderer.drop_outer(mut r: Renderer) needs { gles.Gles, gles.Shim } {
+    for o in r.outer {
+        o.color.destroy()
+        o.moves.destroy()
+        o.up.stop()
+    }
+    r.outer = []
+}
+
+priv fn frame_of(t: gles.Texture) -> gles.Framebuffer needs { gles.Gles } {
+    let f = gles.Framebuffer.create()
+    f.bind()
+    f.attach_texture(.Color(0), t, 0)
+    f
+}
+
+/// Lets DLSS or FSR do it. `None` when it cannot; then the engine does it itself.
+pub fn Renderer.gather_outside(mut r: Renderer, shot: Shot, air: Air, width: i32, height: i32) -> Option<gles.Texture> needs { gles.Gles, gles.Shim } {
+    // DLSS and FSR remember one picture only.
+    if r.refused || r.several || !r.quality.wants_direct3d() { return .None }
+    let big = (shot.width, shot.height)
+    if !r.outer.is_empty() && r.outer_size != big { r.drop_outer() }
+    if r.outer.is_empty() {
+        let made = gles.Upscaler.start(if r.quality.enlarge is .Dlss { .Dlss } else { .Fsr }, (width, height), big)
+        r.note = gles.upscaler_note()
+        let .Some(up) = made else {
+            r.refused = true
+            return .None
+        }
+        r.outer = [Outer { up, color: frame_of(up.color), moves: frame_of(up.moves) }]
+        r.outer_size = big
+        r.fresh = true
+    }
+    let o = r.outer[0]
+    let from = r.targets[0].frame
+    from.bind_target(.Read)
+    o.color.bind_target(.Draw)
+    gles.blit_framebuffer(0, 0, width, height, 0, 0, width, height, gles.GL_COLOR_BUFFER_BIT, gles.GL_NEAREST)
+    o.moves.bind()
+    r.targets[0].depth_map.bind_unit(3, .Texture2D)
+    r.pass(STEP_PACK, r.targets[0].move_map ?? r.white, (width, height), (width, height))
+    gles.Framebuffer.unbind()
+    for k in 0u32..4 { gles.Texture.active(k); gles.Texture.unbind(.Texture2D) }
+    if !o.up.run(air.jitter, r.step_time * 1000.0, r.fresh, 0.1, 500.0, radians(std.f32.clamp(shot.camera.fov, 5.0, 150.0))) {
+        r.note = gles.upscaler_note()
+        r.drop_outer()
+        r.refused = true
+        r.fresh = true
+        return .None
+    }
+    r.fresh = false
+    .Some(o.up.result)
+}
+
+/// The picture at the size of the window, from this frame and those before it.
+pub fn Renderer.gather(mut r: Renderer, shot: Shot, air: Air, width: i32, height: i32) -> gles.Texture needs { gles.Gles, gles.Shim } {
+    if r.gather_outside(shot, air, width, height) is .Some(t) { return t }
+    if r.old.is_empty() || r.old[0].width != shot.width || r.old[0].height != shot.height {
+        for b in r.old {
+            b.frame.destroy()
+            b.texture.destroy()
+        }
+        r.old = [r.small_picture(shot.width, shot.height), r.small_picture(shot.width, shot.height)]
+        r.fresh = true
+    }
+    let to = r.old[r.tick % 2]
+    let was = r.old[(r.tick + 1) % 2]
+    let p = r.step(STEP_GATHER)
+    p.program.use()
+    to.frame.bind()
+    gles.viewport(0, 0, shot.width, shot.height)
+    if p.program.uniform("u_jitter") is .Some(s) { s.set_vec2(air.jitter.0, air.jitter.1) }
+    set_f32(p.program.uniform("u_fresh"), if r.fresh { 1.0 } else { 0.0 })
+    r.targets[0].color.bind_unit(0, .Texture2D)
+    if r.targets[0].move_map is .Some(m) { m.bind_unit(1, .Texture2D) }
+    was.texture.bind_unit(2, .Texture2D)
+    r.targets[0].depth_map.bind_unit(3, .Texture2D)
+    r.cover()
+    r.fresh = false
+    to.texture
+}

@@ -1,0 +1,546 @@
+/// Reading a script that may be half written: words, declarations, and the types of expressions.
+namespace lsp
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Name
+    Number
+    Text
+    Sign
+}
+
+pub struct Word {
+    pub kind: Kind
+    pub text: str
+    /// Bytes from the start of the document.
+    pub at: u64
+    pub end: u64
+}
+
+priv fn is_name(c: u8, first: bool) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128 || (!first && c >= '0' && c <= '9')
+}
+
+/// Splits a text; comments are left out, texts in quotes lose their quotes but keep their place.
+pub fn words_of(s: str, t: engine.Tongue = .JavaScript) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let i: u64 = 0
+    let n = s.len()
+    while i < n {
+        let c = s.byte(i)
+        let next: u8 = if i + 1 < n { s.byte(i + 1) } else { 0 }
+        if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+            i += 1
+        } else if c == 0xEF && next == 0xBB {
+            i += 3
+        } else if (c == '#' && (t is .Python | .GDScript | .Cpp | .Rust | .C | .Php | .Ruby)) || (c == '\'' && t is .Basic) || ((c == '#' || c == '&') && t is .OneC) || (c == '-' && next == '-' && t is .Lua) {
+            // A note, or a line for the compiler.
+            while i < n && s.byte(i) != '\n' { i += 1 }
+        } else if t is .Pascal && c == '{' {
+            while i < n && s.byte(i) != '}' { i += 1 }
+            i = std.num.min(i + 1, n)
+        } else if c == '/' && next == '/' && !(t is .Python | .Lua | .Ruby | .Basic) {
+            while i < n && s.byte(i) != '\n' { i += 1 }
+        } else if c == '/' && next == '*' {
+            i += 2
+            while i + 1 < n && !(s.byte(i) == '*' && s.byte(i + 1) == '/') { i += 1 }
+            i = std.num.min(i + 2, n)
+        } else if c == '`' {
+            // A template can go over many lines; what is inside `$${ }` counts as text.
+            let from = i
+            i += 1
+            while i < n && s.byte(i) != '`' { i += if s.byte(i) == '\\' { 2 } else { 1 } }
+            i = std.num.min(i, n)
+            let inside = if s.is_char_boundary(i) { s[from + 1..i].clone() } else { "" }
+            i = std.num.min(i + 1, n)
+            out.push(Word { kind: .Text, text: inside, at: from, end: i })
+        } else if c == '"' || c == '\'' {
+            let from = i
+            let end = s.byte(i)
+            i += 1
+            let start = i
+            while i < n && s.byte(i) != end && s.byte(i) != '\n' { i += if s.byte(i) == '\\' && i + 1 < n { 2 } else { 1 } }
+            i = std.num.min(i, n)
+            let inside = if s.is_char_boundary(i) { s[start..i].clone() } else { "" }
+            let closed = i < n && s.byte(i) == end
+            if closed { i += 1 }
+            out.push(Word { kind: .Text, text: inside, at: from, end: i })
+        } else if is_name(c, true) {
+            let from = i
+            while i < n && is_name(s.byte(i), false) { i += 1 }
+            out.push(Word { kind: .Name, text: s[from..i].clone(), at: from, end: i })
+        } else if c >= '0' && c <= '9' {
+            let from = i
+            while i < n && (is_name(s.byte(i), false) || (s.byte(i) == '.' && i + 1 < n && s.byte(i + 1) >= '0' && s.byte(i + 1) <= '9')) { i += 1 }
+            out.push(Word { kind: .Number, text: s[from..i].clone(), at: from, end: i })
+        } else {
+            out.push(Word { kind: .Sign, text: s[i..i + 1].clone(), at: i, end: i + 1 })
+            i += 1
+        }
+    }
+    out
+}
+
+/// A variable or a function.
+pub struct Decl {
+    pub name: str
+    pub kind: str
+    pub at: u64
+    pub call: bool = false
+    /// What stands in the brackets of a function.
+    pub params: Vec<str>
+    /// 0 for fields and functions of the script, more inside of functions.
+    pub depth: u64 = 0
+    /// Fields for the editor.
+    pub shown: bool = false
+    /// The notes right above it.
+    pub note: str = ""
+    /// The function it is in, counted by `{`; a variable is known only there.
+    pub from: u64 = 0
+    pub to: u64 = 0
+}
+
+pub struct Choices {
+    pub name: str
+    pub items: Vec<str>
+    pub at: u64
+}
+
+/// A document taken apart.
+pub struct Outline {
+    pub words: Vec<Word>
+    pub decls: Vec<Decl>
+    pub enums: Vec<Choices>
+    /// Written in another language than JavaScript.
+    pub other: bool = false
+}
+
+priv fn is_let(w: str) -> bool { w == "let" || w == "const" || w == "var" }
+
+/// Words that no name can be.
+priv fn is_word(w: str) -> bool { " return new else case in of if while for switch do break continue default class function let const var export import typeof delete true false null undefined ".contains(" $w ") }
+
+/// The place of the bracket that closes the one at `i`, or the end.
+priv fn closing(w: Vec<Word>, i: u64) -> u64 {
+    let depth: u64 = 0
+    let k = i
+    while k < w.len() {
+        if w[k].kind is .Sign {
+            let t = w[k].text.clone()
+            if t == "(" || t == "[" || t == "{" { depth += 1 } else if t == ")" || t == "]" || t == "}" {
+                if depth <= 1 { return k }
+                depth -= 1
+            }
+        }
+        k += 1
+    }
+    w.len()
+}
+
+/// The notes that end right above a line.
+priv fn note_above(s: str, at: u64) -> str {
+    let start = at
+    while start > 0 && s.byte(start - 1) != '\n' { start -= 1 }
+    let lines: Vec<str> = []
+    while start > 0 {
+        let end = start - 1
+        let from = end
+        while from > 0 && s.byte(from - 1) != '\n' { from -= 1 }
+        let line = s[from..end].trim().clone()
+        if !line.starts_with("//") { break }
+        lines.push(line[2..line.len()].trim().clone())
+        start = from
+        if lines.len() > 12 { break }
+    }
+    let out = ""
+    let k = lines.len()
+    while k > 0 {
+        k -= 1
+        out = if out.is_empty() { lines[k].clone() } else { "$out ${lines[k]}" }
+    }
+    out
+}
+
+/// Puts the names between brackets at `i` among the variables; answers them as they are written.
+priv fn Outline.take_params(mut o: Outline, i: u64, depth: u64, from: u64, event: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let end = closing(o.words, i)
+    let k = i + 1
+    while k < end {
+        let before = o.words[k - 1].text.clone()
+        if o.words[k].kind is .Name && (before == "(" || before == "," || before == ".") && !is_word(o.words[k].text) {
+            let name = o.words[k].text.clone()
+            out.push(if before == "." { "...$name" } else { name.clone() })
+            let kind = if before == "." { "object[]" } else if event { "GameObject" } else { "var" }
+            o.decls.push(Decl { name, kind, at: o.words[k].at, params: [], depth, from })
+        }
+        if o.words[k].text == "{" || o.words[k].text == "[" || o.words[k].text == "(" { k = closing(o.words, k) }
+        k += 1
+    }
+    out
+}
+
+/// The same for the other languages: functions and the first values of variables.
+pub fn outline_in(s: str, t: engine.Tongue) -> Outline {
+    if t is .JavaScript | .TypeScript { return outline(s) }
+    let o = Outline { words: words_of(s, t), decls: [], enums: [], other: true }
+    let typed = t.typed() || t is .Dart
+    for i in 0..o.words.len() {
+        if !(o.words[i].kind is .Name) || i + 1 >= o.words.len() { continue }
+        let name = o.words[i].text.clone()
+        let before = if i > 0 { o.words[i - 1].text.clone() } else { "" }
+        let after = o.words[i + 1].text.clone()
+        let known = false
+        for d in o.decls { if d.name == name { known = true } }
+        if known || is_word(name) { continue }
+        let head = engine.recased(before, false)
+        let named = head == "def" || head == "func" || head == "fun" || head == "fn" || head == "function" || head == "procedure" || head == "sub"
+        let call = after == "(" && (named || (typed && i > 0 && o.words[i - 1].kind is .Name && !is_word(before)))
+        let gives = after == "=" && before != "." && !(i + 2 < o.words.len() && o.words[i + 2].text == "=" && o.words[i + 2].at == o.words[i + 1].end)
+        let told = head == "let" || head == "local" || head == "var" || head == "val" || head == "dim" || head == "mut"
+        if !call && !gives && !told { continue }
+        let params: Vec<str> = []
+        if call {
+            let k = i + 2
+            while k < o.words.len() && o.words[k].text != ")" {
+                if o.words[k].kind is .Name && (o.words[k + 1 - 1].text != "self") && k + 1 < o.words.len() && (o.words[k + 1].text == "," || o.words[k + 1].text == ")" || o.words[k + 1].text == ":" || o.words[k + 1].text == "=") && !is_word(o.words[k].text) && (typed || o.words[k - 1].text == "(" || o.words[k - 1].text == ",") { params.push(o.words[k].text.clone()) }
+                k += 1
+            }
+        }
+        o.decls.push(Decl { name, kind: if call { "" } else { "any" }, at: o.words[i].at, call, params, to: s.len(), note: note_above(s, o.words[i].at) })
+    }
+    o
+}
+
+pub fn outline(s: str) -> Outline {
+    let o = Outline { words: words_of(s), decls: [], enums: [] }
+    let depth: u64 = 0
+    let i: u64 = 0
+    let n = o.words.len()
+    let body: u64 = 0
+    while i < n {
+        let t = o.words[i].text.clone()
+        if o.words[i].kind is .Sign {
+            if t == "{" {
+                depth += 1
+                if depth == 1 { body = o.words[i].at }
+            }
+            if t == "}" && depth > 0 {
+                depth -= 1
+                if depth == 0 { for d in mut o.decls { if d.depth > 0 && d.to == 0 { d.to = o.words[i].at } } }
+            }
+            // `(a, b) =>`
+            if t == "(" {
+                let end = closing(o.words, i)
+                if end + 2 < n && o.words[end + 1].text == "=" && o.words[end + 2].text == ">" && !(i > 0 && o.words[i - 1].text == "function") { let _ = o.take_params(i, depth + 1, o.words[i].at, false) }
+            }
+            i += 1
+            continue
+        }
+        if !(o.words[i].kind is .Name) {
+            i += 1
+            continue
+        }
+        // `x =>`
+        if i + 2 < n && o.words[i + 1].text == "=" && o.words[i + 2].text == ">" && !is_word(t) {
+            o.decls.push(Decl { name: t, kind: "var", at: o.words[i].at, params: [], depth: depth + 1, from: o.words[i].at })
+            i += 3
+            continue
+        }
+        if t == "function" && i + 1 < n {
+            let named = o.words[i + 1].kind is .Name
+            let open = if named { i + 2 } else { i + 1 }
+            if open < n && o.words[open].text == "(" {
+                let at = o.words[if named { i + 1 } else { i }].at
+                let name = if named { o.words[i + 1].text.clone() } else { "" }
+                let params = o.take_params(open, depth + 1, at, name.starts_with("On"))
+                if named { o.decls.push(Decl { name, kind: "", at, call: true, params: move params, depth, from: if depth > 0 { body } else { 0 }, note: if depth == 0 { note_above(s, o.words[i].at) } else { "" } }) }
+                i = std.num.min(closing(o.words, open) + 1, n)
+                continue
+            }
+        }
+        if !is_let(t) || i + 1 >= n || !(o.words[i + 1].kind is .Name) || is_word(o.words[i + 1].text) {
+            i += 1
+            continue
+        }
+        let shown = i > 0 && o.words[i - 1].text == "export"
+        let note = if depth == 0 { note_above(s, o.words[i].at) } else { "" }
+        let k = i + 1
+        // `let a = 1, b = 2`
+        while k < n && o.words[k].kind is .Name && !is_word(o.words[k].text) {
+            let name = o.words[k].text.clone()
+            let after = if k + 1 < n { o.words[k + 1].text.clone() } else { "" }
+            let d = Decl { name, kind: "var", at: o.words[k].at, params: [], shown, depth, from: if depth > 0 { body } else { 0 }, note: note.clone() }
+            if after == "=" && k + 2 < n {
+                let first = k + 2
+                if o.words[first].text == "{" {
+                    let e = Choices { name: d.name.clone(), items: [], at: d.at }
+                    let end = closing(o.words, first)
+                    let q = first + 1
+                    while q < end {
+                        let before = o.words[q - 1].text.clone()
+                        if (o.words[q].kind is .Name | .Text) && (before == "{" || before == ",") { e.items.push(o.words[q].text.clone()) } else if q > first && (o.words[q].text == "{" || o.words[q].text == "(" || o.words[q].text == "[") { q = closing(o.words, q) }
+                        q += 1
+                    }
+                    o.enums.push(move e)
+                }
+                // A function in a constant is a function.
+                let arrow = if o.words[first].text == "(" { closing(o.words, first) + 1 } else { first + 1 }
+                if o.words[first].text == "function" || (arrow + 1 < n && o.words[arrow].text == "=" && o.words[arrow + 1].text == ">") {
+                    d.call = true
+                    d.kind = ""
+                    if o.words[first].kind is .Name && o.words[first].text != "function" { d.params = [o.words[first].text.clone()] }
+                }
+            }
+            o.decls.push(move d)
+            // To the comma on the same level, unless the line is over before it.
+            let q = k + 1
+            let go = false
+            while q < n {
+                let w = o.words[q].text.clone()
+                if o.words[q].kind is .Sign {
+                    if w == "," {
+                        go = true
+                        break
+                    }
+                    if w == ";" || w == ")" || w == "}" || w == "]" { break }
+                    if w == "(" || w == "[" || w == "{" { q = closing(o.words, q) }
+                } else if o.words[q].kind is .Name && (is_let(w) || w == "function" || w == "of" || w == "in" || w == "export" || w == "return" || w == "if" || w == "for") { break }
+                q += 1
+            }
+            if !go { break }
+            k = q + 1
+        }
+        // The values are read on from the first name: functions in them have names too.
+        i += 2
+    }
+    o
+}
+
+/// The nearest declaration of a name that is known at a place.
+pub fn Outline.find(o: Outline, name: str, at: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..o.decls.len() {
+        if o.decls[i].name != name { continue }
+        if o.decls[i].depth > 0 && (at < o.decls[i].from || (o.decls[i].to > 0 && at > o.decls[i].to) || o.decls[i].at > at + name.len()) { continue }
+        if best is .Some(b) { if o.decls[b].depth > o.decls[i].depth || (o.decls[b].depth == o.decls[i].depth && o.decls[b].at > o.decls[i].at) { continue } }
+        best = .Some(i)
+    }
+    best
+}
+
+/// The kind of values in the table a type belongs to; an owner like `Input` stands for itself.
+pub fn owner_of(kind: str) -> str {
+    if kind.is_empty() || kind == "object" || kind == "void" || kind == "bool" || kind == "int" || kind == "float" || kind == "double" || kind == "var" { return "" }
+    if kind.starts_with("=") { return kind[1..kind.len()].clone() }
+    if kind == "string" { return "text" }
+    if kind == "Hit" || kind == "HitboxHit" { return "hit" }
+    if kind == "Ray" { return "ray" }
+    if kind == "Function" { return "" }
+    if !(engine.item_kind(kind) is .None) { return "list" }
+    if kind == "Vector3" || kind == "Vector2" || kind == "Color" { return "vector" }
+    "object"
+}
+
+pub struct Helper {
+    pub api: Vec<Entry>
+    /// Scripts of the project: each name stands for the object that has it.
+    pub scripts: Vec<str> = []
+}
+
+pub fn Helper.new() -> Helper { Helper { api: read_api() } }
+
+pub fn Helper.is_owner(h: Helper, name: str) -> bool {
+    if name == "KeyCode" { return true }
+    if name == "object" || name == "vector" || name == "list" || name == "text" || name == "hit" || name == "ray" || name == "free" || name == "event" || name == "word" { return false }
+    for e in h.api { if e.owner == name { return true } }
+    false
+}
+
+pub fn Helper.entry(h: Helper, owner: str, name: str) -> Option<u64> {
+    let same = if owner == "Vector2" { "Vector3" } else { owner }
+    for i in 0..h.api.len() { if h.api[i].owner == same && h.api[i].name == name { return .Some(i) } }
+    .None
+}
+
+priv fn opening(w: Vec<Word>, close: u64, open: str, shut: str) -> Option<u64> {
+    let depth: u64 = 0
+    let i = close + 1
+    while i > 0 {
+        i -= 1
+        if !(w[i].kind is .Sign) { continue }
+        if w[i].text == shut { depth += 1 }
+        if w[i].text == open {
+            depth -= 1
+            if depth == 0 { return .Some(i) }
+        }
+    }
+    .None
+}
+
+/// The type of the expression that ends before word `end`. Owners like `Input` come as `=Input`,
+/// enums as `#State`.
+pub fn Helper.type_before(h: Helper, o: Outline, end: u64, depth: u64) -> str {
+    if end == 0 || depth > 30 { return "" }
+    let i = end - 1
+    match o.words[i].kind {
+        .Text => return "string"
+        .Number => return "float"
+        .Sign => {
+            if o.words[i].text == "]" {
+                let .Some(k) = opening(o.words, i, "[", "]") else { return "" }
+                let of = h.type_before(o, k, depth + 1)
+                if of == "string" { return "string" }
+                return engine.item_kind(of) ?? ""
+            }
+            // `a?.b`
+            if o.words[i].text == "?" { return h.type_before(o, i, depth + 1) }
+            if o.words[i].text != ")" { return "" }
+            let .Some(k) = opening(o.words, i, "(", ")") else { return "" }
+            if k == 0 { return "" }
+            let name = k - 1
+            // `new Vector3(...)` and a value in brackets.
+            if name > 0 && o.words[name - 1].text == "new" { return if o.words[name].text == "Array" { "object[]" } else { o.words[name].text.clone() } }
+            if !(o.words[name].kind is .Name) { return h.type_before(o, i, depth + 1) }
+            return h.member_type(o, name, true, depth)
+        }
+        .Name => return h.member_type(o, i, false, depth)
+    }
+}
+
+/// The type of the name at word `i` with what stands before it.
+priv fn Helper.member_type(h: Helper, o: Outline, i: u64, call: bool, depth: u64) -> str {
+    let name = o.words[i].text.clone()
+    if i > 0 && o.words[i - 1].text == "." {
+        let kind = h.type_before(o, i - 1, depth + 1)
+        let owner = owner_of(kind)
+        if owner == "list" && call {
+            // These answer with the same kind of list, or with one of its items.
+            if name == "filter" || name == "slice" || name == "splice" || name == "concat" || name == "sort" || name == "reverse" || name == "fill" { return kind }
+            if name == "find" || name == "pop" || name == "shift" || name == "at" { return engine.item_kind(kind) ?? "" }
+        }
+        if h.entry(owner, name) is .Some(e) { return h.api[e].gives.clone() }
+        return ""
+    }
+    if o.find(name, o.words[i].at) is .Some(d) {
+        if o.decls[d].kind != "var" { return o.decls[d].kind.clone() }
+        return h.var_type(o, o.decls[d].at, depth)
+    }
+    if name == "this" { return "GameObject" }
+    if h.entry("free", name) is .Some(e) { return h.api[e].gives.clone() }
+    if !call && h.is_owner(name) { return "=$name" }
+    if !call && h.scripts.contains(name) { return "GameObject" }
+    ""
+}
+
+/// What `let x = ...` or `for (const x of ...)` holds, and what goes into `x => ...`.
+priv fn Helper.var_type(h: Helper, o: Outline, at: u64, depth: u64) -> str {
+    for i in 0..o.words.len() {
+        if o.words[i].at != at || i + 2 >= o.words.len() { continue }
+        if i == 0 || !is_let(o.words[i - 1].text) && o.words[i - 1].text != "," || o.words[i + 1].text == "=" && o.words[i + 2].text == ">" { return h.param_type(o, i, depth) }
+        if o.words[i + 1].text == "in" { return "string" }
+        let each = o.words[i + 1].text == "of"
+        if !each && o.words[i + 1].text != "=" { return "" }
+        let kind = h.value_type(o, i + 2, depth)
+        if !each { return if kind == "{" { "#${o.words[i].text}" } else { kind } }
+        if owner_of(kind) == "object" { return "Transform" }
+        return engine.item_kind(kind) ?? if kind == "string" { "string" } else { "" }
+    }
+    ""
+}
+
+/// The first value of a function given to a list: an item of the list.
+priv fn Helper.param_type(h: Helper, o: Outline, i: u64, depth: u64) -> str {
+    let k = i
+    if k > 0 && o.words[k - 1].text == "(" && closing(o.words, k - 1) + 1 < o.words.len() && o.words[closing(o.words, k - 1) + 1].text == "=" { k -= 1 }
+    if k < 3 || o.words[k - 1].text != "(" || o.words[k - 3].text != "." { return "" }
+    engine.item_kind(h.type_before(o, k - 3, depth + 1)) ?? ""
+}
+
+/// The type of the value that begins at word `k`.
+priv fn Helper.value_type(h: Helper, o: Outline, from: u64, depth: u64) -> str {
+    if depth > 30 || from >= o.words.len() { return "" }
+    let k = from
+    let t = o.words[k].text.clone()
+    if o.words[k].kind is .Sign {
+        if t == "{" { return "{" }
+        if t == "!" { return "bool" }
+        if t == "-" { return h.value_type(o, k + 1, depth + 1) }
+        if t == "[" {
+            if k + 1 < o.words.len() && o.words[k + 1].text == "]" { return h.filled_with(o, k, depth) }
+            let of = h.value_type(o, k + 1, depth + 1)
+            return if of.is_empty() || of == "{" { "object[]" } else { "$of[]" }
+        }
+    }
+    if o.words[k].kind is .Name && (t == "true" || t == "false") { return "bool" }
+    if t == "null" || t == "undefined" || t == "function" { return "" }
+    // To the end of the first value.
+    while k < o.words.len() {
+        let w = o.words[k].text.clone()
+        if o.words[k].kind is .Sign {
+            if w == "(" || w == "[" || w == "{" {
+                k = closing(o.words, k) + 1
+                continue
+            }
+            let next = if k + 1 < o.words.len() { o.words[k + 1].text.clone() } else { "" }
+            if w == "." || (w == "?" && next == ".") {
+                k += 1
+                continue
+            }
+            if w == "=" && next == ">" { return "" }
+            if w == "=" || w == "<" || w == ">" || w == "!" { return "bool" }
+            // `a ? b : c` is b.
+            if w == "?" { return h.value_type(o, k + 1, depth + 1) }
+            break
+        }
+        // Two names side by side are two lines.
+        if k > from && !(o.words[k - 1].kind is .Sign) && o.words[k - 1].text != "new" { break }
+        if k > from && (o.words[k - 1].text == ")" || o.words[k - 1].text == "]") { break }
+        k += 1
+    }
+    h.type_before(o, std.num.min(k, o.words.len()), depth + 1)
+}
+
+/// What is put into an empty list `let x = []` further on, by the first `x.push(...)`.
+priv fn Helper.filled_with(h: Helper, o: Outline, k: u64, depth: u64) -> str {
+    if k < 2 { return "object[]" }
+    let name = o.words[k - 2].text.clone()
+    for i in k..o.words.len() {
+        if i + 4 < o.words.len() && o.words[i].text == name && o.words[i + 1].text == "." && o.words[i + 2].text == "push" && o.words[i + 3].text == "(" {
+            let of = h.value_type(o, i + 4, depth + 1)
+            if !of.is_empty() && of != "{" { return "$of[]" }
+        }
+    }
+    "object[]"
+}
+
+test "types of expressions" {
+    let h = Helper.new()
+    let cases: [(str, str); 25] = [
+        ("transform.position", "Vector3"), ("Input", "=Input"), ("Camera.main.transform.forward", "Vector3"), ("names[0]", "string")
+        ("GameObject.Find('a').name", "string"), ("points", "Vector3[]"), ("points[1]", "Vector3"), ("other", "GameObject")
+        ("a", "Vector3"), ("hit", "Hit"), ("hit.point", "Vector3"), ("State", "#State"), ("name.split(',')[0].length", "int")
+        ("x", "Vector3"), ("made", "GameObject"), ("list", "object[]"), ("ok", "bool"), ("word", "string"), ("foes.filter(f => f.hp > 0)[0]", "GameObject"), ("near", "GameObject"), ("speed", "float"), ("hit?.gameObject", "GameObject"), ("pick", "string"), ("this", "GameObject"), ("two", "Vector3")
+    ]
+    for i in 0..25 {
+        let (what, want) = cases[i]
+        let o = outline("const State = { A: 'a', B: 'b' }\nlet points = []\nexport let names = ['x']\nexport let speed = 2.5\nfunction OnTriggerEnter(other) {\n const a = transform.position + Vector3.up\n let made = Instantiate(\"Q\", a), list = [], two = a\n const hit = Physics.Raycast(a, Vector3.down)\n const ok = a.x > 5, word = 'q', pick = ok ? 'a' : 'b'\n const foes = GameObject.FindGameObjectsWithTag('E')\n const near = foes.find(f => f.hp > 1)\n points.push(a)\n for (const x of points) { $what. } }")
+        let dot: u64 = 0
+        for k in 0..o.words.len() { if o.words[k].text == "." && k + 1 < o.words.len() && o.words[k + 1].text == "}" { dot = k } }
+        assert h.type_before(o, dot, 0) == want
+    }
+    // What a list gives to a function.
+    let o = outline("function A() { GameObject.FindGameObjectsWithTag('E').forEach((e, i) => { e. }) }")
+    let dot: u64 = 0
+    for k in 0..o.words.len() { if o.words[k].text == "." && o.words[k + 1].text == "}" { dot = k } }
+    assert h.type_before(o, dot, 0) == "GameObject"
+}
+
+test "declarations of a half written script" {
+    let o = outline("// Быстрота.\n// В метрах.\nexport let speed = 2\n\n// Идёт.\nfunction Go(a, b = 5)\n{\n  let c = a, d = [1, 2]\n  if (c > 1) { const e = `x`; }\n  Input.\n")
+    assert o.decls.len() == 7
+    assert o.decls[0].shown && o.decls[0].note == "Быстрота. В метрах."
+    let go = o.decls[o.find("Go", 0) ?? 0]
+    assert go.call && go.params.len() == 2 && go.params[1] == "b" && go.note == "Идёт."
+    assert o.find("c", 0) is .None
+}

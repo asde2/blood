@@ -1,0 +1,307 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Язык скриптов</title><style>
+:root{--bg:#15181d;--panel:#1c2027;--line:#2c323c;--text:#dfe3ea;--dim:#98a1b0;--accent:#5aa2ff;--code:#11141a;--ok:#8fd694;--str:#e6b673;--num:#c3a6ff;--com:#6f7a8c;--key:#7cc4ff}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI",system-ui,sans-serif}
+nav{position:fixed;inset:0 auto 0 0;width:270px;background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:22px 18px}
+nav h1{font-size:18px;margin:0 0 4px}nav p{margin:0 0 14px;color:var(--dim);font-size:13px}
+nav a{display:block;color:var(--text);text-decoration:none;padding:4px 10px;border-radius:6px;font-size:14px}nav a:hover{background:var(--line)}
+nav .pages{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}nav .pages a{flex:1 1 40%;text-align:center;border:1px solid var(--line)}nav .pages a.on{background:var(--accent);color:#0b1220;border-color:var(--accent)}
+nav input{width:100%;padding:8px 10px;margin-bottom:12px;border-radius:6px;border:1px solid var(--line);background:var(--code);color:var(--text);font:inherit;font-size:14px}
+main{margin-left:270px;padding:36px 48px 120px;max-width:1040px}
+h2{font-size:25px;margin:52px 0 10px;padding-top:14px;border-top:1px solid var(--line)}h2:first-child{border:0;margin-top:0;padding-top:0}
+h3{font-size:18px;margin:28px 0 8px}p,li{max-width:74ch}
+code{font:14px/1.5 Consolas,"Cascadia Mono",monospace;background:var(--code);padding:1px 6px;border-radius:4px;color:#cfe3ff}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow:auto;margin:12px 0}pre code{background:none;padding:0;color:var(--text)}
+table{border-collapse:collapse;width:100%;margin:12px 0}th{text-align:left;color:var(--dim);font-weight:600;font-size:13px}td,th{border-bottom:1px solid var(--line);padding:7px 12px 7px 0;vertical-align:top}td:first-child{width:46%}
+.note{border-left:3px solid var(--accent);background:var(--panel);padding:10px 16px;border-radius:0 8px 8px 0;margin:14px 0}
+.c{color:var(--com)}.s{color:var(--str)}.n{color:var(--num)}.k{color:var(--key)}
+@media(max-width:860px){nav{position:static;width:auto;border:0}main{margin:0;padding:20px}}
+</style></head><body>
+<nav><h1>Язык скриптов</h1><p>Как заставить объекты что-то делать</p><div class="pages"><a href="scripts.html" class="on">Скрипты</a><a href="languages.html" class="">Языки</a><a href="commands.html" class="">Команды</a><a href="objects.html" class="">Объекты</a><a href="saves.html" class="">Сохранения</a><a href="server.html" class="">Свой сервер</a><a href="git.html" class="">Версии, Git</a><a href="files.html" class="">Файлы</a><a href="materials.html" class="">Материалы</a><a href="sound.html" class="">Звук и музыка</a><a href="tiles.html" class="">Плитки</a><a href="land.html" class="">Ландшафт</a><a href="graphics.html" class="">Графика</a><a href="smooth.html" class="">DLSS, FSR</a><a href="network.html" class="">Сеть и кооп</a><a href="effects.html" class="">Эффекты</a><a href="hitboxes.html" class="">Хитбоксы</a><a href="screens.html" class="">Интерфейс</a><a href="dialogs.html" class="">Диалоги</a><a href="cutscenes.html" class="">Катсцены</a><a href="translate.html" class="">Переводы</a><a href="menu.html" class="">Меню из кода</a><a href="more.html" class="">Враги, движения</a><a href="handy.html" class="">Удобства</a><a href="build.html" class="">Сборка игры</a><a href="deck.html" class="">Steam Deck</a><a href="animation.html" class="">Анимации</a><a href="shaders.html" class="">Шейдеры</a><a href="zed.html" class="">Zed</a></div><input id="q" type="search" placeholder="Найти раздел или команду"><div id="l"><a href="#start">С чего начать</a><a href="#events">Когда вызываются функции</a><a href="#lang">Переменные и условия</a><a href="#switch">switch и свои состояния</a><a href="#functions">Функции и короткие функции</a><a href="#objects">Объекты { }</a><a href="#lists">Массивы и списки</a><a href="#text">Текст</a><a href="#object">Объект</a><a href="#physics">Физика</a><a href="#walk">Ходьба и прыжки</a><a href="#input">Клавиши и мышь</a><a href="#find">Другие объекты</a><a href="#groups">Группы</a><a href="#rays">Лучи (raycast)</a><a href="#time">Время</a><a href="#camera">Камера</a><a href="#devices">Свет, звук, частицы, надписи</a><a href="#sprites">Спрайты и анимация</a><a href="#anim">Анимации</a><a href="#look">Материал и шейдеры</a><a href="#world">Вид всей сцены</a><a href="#scenes">Сцены и сохранение</a><a href="#math">Математика</a><a href="#recipes">Готовые рецепты</a><a href="#errors">Частые ошибки</a><a href="#missing">Чего пока нет</a><a href="#cs">Старые скрипты на C#</a></div></nav><main><h2 id="start">С чего начать</h2><p>Скрипт это файл <code>.js</code> в папке проекта <code>assets/scripts</code>. Язык: JavaScript, а команды движка называются как в Unity. Собирать ничего не нужно: сохранил файл, нажал F5, работает.</p><ul><li>Выбери объект и справа нажми «Новый скрипт». Файл создастся и откроется.</li><li>Поправь его и сохрани.</li><li>Вернись в редактор и нажми <b>F5</b>.</li></ul><pre><code><span class="c">// Объект крутится и здоровается.</span>
+<span class="k">export</span> <span class="k">let</span> speed = <span class="n">90</span>;
+
+<span class="k">function</span> Start() {
+    console.log(<span class="s">&quot;Привет! Я &quot;</span> + name);
+}
+
+<span class="k">function</span> Update() {
+    transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>);
+}</code></pre><p>Переменная со словом <code>export</code> появляется в редакторе справа. Её можно менять у каждого объекта отдельно, не трогая файл.</p><p>Точку с запятой в конце строки можно не писать.</p><div class="note">Ошибка в скрипте игру не роняет. Внизу экрана появится имя файла, номер строки и причина. Остальные объекты продолжат работать.</div><p>Все скрипты проекта видны в окне «Скрипты»: там их создают, переименовывают, копируют и удаляют. Программа, в которой они открываются, выбирается в «Настройках».</p><h2 id="events">Когда вызываются функции</h2><p>Ты пишешь функции с этими именами, а движок сам вызывает их в нужный момент.</p><table><tr><th>Функция</th><th>Когда</th></tr><tr><td><code>function Start()</code></td><td>один раз, когда объект появился</td></tr><tr><td><code>function Update()</code></td><td>каждый кадр</td></tr><tr><td><code>function OnTriggerEnter(other)</code></td><td>начал чего-то касаться. <code>other</code> это другой объект</td></tr><tr><td><code>function OnTriggerStay(other)</code></td><td>касается, каждый кадр</td></tr><tr><td><code>function OnTriggerExit(other)</code></td><td>перестал касаться</td></tr><tr><td><code>function OnMouseDown()</code></td><td>по объекту щёлкнули мышью</td></tr></table><p>Работают и другие имена из Unity: <code>Awake</code>, <code>FixedUpdate</code>, <code>LateUpdate</code>, <code>OnCollisionEnter</code>, <code>OnCollisionStay</code>, <code>OnCollisionExit</code>, а также имена с <code>2D</code> на конце.</p><h2 id="lang">Переменные и условия</h2><p><code>let</code> создаёт переменную, <code>const</code> создаёт такую, которую потом нельзя заменить. Тип не пишется, он понятен из значения.</p><table><tr><th>Пример</th><th>Что хранит</th></tr><tr><td><code>let speed = 2.5</code></td><td>число</td></tr><tr><td><code>let open = false</code></td><td>да или нет: <code>true</code>, <code>false</code></td></tr><tr><td><code>let word = &quot;Привет&quot;</code></td><td>текст, кавычки любые</td></tr><tr><td><code>let place = new Vector3(0, 1, 0)</code></td><td>три числа: место, направление или размер</td></tr><tr><td><code>let enemy = null</code></td><td>пока ничего; сюда можно положить объект</td></tr><tr><td><code>let list = [1, 2, 3]</code></td><td>список</td></tr><tr><td><code>let cat = { hp: 3, name: &quot;Кот&quot; }</code></td><td>несколько значений вместе</td></tr><tr><td><code>export let speed = 5</code></td><td>число, которое видно в редакторе</td></tr><tr><td><code>export let door = null</code></td><td>объект, который выбирают в редакторе щелчком</td></tr></table><pre><code><span class="k">let</span> lives = <span class="n">3</span>;
+
+<span class="k">function</span> Start() {
+    <span class="k">if</span> (lives &gt; <span class="n">0</span> &amp;&amp; lives &lt; <span class="n">10</span>) console.log(<span class="s">&quot;жив&quot;</span>);
+    <span class="k">else</span> console.log(<span class="s">&quot;нет&quot;</span>);
+
+    <span class="k">for</span> (<span class="k">let</span> i = <span class="n">0</span>; i &lt; <span class="n">3</span>; i++) console.log(<span class="s">&quot;раз &quot;</span> + i);
+
+    <span class="k">let</span> n = <span class="n">0</span>;
+    <span class="k">while</span> (n &lt; <span class="n">5</span>) {
+        n++;
+        <span class="k">if</span> (n == <span class="n">2</span>) <span class="k">continue</span>;
+        <span class="k">if</span> (n == <span class="n">4</span>) <span class="k">break</span>;
+    }
+
+    <span class="k">const</span> word = lives &gt; <span class="n">1</span> ? <span class="s">&quot;много&quot;</span> : <span class="s">&quot;мало&quot;</span>;
+    console.log(`Жизней: ${lives}, это ${word}`);
+    console.log(Twice(<span class="n">21</span>));
+}
+
+<span class="c">// Своя функция: берёт число и возвращает число.</span>
+<span class="k">function</span> Twice(x) {
+    <span class="k">return</span> x * <span class="n">2</span>;
+}</code></pre><ul><li>Считать: <code>+ - * / %</code>, коротко: <code>+= -= *= /= ++ --</code></li><li>Сравнивать: <code>=== !== &lt; &gt; &lt;= &gt;=</code>, соединять: <code>&amp;&amp;</code> (и), <code>||</code> (или), <code>!</code> (не)</li><li>Заметки для себя: <code>// до конца строки</code> или <code>/* между */</code></li></ul><p>Ещё есть <code>do { } while (условие);</code>, это <code>while</code>, который первый раз выполняется всегда.</p><h2 id="switch">switch и свои состояния</h2><p><code>switch</code> выбирает, что делать, по значению. Так удобно делать состояния: стоит, идёт, спит.</p><pre><code><span class="c">// Сторож: ждёт, замечает игрока, идёт к нему. Физика: «Ходит».</span>
+<span class="k">const</span> State = { Wait: <span class="s">&quot;Wait&quot;</span>, Notice: <span class="s">&quot;Notice&quot;</span>, Chase: <span class="s">&quot;Chase&quot;</span> };
+
+<span class="k">let</span> state = State.Wait;
+<span class="k">export</span> <span class="k">let</span> sees = <span class="n">6</span>;
+<span class="k">let</span> left = <span class="n">0</span>;
+
+<span class="k">function</span> Update() {
+    <span class="k">const</span> player = <span class="k">GameObject</span>.FindWithTag(<span class="s">&quot;Player&quot;</span>);
+    <span class="k">if</span> (player == <span class="k">null</span>) <span class="k">return</span>;
+    <span class="k">const</span> far = <span class="k">Vector3</span>.Distance(player.position, transform.position);
+
+    <span class="k">switch</span> (state) {
+        <span class="k">case</span> State.Wait:
+            <span class="k">if</span> (far &lt; sees) {
+                state = State.Notice;
+                left = <span class="n">0.5</span>;
+                Jump(<span class="n">0.4</span>);
+            }
+            <span class="k">break</span>;
+
+        <span class="k">case</span> State.Notice:
+            left -= Time.deltaTime;
+            <span class="k">if</span> (left &lt;= <span class="n">0</span>) state = State.Chase;
+            <span class="k">break</span>;
+
+        <span class="k">case</span> State.Chase:
+            <span class="k">const</span> way = player.position - transform.position;
+            way.y = <span class="n">0</span>;
+            <span class="k">if</span> (far &gt; <span class="n">1.5</span>) Move(way.normalized * <span class="n">3</span>);
+            <span class="k">if</span> (far &gt; sees * <span class="n">2</span>) state = State.Wait;
+            <span class="k">break</span>;
+    }
+}</code></pre><p>Каждый <code>case</code> кончается словом <code>break</code>. Можно выбирать по числу, и по тексту. Одно действие на два значения: <code>case 1: case 2:</code>. Если ничего не подошло, выполняется <code>default:</code>.</p><h2 id="functions">Функции и короткие функции</h2><p>Функцию можно положить в переменную или отдать другой команде. Короткая запись: <code>x =&gt; x * 2</code>.</p><pre><code><span class="k">const</span> Double = x =&gt; x * <span class="n">2</span>;
+
+<span class="k">function</span> Greet(who, times = <span class="n">1</span>) {
+    <span class="k">for</span> (<span class="k">let</span> i = <span class="n">0</span>; i &lt; times; i++) console.log(<span class="s">&quot;Привет, &quot;</span> + who);
+}
+
+<span class="k">function</span> Start() {
+    Greet(<span class="s">&quot;Кот&quot;</span>, <span class="n">2</span>);
+    console.log(Double(<span class="n">21</span>));
+
+    <span class="c">// Сделать позже: через полсекунды.</span>
+    setTimeout(() =&gt; console.log(<span class="s">&quot;Прошло полсекунды&quot;</span>), <span class="n">500</span>);
+
+    <span class="c">// Функция помнит переменные вокруг себя.</span>
+    <span class="k">let</span> left = <span class="n">3</span>;
+    <span class="k">const</span> id = setInterval(() =&gt; {
+        left--;
+        console.log(<span class="s">&quot;Осталось &quot;</span> + left);
+        <span class="k">if</span> (left == <span class="n">0</span>) clearInterval(id);
+    }, <span class="n">200</span>);
+}</code></pre><h2 id="objects">Объекты { }</h2><p>Несколько значений под одним именем. Внутри могут быть и функции, тогда <code>this</code> это сам этот объект.</p><pre><code><span class="k">const</span> cat = {
+    hp: <span class="n">3</span>,
+    food: [<span class="s">&quot;рыба&quot;</span>, <span class="s">&quot;молоко&quot;</span>],
+    Hit(power) {
+        <span class="k">this</span>.hp -= power;
+        <span class="k">return</span> <span class="k">this</span>.hp &gt; <span class="n">0</span>;
+    }
+};
+
+<span class="k">function</span> Start() {
+    cat.Hit(<span class="n">1</span>);
+    cat.color = <span class="s">&quot;рыжий&quot;</span>;
+    console.log(`Жизней ${cat.hp}, любит ${cat.food.join(<span class="s">&quot; и &quot;</span>)}`);
+
+    <span class="k">for</span> (<span class="k">const</span> key <span class="k">in</span> cat) console.log(key);
+    <span class="k">if</span> (<span class="s">&quot;color&quot;</span> <span class="k">in</span> cat) <span class="k">delete</span> cat.color;
+
+    <span class="c">// Копия с одним изменением.</span>
+    <span class="k">const</span> strong = { ...cat, hp: <span class="n">10</span> };
+    console.log(strong.hp, cat.hp);
+
+    <span class="c">// Если слева ничего нет, не будет и ошибки.</span>
+    <span class="k">const</span> home = <span class="k">null</span>;
+    console.log(home?.name ?? <span class="s">&quot;дома нет&quot;</span>);
+}</code></pre><h2 id="lists">Массивы и списки</h2><p>Массив хранит много значений под одним именем и сам растёт. Номера идут с нуля.</p><pre><code><span class="k">let</span> scores = [<span class="n">5</span>, <span class="n">10</span>, <span class="n">15</span>];
+<span class="k">let</span> names = <span class="k">new</span> Array(<span class="n">3</span>).fill(<span class="s">&quot;&quot;</span>);
+<span class="k">let</span> bag = [];
+
+<span class="k">function</span> Start() {
+    names[<span class="n">0</span>] = <span class="s">&quot;Кот&quot;</span>;
+    console.log(scores[<span class="n">2</span>] + scores.length);
+
+    bag.push(<span class="s">&quot;ключ&quot;</span>);
+    bag.push(<span class="s">&quot;меч&quot;</span>);
+    bag.Remove(<span class="s">&quot;ключ&quot;</span>);
+    <span class="k">if</span> (bag.includes(<span class="s">&quot;меч&quot;</span>)) console.log(<span class="s">&quot;Вещей: &quot;</span> + bag.length);
+
+    <span class="k">for</span> (<span class="k">const</span> s <span class="k">of</span> scores) console.log(s);
+
+    <span class="c">// Случайный элемент.</span>
+    console.log(scores[Random.Range(<span class="n">0</span>, scores.length)]);
+}</code></pre><table><tr><th>Команда</th><th>Что делает</th></tr><tr><td><code>bag.push(x)   bag.pop()</code></td><td>добавить в конец, убрать последний</td></tr><tr><td><code>bag.unshift(x)   bag.shift()</code></td><td>то же с начала</td></tr><tr><td><code>bag.splice(2, 1)</code></td><td>убрать один элемент с номером 2</td></tr><tr><td><code>bag.Remove(x)   bag.Clear()</code></td><td>убрать такой элемент, убрать всё</td></tr><tr><td><code>bag.includes(x)   bag.indexOf(x)</code></td><td>есть ли такой и под каким номером</td></tr><tr><td><code>bag.filter(x =&gt; x &gt; 5)</code></td><td>новый список только из подходящих</td></tr><tr><td><code>bag.map(x =&gt; x * 2)</code></td><td>новый список, где каждый переделан</td></tr><tr><td><code>bag.find(e =&gt; e.hp &gt; 0)</code></td><td>первый подходящий</td></tr><tr><td><code>bag.forEach(e =&gt; Destroy(e))</code></td><td>сделать с каждым</td></tr><tr><td><code>bag.sort((a, b) =&gt; a - b)</code></td><td>по порядку; без скобок внутри тоже можно</td></tr><tr><td><code>bag.join(&quot;, &quot;)</code></td><td>склеить в текст</td></tr><tr><td><code>bag.length</code></td><td>сколько элементов</td></tr></table><p>Таблица, например карта уровня из клеток:</p><pre><code><span class="c">// Строит стены по карте. Нужна заготовка «Стена» размером 1.</span>
+<span class="k">let</span> map = [
+    [<span class="n">1</span>, <span class="n">1</span>, <span class="n">1</span>, <span class="n">1</span>],
+    [<span class="n">1</span>, <span class="n">0</span>, <span class="n">0</span>, <span class="n">1</span>],
+    [<span class="n">1</span>, <span class="n">1</span>, <span class="n">0</span>, <span class="n">1</span>]
+];
+
+<span class="k">function</span> Start() {
+    <span class="k">if</span> (<span class="k">GameObject</span>.Find(<span class="s">&quot;Стена&quot;</span>) == <span class="k">null</span>) <span class="k">return</span>;
+    <span class="k">for</span> (<span class="k">let</span> z = <span class="n">0</span>; z &lt; map.length; z++) {
+        <span class="k">for</span> (<span class="k">let</span> x = <span class="n">0</span>; x &lt; map[<span class="n">0</span>].length; x++) {
+            <span class="k">if</span> (map[z][x] == <span class="n">1</span>) Instantiate(<span class="s">&quot;Стена&quot;</span>, <span class="k">new</span> <span class="k">Vector3</span>(x, <span class="n">0.5</span>, z));
+        }
+    }
+}</code></pre><p>Массив со словом <code>export</code> заполняется в редакторе через запятую: <code>1, 2, 3</code>.</p><h2 id="text">Текст</h2><table><tr><th>Команда</th><th>Что даёт</th></tr><tr><td><code>`Очки: ${score}`</code></td><td>текст со значением внутри, кавычки косые</td></tr><tr><td><code>word.length   word[0]</code></td><td>сколько букв, первая буква</td></tr><tr><td><code>word.includes(&quot;кот&quot;)</code></td><td>есть ли внутри</td></tr><tr><td><code>word.replace(&quot;а&quot;, &quot;о&quot;)   replaceAll</code></td><td>замена первого или всех</td></tr><tr><td><code>word.split(&quot;,&quot;)</code></td><td>массив кусков</td></tr><tr><td><code>word.slice(0, 3)</code></td><td>первые три буквы</td></tr><tr><td><code>word.toUpperCase()   word.toLowerCase()</code></td><td>большими, маленькими</td></tr><tr><td><code>Number(&quot;1.5&quot;)   parseInt(&quot;12 px&quot;)</code></td><td>число из текста</td></tr><tr><td><code>(2.345).toFixed(1)</code></td><td>две цифры лишние: "2.3"</td></tr></table><h2 id="object">Объект</h2><p><code>transform</code>, <code>gameObject</code> и <code>rigidbody</code> здесь одно и то же: сам объект.</p><table><tr><th>Что</th><th>Зачем</th></tr><tr><td><code>transform.position</code></td><td>место; можно менять и по одному числу: <code>transform.position.y += 1;</code></td></tr><tr><td><code>transform.eulerAngles</code></td><td>поворот в градусах</td></tr><tr><td><code>transform.localScale</code></td><td>размер</td></tr><tr><td><code>transform.forward  .right  .up</code></td><td>куда смотрит, что справа, что сверху</td></tr><tr><td><code>transform.Translate(0, 0, -1)</code></td><td>сдвинуть вдоль своих осей</td></tr><tr><td><code>transform.Rotate(0, 90, 0)</code></td><td>повернуть</td></tr><tr><td><code>transform.LookAt(other)</code></td><td>посмотреть на объект или в точку</td></tr><tr><td><code>name   tag</code></td><td>имя и метка</td></tr><tr><td><code>transform.color = Color.red</code></td><td>цвет: <code>red green blue yellow white black</code> или <code>new Color(1, 0.5, 0)</code></td></tr><tr><td><code>transform.visible = false</code></td><td>спрятать, но оставить в игре</td></tr><tr><td><code>gameObject.SetActive(false)</code></td><td>убрать совсем; <code>true</code> вернёт</td></tr></table><h2 id="physics">Физика</h2><p>Вид физики выбирается в редакторе: «Стоит», «Падает», «Ходит», «Сквозной».</p><table><tr><th>Команда</th><th>Для чего</th></tr><tr><td><code>rigidbody.velocity = new Vector3(0, 5, 0)</code></td><td>задать скорость</td></tr><tr><td><code>rigidbody.AddForce(Vector3.up * 8)</code></td><td>толкнуть; для физики «Падает» и «Ходит»</td></tr><tr><td><code>World.gravity = 5</code></td><td>сила тяжести во всей сцене</td></tr></table><pre><code><span class="c">// Физика: «Падает». Мяч отскакивает от всего.</span>
+<span class="k">export</span> <span class="k">let</span> power = <span class="n">8</span>;
+
+<span class="k">function</span> OnCollisionEnter(other) {
+    rigidbody.velocity = <span class="k">Vector3</span>.up * power;
+}</code></pre><h2 id="walk">Ходьба и прыжки</h2><p>Поставь объекту физику «Ходит». Он не проходит сквозь стены, поднимается по ступеням и толкает ящики, а двигаешь его ты.</p><table><tr><th>Команда</th><th>Что делает</th></tr><tr><td><code>Move(new Vector3(5, 0, 0))</code></td><td>идёт с этой скоростью; вызывать каждый кадр</td></tr><tr><td><code>Jump(1.5)</code></td><td>прыжок на высоту 1.5, если стоит на земле</td></tr><tr><td><code>transform.isGrounded</code></td><td>стоит ли на чём-то</td></tr></table><pre><code><span class="c">// Самая простая ходьба: WASD и пробел.</span>
+<span class="k">export</span> <span class="k">let</span> speed = <span class="n">5</span>;
+
+<span class="k">function</span> Update() {
+    <span class="k">const</span> dir = <span class="k">new</span> <span class="k">Vector3</span>(Input.GetAxis(<span class="s">&quot;Horizontal&quot;</span>), <span class="n">0</span>, -Input.GetAxis(<span class="s">&quot;Vertical&quot;</span>));
+    Move(dir * speed);
+    <span class="k">if</span> (Input.GetKeyDown(KeyCode.Space)) Jump(<span class="n">1.5</span>);
+}</code></pre><p>Готовые скрипты: <code>Player3D.js</code>, <code>Player2D.js</code> (вид сбоку) и <code>PlayerTop.js</code> (вид сверху).</p><h2 id="input">Клавиши и мышь</h2><table><tr><th>Команда</th><th>Ответ</th></tr><tr><td><code>Input.GetKey(&quot;w&quot;)</code></td><td>держат ли клавишу</td></tr><tr><td><code>Input.GetKeyDown(KeyCode.Space)</code></td><td>нажали ли её именно сейчас</td></tr><tr><td><code>Input.GetAxis(&quot;Horizontal&quot;)</code></td><td>от -1 до 1: A и D или стрелки</td></tr><tr><td><code>Input.GetAxis(&quot;Vertical&quot;)</code></td><td>от -1 до 1: S и W или стрелки</td></tr><tr><td><code>Input.GetAxis(&quot;Mouse X&quot;)</code></td><td>движение мыши, ещё есть <code>"Mouse Y"</code></td></tr><tr><td><code>Input.GetMouseButton(0)</code></td><td>держат ли кнопку мыши: 0 левая, 1 правая</td></tr><tr><td><code>Input.GetMouseButtonDown(0)</code></td><td>щёлкнули ли сейчас</td></tr><tr><td><code>Input.mousePosition</code></td><td>где указатель, в точках экрана</td></tr><tr><td><code>Input.anyKeyDown</code></td><td>нажато ли хоть что-то</td></tr></table><p>Имена клавиш: буквы, цифры, <code>space</code>, <code>left shift</code>, <code>left ctrl</code>, <code>left alt</code>, <code>tab</code>, <code>return</code>, <code>backspace</code>, <code>left right up down</code>, <code>delete</code>, <code>insert</code>, <code>home</code>, <code>end</code>, <code>caps lock</code>. Можно писать и <code>KeyCode.LeftShift</code>.</p><pre><code><span class="c">// Объект в 2D-сцене ездит за мышью.</span>
+<span class="k">function</span> Update() {
+    transform.position = Camera.main.ScreenToWorldPoint(Input.mousePosition);
+}</code></pre><h2 id="find">Другие объекты</h2><table><tr><th>Команда</th><th>Что даёт</th></tr><tr><td><code>GameObject.Find(&quot;Дверь&quot;)</code></td><td>объект с этим именем или <code>null</code></td></tr><tr><td><code>GameObject.FindWithTag(&quot;Player&quot;)</code></td><td>объект с этой меткой</td></tr><tr><td><code>other.CompareTag(&quot;Player&quot;)</code></td><td>подходит ли метка</td></tr><tr><td><code>Instantiate(&quot;Пуля&quot;, место)</code></td><td>создать копию объекта</td></tr><tr><td><code>Destroy(gameObject)</code></td><td>удалить; <code>Destroy(gameObject, 2)</code> через 2 секунды</td></tr></table><p>Метка это любое слово. Она пишется в редакторе в поле «Метка».</p><h3>Переменные и функции чужого скрипта</h3><pre><code><span class="c">// Монета. У объекта с меткой Player в скрипте должно быть: public int coins = 0;</span>
+<span class="k">function</span> OnTriggerEnter(other) {
+    <span class="k">if</span> (!other.CompareTag(<span class="s">&quot;Player&quot;</span>)) <span class="k">return</span>;
+    other.coins += <span class="n">1</span>;
+    Sound.Play(<span class="s">&quot;coin&quot;</span>);
+    Destroy(gameObject);
+}</code></pre><p>Так же вызываются функции: <code>other.Hurt()</code>.</p><h3>Заготовки</h3><p>Нажми у объекта «Сделать заготовкой». В игре его не видно, зато из него можно создавать копии.</p><pre><code><span class="c">// Каждые две секунды создаёт копию заготовки над собой.</span>
+<span class="k">export</span> <span class="k">let</span> what = <span class="s">&quot;Ящик&quot;</span>;
+
+<span class="k">function</span> Start() {
+    InvokeRepeating(<span class="s">&quot;Make&quot;</span>, <span class="n">1</span>, <span class="n">2</span>);
+}
+
+<span class="k">function</span> Make() {
+    <span class="k">if</span> (<span class="k">GameObject</span>.Find(what) == <span class="k">null</span>) <span class="k">return</span>;
+    <span class="k">const</span> box = Instantiate(what, transform.position + <span class="k">Vector3</span>.up * <span class="n">3</span>);
+    box.color = <span class="k">new</span> <span class="k">Color</span>(Random.value, Random.value, Random.value);
+}</code></pre><h3>Все объекты с одной меткой</h3><pre><code><span class="c">// По щелчку удаляет всех врагов.</span>
+<span class="k">function</span> Update() {
+    <span class="k">if</span> (!Input.GetMouseButtonDown(<span class="n">0</span>)) <span class="k">return</span>;
+    <span class="k">const</span> enemies = <span class="k">GameObject</span>.FindGameObjectsWithTag(<span class="s">&quot;Enemy&quot;</span>);
+    <span class="k">for</span> (<span class="k">const</span> e <span class="k">of</span> enemies) Destroy(e);
+    console.log(<span class="s">&quot;Убрано: &quot;</span> + enemies.length);
+}</code></pre><h2 id="groups">Группы</h2><p>Группа двигает, вращает и прячет всё, что в ней лежит. В редакторе: выбери несколько объектов с Ctrl и нажми <b>Ctrl+G</b>. Внутри группы может лежать другая группа. Любой объект тоже может быть родителем: перетащи строку в списке на него.</p><table><tr><th>Команда</th><th>Что делает</th></tr><tr><td><code>transform.parent = other</code></td><td>положить в группу или в другой объект, <code>null</code> вынимает</td></tr><tr><td><code>transform.localPosition</code></td><td>место внутри группы; ещё есть <code>localEulerAngles</code></td></tr><tr><td><code>transform.childCount   transform.GetChild(0)</code></td><td>сколько внутри и кто под этим номером</td></tr><tr><td><code>transform.Find(&quot;Дверь&quot;)</code></td><td>найти среди того, что внутри</td></tr><tr><td><code>for (const c of transform)</code></td><td>пройти по всем, кто внутри</td></tr><tr><td><code>group.SetActive(false)</code></td><td>убрать группу целиком</td></tr><tr><td><code>Instantiate(&quot;Группа&quot;, место)</code></td><td>копия со всем, что внутри</td></tr></table><pre><code><span class="c">// Повесь на группу: все части по очереди меняют цвет.</span>
+<span class="k">let</span> n = <span class="n">0</span>;
+
+<span class="k">function</span> Start() {
+    InvokeRepeating(<span class="s">&quot;Next&quot;</span>, <span class="n">0.3</span>, <span class="n">0.3</span>);
+}
+
+<span class="k">function</span> Next() {
+    <span class="k">if</span> (transform.childCount == <span class="n">0</span>) <span class="k">return</span>;
+    <span class="k">for</span> (<span class="k">const</span> part <span class="k">of</span> transform) part.color = <span class="k">Color</span>.white;
+    transform.GetChild(n % transform.childCount).color = <span class="k">Color</span>.red;
+    n++;
+}</code></pre><h2 id="rays">Лучи (raycast)</h2><p>Луч летит по прямой и отвечает, во что попал. Так делают выстрелы, проверку «видит ли враг игрока», проверку пола под ногами.</p><table><tr><th>Команда</th><th>Что отвечает</th></tr><tr><td><code>Physics.Raycast(from, direction, distance)</code></td><td>первое, во что попал луч, или <code>null</code></td></tr><tr><td><code>Physics.Raycast(from, direction, 50, &quot;Enemy&quot;)</code></td><td>только объект с этой меткой; стена на пути мешает</td></tr><tr><td><code>Physics.RaycastAll(from, direction, 50)</code></td><td>список всего на пути, от ближнего</td></tr><tr><td><code>Physics.Linecast(a, b)</code></td><td>что стоит между двумя местами</td></tr><tr><td><code>Physics.OverlapSphere(center, 3)</code></td><td>список объектов в шаре, для взрывов</td></tr><tr><td><code>Physics.CheckSphere(center, 0.5)</code></td><td>есть ли там что-то твёрдое</td></tr><tr><td><code>Camera.main.ScreenPointToRay(Input.mousePosition)</code></td><td>луч из камеры через мышь; его можно дать первым в <code>Raycast</code></td></tr><tr><td><code>Debug.DrawRay(from, direction, Color.red)</code></td><td>нарисовать луч, чтобы его видеть; ещё есть <code>DrawLine(a, b)</code></td></tr></table><p>В ответе лежат: <code>hit.gameObject</code> объект, <code>hit.point</code> место, <code>hit.normal</code> куда смотрит поверхность, <code>hit.distance</code> сколько метров.</p><pre><code><span class="c">// Выстрел лучом из середины экрана. Повесь на пустой объект, а целям поставь метку Enemy.</span>
+
+<span class="k">function</span> Update() {
+    <span class="k">const</span> cam = Camera.main.transform;
+    <span class="k">const</span> hit = Physics.Raycast(cam.position, cam.forward, <span class="n">100</span>, <span class="s">&quot;Enemy&quot;</span>);
+    <span class="k">if</span> (hit) UI.Text(<span class="n">20</span>, <span class="n">60</span>, `${hit.gameObject.name}: ${hit.distance.toFixed(<span class="n">1</span>)} м`);
+
+    <span class="k">if</span> (Input.GetMouseButtonDown(<span class="n">0</span>) &amp;&amp; hit) {
+        Debug.DrawLine(cam.position + <span class="k">Vector3</span>.down * <span class="n">0.2</span>, hit.point, <span class="k">Color</span>.yellow, <span class="n">0.2</span>);
+        Destroy(hit.gameObject);
+    }
+}</code></pre><pre><code><span class="c">// Взрыв: раскидывает всё, что ближе трёх метров.</span>
+<span class="k">function</span> Update() {
+    <span class="k">if</span> (!Input.GetKeyDown(<span class="s">&quot;c&quot;</span>)) <span class="k">return</span>;
+    <span class="k">for</span> (<span class="k">const</span> thing <span class="k">of</span> Physics.OverlapSphere(transform.position, <span class="n">3</span>)) {
+        <span class="k">const</span> way = (thing.position - transform.position).normalized;
+        thing.velocity = way * <span class="n">8</span> + <span class="k">Vector3</span>.up * <span class="n">4</span>;
+    }
+}</code></pre><div class="note">Свой объект луч не видит. Объекты с физикой «Сквозной» он пролетает, если не указать их метку или <code>true</code> последним значением. Работает и в 3D, и в 2D, и с картой плиток.</div><h2 id="time">Время</h2><table><tr><th>Команда</th><th>Что это</th></tr><tr><td><code>Time.deltaTime</code></td><td>сколько секунд прошло с прошлого кадра. Умножай на него скорость, и движение будет одинаковым на любом компьютере</td></tr><tr><td><code>Time.time</code></td><td>секунд с начала сцены</td></tr><tr><td><code>Invoke(&quot;Имя&quot;, 2)</code></td><td>вызвать свою функцию через 2 секунды</td></tr><tr><td><code>InvokeRepeating(&quot;Имя&quot;, 1, 3)</code></td><td>через секунду и потом каждые 3</td></tr><tr><td><code>CancelInvoke()</code></td><td>отменить все такие вызовы</td></tr></table><h2 id="camera">Камера</h2><table><tr><th>Команда</th><th>Что это</th></tr><tr><td><code>Camera.main</code></td><td>камера, которая сейчас работает</td></tr><tr><td><code>Camera.main.transform.forward</code></td><td>куда она смотрит</td></tr><tr><td><code>Camera.main.fieldOfView = 80</code></td><td>угол обзора в 3D</td></tr><tr><td><code>Camera.main.orthographicSize = 5</code></td><td>половина высоты кадра в 2D</td></tr><tr><td><code>Camera.main.ScreenToWorldPoint(Input.mousePosition)</code></td><td>точка сцены под указателем</td></tr></table><p>Работает первая включённая камера в списке. Чтобы сменить её, одну выключи, другую включи:</p><pre><code><span class="c">// Клавиша C переключает две камеры.</span>
+<span class="k">export</span> <span class="k">let</span> first = <span class="s">&quot;Камера&quot;</span>;
+<span class="k">export</span> <span class="k">let</span> second = <span class="s">&quot;Камера 2&quot;</span>;
+<span class="k">let</span> other = <span class="k">false</span>;
+
+<span class="k">function</span> Update() {
+    <span class="k">if</span> (!Input.GetKeyDown(<span class="s">&quot;c&quot;</span>)) <span class="k">return</span>;
+    <span class="k">const</span> a = <span class="k">GameObject</span>.Find(first);
+    <span class="k">const</span> b = <span class="k">GameObject</span>.Find(second);
+    <span class="k">if</span> (a == <span class="k">null</span> || b == <span class="k">null</span>) <span class="k">return</span>;
+    other = !other;
+    a.enabled = !other;
+    b.enabled = other;
+}</code></pre><h2 id="devices">Свет, звук, частицы, надписи</h2><table><tr><th>Команда</th><th>Что меняет</th></tr><tr><td><code>lamp.intensity = 3</code></td><td>яркость лампы, прожектора или солнца</td></tr><tr><td><code>lamp.range = 12</code></td><td>как далеко достаёт</td></tr><tr><td><code>lamp.color = Color.yellow</code></td><td>цвет</td></tr><tr><td><code>lamp.spotAngle = 40</code></td><td>ширину луча прожектора</td></tr><tr><td><code>lamp.enabled = false</code></td><td>выключить</td></tr><tr><td><code>Sound.Play(&quot;coin&quot;)</code></td><td>звук: <code>jump land step coin key door hurt stomp spring win lose click</code> или свой файл из <code>assets/sounds</code></td></tr><tr><td><code>box.Play()   box.Stop()</code></td><td>включить и выключить объект «Звук» или «Частицы»</td></tr><tr><td><code>box.volume = 0.5</code></td><td>громкость объекта «Звук»</td></tr><tr><td><code>sign.text = &quot;Очки: 5&quot;</code></td><td>текст объекта «Надпись»</td></tr><tr><td><code>UI.Text(20, 20, &quot;Очки: 5&quot;)</code></td><td>текст поверх экрана, вызывать в <code>Update</code>. Четвёртое число это размер</td></tr></table><pre><code><span class="c">// Лампа мигает, как старая.</span>
+<span class="k">let</span> normal = <span class="n">0</span>;
+
+<span class="k">function</span> Start() {
+    normal = transform.intensity;
+}
+
+<span class="k">function</span> Update() {
+    transform.intensity = Random.value &gt; <span class="n">0.1</span> ? normal : normal * <span class="n">0.2</span>;
+}</code></pre><h2 id="sprites">Спрайты и анимация</h2><table><tr><th>Команда</th><th>Что делает</th></tr><tr><td><code>transform.sprite = &quot;cat.png&quot;</code></td><td>сменить картинку</td></tr><tr><td><code>transform.flipX = true</code></td><td>отразить</td></tr><tr><td><code>transform.sortingOrder = 3</code></td><td>слой: больше значит ближе</td></tr><tr><td><code>transform.frame = 2</code></td><td>показать один кадр листа</td></tr><tr><td><code>transform.PlayFrames(4, 7, 10)</code></td><td>листать кадры с 4 по 7, 10 в секунду</td></tr></table><p>Готовые анимации из кадров удобнее делать на панели «Анимация» и включать по имени, как ниже.</p><h2 id="anim">Анимации</h2><p>Анимации делаются в редакторе или лежат внутри модели <code>.glb</code>. Как их сделать, рассказано на странице <a href="animation.html">Анимации</a>. Включаются они все одинаково:</p><table><tr><th>Команда</th><th>Что делает</th></tr><tr><td><code>Play(&quot;Walk&quot;)</code></td><td>включить; если уже идёт, ничего не изменится</td></tr><tr><td><code>CrossFade(&quot;Run&quot;, 0.2)</code></td><td>плавно перейти за 0.2 секунды</td></tr><tr><td><code>PlayOnce(&quot;Wave&quot;)</code></td><td>один раз, потом вернуться к прежней</td></tr><tr><td><code>Stop()</code></td><td>остановить и вернуться в свою позу</td></tr><tr><td><code>transform.isPlaying</code></td><td>идёт ли сейчас</td></tr><tr><td><code>transform.currentAnimation</code></td><td>имя той, что идёт</td></tr><tr><td><code>transform.animationSpeed = 2</code></td><td>вдвое быстрее</td></tr></table><pre><code><span class="c">// Ходьба с анимациями. Модель robot.glb, физика: «Ходит».</span>
+<span class="k">export</span> <span class="k">let</span> speed = <span class="n">3</span>;
+
+<span class="k">function</span> Update() {
+    <span class="k">const</span> dir = <span class="k">new</span> <span class="k">Vector3</span>(Input.GetAxis(<span class="s">&quot;Horizontal&quot;</span>), <span class="n">0</span>, -Input.GetAxis(<span class="s">&quot;Vertical&quot;</span>));
+    <span class="k">if</span> (dir.magnitude &gt; <span class="n">0.1</span>) {
+        transform.LookAt(transform.position + dir);
+        Move(dir.normalized * speed);
+        CrossFade(<span class="s">&quot;Walk&quot;</span>, <span class="n">0.2</span>);
+    } <span class="k">else</span> CrossFade(<span class="s">&quot;Idle&quot;</span>, <span class="n">0.2</span>);
+}</code></pre><p>Команды можно давать и другому объекту: <code>GameObject.Find("Дверь").Play("Открыть");</code></p><h2 id="look">Материал и шейдеры</h2><table><tr><th>Команда</th><th>Что меняет</th></tr><tr><td><code>transform.shine = 0.9</code></td><td>блеск от 0 до 1</td></tr><tr><td><code>transform.metal = 1</code></td><td>металл от 0 до 1</td></tr><tr><td><code>transform.glow = 3</code></td><td>собственное свечение</td></tr><tr><td><code>transform.shader = &quot;Water.glsl&quot;</code></td><td>шейдер из <code>assets/shaders</code>; <code>""</code> убирает</td></tr><tr><td><code>transform.SetFloat(&quot;amount&quot;, 0.5)</code></td><td>число в шейдере</td></tr><tr><td><code>transform.SetColor(&quot;tint&quot;, Color.red)</code></td><td>цвет в шейдере</td></tr><tr><td><code>transform.SetTexture(&quot;map&quot;, &quot;noise.png&quot;)</code></td><td>картинка в шейдере</td></tr></table><pre><code><span class="c">// Объект сгорает за две секунды. Ему нужен шейдер Dissolve.glsl.</span>
+<span class="k">let</span> amount = <span class="n">0</span>;
+
+<span class="k">function</span> Update() {
+    amount += Time.deltaTime / <span class="n">2</span>;
+    transform.SetFloat(<span class="s">&quot;amount&quot;</span>, amount);
+    <span class="k">if</span> (amount &gt;= <span class="n">1</span>) Destroy(gameObject);
+}</code></pre><h2 id="world">Вид всей сцены</h2><table><tr><th>Команда</th><th>Что меняет</th></tr><tr><td><code>World.sky = new Color(0.1, 0.1, 0.2)</code></td><td>цвет неба или фона</td></tr><tr><td><code>World.ambient = 0.5</code></td><td>общий свет</td></tr><tr><td><code>World.exposure = 1.2</code></td><td>яркость картинки</td></tr><tr><td><code>World.contrast   World.saturation</code></td><td>контраст и насыщенность</td></tr><tr><td><code>World.vignette = 0.5</code></td><td>тёмные края</td></tr><tr><td><code>World.bloom = 1</code></td><td>ореолы вокруг яркого</td></tr><tr><td><code>World.gravity = 10</code></td><td>сила тяжести</td></tr><tr><td><code>World.screen = &quot;ScreenRetro.glsl&quot;</code></td><td>шейдер на весь экран</td></tr><tr><td><code>World.SetFloat(&quot;bend&quot;, 0.2)</code></td><td>число в нём; есть и <code>SetColor</code></td></tr></table><pre><code><span class="c">// День медленно сменяется ночью.</span>
+<span class="k">export</span> <span class="k">let</span> length = <span class="n">60</span>;
+
+<span class="k">function</span> Update() {
+    <span class="k">const</span> day = <span class="n">0.5</span> + <span class="n">0.5</span> * Math.cos(Time.time / length * Math.PI * <span class="n">2</span>);
+    World.sky = <span class="k">Vector3</span>.Lerp(<span class="k">new</span> <span class="k">Color</span>(<span class="n">0.02</span>, <span class="n">0.03</span>, <span class="n">0.08</span>), <span class="k">new</span> <span class="k">Color</span>(<span class="n">0.55</span>, <span class="n">0.7</span>, <span class="n">0.86</span>), day);
+    World.ambient = <span class="n">0.15</span> + <span class="n">0.85</span> * day;
+}</code></pre><h2 id="scenes">Сцены и сохранение</h2><table><tr><th>Команда</th><th>Что делает</th></tr><tr><td><code>SceneManager.LoadScene(&quot;Лес&quot;)</code></td><td>открыть сцену; имя как в редакторе</td></tr><tr><td><code>Game.Restart()</code></td><td>начать эту сцену заново</td></tr><tr><td><code>Game.scene</code></td><td>имя файла этой сцены</td></tr><tr><td><code>Application.Quit()</code></td><td>закрыть игру</td></tr><tr><td><code>PlayerPrefs.SetInt(&quot;очки&quot;, 5)</code></td><td>запомнить между сценами и запусками; есть <code>SetFloat</code> и <code>SetString</code></td></tr><tr><td><code>PlayerPrefs.GetInt(&quot;очки&quot;, 0)</code></td><td>прочитать; второе значение на случай, если ещё не сохраняли</td></tr><tr><td><code>PlayerPrefs.HasKey(&quot;очки&quot;)</code></td><td>сохраняли ли</td></tr><tr><td><code>PlayerPrefs.DeleteAll()</code></td><td>забыть всё</td></tr></table><pre><code><span class="c">// Рекорд, который помнит игра. Повесь на «Надпись».</span>
+<span class="k">let</span> points = <span class="n">0</span>;
+
+<span class="k">function</span> Update() {
+    points++;
+    <span class="k">const</span> best = PlayerPrefs.GetInt(<span class="s">&quot;рекорд&quot;</span>, <span class="n">0</span>);
+    <span class="k">if</span> (points &gt; best) PlayerPrefs.SetInt(<span class="s">&quot;рекорд&quot;</span>, points);
+    transform.text = <span class="s">&quot;Очки &quot;</span> + points + <span class="s">&quot;, рекорд &quot;</span> + best;
+}</code></pre><h2 id="math">Математика</h2><table><tr><th>Команда</th><th>Что делает</th></tr><tr><td><code>Math.abs  sign  sqrt  pow</code></td><td>без знака, знак, корень, степень</td></tr><tr><td><code>Math.min  max</code></td><td>меньшее и большее из скольких угодно чисел</td></tr><tr><td><code>Math.round  floor  ceil</code></td><td>округлить до ближайшего, вниз, вверх</td></tr><tr><td><code>Math.sin  cos  atan2  PI</code></td><td>углы считаются в радианах; <code>Mathf.Deg2Rad</code> переводит</td></tr><tr><td><code>Mathf.Clamp(x, 0, 10)</code></td><td>удержать в пределах</td></tr><tr><td><code>Mathf.Lerp(a, b, 0.5)</code></td><td>между a и b; <code>Mathf.MoveTowards(a, b, шаг)</code> подвигает</td></tr><tr><td><code>Random.Range(1, 6)   Random.value</code></td><td>случайное число; <code>value</code> и <code>Math.random()</code> от 0 до 1</td></tr><tr><td><code>Vector3.Distance(a, b)</code></td><td>расстояние</td></tr><tr><td><code>Vector3.Lerp   Vector3.MoveTowards</code></td><td>то же, что у Mathf, но для мест</td></tr><tr><td><code>Vector3.Dot   Vector3.Cross</code></td><td>скалярное и векторное произведение</td></tr><tr><td><code>Vector3.up down left right forward back</code></td><td>готовые направления; <code>zero</code> и <code>one</code></td></tr><tr><td><code>dir.magnitude   dir.normalized</code></td><td>длина и то же направление длиной 1</td></tr></table><p><code>Vector3</code> здесь можно складывать, вычитать и умножать на число прямо знаками: <code>a + b * 2</code>. В обычном JavaScript так нельзя, это добавка движка.</p><div class="note"><code>Random.Range(1, 7)</code> с целыми числами даёт целое от 1 до 6, последнее число не выпадает. Напиши одно из чисел с точкой, <code>Random.Range(1.0, 7)</code>, и будет любое число между ними.</div><h2 id="recipes">Готовые рецепты</h2><h3>Дверь по кнопке</h3><pre><code><span class="c">// Повесь на кнопку. Физика «Стоит», на неё надо наступить.</span>
+<span class="k">export</span> <span class="k">let</span> door = <span class="s">&quot;Дверь&quot;</span>;
+
+<span class="k">function</span> OnTriggerEnter(other) {
+    <span class="k">const</span> d = <span class="k">GameObject</span>.Find(door);
+    <span class="k">if</span> (d != <span class="k">null</span>) Destroy(d);
+    transform.color = <span class="k">Color</span>.green;
+}</code></pre><h3>Выстрел по щелчку</h3><pre><code><span class="c">// Нужна заготовка «Снаряд» с физикой «Падает».</span>
+<span class="k">export</span> <span class="k">let</span> shell = <span class="s">&quot;Снаряд&quot;</span>;
+<span class="k">export</span> <span class="k">let</span> power = <span class="n">20</span>;
+
+<span class="k">function</span> Update() {
+    <span class="k">if</span> (!Input.GetMouseButtonDown(<span class="n">0</span>) || <span class="k">GameObject</span>.Find(shell) == <span class="k">null</span>) <span class="k">return</span>;
+    <span class="k">const</span> cam = Camera.main.transform;
+    <span class="k">const</span> s = Instantiate(shell, cam.position + cam.forward * <span class="n">1.5</span>);
+    s.velocity = cam.forward * power;
+}</code></pre><h3>Кнопка меню</h3><pre><code><span class="c">// Повесь на «Надпись»: щелчок открывает сцену.</span>
+<span class="k">export</span> <span class="k">let</span> scene = <span class="s">&quot;Сцена 2&quot;</span>;
+
+<span class="k">function</span> OnMouseDown() {
+    Sound.Play(<span class="s">&quot;click&quot;</span>);
+    SceneManager.LoadScene(scene);
+}</code></pre><h2 id="errors">Частые ошибки</h2><table><tr><th>Что написано</th><th>Что делать</th></tr><tr><td><code>объекта нет (null)</code></td><td><code>Find</code> ничего не нашёл. Проверь имя или метку, а перед использованием пиши <code>if (x == null) return;</code></td></tr><tr><td><code>неизвестное имя ...</code></td><td>переменная не объявлена или опечатка. Большие и маленькие буквы различаются</td></tr><tr><td><code>... объявлена через const</code></td><td>её нельзя менять, замени <code>const</code> на <code>let</code></td></tr><tr><td><code>... работает у объектов с физикой «Ходит»</code></td><td>смени физику объекта в редакторе</td></tr><tr><td><code>перед .name ничего нет (null)</code></td><td>слева от точки пусто. Можно написать <code>x?.name</code>, тогда ошибки не будет</td></tr><tr><td><code>это C#, а здесь JavaScript</code></td><td>в файле <code>.js</code> остался код на C#: пиши <code>let x = 5</code> и <code>function Update() { }</code></td></tr><tr><td><code>цикл не заканчивается</code></td><td>условие в <code>while</code> или <code>for</code> никогда не становится ложным</td></tr><tr><td><code>здесь нужно число, а не текст</code></td><td>текст и число можно только складывать: <code>"Очки: " + 5</code></td></tr></table><h2 id="missing">Чего пока нет</h2><p><code>class</code>, <code>async</code> и <code>await</code>, <code>try</code>, разбор на части <code>let { a, b } = x</code>, <code>Map</code> и <code>Set</code>, регулярные выражения, <code>GetKeyUp</code>. Если напишешь что-то из этого, движок скажет об ошибке и покажет строку.</p><h2 id="cs">Старые скрипты на C#</h2><p>Файлы <code>.cs</code> из прежних проектов продолжают работать. Чтобы перевести их на JavaScript, открой «Проект», «Скрипты» и нажми <b>Перевести C# в JavaScript</b>. Движок сам поправит файлы и сцены, а старые положит в папку <code>deleted_files</code>.</p><p>У списков и текстов работают и прежние имена: <code>Add</code>, <code>Count</code>, <code>Contains</code>.</p></main>
+<script>const q=document.getElementById('q'),links=[...document.querySelectorAll('#l a')];const text={};let id='';for(const e of document.querySelector('main').children){if(e.tagName==='H2')id=e.id;text[id]=(text[id]||'')+' '+e.textContent.toLowerCase()}
+q.addEventListener('input',()=>{const v=q.value.trim().toLowerCase();for(const a of links)a.style.display=!v||text[a.hash.slice(1)].includes(v)?'':'none'});
+q.addEventListener('keydown',e=>{if(e.key==='Enter'){const a=links.find(a=>a.style.display!=='none');if(a)a.click()}});</script></body></html>

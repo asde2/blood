@@ -1,0 +1,1215 @@
+/// The window «Интерфейс»: screens of the game put together with the mouse.
+namespace editor
+
+pub struct ScreenPad {
+    pub names: Vec<str> = []
+    pub name: str = ""
+    pub file: engine.Screenful = engine.Screenful {}
+    pub picked: u32 = 0
+    /// As it is on the disk, and as it was before what the mouse does now.
+    kept: engine.Screenful = engine.Screenful {}
+    past: Vec<engine.Screenful> = []
+    future: Vec<engine.Screenful> = []
+    fresh: str = ""
+    typed: str = ""
+    renaming: bool = false
+    doomed: f32 = 0.0
+    scroll: u64 = 0
+    tree_scroll: u64 = 0
+    /// How the picture is shown: the shape of the window, larger or smaller, and moved.
+    shape: u64 = 0
+    zoom: f32 = 1.0
+    move_x: f32 = 0.0
+    move_y: f32 = 0.0
+    /// 0 nothing, 1 the part moves, 2 to 9 one of its marks, 10 a row of the tree, 11 the picture.
+    grab: u64 = 0
+    /// Where the part and the mouse were.
+    from: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    pocket: Vec<engine.Widget> = []
+    side_scroll: f32 = 0.0
+    pub fonts: Vec<str> = []
+    pub words: engine.Words = engine.Words {}
+}
+
+const PAD_LIST: f32 = 236.0
+const PAD_SIDE: f32 = 300.0
+/// Shapes of the window to try a screen in.
+const WINDOW_SHAPES: [(str, f32, f32); 6] = [("16:9", 1600.0, 900.0), ("Steam Deck", 1280.0, 800.0), ("Широкий 21:9", 2100.0, 900.0), ("Старый 4:3", 1200.0, 900.0), ("Телефон лёжа", 1950.0, 900.0), ("Телефон стоя", 900.0, 1950.0)]
+pub const READY_SCREENS: [str; 8] = ["Пустой", "Главное меню", "Пауза", "Настройки", "Полоски и очки", "Инвентарь", "Магазин", "Конец игры"]
+
+pub fn Editor.open_screens(mut e: Editor, name: str) needs { std.sys.Fs } {
+    e.panel = .Screens
+    e.menu = .Closed
+    e.brush = false
+    e.pad2.look()
+    e.refresh_files()
+    e.scenes = engine.level_files()
+    let first = if !name.is_empty() { name.clone() } else if !e.pad2.name.is_empty() && e.pad2.names.contains(e.pad2.name) { e.pad2.name.clone() } else if e.pad2.names.is_empty() { "" } else { e.pad2.names[0].clone() }
+    e.choose_screen(first)
+}
+
+pub fn ScreenPad.look(mut p: ScreenPad) needs { std.sys.Fs } {
+    p.names = []
+    for f in engine.files_in(engine.SCREEN_DIR, [".json"]) { p.names.push(engine.bare_name(f)) }
+    p.fonts = []
+    for f in engine.files_in(engine.FONT_DIR, engine.FONT_ENDINGS) { p.fonts.push(engine.bare_name(f)) }
+    p.words = engine.load_words()
+}
+
+pub fn Editor.choose_screen(mut e: Editor, name: str) needs { std.sys.Fs } {
+    e.keep_screen()
+    e.pad2.name = name.clone()
+    e.pad2.picked = 0
+    e.pad2.past = []
+    e.pad2.future = []
+    e.pad2.renaming = false
+    e.pad2.file = engine.Screenful {}
+    if !name.is_empty() {
+        let text = std.sys.Fs.read_text("${engine.SCREEN_DIR}/$name.json") ?? ""
+        if (try std.json.decode<engine.Screenful>(text)) is .Ok(s) { e.pad2.file = s.copied() } else { e.say("Экран $name не читается") }
+    }
+    e.pad2.kept = e.pad2.file.copied()
+}
+
+/// Writes the screen when it has changed.
+pub fn Editor.keep_screen(mut e: Editor) needs { std.sys.Fs } {
+    if e.pad2.name.is_empty() || e.pad2.file == e.pad2.kept { return }
+    let before = std.mem.replace(mut e.pad2.kept, e.pad2.file.copied())
+    if e.pad2.past.len() >= 80 { let _ = try e.pad2.past.remove(0) }
+    e.pad2.past.push(move before)
+    e.pad2.future = []
+    e.write_screen()
+}
+
+priv fn Editor.write_screen(mut e: Editor) needs { std.sys.Fs } {
+    let name = e.pad2.name.clone()
+    e.pad2.file.save(name) catch { std.sys.IoError { .. } => e.say("Не удалось записать экран") }
+}
+
+priv fn Editor.turn_screen(mut e: Editor, back: bool) needs { std.sys.Fs } {
+    e.keep_screen()
+    if (if back { e.pad2.past.len() } else { e.pad2.future.len() }) == 0 { return }
+    let s = (if back { e.pad2.past.pop() catch { _ => return } } else { e.pad2.future.pop() catch { _ => return } })
+    let now = std.mem.replace(mut e.pad2.file, move s)
+    if back { e.pad2.future.push(move now) } else { e.pad2.past.push(move now) }
+    e.pad2.kept = e.pad2.file.copied()
+    if e.pad2.file.at(e.pad2.picked) is .None { e.pad2.picked = 0 }
+    e.write_screen()
+}
+
+// --- Ready screens --------------------------------------------------------------
+
+priv fn Editor.make_screen(mut e: Editor, kind: u64, wish: str) needs { std.sys.Fs } {
+    let base = if !wish.is_empty() { wish.clone() } else if kind == 0 { "Экран" } else { READY_SCREENS[kind].clone() }
+    if !engine.good_name(base) {
+        e.say("Такое имя не подходит")
+        return
+    }
+    let name = base.clone()
+    let n: u64 = 2
+    while e.pad2.names.contains(name) {
+        name = "$base $n"
+        n += 1
+    }
+    e.keep_screen()
+    let s = ready_screen(kind, if e.scenes.is_empty() { "" } else { engine.level_title(e.scenes[0]) })
+    s.save(name) catch { std.sys.IoError { .. } => {
+        e.say("Не удалось записать экран")
+        return
+    } }
+    e.pad2.look()
+    e.choose_screen(name)
+}
+
+priv fn put(mut s: engine.Screenful, parent: u32, kind: engine.WidgetKind, name: str, x: f32, y: f32, w: f32, h: f32, text: str) -> u64 {
+    let g = fresh_widget(kind)
+    g.id = s.new_id()
+    g.parent = parent
+    g.name = name.clone()
+    g.x = x
+    g.y = y
+    g.w = w
+    g.h = h
+    g.text = text.clone()
+    s.widgets.push(move g)
+    s.widgets.len() - 1
+}
+
+/// A new part looks good at once.
+pub fn fresh_widget(kind: engine.WidgetKind) -> engine.Widget {
+    let g = engine.Widget { id: 0, kind }
+    match kind {
+        .Panel => {
+            g.w = 420.0
+            g.h = 300.0
+            g.clear = 0.92
+            g.round = 16.0
+            g.shade = 0.8
+            g.edge = 1.0
+            g.edge_color = engine.vec3(0.32, 0.32, 0.34)
+            g.color = engine.vec3(0.07, 0.07, 0.08)
+        }
+        .Words => {
+            g.w = 260.0
+            g.h = 40.0
+            g.size = 28.0
+            g.text = "Надпись"
+            g.align = 0
+        }
+        .Button => {
+            g.w = 260.0
+            g.h = 56.0
+            g.swell = 1.03
+            g.text = "Кнопка"
+            g.color = engine.vec3(0.18, 0.18, 0.20)
+            g.hot = engine.vec3(0.30, 0.30, 0.34)
+        }
+        .Picture => {
+            g.w = 120.0
+            g.h = 120.0
+            g.round = 0.0
+            g.color = engine.vec3(1.0, 1.0, 1.0)
+        }
+        .Bar => {
+            g.w = 300.0
+            g.h = 28.0
+            g.most = 100.0
+            g.size = 18.0
+            g.color = engine.vec3(0.05, 0.05, 0.06)
+            g.hot = engine.vec3(0.86, 0.24, 0.24)
+            g.edge = 2.0
+            g.edge_color = engine.vec3(0.05, 0.05, 0.06)
+        }
+        .Slider => {
+            g.w = 300.0
+            g.h = 16.0
+            g.round = 8.0
+            g.color = engine.vec3(0.16, 0.16, 0.18)
+            g.hot = engine.vec3(0.40, 0.62, 0.98)
+        }
+        .Switch => {
+            g.w = 300.0
+            g.h = 36.0
+            g.round = 8.0
+            g.size = 22.0
+            g.text = "Галочка"
+            g.color = engine.vec3(0.18, 0.18, 0.20)
+        }
+        .Field => {
+            g.w = 300.0
+            g.h = 48.0
+            g.align = 0
+            g.size = 22.0
+            g.most = 30.0
+            g.color = engine.vec3(0.04, 0.04, 0.05)
+            g.hot = engine.vec3(0.08, 0.08, 0.10)
+            g.edge = 1.0
+            g.edge_color = engine.vec3(0.4, 0.4, 0.42)
+        }
+        .Choice => {
+            g.w = 300.0
+            g.h = 48.0
+            g.size = 22.0
+            g.options = "1=Один, 2=Два, 3=Три"
+        }
+        .Row => {
+            g.w = 600.0
+            g.h = 60.0
+        }
+        .Column | .Scroll => {
+            g.w = 320.0
+            g.h = 300.0
+        }
+        .Grid => {
+            g.w = 440.0
+            g.h = 330.0
+        }
+    }
+    g
+}
+
+priv fn button(mut s: engine.Screenful, parent: u32, name: str, text: str, deed: engine.Deed, word: str) -> u64 {
+    let k = put(mut s, parent, .Button, name, 0.0, 0.0, 320.0, 58.0, text)
+    s.widgets[k].deed = deed
+    s.widgets[k].deed_text = word.clone()
+    k
+}
+
+priv fn middle(mut s: engine.Screenful, k: u64) {
+    s.widgets[k].across = .Middle
+    s.widgets[k].along = .Middle
+}
+
+/// A part that keeps to the middle from left to right.
+priv fn title(mut s: engine.Screenful, parent: u32, text: str, y: f32, size: f32) {
+    let k = put(mut s, parent, .Words, "заголовок", 0.0, y, 700.0, size * 1.3, text)
+    s.widgets[k].across = .Middle
+    s.widgets[k].align = 1
+    s.widgets[k].size = size
+}
+
+pub fn ready_screen(kind: u64, scene: str) -> engine.Screenful {
+    let s = engine.Screenful {}
+    if kind == 1 || kind == 2 || kind == 7 {
+        s.mouse = true
+        s.enter = 1
+        title(mut s, 0, if kind == 1 { "Моя игра" } else if kind == 2 { "Пауза" } else { "Конец игры" }, 90.0, 72.0)
+        if kind == 7 {
+            let k = put(mut s, 0, .Words, "итог", 0.0, 200.0, 700.0, 40.0, "Очков: {очки:0}")
+            s.widgets[k].across = .Middle
+            s.widgets[k].align = 1
+        }
+        let c = put(mut s, 0, .Column, "кнопки", 0.0, 60.0, 320.0, 290.0, "")
+        middle(mut s, c)
+        s.widgets[c].gap = 14.0
+        let id = s.widgets[c].id
+        if kind == 1 {
+            s.at_start = true
+            let _ = button(mut s, id, "играть", "Играть", .Scene, scene)
+            let _ = button(mut s, id, "продолжить", "Загрузить", .Load, "1")
+            let _ = button(mut s, id, "настройки", "Настройки", .Open, "Настройки")
+            let _ = button(mut s, id, "выход", "Выход", .Quit, "")
+        } else if kind == 2 {
+            s.stops = true
+            s.dark = 0.6
+            s.key = "escape"
+            let _ = button(mut s, id, "дальше", "Продолжить", .Close, "")
+            let _ = button(mut s, id, "сохранить", "Сохранить", .Save, "1")
+            let _ = button(mut s, id, "настройки", "Настройки", .Open, "Настройки")
+            let _ = button(mut s, id, "выход", "Выход", .Quit, "")
+        } else {
+            s.stops = true
+            s.dark = 0.75
+            s.enter = 4
+            let _ = button(mut s, id, "снова", "Ещё раз", .Again, "")
+            let _ = button(mut s, id, "выход", "Выход", .Quit, "")
+        }
+        return s
+    }
+    if kind == 3 {
+        s.mouse = true
+        s.dark = 0.5
+        s.enter = 2
+        let p = put(mut s, 0, .Panel, "окно", 0.0, 0.0, 620.0, 560.0, "")
+        s.widgets[p].clear = 1.0
+        middle(mut s, p)
+        let id = s.widgets[p].id
+        title(mut s, id, "Настройки", 22.0, 40.0)
+        let y: f32 = 100.0
+        for (name, value, least, most) in [("Звуки", "Settings.effectsVolume", 0.0f32, 1.0f32), ("Музыка", "Settings.musicVolume", 0.0, 1.0), ("Мышь", "Settings.sensitivity", 0.1, 4.0)] {
+            let t = put(mut s, id, .Words, "слово $name", 40.0, y, 200.0, 36.0, name)
+            s.widgets[t].size = 24.0
+            let k = put(mut s, id, .Slider, name, 250.0, y + 10.0, 320.0, 16.0, "")
+            s.widgets[k].value = value.clone()
+            s.widgets[k].least = least
+            s.widgets[k].most = most
+            y += 52.0
+        }
+        for (name, value, options) in [("Качество", "Settings.quality", "low=Низко, medium=Средне, high=Высоко, ultra=Ультра"), ("Кадров", "Settings.fps", "0=Сколько выйдет, 30=30, 60=60, 120=120, 144=144, 240=240"), ("Язык", "Lang.current", "")] {
+            let t = put(mut s, id, .Words, "слово $name", 40.0, y + 6.0, 200.0, 36.0, name)
+            s.widgets[t].size = 24.0
+            let k = put(mut s, id, .Choice, name, 250.0, y, 320.0, 44.0, "")
+            s.widgets[k].value = value.clone()
+            s.widgets[k].options = options.clone()
+            if name == "Язык" {
+                s.widgets[t].when = "Lang.all.length > 1"
+                s.widgets[k].when = "Lang.all.length > 1"
+            }
+            y += 54.0
+        }
+        let f = put(mut s, id, .Switch, "Во весь экран", 250.0, y, 320.0, 36.0, "Во весь экран")
+        s.widgets[f].value = "Settings.fullscreen"
+        let b = button(mut s, id, "закрыть", "Готово", .Close, "")
+        s.widgets[b].across = .Middle
+        s.widgets[b].along = .High
+        s.widgets[b].y = 24.0
+        return s
+    }
+    if kind == 4 {
+        s.at_start = true
+        s.enter = 0
+        let k = put(mut s, 0, .Bar, "жизни", 24.0, 24.0, 320.0, 30.0, "{жизни:0} / 100")
+        s.widgets[k].value = "жизни"
+        let m = put(mut s, 0, .Bar, "силы", 24.0, 62.0, 240.0, 16.0, "")
+        s.widgets[m].value = "силы"
+        s.widgets[m].hot = engine.vec3(0.35, 0.75, 0.40)
+        let c = put(mut s, 0, .Words, "монеты", 24.0, 20.0, 300.0, 44.0, "{монеты:0} {монеты|монета|монеты|монет}")
+        s.widgets[c].across = .High
+        s.widgets[c].align = 2
+        s.widgets[c].size = 32.0
+        s.widgets[c].ink = engine.vec3(1.0, 0.86, 0.35)
+        return s
+    }
+    if kind == 5 || kind == 6 {
+        s.mouse = true
+        s.dark = 0.45
+        s.key = if kind == 5 { "i" } else { "" }
+        s.enter = 4
+        let p = put(mut s, 0, .Panel, "окно", 0.0, 0.0, 640.0, 520.0, "")
+        middle(mut s, p)
+        let id = s.widgets[p].id
+        title(mut s, id, if kind == 5 { "Инвентарь" } else { "Магазин" }, 20.0, 38.0)
+        if kind == 5 {
+            let g = put(mut s, id, .Grid, "вещи", 40.0, 100.0, 560.0, 330.0, "")
+            s.widgets[g].each = "вещи"
+            s.widgets[g].columns = 5
+            s.widgets[g].gap = 12.0
+            let cell = put(mut s, s.widgets[g].id, .Button, "вещь", 0.0, 0.0, 102.0, 102.0, "{item.имя}")
+            s.widgets[cell].size = 17.0
+            s.widgets[cell].shade = 0.0
+            let n = put(mut s, s.widgets[cell].id, .Words, "сколько", 8.0, 4.0, 60.0, 24.0, "{item.сколько}")
+            s.widgets[n].across = .High
+            s.widgets[n].along = .High
+            s.widgets[n].align = 2
+            s.widgets[n].size = 18.0
+            s.widgets[n].when = "item.сколько > 1"
+        } else {
+            let m = put(mut s, id, .Words, "деньги", 40.0, 66.0, 300.0, 34.0, "У тебя {монеты:0}")
+            s.widgets[m].size = 22.0
+            s.widgets[m].ink = engine.vec3(1.0, 0.86, 0.35)
+            let l = put(mut s, id, .Scroll, "товары", 40.0, 110.0, 560.0, 320.0, "")
+            s.widgets[l].each = "товары"
+            let r = put(mut s, s.widgets[l].id, .Panel, "товар", 0.0, 0.0, 560.0, 64.0, "")
+            s.widgets[r].shade = 0.0
+            s.widgets[r].color = engine.vec3(0.12, 0.12, 0.13)
+            let rid = s.widgets[r].id
+            let t = put(mut s, rid, .Words, "имя", 18.0, 14.0, 330.0, 36.0, "{item.имя}")
+            s.widgets[t].size = 24.0
+            let b = button(mut s, rid, "купить", "{item.цена}", .Nothing, "")
+            s.widgets[b].across = .High
+            s.widgets[b].x = 10.0
+            s.widgets[b].y = 10.0
+            s.widgets[b].w = 130.0
+            s.widgets[b].h = 44.0
+        }
+        let b = button(mut s, id, "закрыть", "Закрыть", .Close, "")
+        s.widgets[b].across = .Middle
+        s.widgets[b].along = .High
+        s.widgets[b].y = 20.0
+        s.widgets[b].w = 220.0
+        s.widgets[b].h = 48.0
+    }
+    s
+}
+
+// --- Changing the tree ----------------------------------------------------------
+
+priv fn Editor.add_part(mut e: Editor, kind: engine.WidgetKind) {
+    let g = fresh_widget(kind)
+    g.id = e.pad2.file.new_id()
+    g.name = e.pad2.free_name(engine.recased(kind.title(), false))
+    // Into the chosen part when it holds others, else beside it.
+    let parent: u32 = 0
+    if e.pad2.file.at(e.pad2.picked) is .Some(i) { parent = if e.pad2.file.widgets[i].kind.holds_many() || e.pad2.file.widgets[i].kind is .Panel { e.pad2.file.widgets[i].id } else { e.pad2.file.widgets[i].parent } }
+    g.parent = parent
+    let many = if e.pad2.file.at(parent) is .Some(i) { e.pad2.file.widgets[i].kind.holds_many() } else { false }
+    if !many {
+        g.across = .Middle
+        g.along = .Middle
+    }
+    e.pad2.picked = g.id
+    e.pad2.file.widgets.push(move g)
+}
+
+priv fn ScreenPad.free_name(p: ScreenPad, wish: str) -> str {
+    let name = wish.clone()
+    let n: u64 = 2
+    while true {
+        let used = false
+        for w in p.file.widgets { if w.name == name { used = true } }
+        if !used { return name }
+        name = "$wish $n"
+        n += 1
+    }
+    name
+}
+
+priv fn Editor.drop_part(mut e: Editor) {
+    let id = e.pad2.picked
+    let doomed: Vec<u32> = []
+    for w in e.pad2.file.widgets { if e.pad2.file.inside(w.id, id) { doomed.push(w.id) } }
+    let parent: u32 = if e.pad2.file.at(id) is .Some(i) { e.pad2.file.widgets[i].parent } else { 0 }
+    e.pad2.file.widgets.retain { w => !doomed.contains(w.id) }
+    e.pad2.picked = parent
+}
+
+priv fn Editor.copy_part(mut e: Editor) {
+    let id = e.pad2.picked
+    if e.pad2.file.at(id) is .None { return }
+    e.pad2.pocket = []
+    for w in e.pad2.file.widgets { if e.pad2.file.inside(w.id, id) { e.pad2.pocket.push(w.copied()) } }
+}
+
+/// Puts the copied part in; `beside` keeps it where the copied one lies.
+priv fn Editor.paste_part(mut e: Editor, beside: bool) {
+    if e.pad2.pocket.is_empty() { return }
+    // The first is the one that was chosen, whatever the order.
+    let root: u32 = 0
+    for w in e.pad2.pocket {
+        let inner = false
+        for x in e.pad2.pocket { if x.id == w.parent { inner = true } }
+        if !inner { root = w.id }
+    }
+    let ids: Vec<(u32, u32)> = []
+    let next = e.pad2.file.new_id()
+    for w in e.pad2.pocket {
+        ids.push((w.id, next))
+        next += 1
+    }
+    let parent: u32 = 0
+    if !beside { if e.pad2.file.at(e.pad2.picked) is .Some(i) { parent = if e.pad2.file.widgets[i].kind.holds_many() || e.pad2.file.widgets[i].kind is .Panel { e.pad2.picked } else { e.pad2.file.widgets[i].parent } } }
+    let picked: u32 = 0
+    for n in 0..e.pad2.pocket.len() {
+        let w = e.pad2.pocket[n].copied()
+        let old = w.id
+        for (a, b) in ids {
+            if a == old { w.id = b }
+            if a == w.parent && old != root { w.parent = b }
+        }
+        if old == root {
+            if !beside { w.parent = parent } else if e.pad2.file.at(w.parent) is .None { w.parent = 0 }
+            w.name = e.pad2.free_name(w.name)
+            w.x += 16.0
+            w.y += 16.0
+            picked = w.id
+        }
+        e.pad2.file.widgets.push(move w)
+    }
+    e.pad2.picked = picked
+}
+
+/// Puts a part before or after another one of the same parent, or into it.
+pub fn move_part(mut s: engine.Screenful, id: u32, to: u32, how: i32) {
+    if id == to || s.inside(to, id) { return }
+    let .Some(i) = s.at(id) else { return }
+    let w = s.widgets.remove(i) catch { _ => return }
+    if how == 0 {
+        w.parent = to
+        s.widgets.push(move w)
+        return
+    }
+    let at = s.at(to) ?? 0
+    w.parent = s.widgets[at].parent
+    let _ = try s.widgets.insert(if how < 0 { at } else { at + 1 }, move w)
+}
+
+/// One step up or down among its neighbours.
+priv fn Editor.shift_part(mut e: Editor, by: i32) {
+    let .Some(i) = e.pad2.file.at(e.pad2.picked) else { return }
+    let parent = e.pad2.file.widgets[i].parent
+    let other: Option<u32> = .None
+    for k in 0..e.pad2.file.widgets.len() {
+        if e.pad2.file.widgets[k].parent != parent || k == i { continue }
+        if by < 0 && k < i { other = .Some(e.pad2.file.widgets[k].id) }
+        if by > 0 && k > i && other is .None { other = .Some(e.pad2.file.widgets[k].id) }
+    }
+    if other is .Some(to) { move_part(mut e.pad2.file, e.pad2.picked, to, by) }
+}
+
+// --- The window -----------------------------------------------------------------
+
+pub fn Editor.screens_panel(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, assets: engine.Assets, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    let top: f32 = 55.0
+    let bottom = u.height
+    u.book.fetch()
+    u.voice = e.project.font.clone()
+    e.screen_canvas(mut u, keys, assets, PAD_LIST, top + 38.0, u.width - PAD_LIST - PAD_SIDE, bottom - top - 38.0, wheel)
+    e.screen_bar(mut u, PAD_LIST, top, u.width - PAD_LIST - PAD_SIDE)
+    e.screen_side(mut u, u.width - PAD_SIDE, top, bottom, wheel)
+    e.screen_list(mut u, top, bottom, wheel, dt)
+    if e.pad2.name.is_empty() { return }
+    if u.typing == 0 {
+        let ctrl = keys.held(gles.KEY_CONTROL)
+        if ctrl && keys.hit(gles.Key.from_vk(90)) { e.turn_screen(true) }
+        if ctrl && keys.hit(gles.Key.from_vk(89)) { e.turn_screen(false) }
+        if ctrl && keys.hit(gles.Key.from_vk(67)) { e.copy_part() }
+        if ctrl && keys.hit(gles.Key.from_vk(86)) { e.paste_part(false) }
+        if ctrl && keys.hit(gles.Key.from_vk(68)) {
+            e.copy_part()
+            e.paste_part(true)
+        }
+        if keys.hit(gles.Key.from_vk(46)) && e.pad2.picked != 0 { e.drop_part() }
+        if e.pad2.file.at(e.pad2.picked) is .Some(i) {
+            let far: f32 = if keys.held(gles.KEY_SHIFT) { 10.0 } else { 1.0 }
+            let mx: f32 = if e.pad2.file.widgets[i].across is .High { -far } else { far }
+            let my: f32 = if e.pad2.file.widgets[i].along is .High { -far } else { far }
+            if keys.hit(gles.Key.from_vk(37)) { e.pad2.file.widgets[i].x -= mx }
+            if keys.hit(gles.Key.from_vk(39)) { e.pad2.file.widgets[i].x += mx }
+            if keys.hit(gles.Key.from_vk(38)) { e.pad2.file.widgets[i].y -= my }
+            if keys.hit(gles.Key.from_vk(40)) { e.pad2.file.widgets[i].y += my }
+        }
+    }
+    if !u.down && u.typing == 0 { e.keep_screen() }
+}
+
+/// Kinds of parts to add, and the shape of the window.
+priv fn Editor.screen_bar(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32) {
+    u.rect(x, y, w, 38.0, engine.PANEL)
+    u.rect(x, y + 37.0, w, 1.0, engine.LINE)
+    if e.pad2.name.is_empty() { return }
+    let names: Vec<str> = ["+ Добавить"]
+    for t in engine.PART_TITLES { names.push(t.clone()) }
+    let go = u.pick(x + 8.0, y + 6.0, 150.0, names, 0)
+    if go > 0 && go < 14 { e.add_part(engine.PARTS_ALL[(go - 1).to_u64()]) }
+    let px = x + 166.0
+    for k in [1u64, 2, 3, 4] {
+        let t = engine.PARTS_ALL[k].title()
+        let bw = engine.text_width(t) + 22.0
+        if px + bw > x + w - 330.0 { break }
+        if u.button(px, y + 6.0, bw, t, false) { e.add_part(engine.PARTS_ALL[k]) }
+        px += bw + 4.0
+    }
+    let shapes: Vec<str> = []
+    for k in 0..6 { shapes.push(WINDOW_SHAPES[k].0.clone()) }
+    let right = x + w - 8.0
+    let turn = u.pick(right - 150.0, y + 6.0, 150.0, shapes, e.pad2.shape)
+    if turn != 0 { e.pad2.shape = ((e.pad2.shape.to_i32() + turn + 6) % 6).to_u64() }
+    if u.button(right - 312.0, y + 6.0, 74.0, "Назад", false) { e.pad2.grab = 20 }
+    if u.button(right - 234.0, y + 6.0, 80.0, "Вперёд", false) { e.pad2.grab = 21 }
+}
+
+/// How large the window under test is, in units of the screen, and where it is drawn.
+priv fn Editor.screen_lens(e: Editor, x: f32, y: f32, w: f32, h: f32) -> (engine.Lens, f32, f32) {
+    let (_, a, b) = WINDOW_SHAPES[e.pad2.shape]
+    let s = e.pad2.file.lens(a, b).k
+    let wide = a / s
+    let high = b / s
+    let k = std.f32.min((w - 48.0) / wide, (h - 48.0) / high) * e.pad2.zoom
+    (engine.Lens { x: x + (w - wide * k) * 0.5 + e.pad2.move_x, y: y + (h - high * k) * 0.5 + e.pad2.move_y, k }, wide, high)
+}
+
+const HANDLES: [(f32, f32); 8] = [(0.0, 0.0), (0.5, 0.0), (1.0, 0.0), (1.0, 0.5), (1.0, 1.0), (0.5, 1.0), (0.0, 1.0), (0.0, 0.5)]
+
+priv fn Editor.screen_canvas(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, assets: engine.Assets, x: f32, y: f32, w: f32, h: f32, wheel: i32) needs { std.sys.Fs } {
+    u.rect(x, y, w, h, engine.BACK)
+    if e.pad2.name.is_empty() {
+        u.text(x + 24.0, y + 14.0, "Создай экран слева: пустой или готовый", engine.DIM)
+        return
+    }
+    // The buttons «Назад» and «Вперёд» need files, so they wait for this place.
+    if e.pad2.grab == 20 || e.pad2.grab == 21 {
+        let back = e.pad2.grab == 20
+        e.pad2.grab = 0
+        e.turn_screen(back)
+    }
+    let inside = u.over(x, y, w, h)
+    if inside && wheel != 0 {
+        let was = e.pad2.zoom
+        e.pad2.zoom = std.f32.clamp(was * std.f32.exp(0.12 * wheel.to_f32()), 0.3, 6.0)
+        let k = e.pad2.zoom / was
+        let cx = u.mouse_x - x - w * 0.5
+        let cy = u.mouse_y - y - h * 0.5
+        e.pad2.move_x = cx - (cx - e.pad2.move_x) * k
+        e.pad2.move_y = cy - (cy - e.pad2.move_y) * k
+        if e.pad2.zoom < 1.02 && e.pad2.zoom > 0.98 && std.f32.abs(e.pad2.move_x) < 30.0 {
+            e.pad2.move_x = 0.0
+            e.pad2.move_y = 0.0
+        }
+    }
+    if inside && e.right_pressed { e.pad2.grab = 11 }
+    if e.pad2.grab == 11 {
+        if e.right_down {
+            e.pad2.move_x += u.mouse_x - e.pad2.from[4]
+            e.pad2.move_y += u.mouse_y - e.pad2.from[5]
+        } else { e.pad2.grab = 0 }
+        }
+    if e.pad2.grab == 11 || e.pad2.grab == 0 {
+        e.pad2.from[4] = u.mouse_x
+        e.pad2.from[5] = u.mouse_y
+    }
+    let (l, wide, high) = e.screen_lens(x, y, w, h)
+    let lives = e.pad2.file.plain()
+    let none: Vec<f32> = []
+    e.pad2.file.arrange(mut lives, wide, high, none)
+    for n in 0..lives.len() {
+        if !lives[n].picture.is_empty() { assets_want(mut e.thumbs.pictures, lives[n].picture) }
+        let of = lives[n].of
+        let t = lives[n].text.clone()
+        if t.starts_with("#") && t.len() > 1 { lives[n].text = e.pad2.words.text(t[1..t.len()].clone(), 0) ?? t }
+        if e.pad2.file.widgets[of].kind is .Choice {
+            for part in e.pad2.file.widgets[of].options.split(",") {
+                if !lives[n].text.is_empty() { break }
+                let two = part.split("=")
+                lives[n].text = two[two.len() - 1].trim().clone()
+            }
+            if lives[n].text.is_empty() { lives[n].text = "Русский" }
+        }
+        if e.pad2.file.widgets[of].kind is .Field && lives[n].text.is_empty() { lives[n].text = "Текст игрока" }
+        if e.pad2.file.widgets[of].hidden || !e.pad2.file.widgets[of].when.is_empty() { lives[n].part = std.f32.max(lives[n].part, 0.0) }
+    }
+    u.frame_in(x, y, w, h)
+    u.rect(l.x, l.y, wide * l.k, high * l.k, engine.Rgba { r: 0.16, g: 0.19, b: 0.23, a: 1.0 })
+    // Squares show what is clear.
+    let cell = 40.0 * l.k
+    if cell > 6.0 {
+        for j in 0..(high / 40.0).to_u64() + 1 { for i in 0..(wide / 40.0).to_u64() + 1 {
+            if (i + j) % 2 == 0 { continue }
+            let cx = l.x + i.to_f32() * cell
+            let cy = l.y + j.to_f32() * cell
+            u.rect(cx, cy, std.f32.min(cell, l.x + wide * l.k - cx), std.f32.min(cell, l.y + high * l.k - cy), engine.Rgba { r: 0.18, g: 0.21, b: 0.255, a: 1.0 })
+        } }
+    }
+    if e.pad2.file.dark > 0.0 { u.rect(l.x, l.y, wide * l.k, high * l.k, engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: e.pad2.file.dark }) }
+    u.draw_screen(e.pad2.file, lives, assets, l)
+    u.frame_in(x, y, w, h)
+    // What is under the mouse: the last drawn is on top.
+    let px = (u.mouse_x - l.x) / l.k
+    let py = (u.mouse_y - l.y) / l.k
+    let under: Option<u64> = .None
+    let mine: Option<u64> = .None
+    for n in 0..lives.len() {
+        let i = lives[n].of
+        if e.pad2.file.widgets[i].id == e.pad2.picked && mine is .None { mine = .Some(n) }
+        let grow: f32 = 0.0
+        if inside && !e.pad2.file.widgets[i].locked && px >= lives[n].x - grow && px < lives[n].x + lives[n].w && py >= lives[n].y && py < lives[n].y + lives[n].h { under = .Some(n) }
+        // Empty boxes are seen while they are put together.
+        if e.pad2.file.widgets[i].kind.holds_many() { e.dashes(mut u, l, lives[n], engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.25 }) }
+    }
+    if under is .Some(n) { if e.pad2.grab == 0 && u.active == 0 { e.dashes(mut u, l, lives[n], engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.7 }) } }
+    // The marks of the chosen one.
+    let blue = engine.Rgba { r: 0.35, g: 0.65, b: 1.0, a: 1.0 }
+    if mine is .Some(n) {
+        let (mx, my, mw, mh) = (l.x + lives[n].x * l.k, l.y + lives[n].y * l.k, lives[n].w * l.k, lives[n].h * l.k)
+        for k in 0..4 { u.rect(if k == 1 { mx + mw - 1.0 } else { mx }, if k == 3 { my + mh - 1.0 } else { my }, if k < 2 { 1.5 } else { mw }, if k < 2 { mh } else { 1.5 }, blue) }
+        for k in 0..8 {
+            let hx = mx + HANDLES[k].0 * mw
+            let hy = my + HANDLES[k].1 * mh
+            let hot = inside && std.f32.abs(u.mouse_x - hx) < 8.0 && std.f32.abs(u.mouse_y - hy) < 8.0
+            u.box(hx - 5.0, hy - 5.0, 10.0, 10.0, 3.0, if hot { engine.gray(1.0) } else { blue }, engine.gray(0.0))
+            if hot && u.pressed && u.active == 0 {
+                u.active = 5100
+                e.pad2.grab = k + 2
+            }
+        }
+    }
+    if inside && u.pressed && u.active == 0 {
+        u.active = 5100
+        u.typing = 0
+        e.pad2.picked = if under is .Some(n) { e.pad2.file.widgets[lives[n].of].id } else { 0 }
+        e.pad2.grab = if under is .None { 0 } else { 1 }
+        if under is .Some(n) { mine = .Some(n) }
+        e.pad2.side_scroll = 0.0
+    }
+    if u.active == 5100 && e.pad2.grab >= 1 && e.pad2.grab < 10 {
+        if mine is .Some(n) {
+            if u.pressed { e.pad2.from = [lives[n].x, lives[n].y, lives[n].w, lives[n].h, px, py] }
+            if u.down { e.drag_part(mut u, lives, n, l, px, py, wide, high, keys.held(gles.KEY_CONTROL)) }
+        }
+    }
+    if !u.down && e.pad2.grab < 10 { e.pad2.grab = 0 }
+    u.frame_out()
+    let note = "${std.f32.round(e.pad2.zoom * 100.0).to_i32()}%  Колесо: ближе, правая кнопка: двигать, Ctrl: без прилипания"
+    u.text(x + 12.0, y + h - 26.0, note, engine.DIM)
+}
+
+priv fn assets_want(mut list: Vec<str>, name: str) { if !name.contains("{") && !list.contains(name) { list.push(name.clone()) } }
+
+priv fn Editor.dashes(e: Editor, mut u: engine.Ui, l: engine.Lens, n: engine.Live, c: engine.Rgba) {
+    let _ = e.pad2.grab
+    let (x, y, w, h) = (l.x + n.x * l.k, l.y + n.y * l.k, n.w * l.k, n.h * l.k)
+    let step: f32 = 10.0
+    let k: f32 = 0.0
+    while k < w {
+        let len = std.f32.min(5.0, w - k)
+        u.rect(x + k, y, len, 1.0, c)
+        u.rect(x + k, y + h - 1.0, len, 1.0, c)
+        k += step
+    }
+    k = 0.0
+    while k < h {
+        let len = std.f32.min(5.0, h - k)
+        u.rect(x, y + k, 1.0, len, c)
+        u.rect(x + w - 1.0, y + k, 1.0, len, c)
+        k += step
+    }
+}
+
+/// Moves or stretches the chosen part. Edges cling to those of its neighbours and of the box it lies in.
+priv fn Editor.drag_part(mut e: Editor, mut u: engine.Ui, lives: Vec<engine.Live>, n: u64, l: engine.Lens, px: f32, py: f32, wide: f32, high: f32, loose: bool) {
+    let i = lives[n].of
+    let f = e.pad2.from
+    let dx = px - f[4]
+    let dy = py - f[5]
+    // A shake of the hand moves nothing.
+    if std.f32.abs(dx) + std.f32.abs(dy) < 2.0 / l.k && e.pad2.kept == e.pad2.file { return }
+    let (left, top, right, low) = (f[0], f[1], f[0] + f[2], f[1] + f[3])
+    let g = e.pad2.grab
+    let whole = g == 1
+    let (hx, hy) = if whole { (0.5f32, 0.5f32) } else { HANDLES[g - 2] }
+    if whole || hx < 0.25 { left += dx }
+    if whole || hx > 0.75 { right += dx }
+    if whole || hy < 0.25 { top += dy }
+    if whole || hy > 0.75 { low += dy }
+    // The box it lies in.
+    let up = lives[n].up
+    let (bx, by, bw, bh) = if up < 0 { (0.0f32, 0.0f32, wide, high) } else { (lives[up.to_u64()].x, lives[up.to_u64()].y, lives[up.to_u64()].w, lives[up.to_u64()].h) }
+    let many = if up < 0 { false } else { e.pad2.file.widgets[lives[up.to_u64()].of].kind.holds_many() }
+    if many && whole { return }
+    if !loose && !many {
+        let xs: Vec<f32> = [bx, bx + bw * 0.5, bx + bw]
+        let ys: Vec<f32> = [by, by + bh * 0.5, by + bh]
+        for k in 0..lives.len() {
+            if k == n || lives[k].up != up { continue }
+            for v in [lives[k].x, lives[k].x + lives[k].w * 0.5, lives[k].x + lives[k].w] { xs.push(v) }
+            for v in [lives[k].y, lives[k].y + lives[k].h * 0.5, lives[k].y + lives[k].h] { ys.push(v) }
+        }
+        let near = 7.0 / l.k
+        let blue = engine.Rgba { r: 1.0, g: 0.45, b: 0.65, a: 0.9 }
+        let my_x: Vec<f32> = if whole { [left, (left + right) * 0.5, right] } else if hx < 0.25 { [left] } else if hx > 0.75 { [right] } else { [] }
+        if cling(my_x, xs, near) is .Some((by_x, at)) {
+            if whole || hx < 0.25 { left += by_x }
+            if whole || hx > 0.75 { right += by_x }
+            u.rect(l.x + at * l.k, l.y + by * l.k, 1.0, bh * l.k, blue)
+        }
+        let my_y: Vec<f32> = if whole { [top, (top + low) * 0.5, low] } else if hy < 0.25 { [top] } else if hy > 0.75 { [low] } else { [] }
+        if cling(my_y, ys, near) is .Some((by_y, at)) {
+            if whole || hy < 0.25 { top += by_y }
+            if whole || hy > 0.75 { low += by_y }
+            u.rect(l.x + bx * l.k, l.y + at * l.k, bw * l.k, 1.0, blue)
+        }
+    }
+    let w = std.f32.max(right - left, 4.0)
+    let h = std.f32.max(low - top, 4.0)
+    if !whole && hx < 0.25 { left = right - w }
+    if !whole && hy < 0.25 { top = low - h }
+    if many {
+        e.pad2.file.widgets[i].w = std.f32.round(w)
+        e.pad2.file.widgets[i].h = std.f32.round(h)
+        return
+    }
+    let (ax, aw) = engine.rehold(.Low, e.pad2.file.widgets[i].across, left - bx, w, bw)
+    let (ay, ah) = engine.rehold(.Low, e.pad2.file.widgets[i].along, top - by, h, bh)
+    e.pad2.file.widgets[i].x = std.f32.round(ax)
+    e.pad2.file.widgets[i].w = std.f32.round(aw)
+    e.pad2.file.widgets[i].y = std.f32.round(ay)
+    e.pad2.file.widgets[i].h = std.f32.round(ah)
+}
+
+/// The smallest step that brings one of `mine` to one of `lines`, and the line.
+priv fn cling(mine: Vec<f32>, lines: Vec<f32>, near: f32) -> Option<(f32, f32)> {
+    let best: Option<(f32, f32)> = .None
+    let least = near
+    for a in mine { for b in lines {
+        let d = std.f32.abs(b - a)
+        if d < least {
+            least = d
+            best = .Some((b - a, b))
+        }
+    } }
+    best
+}
+
+/// Screens of the project, and the parts of the open one.
+priv fn Editor.screen_list(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    u.rect(0.0, top, PAD_LIST, bottom - top, engine.PANEL)
+    u.rect(PAD_LIST - 1.0, top, 1.0, bottom - top, engine.LINE)
+    e.pad2.fresh = u.field(5110, 12.0, top + 11.0, PAD_LIST - 24.0, e.pad2.fresh)
+    if e.pad2.fresh.is_empty() && u.typing != 5110 { u.text(20.0, top + 13.0, "Имя нового экрана", engine.DIM) }
+    let ready: Vec<str> = ["Создать..."]
+    for r in READY_SCREENS { ready.push(r.clone()) }
+    let go = u.pick(12.0, top + 40.0, PAD_LIST - 24.0, ready, 0)
+    if go > 0 && go < 9 {
+        let wish = e.pad2.fresh.clone()
+        e.pad2.fresh = ""
+        e.make_screen((go - 1).to_u64(), wish)
+    }
+    let y = top + 76.0
+    let fit: u64 = 6
+    let count = e.pad2.names.len()
+    if u.over(0.0, y, PAD_LIST, fit.to_f32() * 26.0) {
+        if wheel > 0 { e.pad2.scroll -= std.num.min(e.pad2.scroll, 1) }
+        if wheel < 0 { e.pad2.scroll += 1 }
+    }
+    e.pad2.scroll = std.num.min(e.pad2.scroll, if count > fit { count - fit } else { 0 })
+    let pick: Option<str> = .None
+    for r in 0..std.num.min(fit, count) {
+        let name = e.pad2.names[r + e.pad2.scroll].clone()
+        if u.button(10.0, y + r.to_f32() * 27.0, PAD_LIST - 20.0, short_name(name, 24), name == e.pad2.name) && name != e.pad2.name { pick = .Some(name) }
+    }
+    if pick is .Some(name) {
+        e.choose_screen(name)
+        return
+    }
+    if e.pad2.name.is_empty() { return }
+    // The tree.
+    let ty = y + std.num.min(fit, count).to_f32() * 27.0 + 12.0
+    u.rect(10.0, ty, PAD_LIST - 20.0, 1.0, engine.LINE)
+    let screen = e.pad2.name.clone()
+    if u.button(10.0, ty + 8.0, PAD_LIST - 20.0, "Сам экран", e.pad2.picked == 0) { e.pad2.picked = 0 }
+    let lives = e.pad2.file.plain()
+    // Copies of a list are one row.
+    let known: Vec<u64> = []
+    let one: Vec<engine.Live> = []
+    let place: Vec<i64> = []
+    for l in lives {
+        if known.contains(l.of) {
+            place.push(-1)
+            continue
+        }
+        known.push(l.of)
+        place.push(one.len().to_i64())
+        one.push(engine.Live { of: l.of, up: if l.up < 0 { -1 } else { std.num.max(place[l.up.to_u64()], 0) } })
+    }
+    lives = move one
+    let deep: Vec<u64> = []
+    for l in lives { deep.push(if l.up < 0 { 0 } else { deep[l.up.to_u64()] + 1 }) }
+    let y0 = ty + 40.0
+    let foot = bottom - 72.0
+    let rows = std.f32.max((foot - y0) / 22.0, 1.0).to_u64()
+    if u.over(0.0, y0, PAD_LIST, foot - y0) {
+        if wheel > 0 { e.pad2.tree_scroll -= std.num.min(e.pad2.tree_scroll, 2) }
+        if wheel < 0 { e.pad2.tree_scroll += 2 }
+    }
+    e.pad2.tree_scroll = std.num.min(e.pad2.tree_scroll, if lives.len() > rows { lives.len() - rows } else { 0 })
+    let drop: Option<(u32, i32)> = .None
+    for r in 0..rows {
+        let n = r + e.pad2.tree_scroll
+        if n >= lives.len() { break }
+        let i = lives[n].of
+        let id = e.pad2.file.widgets[i].id
+        let ry = y0 + r.to_f32() * 22.0
+        let x = 14.0 + deep[n].to_f32() * 12.0
+        let hot = u.over(8.0, ry, PAD_LIST - 16.0, 22.0)
+        let on = id == e.pad2.picked
+        if on || (hot && u.active == 0) { u.box(8.0, ry, PAD_LIST - 16.0, 21.0, 4.0, if on { engine.ACCENT } else { engine.HOVER }, if on { engine.BRIGHT_EDGE } else { engine.HOVER }) }
+        let title = if e.pad2.file.widgets[i].name.is_empty() { e.pad2.file.widgets[i].kind.title() } else { e.pad2.file.widgets[i].name.clone() }
+        u.text(x, ry, engine.shortened(title, PAD_LIST - x - 16.0), if e.pad2.file.widgets[i].hidden { engine.gray(0.4) } else { engine.TEXT })
+        if hot && u.pressed && u.active == 0 {
+            u.active = 5101
+            e.pad2.picked = id
+            e.pad2.side_scroll = 0.0
+            e.pad2.from[5] = u.mouse_y
+        }
+        if hot && u.active == 5101 && id != e.pad2.picked && std.f32.abs(u.mouse_y - e.pad2.from[5]) > 6.0 {
+            let part = (u.mouse_y - ry) / 22.0
+            let takes = e.pad2.file.widgets[i].kind.holds_many() || e.pad2.file.widgets[i].kind is .Panel | .Button
+            let how: i32 = if takes && part > 0.28 && part < 0.72 { 0 } else if part < 0.5 { -1 } else { 1 }
+            if how == 0 { u.box(8.0, ry, PAD_LIST - 16.0, 21.0, 4.0, engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.1 }, engine.gray(0.95)) } else { u.rect(x, if how < 0 { ry } else { ry + 21.0 }, PAD_LIST - x - 12.0, 2.0, engine.gray(0.95)) }
+            drop = .Some((id, how))
+        }
+    }
+    if u.active == 5101 && u.released { if drop is .Some((to, how)) { move_part(mut e.pad2.file, e.pad2.picked, to, how) } }
+    if u.active == 5101 && u.released && drop is .None && u.mouse_y > y0 + lives.len().to_f32() * 22.0 && u.mouse_y < foot {
+        // Below everything: out of all boxes.
+        if e.pad2.file.at(e.pad2.picked) is .Some(i) { e.pad2.file.widgets[i].parent = 0 }
+    }
+    if e.pad2.picked != 0 {
+        let b = (PAD_LIST - 32.0) / 4.0
+        if u.button(10.0, foot + 6.0, b, "Выше", false) { e.shift_part(-1) }
+        if u.button(14.0 + b, foot + 6.0, b, "Ниже", false) { e.shift_part(1) }
+        if u.button(18.0 + b * 2.0, foot + 6.0, b, "Копия", false) {
+            e.copy_part()
+            e.paste_part(true)
+        }
+        if u.button(22.0 + b * 3.0, foot + 6.0, b, "Убрать", false) { e.drop_part() }
+        u.text(12.0, foot + 38.0, "Строки можно таскать мышью", engine.DIM)
+        return
+    }
+    let half = (PAD_LIST - 24.0) * 0.5
+    if e.pad2.renaming {
+        let enter = u.typing == 5111 && was_typed(u.typed, 13)
+        e.pad2.typed = u.field(5111, 10.0, foot + 6.0, PAD_LIST - 20.0, e.pad2.typed)
+        if u.button(10.0, foot + 36.0, half, "Готово", false) || enter { e.rename_screen(e.pad2.typed.clone()) }
+        if u.button(14.0 + half, foot + 36.0, half, "Отмена", false) { e.pad2.renaming = false }
+        return
+    }
+    e.pad2.doomed = std.f32.max(e.pad2.doomed - dt, 0.0)
+    if u.button(10.0, foot + 6.0, half, "Имя", false) {
+        e.pad2.renaming = true
+        e.pad2.typed = screen.clone()
+        u.typing = 5111
+    }
+    if u.button(14.0 + half, foot + 6.0, half, "Копия", false) {
+        e.keep_screen()
+        let n: u64 = 2
+        while e.pad2.names.contains("$screen $n") { n += 1 }
+        e.pad2.file.save("$screen $n") catch { std.sys.IoError { .. } => e.say("Не удалось записать экран") }
+        e.pad2.look()
+        e.choose_screen("$screen $n")
+        return
+    }
+    if u.button(10.0, foot + 36.0, PAD_LIST - 20.0, if e.pad2.doomed > 0.0 { "Точно удалить?" } else { "Удалить экран" }, e.pad2.doomed > 0.0) {
+        if e.pad2.doomed > 0.0 {
+            std.sys.Fs.remove("${engine.SCREEN_DIR}/$screen.json") catch { std.sys.IoError { .. } => e.say("Не удалось удалить экран") }
+            e.pad2.doomed = 0.0
+            e.pad2.name = ""
+            e.pad2.look()
+            e.choose_screen(if e.pad2.names.is_empty() { "" } else { e.pad2.names[0].clone() })
+        } else { e.pad2.doomed = 3.0 }
+    }
+}
+
+priv fn Editor.rename_screen(mut e: Editor, to: str) needs { std.sys.Fs } {
+    e.pad2.renaming = false
+    let from = e.pad2.name.clone()
+    if to == from { return }
+    if !engine.good_name(to) || e.pad2.names.contains(to) {
+        e.say("Такое имя не подходит или уже занято")
+        return
+    }
+    e.keep_screen()
+    try {
+        e.pad2.file.save(to)?
+        std.sys.Fs.remove("${engine.SCREEN_DIR}/$from.json")?
+        // Buttons of other screens lead to the new name.
+        for s in engine.load_screens() {
+            let file = s.file.copied()
+            let found = false
+            for w in mut file.widgets { if (w.deed is .Open | .Change) && w.deed_text == from {
+                w.deed_text = to.clone()
+                found = true
+            } }
+            if found { file.save(s.name)? }
+        }
+    } catch { std.sys.IoError { .. } => e.say("Не удалось переименовать экран") }
+    e.pad2.name = ""
+    e.pad2.look()
+    e.choose_screen(to)
+}
+
+// --- Properties -----------------------------------------------------------------
+
+/// A title over a field for words.
+pub fn words_row(mut u: engine.Ui, id: u64, x: f32, mut y: f32, title: str, value: str) -> str {
+    u.text(x, y, title, engine.DIM)
+    let shown = lined(value, true)
+    let out = u.long_field(id, x, y + 22.0, u.wide, shown)
+    y += 52.0
+    if out == shown { value.clone() } else { lined(out, false) }
+}
+
+/// A new line is written as `\n` in fields.
+pub fn lined(s: str, show: bool) -> str {
+    let out = ""
+    let first = true
+    for part in s.split(if show { "\n" } else { "\\n" }) {
+        out = if first { part.clone() } else { "$out${if show { "\\n" } else { "\n" }}$part" }
+        first = false
+    }
+    out
+}
+
+/// A title at the left and a list at the right; the number of the chosen one.
+pub fn pick_row(mut u: engine.Ui, x: f32, mut y: f32, title: str, names: Vec<str>, now: u64) -> u64 {
+    u.text(x, y + 3.0, title, engine.DIM)
+    let turn = u.pick(x + 104.0, y, u.wide - 104.0, names, now)
+    y += 30.0
+    let n = std.num.max(names.len(), 1).to_i32()
+    ((now.to_i32() + turn + n * 2) % n).to_u64()
+}
+
+priv fn hold_number(h: engine.Hold) -> u64 { match h { .Low => 0, .Middle => 1, .High => 2, .Both => 3 } }
+
+const HOLDS: [engine.Hold; 4] = [.Low, .Middle, .High, .Both]
+
+/// Chooses a name out of a list, with "nothing" at the top.
+pub fn name_row(mut u: engine.Ui, x: f32, mut y: f32, title: str, names: Vec<str>, now: str, none: str) -> str {
+    let all: Vec<str> = [none.clone()]
+    let at: u64 = 0
+    for k in 0..names.len() {
+        all.push(names[k].clone())
+        if names[k] == now { at = k + 1 }
+    }
+    if at == 0 && !now.is_empty() {
+        all.push("$now (нет такого)")
+        at = all.len() - 1
+    }
+    let next = pick_row(mut u, x, mut y, title, all, at)
+    if next == at { now.clone() } else if next == 0 || next > names.len() { "" } else { names[next - 1].clone() }
+}
+
+priv fn Editor.screen_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, bottom: f32, wheel: i32) needs { std.sys.Fs } {
+    u.rect(left, top, PAD_SIDE, bottom - top, engine.PANEL)
+    u.rect(left, top, 1.0, bottom - top, engine.LINE)
+    if e.pad2.name.is_empty() { return }
+    let x = left + 14.0
+    let y = top + 12.0 - e.pad2.side_scroll
+    let from = y
+    u.wide = PAD_SIDE - 28.0
+    u.clip = top
+    u.frame_in(left, top, PAD_SIDE, bottom - top)
+    if e.pad2.file.at(e.pad2.picked) is .Some(i) { e.part_rows(mut u, i, x, mut y) } else { e.screen_rows(mut u, x, mut y) }
+    u.frame_out()
+    let long = y - from + 40.0
+    if u.over(left, top, PAD_SIDE, bottom - top) && wheel != 0 { e.pad2.side_scroll -= wheel.to_f32() * 60.0 }
+    e.pad2.side_scroll = std.f32.clamp(e.pad2.side_scroll, 0.0, std.f32.max(long - (bottom - top), 0.0))
+    u.clip = 0.0
+}
+
+priv fn Editor.screen_rows(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) {
+    u.text(x, y, short_name(e.pad2.name, 30), engine.TEXT)
+    y += 28.0
+    e.pad2.file.at_start = switch(mut u, x, mut y, "Открыт с начала сцены", e.pad2.file.at_start)
+    if e.pad2.file.at_start || !e.pad2.file.key.is_empty() { e.pad2.file.scenes = words_row(mut u, 5120, x, mut y, "Только в сценах (пусто: везде)", e.pad2.file.scenes) }
+    e.pad2.file.key = words_row(mut u, 5121, x, mut y, "Клавиша: escape, tab, i", e.pad2.file.key)
+    e.pad2.file.mouse = switch(mut u, x, mut y, "Показывать курсор мыши", e.pad2.file.mouse)
+    e.pad2.file.stops = switch(mut u, x, mut y, "Останавливать игру", e.pad2.file.stops)
+    e.pad2.file.dark = row(mut u, 5122, x, mut y, "Затемнить игру", e.pad2.file.dark, 0.005, 0.0, 1.0)
+    e.pad2.file.enter = pick_row(mut u, x, mut y, "Появляется", ["сразу", "из прозрачного", "снизу", "слева", "вырастает"], std.num.max(e.pad2.file.enter, 0).to_u64()).to_i32()
+    if e.pad2.file.enter > 0 { e.pad2.file.seconds = row(mut u, 5123, x, mut y, "За сколько секунд", e.pad2.file.seconds, 0.005, 0.01, 5.0) }
+    if part(mut u, x, mut y, "Размер листа", mut e.closed, 60) {
+        e.pad2.file.wide = row(mut u, 5124, x, mut y, "Ширина", e.pad2.file.wide, 1.0, 100.0, 8000.0)
+        e.pad2.file.high = row(mut u, 5125, x, mut y, "Высота", e.pad2.file.high, 1.0, 100.0, 8000.0)
+        u.text(x, y, "Лист растянется сам на всё окно", engine.DIM)
+        y += 28.0
+    }
+    if part(mut u, x, mut y, "Как это работает", mut e.closed, 61) {
+        for t in ["Открыть экран из скрипта:", "Menu.Open(\"${e.pad2.name}\")", "", "В словах можно писать значения:", "{монеты}, {Игрок.hp}, {время:time}", "", "«монеты» берётся из", "Save.Set(\"монеты\", 5), а с точкой", "это переменная скрипта объекта."] {
+            u.text(x, y, t, engine.DIM)
+            y += 20.0
+        }
+        y += 8.0
+    }
+}
+
+priv fn Editor.part_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    let id = e.pad2.file.widgets[i].id.to_u64() * 100 + 700_000
+    let kinds: Vec<str> = []
+    for t in engine.PART_TITLES { kinds.push(t.clone()) }
+    let kind = e.pad2.file.widgets[i].kind
+    let k = pick_row(mut u, x, mut y, "Что это", kinds, kind.number())
+    if k != kind.number() { e.pad2.file.widgets[i].kind = engine.PARTS_ALL[k] }
+    u.text(x, y + 2.0, "Имя", engine.DIM)
+    e.pad2.file.widgets[i].name = u.field(id, x + 104.0, y, u.wide - 104.0, e.pad2.file.widgets[i].name)
+    y += 30.0
+    let worded = kind is .Words | .Button | .Panel | .Bar | .Switch
+    if worded { e.pad2.file.widgets[i].text = words_row(mut u, id + 1, x, mut y, "Слова", e.pad2.file.widgets[i].text) }
+    if kind is .Button { e.deed_rows(mut u, i, id, x, mut y) }
+    if kind is .Bar | .Slider | .Switch | .Field | .Choice {
+        let help = match kind {
+            .Bar => "Что показывать: жизни или Игрок.hp"
+            .Slider => "Что менять: Settings.musicVolume"
+            .Switch => "Что включать: Settings.fullscreen"
+            .Field => "Куда писать: имя"
+            _ => "Что выбирать: Settings.quality"
+        }
+        e.pad2.file.widgets[i].value = words_row(mut u, id + 2, x, mut y, help, e.pad2.file.widgets[i].value)
+        if kind is .Bar | .Slider {
+            e.pad2.file.widgets[i].least = row(mut u, id + 3, x, mut y, "От", e.pad2.file.widgets[i].least, 0.05, -1.0e6, 1.0e6)
+            e.pad2.file.widgets[i].most = row(mut u, id + 4, x, mut y, "До", e.pad2.file.widgets[i].most, 0.05, -1.0e6, 1.0e6)
+        }
+        if kind is .Field { e.pad2.file.widgets[i].most = row(mut u, id + 4, x, mut y, "Букв не больше", e.pad2.file.widgets[i].most, 0.2, 2.0, 1000.0) }
+        if kind is .Choice { e.pad2.file.widgets[i].options = words_row(mut u, id + 5, x, mut y, "Варианты: low=Низко, high=Высоко", e.pad2.file.widgets[i].options) }
+    }
+    if kind.holds_many() {
+        e.pad2.file.widgets[i].gap = row(mut u, id + 6, x, mut y, "Промежуток", e.pad2.file.widgets[i].gap, 0.2, 0.0, 500.0)
+        if kind is .Grid { e.pad2.file.widgets[i].columns = u.whole(id + 7, x + u.wide - 84.0, y, 84.0, e.pad2.file.widgets[i].columns, 1, 50) }
+        if kind is .Grid {
+            u.text(x, y + 2.0, "Штук в ряду", engine.DIM)
+            y += 28.0
+        }
+        e.pad2.file.widgets[i].each = words_row(mut u, id + 8, x, mut y, "Повторить для списка: вещи", e.pad2.file.widgets[i].each)
+    }
+    if part(mut u, x, mut y, "Место", mut e.closed, 62) {
+        let across = pick_row(mut u, x, mut y, "По ширине", ["у левого края", "по центру", "у правого края", "растянуть"], hold_number(e.pad2.file.widgets[i].across))
+        let along = pick_row(mut u, x, mut y, "По высоте", ["у верха", "по центру", "у низа", "растянуть"], hold_number(e.pad2.file.widgets[i].along))
+        e.hold_part(i, HOLDS[across], HOLDS[along])
+        let both = e.pad2.file.widgets[i].across is .Both
+        let tall = e.pad2.file.widgets[i].along is .Both
+        let half = u.half()
+        u.text(x, y, if both { "Слева и справа" } else { "Отступ и ширина" }, engine.DIM)
+        y += 21.0
+        e.pad2.file.widgets[i].x = u.number(id + 10, x, y, half, e.pad2.file.widgets[i].x, 1.0, engine.gray(0.6))
+        e.pad2.file.widgets[i].w = u.number(id + 11, x + half + 4.0, y, half, e.pad2.file.widgets[i].w, 1.0, engine.gray(0.6))
+        y += 28.0
+        u.text(x, y, if tall { "Сверху и снизу" } else { "Отступ и высота" }, engine.DIM)
+        y += 21.0
+        e.pad2.file.widgets[i].y = u.number(id + 12, x, y, half, e.pad2.file.widgets[i].y, 1.0, engine.gray(0.6))
+        e.pad2.file.widgets[i].h = u.number(id + 13, x + half + 4.0, y, half, e.pad2.file.widgets[i].h, 1.0, engine.gray(0.6))
+        y += 32.0
+        if !both { e.pad2.file.widgets[i].w = std.f32.max(e.pad2.file.widgets[i].w, 1.0) }
+        if !tall { e.pad2.file.widgets[i].h = std.f32.max(e.pad2.file.widgets[i].h, 1.0) }
+    }
+    if (worded || kind is .Field | .Choice) && part(mut u, x, mut y, "Буквы", mut e.closed, 63) {
+        e.pad2.file.widgets[i].size = row(mut u, id + 20, x, mut y, "Размер", e.pad2.file.widgets[i].size, 0.2, 4.0, 400.0)
+        e.pad2.file.widgets[i].font = name_row(mut u, x, mut y, "Шрифт", e.pad2.fonts, e.pad2.file.widgets[i].font, "обычный")
+        e.pad2.file.widgets[i].align = pick_row(mut u, x, mut y, "Ровнять", ["влево", "по центру", "вправо"], std.num.max(e.pad2.file.widgets[i].align, 0).to_u64()).to_i32()
+        e.pad2.file.widgets[i].ink = mix(mut u, id + 21, x, mut y, "Цвет букв", e.pad2.file.widgets[i].ink)
+        if e.pad2.fonts.is_empty() { u.text(x, y, "Свои шрифты: assets/fonts (.ttf, .otf)", engine.DIM) }
+        if e.pad2.fonts.is_empty() { y += 24.0 }
+    }
+    if part(mut u, x, mut y, "Вид", mut e.closed, 64) {
+        e.pad2.file.widgets[i].color = mix(mut u, id + 30, x, mut y, if kind is .Picture { "Окрасить" } else { "Цвет" }, e.pad2.file.widgets[i].color)
+        if kind is .Button | .Field | .Choice | .Switch { e.pad2.file.widgets[i].hot = mix(mut u, id + 34, x, mut y, "Под мышью", e.pad2.file.widgets[i].hot) }
+        if kind is .Bar | .Slider { e.pad2.file.widgets[i].hot = mix(mut u, id + 34, x, mut y, "Заполнение", e.pad2.file.widgets[i].hot) }
+        e.pad2.file.widgets[i].clear = row(mut u, id + 38, x, mut y, "Непрозрачность", e.pad2.file.widgets[i].clear, 0.005, 0.0, 1.0)
+        e.pad2.file.widgets[i].round = row(mut u, id + 39, x, mut y, "Скругление", e.pad2.file.widgets[i].round, 0.2, 0.0, 500.0)
+        e.pad2.file.widgets[i].edge = row(mut u, id + 40, x, mut y, "Рамка", e.pad2.file.widgets[i].edge, 0.05, 0.0, 40.0)
+        if e.pad2.file.widgets[i].edge > 0.0 { e.pad2.file.widgets[i].edge_color = mix(mut u, id + 41, x, mut y, "Цвет рамки", e.pad2.file.widgets[i].edge_color) }
+        e.pad2.file.widgets[i].shade = row(mut u, id + 45, x, mut y, "Тень", e.pad2.file.widgets[i].shade, 0.01, 0.0, 2.0)
+        if kind is .Button { e.pad2.file.widgets[i].swell = row(mut u, id + 46, x, mut y, "Растёт под мышью", e.pad2.file.widgets[i].swell, 0.002, 0.5, 2.0) }
+    }
+    if (kind is .Picture | .Panel | .Button | .Field | .Choice) && part(mut u, x, mut y, "Картинка", mut e.closed, 65) {
+        u.text(x, y + 3.0, "Файл", engine.DIM)
+        if e.take_from(mut u, x + 104.0, y, u.wide - 104.0, .Pictures, e.pad2.file.widgets[i].picture.clone()) is .Some(f) { e.pad2.file.widgets[i].picture = f }
+        y += 30.0
+        e.pad2.file.widgets[i].picture = words_row(mut u, id + 50, x, mut y, "Или имя со значением: {item.картинка}", e.pad2.file.widgets[i].picture)
+        if !e.pad2.file.widgets[i].picture.is_empty() {
+            e.pad2.file.widgets[i].slice = row(mut u, id + 51, x, mut y, "Края не тянуть", e.pad2.file.widgets[i].slice, 0.2, 0.0, 1000.0)
+        }
+    }
+    if part(mut u, x, mut y, "Когда видно", mut e.closed, 66) {
+        e.pad2.file.widgets[i].when = words_row(mut u, id + 60, x, mut y, "Если: монеты >= 10 (пусто: всегда)", e.pad2.file.widgets[i].when)
+        e.pad2.file.widgets[i].hidden = switch(mut u, x, mut y, "Спрятано, пока не покажет скрипт", e.pad2.file.widgets[i].hidden)
+        e.pad2.file.widgets[i].locked = switch(mut u, x, mut y, "Не хватать мышью здесь", e.pad2.file.widgets[i].locked)
+    }
+}
+
+/// Another way to hold a part; it stays where it is.
+priv fn Editor.hold_part(mut e: Editor, i: u64, across: engine.Hold, along: engine.Hold) {
+    if e.pad2.file.widgets[i].across == across && e.pad2.file.widgets[i].along == along { return }
+    let (_, a, b) = WINDOW_SHAPES[e.pad2.shape]
+    let s = e.pad2.file.lens(a, b).k
+    let lives = e.pad2.file.plain()
+    let none: Vec<f32> = []
+    e.pad2.file.arrange(mut lives, a / s, b / s, none)
+    for n in 0..lives.len() {
+        if lives[n].of != i { continue }
+        let (w, h) = if lives[n].up < 0 { (a / s, b / s) } else { (lives[lives[n].up.to_u64()].w, lives[lives[n].up.to_u64()].h) }
+        let (x, aw) = engine.rehold(e.pad2.file.widgets[i].across, across, e.pad2.file.widgets[i].x, e.pad2.file.widgets[i].w, w)
+        let (y, ah) = engine.rehold(e.pad2.file.widgets[i].along, along, e.pad2.file.widgets[i].y, e.pad2.file.widgets[i].h, h)
+        e.pad2.file.widgets[i].across = across
+        e.pad2.file.widgets[i].along = along
+        e.pad2.file.widgets[i].x = std.f32.round(x)
+        e.pad2.file.widgets[i].w = std.f32.round(aw)
+        e.pad2.file.widgets[i].y = std.f32.round(y)
+        e.pad2.file.widgets[i].h = std.f32.round(ah)
+        return
+    }
+}
+
+/// What a button does.
+priv fn Editor.deed_rows(mut e: Editor, mut u: engine.Ui, i: u64, id: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for t in engine.DEED_TITLES { names.push(t.clone()) }
+    u.text(x, y, "Что делает", engine.DIM)
+    y += 21.0
+    let now = e.pad2.file.widgets[i].deed.number()
+    let turn = u.pick(x, y, u.wide, names, now)
+    y += 32.0
+    if turn != 0 {
+        e.pad2.file.widgets[i].deed = engine.DEEDS[((now.to_i32() + turn + 30) % 15).to_u64()]
+        e.pad2.file.widgets[i].deed_text = ""
+    }
+    let word = e.pad2.file.widgets[i].deed_text.clone()
+    match e.pad2.file.widgets[i].deed {
+        .Open | .Change => { word = name_row(mut u, x, mut y, "Экран", e.pad2.names, word, "не выбран") }
+        .Scene => {
+            let all: Vec<str> = []
+            for s in e.scenes { all.push(engine.level_title(s)) }
+            word = name_row(mut u, x, mut y, "Сцена", all, word, "не выбрана")
+        }
+        .Talk => { word = name_row(mut u, x, mut y, "Диалог", engine.talk_names(), word, "не выбран") }
+        .Film => { word = name_row(mut u, x, mut y, "Катсцена", engine.film_names(), word, "не выбрана") }
+        .Do => { word = words_row(mut u, id + 70, x, mut y, "Действие: монеты -= 5; Дверь.Open()", word) }
+        .Event => { word = words_row(mut u, id + 70, x, mut y, "Сигнал: его слышит Events.On", word) }
+        .Save | .Load => { word = words_row(mut u, id + 70, x, mut y, "Номер или имя сохранения", word) }
+        .Language => { word = words_row(mut u, id + 70, x, mut y, "Язык: en (пусто: следующий)", word) }
+        .Link => { word = words_row(mut u, id + 70, x, mut y, "Адрес: https://...", word) }
+        _ => {}
+    }
+    if word != e.pad2.file.widgets[i].deed_text { e.pad2.file.widgets[i].deed_text = word }
+    u.text(x, y + 3.0, "Звук", engine.DIM)
+    if e.take_from(mut u, x + 104.0, y, u.wide - 104.0, .Sounds, e.pad2.file.widgets[i].sound.clone()) is .Some(f) { e.pad2.file.widgets[i].sound = f }
+    y += 32.0
+}

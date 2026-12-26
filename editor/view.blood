@@ -1,0 +1,1575 @@
+/// One frame of the editor: panels, handles and mouse work in the 3D view.
+namespace editor
+
+const TIPS: f32 = 26.0
+
+/// Width of the panel on the left; 0 when it is closed.
+pub fn Editor.left(e: Editor) -> f32 { if e.prefs.layout.list { e.prefs.layout.left } else { 0.0 } }
+
+pub fn Editor.right(e: Editor) -> f32 { if e.prefs.layout.values { e.prefs.layout.right } else { 0.0 } }
+
+/// Where the view and the side panels end.
+pub fn Editor.bottom(e: Editor, u: engine.Ui) -> f32 {
+    u.height - (if e.prefs.layout.tips { TIPS } else { 0.0 }) - if e.browser.open { e.prefs.layout.files } else if e.desk.open || e.reel.open { e.prefs.layout.desk } else { 0.0 }
+}
+
+/// Whether the mouse is over the scene and not over a panel.
+pub fn Editor.in_view(e: Editor, u: engine.Ui) -> bool {
+    u.over(e.left(), e.top(), u.width - e.left() - e.right(), e.bottom(u) - e.top())
+}
+
+const EDGE_LEFT: u64 = 5001
+const EDGE_RIGHT: u64 = 5002
+const EDGE_DESK: u64 = 5003
+
+/// The edges of the panels, which can be dragged.
+priv fn Editor.edges(mut e: Editor, mut u: engine.Ui) {
+    let top = e.top()
+    let bottom = e.bottom(u)
+    let edges: [(u64, bool, f32, f32, f32, f32); 3] = [
+        (EDGE_LEFT, e.prefs.layout.list, e.left() - 4.0, top, 7.0, bottom - top)
+        (EDGE_RIGHT, e.prefs.layout.values, u.width - e.right() - 3.0, top, 7.0, bottom - top)
+        (EDGE_DESK, e.desk.open || e.browser.open, 0.0, bottom - 4.0, u.width, 7.0)
+    ]
+    for i in 0..3 {
+        let (id, there, x, y, w, h) = edges[i]
+        if !there { continue }
+        let hot = u.active == 0 && u.over(x, y, w, h)
+        if hot && u.pressed { u.active = id }
+        if hot || u.active == id {
+            if w > h { u.rect(x, y + 2.0, w, 3.0, engine.ACCENT) } else { u.rect(x + 2.0, y, 3.0, h, engine.ACCENT) }
+        }
+        if u.active != id || !u.down { continue }
+        let half = u.width * 0.45
+        if id == EDGE_LEFT { e.prefs.layout.left = std.f32.clamp(u.mouse_x, 140.0, std.f32.max(half, 141.0)) }
+        if id == EDGE_RIGHT { e.prefs.layout.right = std.f32.clamp(u.width - u.mouse_x, 268.0, std.f32.max(half, 269.0)) }
+        if id == EDGE_DESK && e.browser.open { e.prefs.layout.files = std.f32.clamp(u.height - (if e.prefs.layout.tips { TIPS } else { 0.0 }) - u.mouse_y, 150.0, std.f32.max(u.height * 0.7, 151.0)) } else if id == EDGE_DESK { e.prefs.layout.desk = std.f32.clamp(u.height - (if e.prefs.layout.tips { TIPS } else { 0.0 }) - u.mouse_y, 120.0, std.f32.max(u.height * 0.6, 121.0)) }
+    }
+}
+
+pub const AXIS_COLORS: [engine.Rgba; 3] = [
+    engine.Rgba { r: 0.93, g: 0.30, b: 0.32, a: 1.0 },
+    engine.Rgba { r: 0.45, g: 0.80, b: 0.30, a: 1.0 },
+    engine.Rgba { r: 0.30, g: 0.55, b: 0.98, a: 1.0 },
+]
+
+/// Turns world points into UI units.
+@derive(Copy)
+pub struct Projector {
+    priv matrix: engine.Mat4
+    priv width: f32
+    priv height: f32
+}
+
+pub fn Projector.point(p: Projector, v: engine.Vec3) -> Option<engine.Point> {
+    let w = p.matrix.point_w(v)
+    if w < 0.05 { return .None }
+    let c = p.matrix.point(v)
+    .Some(engine.Point { x: (c.x / w + 1.0) * 0.5 * p.width, y: (1.0 - c.y / w) * 0.5 * p.height })
+}
+
+pub fn world_line(mut u: engine.Ui, p: Projector, a: engine.Vec3, b: engine.Vec3, thickness: f32, c: engine.Rgba) {
+    let .Some(pa) = p.point(a) else { return }
+    let .Some(pb) = p.point(b) else { return }
+    u.line(pa, pb, thickness, c)
+}
+
+/// The box around an object.
+priv fn outline(mut u: engine.Ui, p: Projector, e: engine.Entity, c: engine.Rgba) {
+    let m = e.model()
+    let half: [f32; 2] = [-0.5, 0.5]
+    for i in 0..2 {
+        for j in 0..2 {
+            let a = half[i]
+            let b = half[j]
+            world_line(mut u, p, m.point(engine.vec3(-0.5, a, b)), m.point(engine.vec3(0.5, a, b)), 1.5, c)
+            world_line(mut u, p, m.point(engine.vec3(a, -0.5, b)), m.point(engine.vec3(a, 0.5, b)), 1.5, c)
+            world_line(mut u, p, m.point(engine.vec3(a, b, -0.5)), m.point(engine.vec3(a, b, 0.5)), 1.5, c)
+        }
+    }
+}
+
+const RING_STEPS: u64 = 48
+
+priv fn ring_point(center: engine.Vec3, n: engine.Vec3, radius: f32, step: u64) -> engine.Vec3 {
+    let (u, v) = ring_basis(n)
+    let (s, c) = std.f32.sin_cos(std.f32.TAU * step.to_f32() / RING_STEPS.to_f32())
+    center.add(u.scale(c * radius)).add(v.scale(s * radius))
+}
+
+/// Handles keep the same size on the screen at any distance.
+priv fn handle_size(camera: engine.Camera, e: engine.Entity) -> f32 {
+    if camera.flat > 0.0 { return camera.flat * 0.13 }
+    std.f32.max(e.position.sub(camera.position).dot(camera.forward()) * 0.17, 0.01)
+}
+
+/// In 2D things move over x and y and turn around z only.
+priv fn useful(camera: engine.Camera, tool: Tool, axis: u64) -> bool {
+    camera.flat == 0.0 || (tool is .Rotate) == (axis == 2)
+}
+
+/// The handle under the mouse.
+pub fn hovered_handle(p: Projector, camera: engine.Camera, tool: Tool, e: engine.Entity, mouse: engine.Point) -> Option<Handle> {
+    let .Some(center) = p.point(e.position) else { return .None }
+    if !(tool is .Rotate) && mouse.distance(center) < 10.0 { return .Some(.Center) }
+    let axes = handle_axes(tool, e)
+    let size = handle_size(camera, e)
+    let best: Option<Handle> = .None
+    let nearest: f32 = 8.0
+    for i in 0..3 {
+        if !useful(camera, tool, i) { continue }
+        let d = std.f32.INFINITY
+        if tool is .Rotate {
+            for k in 0..RING_STEPS {
+                let a = p.point(ring_point(e.position, axes[i], size, k))
+                let b = p.point(ring_point(e.position, axes[i], size, k + 1))
+                if a is .Some(pa) {
+                    if b is .Some(pb) { d = std.f32.min(d, mouse.to_segment(pa, pb)) }
+                }
+            }
+        } else if p.point(e.position.add(axes[i].scale(size))) is .Some(tip) {
+            d = std.f32.min(mouse.to_segment(center, tip), mouse.distance(tip) - 4.0)
+        }
+        if d < nearest {
+            nearest = d
+            best = .Some(.Axis(i))
+        }
+    }
+    best
+}
+
+priv fn handles(mut u: engine.Ui, p: Projector, camera: engine.Camera, tool: Tool, e: engine.Entity, hot: Option<Handle>) {
+    let .Some(center) = p.point(e.position) else { return }
+    let axes = handle_axes(tool, e)
+    let size = handle_size(camera, e)
+    let bright = engine.Rgba { r: 1.0, g: 0.90, b: 0.30, a: 1.0 }
+    for i in 0..3 {
+        if !useful(camera, tool, i) { continue }
+        let c = if hot == .Some(.Axis(i)) { bright } else { AXIS_COLORS[i] }
+        if tool is .Rotate {
+            for k in 0..RING_STEPS {
+                world_line(mut u, p, ring_point(e.position, axes[i], size, k), ring_point(e.position, axes[i], size, k + 1), 3.0, c)
+            }
+        } else if p.point(e.position.add(axes[i].scale(size))) is .Some(tip) {
+            u.line(center, tip, 4.0, c)
+            u.rect(tip.x - 6.0, tip.y - 6.0, 12.0, 12.0, c)
+        }
+    }
+    if !(tool is .Rotate) {
+        let c = if hot == .Some(.Center) { bright } else { engine.gray(0.95) }
+        u.rect(center.x - 6.0, center.y - 6.0, 12.0, 12.0, c)
+    }
+}
+
+priv fn screen_line(mut u: engine.Ui, at: engine.Point, x1: f32, y1: f32, x2: f32, y2: f32, c: engine.Rgba) {
+    u.line(engine.Point { x: at.x + x1, y: at.y + y1 }, engine.Point { x: at.x + x2, y: at.y + y2 }, 2.0, c)
+}
+
+/// A small sign that shows where a device is.
+priv fn icon(mut u: engine.Ui, at: engine.Point, e: engine.Entity, chosen: bool) {
+    let tint = if e.shape is .Sun | .Lamp | .Spot | .Particles { engine.Rgba { r: e.color.x, g: e.color.y, b: e.color.z } } else { engine.gray(0.95) }
+    if !e.visible { tint = engine.gray(0.5) }
+    let edge = if chosen { engine.Rgba { r: 1.0, g: 0.72, b: 0.20 } } else { engine.gray(0.45) }
+    u.rect(at.x - 14.0, at.y - 14.0, 28.0, 28.0, edge)
+    u.rect(at.x - 12.0, at.y - 12.0, 24.0, 24.0, engine.gray(0.13))
+    match e.shape {
+        .Camera => {
+            u.rect(at.x - 9.0, at.y - 5.0, 12.0, 10.0, tint)
+            screen_line(mut u, at, 4.0, 0.0, 9.0, -5.0, tint)
+            screen_line(mut u, at, 9.0, -5.0, 9.0, 5.0, tint)
+            screen_line(mut u, at, 9.0, 5.0, 4.0, 0.0, tint)
+        }
+        .Sun => {
+            u.rect(at.x - 3.5, at.y - 3.5, 7.0, 7.0, tint)
+            for k in 0..8 {
+                let (s, c) = std.f32.sin_cos(k.to_f32() * std.f32.TAU / 8.0)
+                screen_line(mut u, at, c * 6.0, s * 6.0, c * 10.0, s * 10.0, tint)
+            }
+        }
+        .Lamp => {
+            u.rect(at.x - 5.0, at.y - 8.0, 10.0, 10.0, tint)
+            u.rect(at.x - 3.0, at.y + 3.0, 6.0, 2.0, engine.gray(0.7))
+            u.rect(at.x - 3.0, at.y + 6.0, 6.0, 2.0, engine.gray(0.7))
+        }
+        .Spot => {
+            u.rect(at.x - 3.0, at.y - 9.0, 6.0, 5.0, engine.gray(0.7))
+            for k in 0..5 {
+                let x = (k.to_f32() - 2.0) * 4.0
+                screen_line(mut u, at, x * 0.3, -3.0, x, 9.0, tint)
+            }
+        }
+        .Particles => {
+            let dots: [(f32, f32); 6] = [(0.0, 7.0), (-4.0, 2.0), (3.0, 1.0), (-1.0, -3.0), (6.0, -5.0), (-6.0, -7.0)]
+            for k in 0..6 {
+                let (x, y) = dots[k]
+                u.rect(at.x + x - 1.5, at.y + y - 1.5, 4.0 - k.to_f32() * 0.3, 4.0 - k.to_f32() * 0.3, tint)
+            }
+        }
+        .Speaker => {
+            u.rect(at.x - 9.0, at.y - 3.0, 5.0, 6.0, tint)
+            screen_line(mut u, at, -4.0, -3.0, 1.0, -8.0, tint)
+            screen_line(mut u, at, 1.0, -8.0, 1.0, 8.0, tint)
+            screen_line(mut u, at, 1.0, 8.0, -4.0, 3.0, tint)
+            screen_line(mut u, at, 5.0, -4.0, 5.0, 4.0, tint)
+            screen_line(mut u, at, 9.0, -7.0, 9.0, 7.0, tint)
+        }
+        _ => {
+            screen_line(mut u, at, -8.0, 0.0, 8.0, 0.0, tint)
+            screen_line(mut u, at, 0.0, -8.0, 0.0, 8.0, tint)
+        }
+    }
+}
+
+priv fn circle(mut u: engine.Ui, p: Projector, center: engine.Vec3, n: engine.Vec3, radius: f32, c: engine.Rgba) {
+    for k in 0..RING_STEPS { world_line(mut u, p, ring_point(center, n, radius, k), ring_point(center, n, radius, k + 1), 1.5, c) }
+}
+
+/// What the selected device reaches: the view of a camera, the range of a light or a sound.
+priv fn device_area(mut u: engine.Ui, p: Projector, e: engine.Entity, flat: bool) {
+    let o = e.orientation()
+    let axes = engine.turned_for_plane(e, [o.axis(0), o.axis(1), o.axis(2)], flat)
+    let at = e.position
+    let ahead = axes[2].scale(-1.0)
+    let c = engine.Rgba { r: 1.0, g: 0.86, b: 0.45, a: 0.75 }
+    let z = engine.vec3(0.0, 0.0, 1.0)
+    match e.shape {
+        .Camera => {
+            let k = if flat { e.zoom * 0.5 } else { 4.0 * std.f32.tan(engine.radians(std.f32.clamp(e.angle, 5.0, 150.0)) * 0.5) }
+            let w = k * 16.0 / 9.0
+            let far = if flat { at } else { at.add(ahead.scale(4.0)) }
+            let x = if flat { engine.vec3(1.0, 0.0, 0.0) } else { axes[0] }
+            let y = if flat { engine.vec3(0.0, 1.0, 0.0) } else { axes[1] }
+            let corners: [engine.Vec3; 4] = [
+                far.add(x.scale(-w)).add(y.scale(-k)), far.add(x.scale(w)).add(y.scale(-k))
+                far.add(x.scale(w)).add(y.scale(k)), far.add(x.scale(-w)).add(y.scale(k))
+            ]
+            for i in 0..4 {
+                world_line(mut u, p, corners[i], corners[(i + 1) % 4], 1.5, c)
+                if !flat { world_line(mut u, p, at, corners[i], 1.5, c) }
+            }
+        }
+        .Sun => {
+            world_line(mut u, p, at, at.add(ahead.scale(3.0)), 3.0, c)
+            circle(mut u, p, at, ahead, 0.7, c)
+        }
+        .Lamp | .Speaker => {
+            if e.range <= 0.0 { return }
+            circle(mut u, p, at, z, e.range, c)
+            if !flat {
+                circle(mut u, p, at, engine.vec3(0.0, 1.0, 0.0), e.range, c)
+                circle(mut u, p, at, engine.vec3(1.0, 0.0, 0.0), e.range, c)
+            }
+        }
+        .Spot => {
+            let half = engine.radians(std.f32.clamp(e.angle, 1.0, 179.0)) * 0.5
+            let (s, k) = std.f32.sin_cos(half)
+            let end = at.add(ahead.scale(e.range * k))
+            let r = e.range * s
+            if !flat { circle(mut u, p, end, ahead, r, c) }
+            let sides: u64 = if flat { 2 } else { 4 }
+            for i in 0..sides {
+                // Up and down in 2D, all four sides in 3D.
+                let side = if i % 4 < 2 { axes[1] } else { axes[0] }
+                world_line(mut u, p, at, end.add(side.scale(if i % 2 == 0 { r } else { -r })), 1.5, c)
+            }
+        }
+        .Particles => world_line(mut u, p, at, at.add(axes[1].scale(std.f32.max(e.speed * e.range, 0.5))), 2.0, c)
+        _ => {}
+    }
+}
+
+/// Signs, texts and invisible boxes of the scene; answers the sign under the mouse.
+priv fn Editor.devices(e: Editor, mut u: engine.Ui, p: Projector) -> Option<u64> {
+    let mouse = engine.Point { x: u.mouse_x, y: u.mouse_y }
+    let hit: Option<u64> = .None
+    for i in 0..e.scene.entities.len() {
+        if e.scene.unseen(i) { continue }
+        if !e.scene.entities[i].visible && !e.scene.entities[i].shape.is_device() {
+            if e.selected != .Some(i) { outline(mut u, p, e.scene.entities[i], engine.Rgba { r: 0.40, g: 0.95, b: 0.60, a: 0.6 }) }
+            continue
+        }
+        if !e.scene.entities[i].shape.is_device() || e.scene.entities[i].shape is .Group { continue }
+        if e.scene.entities[i].shape is .Text {
+            engine.world_text(mut u, e.camera, e.scene.entities[i].text, e.scene.entities[i].position, e.scene.entities[i].scale.y, e.scene.entities[i].color)
+            continue
+        }
+        let spot = e.scene.entities[i].position
+        if e.scene.flat() && e.scene.entities[i].shape is .Camera {
+            // On the edge of its picture, out of the way of what it shows.
+            spot.y += e.scene.entities[i].zoom * 0.5
+            if e.selected != .Some(i) { device_area(mut u, p, e.scene.entities[i], true) }
+        }
+        if p.point(spot) is .Some(at) {
+            icon(mut u, at, e.scene.entities[i], e.selected == .Some(i))
+            if mouse.distance(at) < 15.0 && !e.scene.kept_back(i) { hit = .Some(i) }
+        }
+    }
+    hit
+}
+
+/// The cell the brush will paint, and the painting itself.
+priv fn Editor.brush_work(mut e: Editor, mut u: engine.Ui, p: Projector, ray: engine.Ray, free: bool, erase: bool, take: bool) needs { std.sys.Fs } {
+    let .Some(i) = e.selected else {
+        e.brush = false
+        return
+    }
+    if e.scene.entities[i].shape is .Land {
+        e.land_work(mut u, p, ray, i, free, erase)
+        return
+    }
+    if e.scene.entities[i].shape is .Tiles {
+        e.tile_work(mut u, p, ray, i, free, erase, take)
+        return
+    }
+    if !u.down { e.brush_from = .None }
+    if !free { return }
+    let point = engine.vec3(ray.origin.x, ray.origin.y, 0.0)
+    let ghost = e.scene.entities[i].clone()
+    ghost.position = e.brush_cell(point)
+    outline(mut u, p, ghost, if erase { engine.Rgba { r: 1.0, g: 0.35, b: 0.30, a: 1.0 } } else { engine.Rgba { r: 0.45, g: 1.0, b: 0.55, a: 1.0 } })
+    if u.down && u.active == 0 { e.paint(point, erase) }
+}
+
+/// Select, drag handles, and finish drags.
+pub fn Editor.work_in_view(mut e: Editor, mut u: engine.Ui, p: Projector, assets: engine.Assets, ray: engine.Ray, free: bool, snapped: bool, alt: bool) {
+    let mouse = engine.Point { x: u.mouse_x, y: u.mouse_y }
+    let sign = e.devices(mut u, p)
+    let hot: Option<Handle> = .None
+    if e.selected is .Some(i) {
+        if e.drag is .Some(d) {
+            hot = .Some(d.handle)
+        } else if free && u.active == 0 {
+            hot = hovered_handle(p, e.camera, e.tool, e.held(i), mouse)
+        }
+    }
+    if free && u.pressed && u.active == 0 {
+        if hot is .Some(handle) {
+            // With Alt a copy is taken away and the object stays.
+            if alt && e.held_box() is .None {
+                let parents: Vec<i32> = []
+                for k in e.chosen_roots() { parents.push(e.scene.entities[k].parent) }
+                e.put_family(e.taken(), engine.vec3(0.0, 0.0, 0.0), parents)
+            }
+            if e.selected is .Some(i) {
+                e.drag = .Some(Drag { tool: e.tool, handle, start: e.held(i), ray, mouse_x: u.mouse_x, flat: e.camera.flat > 0.0, step: e.prefs.layout.step, turn: e.prefs.layout.turn })
+            }
+        } else {
+            let hit = if sign is .None { e.scene.pick(assets, ray) } else { sign }
+            if e.picking is .None { e.band = .Some(Band { from: mouse, more: snapped }) }
+            if hit is .Some(h) {
+                let whom = if e.picking is .None { e.group_first(h) } else { h }
+                if e.picking is .None && !snapped && e.also.is_empty() {
+                    e.taken = .Some(whom)
+                    e.row_was = e.selected
+                }
+                if snapped { e.choose_more(whom) } else { e.choose(.Some(whom)) }
+            } else if !snapped { e.choose(.None) }
+        }
+    }
+    if e.selected is .Some(i) {
+        if u.down {
+            if e.drag is .Some(d) {
+                let now = e.held(i)
+                d.apply(mut now, ray, u.mouse_x, snapped != e.prefs.layout.snap)
+                e.put_held(i, now)
+            }
+        }
+        if e.scene.entities[i].shape.is_device() && !(e.scene.entities[i].shape is .Text | .Group) {
+            device_area(mut u, p, e.scene.entities[i], e.scene.flat())
+        } else {
+            let shown = e.scene.entities[i].clone()
+            if shown.shape is .Text { shown.scale.x = engine.text_width(shown.text) / engine.LETTER * shown.scale.y }
+            if shown.shape is .Group {
+                if e.scene.bounds(i) is .Some((least, most)) {
+                    let box = engine.Entity.new("", .Cube, least.add(most).scale(0.5))
+                    box.scale = most.sub(least).add(engine.vec3(0.06, 0.06, 0.06))
+                    outline(mut u, p, box, engine.Rgba { r: 0.35, g: 0.75, b: 1.0, a: 0.9 })
+                }
+            } else { outline(mut u, p, shown, engine.Rgba { r: 1.0, g: 0.72, b: 0.20, a: 0.9 }) }
+        }
+        for k in e.also { if k != i && k < e.scene.entities.len() && !(e.scene.entities[k].shape is .Group) { outline(mut u, p, e.scene.entities[k], engine.Rgba { r: 1.0, g: 0.72, b: 0.20, a: 0.45 }) } }
+        e.show_boxes(mut u, p, i)
+        handles(mut u, p, e.camera, e.tool, e.held(i), hot)
+    }
+    if !u.down { e.drag = .None }
+    // Out of the view to the panel on the right: that shows what it showed before.
+    if e.taken is .Some(i) {
+        if e.tow is .None && u.down && e.right() > 0.0 && u.mouse_x > u.width - e.right() {
+            if e.row_was is .Some(before) {
+                if before != i && before < e.scene.entities.len() {
+                    e.tow = .Some(i)
+                    e.selected = .Some(before)
+                    e.band = .None
+                }
+            }
+        } else if !(e.tow is .None) && free {
+            e.tow = .None
+            e.selected = .Some(i)
+        }
+    }
+    e.band_work(mut u, p)
+}
+
+pub fn Editor.pick_tool(mut e: Editor, t: Tool) {
+    e.tool = t
+    e.brush = false
+}
+
+/// Whether a land is chosen.
+pub fn Editor.on_land(e: Editor) -> bool { if e.selected is .Some(i) { e.scene.entities[i].shape is .Land } else { false } }
+
+pub fn Editor.toggle_brush(mut e: Editor) {
+    if e.brush {
+        e.brush = false
+        return
+    }
+    let .Some(i) = e.selected else {
+        e.say("Выбери объект, которым рисовать, и снова нажми B")
+        return
+    }
+    if e.scene.entities[i].shape is .Tiles | .Land {
+        e.brush = true
+        return
+    }
+    if !e.scene.flat() || e.scene.entities[i].shape.is_device() { return }
+    e.brush = true
+    e.say("Кисть: веди левой кнопкой, с Shift стирает. B: закончить")
+}
+
+/// At most `limit` characters of a name.
+pub fn short_name(name: str, limit: u64) -> str {
+    let end: u64 = 0
+    let n: u64 = 0
+    while end < name.len() {
+        if n == limit { return name[0..end] }
+        end += 1
+        while end < name.len() && !name.is_char_boundary(end) { end += 1 }
+        n += 1
+    }
+    name.clone()
+}
+
+pub fn vector(mut u: engine.Ui, id: u64, x: f32, y: f32, title: str, v: engine.Vec3, step: f32) -> engine.Vec3 {
+    u.text(x, y, title, engine.DIM)
+    let w = (u.wide - 8.0) / 3.0
+    let a = u.number(id, x, y + 22.0, w, v.x, step, AXIS_COLORS[0])
+    let b = u.number(id + 1, x + w + 4.0, y + 22.0, w, v.y, step, AXIS_COLORS[1])
+    let c = u.number(id + 2, x + w * 2.0 + 8.0, y + 22.0, w, v.z, step, AXIS_COLORS[2])
+    engine.vec3(a, b, c)
+}
+
+/// The two numbers that matter in 2D.
+priv fn pair(mut u: engine.Ui, id: u64, x: f32, y: f32, title: str, v: engine.Vec3) -> engine.Vec3 {
+    u.text(x, y + 2.0, title, engine.DIM)
+    let w = (u.wide - 84.0) * 0.5
+    let a = u.number(id, x + 80.0, y, w, v.x, 0.02, AXIS_COLORS[0])
+    let b = u.number(id + 1, x + 84.0 + w, y, w, v.y, 0.02, AXIS_COLORS[1])
+    engine.vec3(a, b, v.z)
+}
+
+const PALETTE: [engine.Vec3; 8] = [
+    engine.Vec3 { x: 0.92, y: 0.92, z: 0.92 },
+    engine.Vec3 { x: 0.30, y: 0.31, z: 0.34 },
+    engine.Vec3 { x: 0.90, y: 0.30, z: 0.28 },
+    engine.Vec3 { x: 0.95, y: 0.60, z: 0.22 },
+    engine.Vec3 { x: 0.95, y: 0.82, z: 0.30 },
+    engine.Vec3 { x: 0.38, y: 0.70, z: 0.36 },
+    engine.Vec3 { x: 0.28, y: 0.52, z: 0.94 },
+    engine.Vec3 { x: 0.62, y: 0.42, z: 0.88 },
+]
+
+pub fn clamp_color(c: engine.Vec3) -> engine.Vec3 {
+    engine.vec3(std.f32.clamp(c.x, 0.0, 1.0), std.f32.clamp(c.y, 0.0, 1.0), std.f32.clamp(c.z, 0.0, 1.0))
+}
+
+pub fn or_none(name: str, limit: u64) -> str { if name.is_empty() { "нет" } else { short_name(name, limit) } }
+
+/// How many letters fit into a choice of this row.
+pub fn letters_in(u: engine.Ui) -> u64 { ((u.wide - 76.0 - 56.0) / 8.0).to_u64() }
+
+/// A title and a number at the right edge; answers the number.
+pub fn row(mut u: engine.Ui, id: u64, x: f32, mut y: f32, title: str, v: f32, step: f32, least: f32, most: f32) -> f32 {
+    u.text(x, y + 2.0, title, engine.DIM)
+    let out = u.number(id, x + u.wide - 84.0, y, 84.0, v, step, engine.gray(0.6))
+    y += 28.0
+    std.f32.clamp(out, least, most)
+}
+
+/// The same for whole numbers, changed by arrows.
+priv fn count_row(mut u: engine.Ui, x: f32, mut y: f32, title: str, v: i32, least: i32, most: i32) -> i32 {
+    u.text(x, y + 3.0, title, engine.DIM)
+    let turn = u.choice(x + u.wide - 98.0, y, 98.0, "$v")
+    y += 30.0
+    std.num.max(least, std.num.min(v + turn, most))
+}
+
+/// The title of a part of the panel that can be folded; answers whether it is open.
+pub fn part(mut u: engine.Ui, x: f32, mut y: f32, title: str, mut closed: Vec<bool>, k: u64) -> bool {
+    while closed.len() <= k { closed.push(false) }
+    let over = u.active == 0 && u.over(x, y, u.wide, 24.0)
+    u.rect(x, y, u.wide, 1.0, engine.LINE)
+    u.text(x, y + 6.0, if closed[k] { "+" } else { "-" }, engine.DIM)
+    u.text(x + 16.0, y + 6.0, title, if over { engine.TEXT } else { engine.gray(0.78) })
+    if over && u.pressed {
+        u.active = 1
+        closed[k] = !closed[k]
+    }
+    y += 32.0
+    !closed[k]
+}
+
+/// A wide button that is on or off.
+pub fn switch(mut u: engine.Ui, x: f32, mut y: f32, title: str, on: bool) -> bool {
+    let hit = u.button(x, y, u.wide, title, on)
+    y += 30.0
+    if hit { !on } else { on }
+}
+
+pub fn Editor.color_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    let c = e.scene.entities[i].color
+    e.scene.entities[i].color = clamp_color(vector(mut u, 40, x, y, "Цвет", c, 0.005))
+    for k in 0..8 {
+        let px = x + k.to_f32() * 31.0
+        let swatch = PALETTE[k]
+        u.box(px, y + 52.0, 27.0, 20.0, 5.0, engine.Rgba { r: swatch.x, g: swatch.y, b: swatch.z }, engine.gray(0.35))
+        if u.pressed && u.active == 0 && u.over(px, y + 52.0, 27.0, 20.0) {
+            u.active = 1
+            e.scene.entities[i].color = swatch
+        }
+    }
+    y += 80.0
+}
+
+/// Settings of the scene itself, seen when nothing is selected.
+priv fn Editor.scene_rows(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) needs { std.sys.Fs } {
+    u.text(x, y, "Настройки сцены", engine.TEXT)
+    y += 26.0
+    let title = u.field(902, x, y, u.wide, e.title)
+    e.title = title
+    if u.typing != 902 { e.rename_scene() }
+    y += 32.0
+    let first = e.project.start == e.file
+    if u.button(x, y, u.wide, if first { "Игра начинается с неё" } else { "Начинать игру с неё" }, first) { e.start_here() }
+    y += 36.0
+    let flat = e.scene.flat()
+    u.text(x, y + 3.0, "Вид", engine.DIM)
+    if u.button(x + 76.0, y, 84.0, "3D", !flat) && flat {
+        e.scene.view = .FirstPerson
+        e.set_flat(false)
+    }
+    if u.button(x + 164.0, y, 84.0, "2D", flat) && !flat {
+        e.scene.view = .Flat
+        e.set_flat(true)
+    }
+    y += 34.0
+    if part(mut u, x, mut y, "Готовый вид", mut e.closed, 0) {
+        let w = (u.wide - 4.0) * 0.5
+        for k in 0..8 {
+            if u.button(x + (k % 2).to_f32() * (w + 4.0), y + (k / 2).to_f32() * 30.0, w, engine.LOOKS[k], false) { e.scene.wear(k) }
+        }
+        y += 126.0
+    }
+    if part(mut u, x, mut y, if flat { "Фон" } else { "Небо" }, mut e.closed, 1) {
+        e.scene.sky = clamp_color(vector(mut u, 60, x, y, if flat { "Цвет фона" } else { "Цвет неба" }, e.scene.sky, 0.005))
+        y += 56.0
+        if !flat {
+            u.text(x, y + 3.0, "Скайбокс", engine.DIM)
+            if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Pictures, e.scene.sky_picture) is .Some(next) { e.scene.sky_picture = next }
+            y += 30.0
+            if e.scene.sky_picture.is_empty() {
+                e.scene.clouds = row(mut u, 180, x, mut y, "Облака", e.scene.clouds, 0.005, 0.0, 1.0)
+                e.scene.stars = row(mut u, 181, x, mut y, "Звёзды", e.scene.stars, 0.005, 0.0, 3.0)
+            } else {
+                e.scene.sky_turn = row(mut u, 182, x, mut y, "Повернуть", e.scene.sky_turn, 0.5, -360.0, 360.0)
+                e.scene.sky_power = row(mut u, 183, x, mut y, "Яркость неба", e.scene.sky_power, 0.005, 0.0, 5.0)
+            }
+        }
+    }
+    if !flat && part(mut u, x, mut y, "Туман и тени", mut e.closed, 2) {
+        e.scene.fog = switch(mut u, x, mut y, if e.scene.fog { "Туман: есть" } else { "Туман: нет" }, e.scene.fog)
+        if e.scene.fog {
+            e.scene.fog_power = row(mut u, 184, x, mut y, "Густота", e.scene.fog_power, 0.01, 0.0, 100.0)
+            e.scene.fog_own = switch(mut u, x, mut y, if e.scene.fog_own { "Цвет тумана: свой" } else { "Цвет тумана: как у неба" }, e.scene.fog_own)
+            if e.scene.fog_own {
+                e.scene.fog_color = clamp_color(vector(mut u, 185, x, y, "Цвет тумана", e.scene.fog_color, 0.005))
+                y += 56.0
+            }
+        }
+        y += 4.0
+        let kinds: [str; 4] = ["Чёткие", "Мягкие", "Живые", "Мульт"]
+        let wide = (u.wide - 12.0) / 4.0
+        for k in 0..4 {
+            if u.button(x + k.to_f32() * (wide + 4.0), y, wide, kinds[k], false) {
+                e.scene.shadow_kind(k)
+                e.say(["Тени с резким краем", "Тени с ровным мягким краем", "У ног резкие, дальше мягче, как в жизни", "Резкие цветные тени, как в мультике"][k])
+            }
+        }
+        y += 32.0
+        e.scene.shadow_soft = row(mut u, 188, x, mut y, "Мягкость теней", e.scene.shadow_soft, 0.01, 0.0, 10.0)
+        e.scene.shadow_dark = row(mut u, 189, x, mut y, "Темнота теней", e.scene.shadow_dark, 0.005, 0.0, 1.0)
+        e.scene.shadow_far = row(mut u, 194, x, mut y, "Дальность теней", e.scene.shadow_far, 0.5, 5.0, 600.0)
+        e.scene.shadow_live = switch(mut u, x, mut y, if e.scene.shadow_live { "Чем дальше, тем мягче: да" } else { "Чем дальше, тем мягче: нет" }, e.scene.shadow_live)
+        e.scene.shadow_color = clamp_color(vector(mut u, 195, x, y, "Цвет теней", e.scene.shadow_color, 0.005))
+        y += 56.0
+        e.scene.corners = row(mut u, 190, x, mut y, "Тени в углах", e.scene.corners, 0.005, 0.0, 2.0)
+    }
+    if part(mut u, x, mut y, "Звук места", mut e.closed, 33) {
+        let rooms: [(str, f32, f32, f32); 6] = [("Обычный", 0.0, 0.6, 0.0), ("Комната", 0.18, 0.2, 0.0), ("Зал", 0.35, 0.7, 0.0), ("Пещера", 0.6, 0.95, 0.0), ("Под водой", 0.3, 0.5, 0.7), ("За стеной", 0.15, 0.3, 0.55)]
+        let half = u.half()
+        for k in 0..6 {
+            if u.button(x + (k % 2).to_f32() * (half + 4.0), y + (k / 2).to_f32() * 30.0, half, rooms[k].0, e.scene.reverb == rooms[k].1 && e.scene.muffle == rooms[k].3) {
+                e.scene.reverb = rooms[k].1
+                e.scene.reverb_size = rooms[k].2
+                e.scene.muffle = rooms[k].3
+            }
+        }
+        y += 94.0
+        e.scene.reverb = row(mut u, 196, x, mut y, "Эхо", e.scene.reverb, 0.005, 0.0, 1.0)
+        e.scene.reverb_size = row(mut u, 197, x, mut y, "Размер места", e.scene.reverb_size, 0.005, 0.0, 1.0)
+        e.scene.muffle = row(mut u, 198, x, mut y, "Приглушить", e.scene.muffle, 0.005, 0.0, 1.0)
+    }
+    e.scene.ambient = row(mut u, 63, x, mut y, "Общий свет", e.scene.ambient, 0.005, 0.0, 4.0)
+    if flat {
+        let above = switch(mut u, x, mut y, if e.scene.gravity == 0.0 { "Вид сверху, без тяжести" } else { "Вид сбоку, с тяжестью" }, e.scene.gravity == 0.0)
+        if above != (e.scene.gravity == 0.0) { e.scene.gravity = if above { 0.0 } else { 20.0 } }
+    }
+    if !flat || e.scene.gravity != 0.0 {
+        // Zero in 2D means a view from above, so it is not reached by dragging.
+        e.scene.gravity = row(mut u, 64, x, mut y, "Тяжесть", e.scene.gravity, 0.05, if flat { 0.5 } else { 0.0 }, 60.0)
+    }
+    e.scene.pixels = switch(mut u, x, mut y, if e.scene.pixels { "Пиксели: чёткие" } else { "Пиксели: сглажены" }, e.scene.pixels)
+    y += 4.0
+    let open = part(mut u, x, mut y, "Обработка картинки", mut e.closed, 3)
+    if open {
+    e.scene.bloom = row(mut u, 93, x, mut y, "Ореолы", e.scene.bloom, 0.005, 0.0, 3.0)
+    e.scene.exposure = row(mut u, 94, x, mut y, "Яркость", e.scene.exposure, 0.005, 0.0, 5.0)
+    e.scene.contrast = row(mut u, 95, x, mut y, "Контраст", e.scene.contrast, 0.005, 0.0, 3.0)
+    e.scene.saturation = row(mut u, 96, x, mut y, "Насыщенность", e.scene.saturation, 0.005, 0.0, 3.0)
+    e.scene.vignette = row(mut u, 97, x, mut y, "Тёмные края", e.scene.vignette, 0.005, 0.0, 1.0)
+    if !flat { e.scene.rays = row(mut u, 191, x, mut y, "Лучи солнца", e.scene.rays, 0.005, 0.0, 3.0) }
+    e.scene.film = row(mut u, 192, x, mut y, "Как в кино", e.scene.film, 0.005, 0.0, 1.0)
+    e.scene.tint = vector(mut u, 193, x, y, "Оттенок всего", e.scene.tint, 0.005)
+    y += 56.0
+    u.text(x, y + 3.0, "Экран", engine.DIM)
+    if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Shaders, e.scene.screen) is .Some(next) {
+        e.scene.screen = next
+        e.scene.screen_knobs = []
+    }
+    y += 30.0
+    if !e.scene.screen.is_empty() {
+        let name = e.scene.screen.clone()
+        let knobs = std.mem.replace(mut e.scene.screen_knobs, [])
+        e.knob_rows(mut u, name, mut knobs, 3000, x, mut y)
+        e.scene.screen_knobs = move knobs
+    }
+    }
+    y += 10.0
+    if u.button(x, y, u.half(), "Копия сцены", false) { e.copy_scene() }
+    if u.button(x + u.half() + 4.0, y, u.half(), if e.sure > 0.0 { "Точно?" } else { "Удалить" }, e.sure > 0.0) {
+        if e.sure > 0.0 {
+            e.sure = 0.0
+            e.delete_scene()
+            e.before = .None
+        } else { e.sure = 3.0 }
+    }
+    y += 34.0
+}
+
+priv fn kind_has_no_switch(s: engine.Shape) -> bool { s is .Empty }
+
+/// Settings that only one kind of device has.
+priv fn Editor.device_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    let flat = e.scene.flat()
+    let on = e.scene.entities[i].visible
+    match e.scene.entities[i].shape {
+        .Camera => {
+            u.text(x, y + 3.0, "Режим", engine.DIM)
+            // Turning with the mouse is what scripts do; old scenes keep what they have.
+            let old = e.scene.entities[i].watch is .Eyes | .Behind
+            let all: Vec<engine.Watch> = [.Fixed, .Follow]
+            if old { all.push(e.scene.entities[i].watch) }
+            let ways: Vec<str> = []
+            let at: u64 = 0
+            for k in 0..all.len() {
+                if all[k] == e.scene.entities[i].watch { at = k }
+                ways.push(all[k].title())
+            }
+            let turn = u.pick(x + 76.0, y, u.wide - 76.0, ways, at)
+            y += 30.0
+            if turn != 0 { e.scene.entities[i].watch = all[(at.to_i32() + turn).to_u64()] }
+            if old && u.button(x, y, u.wide, "Заменить на скрипт камеры", false) { e.camera_to_script(i) }
+            if old { y += 30.0 }
+            if !(e.scene.entities[i].watch is .Fixed) {
+                let name = e.scene.entities[i].target.clone()
+                let waits = e.picking == .Some(i)
+                let line = if waits { "Щёлкни по объекту..." } else if name.is_empty() { "За кем смотреть?" } else { short_name("За кем: $name", 26) }
+                if e.towed(mut u, x, y, u.wide) is .Some(k) { if k != i { e.scene.entities[i].target = e.only_name(k) } } else if u.button(x, y, u.wide, line, waits || name.is_empty()) {
+                    e.picking = if waits { .None } else { .Some(i) }
+                }
+                y += 30.0
+            }
+            u.text(x, y + 3.0, "Экран", engine.DIM)
+            let side = u.pick(x + 76.0, y, u.wide - 76.0, engine.PANE_TITLES, e.scene.entities[i].part.number())
+            if side != 0 { e.scene.entities[i].part = engine.Pane.of(((e.scene.entities[i].part.number().to_i32() + side + 9) % 9).to_u64()) }
+            y += 30.0
+            if flat {
+                e.scene.entities[i].zoom = row(mut u, 65, x, mut y, "Высота кадра", e.scene.entities[i].zoom, 0.05, 0.5, 1000.0)
+            } else {
+                e.scene.entities[i].angle = row(mut u, 66, x, mut y, "Угол обзора, °", e.scene.entities[i].angle, 0.2, 5.0, 150.0)
+                if e.scene.entities[i].watch is .Behind { e.scene.entities[i].zoom = row(mut u, 65, x, mut y, "Расстояние", e.scene.entities[i].zoom, 0.02, 0.5, 100.0) }
+            }
+            if u.button(x, y, u.wide, "Поставить как я сейчас вижу", false) {
+                e.scene.entities[i].position = e.camera.position
+                if flat { e.scene.entities[i].zoom = e.camera.flat } else {
+                    let k = 180.0 / std.f32.PI
+                    e.scene.entities[i].rotation = engine.vec3(e.camera.pitch * k, wrap_degrees(-e.camera.yaw * k), 0.0)
+                }
+            }
+            y += 30.0
+            if u.button(x, y, u.wide, "Посмотреть через неё", false) {
+                let o = e.scene.entities[i].orientation()
+                let c = engine.camera_from(e.scene.entities[i], e.scene.entities[i].position, o.axis(2), flat)
+                c.fov = e.camera.fov
+                e.camera = c
+            }
+            y += 30.0
+        }
+        .Sun => {
+            e.scene.entities[i].power = row(mut u, 67, x, mut y, "Яркость", e.scene.entities[i].power, 0.01, 0.0, 20.0)
+            if !flat { e.light_shadow_rows(mut u, i, x, mut y) }
+        }
+        .Lamp | .Spot => {
+            e.scene.entities[i].power = row(mut u, 67, x, mut y, "Яркость", e.scene.entities[i].power, 0.01, 0.0, 100.0)
+            e.scene.entities[i].range = row(mut u, 68, x, mut y, "Достаёт на", e.scene.entities[i].range, 0.05, 0.1, 1000.0)
+            if e.scene.entities[i].shape is .Spot { e.scene.entities[i].angle = row(mut u, 66, x, mut y, "Ширина луча, °", e.scene.entities[i].angle, 0.2, 1.0, 179.0) }
+            if !flat { e.light_shadow_rows(mut u, i, x, mut y) }
+        }
+        .Particles => e.effect_rows(mut u, i, x, mut y)
+        .Speaker => {
+            u.text(x, y + 3.0, "Звук", engine.DIM)
+            if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Sounds, e.scene.entities[i].sound) is .Some(next) { e.scene.entities[i].sound = next }
+            y += 30.0
+            e.scene.entities[i].power = row(mut u, 67, x, mut y, "Громкость", e.scene.entities[i].power, 0.005, 0.0, 1.0)
+            e.scene.entities[i].range = row(mut u, 68, x, mut y, "Слышно на (0: везде)", e.scene.entities[i].range, 0.05, 0.0, 1000.0)
+            e.scene.entities[i].loops = switch(mut u, x, mut y, if e.scene.entities[i].loops { "По кругу" } else { "Один раз" }, e.scene.entities[i].loops)
+        }
+        .Text => {
+            e.scene.entities[i].text = u.field(903, x, y, u.wide, e.scene.entities[i].text)
+            y += 32.0
+            let size = row(mut u, 71, x, mut y, "Высота букв", e.scene.entities[i].scale.y, 0.005, 0.05, 50.0)
+            e.scene.entities[i].scale.y = size
+        }
+        _ => {}
+    }
+    if !(kind_has_no_switch(e.scene.entities[i].shape)) {
+        e.scene.entities[i].visible = switch(mut u, x, mut y, if on { "Включено" } else { "Выключено" }, on)
+    }
+}
+
+/// Shadows of a light.
+priv fn Editor.light_shadow_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    u.text(x, y + 3.0, "Тени", engine.DIM)
+    let now: u64 = match e.scene.entities[i].casts { .Auto => 0, .On => 1, .Off => 2 }
+    let turn = u.pick(x + 76.0, y, u.wide - 76.0, ["сами решают", "бросает", "не бросает"], now)
+    y += 30.0
+    if turn != 0 { e.scene.entities[i].casts = [engine.Casting.Auto, .On, .Off][(now.to_i32() + turn).to_u64() % 3] }
+    if !(e.scene.entities[i].casts is .Off) { e.scene.entities[i].shadow_soft = row(mut u, 69, x, mut y, "Мягкость тени", e.scene.entities[i].shadow_soft, 0.01, 0.0, 7.5) }
+}
+
+/// The picture of an object, and for sprites its animation.
+pub fn Editor.picture_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    let sprite = e.scene.entities[i].shape is .Sprite
+    u.text(x, y + 3.0, "Картинка", engine.DIM)
+    let picture = e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Pictures, e.scene.entities[i].texture)
+    y += 30.0
+    if picture is .Some(next) {
+        let had = !e.scene.entities[i].texture.is_empty()
+        e.scene.entities[i].texture = next
+        // The color tints the picture, so start from white.
+        if !had && !e.scene.entities[i].texture.is_empty() { e.scene.entities[i].color = engine.vec3(1.0, 1.0, 1.0) }
+        if sprite {
+            e.scene.entities[i].cols = 1
+            e.scene.entities[i].rows = 1
+            e.scene.entities[i].frame = 0
+            e.fit = .Some(i)
+        }
+    }
+    if e.scene.entities[i].texture.is_empty() || e.scene.entities[i].shape is .Model | .Particles { return }
+    if !sprite {
+        e.scene.entities[i].tile = row(mut u, 52, x, mut y, "Повтор картинки", e.scene.entities[i].tile, 0.01, 0.0, 10.0)
+        return
+    }
+    let cols = count_row(mut u, x, mut y, "Кадров в ряд", e.scene.entities[i].cols, 1, 64)
+    let rows = count_row(mut u, x, mut y, "Рядов", e.scene.entities[i].rows, 1, 64)
+    if cols != e.scene.entities[i].cols || rows != e.scene.entities[i].rows {
+        e.scene.entities[i].cols = cols
+        e.scene.entities[i].rows = rows
+        e.fit = .Some(i)
+    }
+    if cols * rows > 1 {
+        e.scene.entities[i].frame = count_row(mut u, x, mut y, "Кадр", std.num.min(e.scene.entities[i].frame, cols * rows - 1), 0, cols * rows - 1)
+        e.scene.entities[i].fps = row(mut u, 72, x, mut y, "Кадров в секунду", e.scene.entities[i].fps, 0.05, 0.0, 60.0)
+        if e.scene.entities[i].fps > 0.0 {
+            e.scene.entities[i].frames = count_row(mut u, x, mut y, "Сколько (0: все)", e.scene.entities[i].frames, 0, cols * rows)
+        }
+    }
+    e.scene.entities[i].flip = switch(mut u, x, mut y, "Отразить", e.scene.entities[i].flip)
+}
+
+/// Red words broken into lines that fit.
+priv fn complaint(mut u: engine.Ui, x: f32, mut y: f32, text: str) {
+    let red = engine.RED
+    let row = ""
+    for w in text.split(" ") {
+        if engine.text_width(row) + engine.text_width(w) > u.wide - 12.0 {
+            u.text(x, y, row, red)
+            y += 20.0
+            row = ""
+        }
+        row = "$row$w "
+    }
+    u.text(x, y, row, red)
+    y += 26.0
+}
+
+/// Shine, metal, own light, and the shader.
+priv fn Editor.material_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    if !e.scene.flat() && !(e.scene.entities[i].shape is .Sprite) {
+        if part(mut u, x, mut y, "Материал", mut e.closed, 4) {
+            let w = (u.wide - 4.0) * 0.5
+            for k in 0..8 {
+                if u.button(x + (k % 2).to_f32() * (w + 4.0), y + (k / 2).to_f32() * 30.0, w, engine.MATERIALS[k], false) { e.scene.entities[i].wear(k) }
+            }
+            y += 126.0
+        }
+        e.scene.entities[i].shine = row(mut u, 90, x, mut y, "Блеск", e.scene.entities[i].shine, 0.005, 0.0, 1.0)
+        e.scene.entities[i].metal = row(mut u, 91, x, mut y, "Металл", e.scene.entities[i].metal, 0.005, 0.0, 1.0)
+        if !e.scene.entities[i].texture.is_empty() || e.scene.entities[i].shape is .Model { e.scene.entities[i].bump = row(mut u, 89, x, mut y, "Рельеф", e.scene.entities[i].bump, 0.01, 0.0, 5.0) }
+    }
+    e.scene.entities[i].alpha = row(mut u, 933, x, mut y, "Непрозрачность", e.scene.entities[i].alpha, 0.004, 0.0, 1.0)
+    if !e.scene.entities[i].texture.is_empty() && !(e.scene.entities[i].shape is .Sprite) {
+        e.scene.entities[i].flow_x = row(mut u, 934, x, mut y, "Картинка едет вбок", e.scene.entities[i].flow_x, 0.004, -20.0, 20.0)
+        e.scene.entities[i].flow_y = row(mut u, 935, x, mut y, "Картинка едет вверх", e.scene.entities[i].flow_y, 0.004, -20.0, 20.0)
+    }
+    e.scene.entities[i].light = row(mut u, 92, x, mut y, "Светится сам", e.scene.entities[i].light, 0.01, 0.0, 20.0)
+    u.text(x, y + 3.0, "Шейдер", engine.DIM)
+    if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Shaders, e.scene.entities[i].shader) is .Some(next) {
+        e.scene.entities[i].shader = next
+        e.scene.entities[i].knobs = []
+    }
+    y += 30.0
+    let name = e.scene.entities[i].shader.clone()
+    // Those made by materials are changed in their window.
+    if name.is_empty() || name.starts_with("${engine.MADE_SHADERS}/") { return }
+    let knobs = std.mem.replace(mut e.scene.entities[i].knobs, [])
+    e.knob_rows(mut u, name, mut knobs, 2000, x, mut y)
+    e.scene.entities[i].knobs = move knobs
+}
+
+/// The settings of a shader, its mistakes, and a button that opens it.
+priv fn Editor.knob_rows(mut e: Editor, mut u: engine.Ui, name: str, mut values: Vec<engine.Setting>, first_id: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    if u.button(x, y, u.wide, "Править шейдер", false) {
+        let dir = engine.SHADER_DIR
+        e.wants = .Some(Wanted { path: "$dir/$name", folder: false })
+    }
+    y += 30.0
+    for l in 0..e.looks.len() {
+        if e.looks[l].name != name { continue }
+        if !e.looks[l].error.is_empty() {
+            complaint(mut u, x, mut y, e.looks[l].error)
+            return
+        }
+        for k in 0..e.looks[l].knobs.len() {
+            let title = e.looks[l].knobs[k].name.clone()
+            let now = engine.knob_value(e.looks[l].knobs[k], values)
+            let next = now.clone()
+            let id = first_id + k * 4
+            match e.looks[l].knobs[k].kind {
+                .Number => {
+                    let v = (std.num.parse_f64(now) ?? 0.0).to_f32()
+                    let to = row(mut u, id, x, mut y, short_name(title, 16), v, std.f32.max(std.f32.abs(v) * 0.005, 0.005), -100_000.0, 100_000.0)
+                    if to != v { next = std.text.fmt_f32_fixed(to, 3) }
+                }
+                .Color => {
+                    let v = engine.numbers_in(now)
+                    let to = vector(mut u, id, x, y, short_name(title, 26), v, 0.005)
+                    y += 50.0
+                    if to != v {
+                        let a = std.text.fmt_f32_fixed(to.x, 3)
+                        let b = std.text.fmt_f32_fixed(to.y, 3)
+                        let c = std.text.fmt_f32_fixed(to.z, 3)
+                        next = "$a $b $c"
+                    }
+                }
+                .Picture => {
+                    u.text(x, y + 3.0, short_name(title, 8), engine.DIM)
+                    if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Pictures, now) is .Some(other) { next = other }
+                    y += 30.0
+                }
+            }
+            if next != now { put_setting(mut values, title, next) }
+        }
+    }
+}
+
+priv fn put_setting(mut list: Vec<engine.Setting>, name: str, value: str) {
+    for x in mut list {
+        if x.name == name {
+            x.value = value.clone()
+            return
+        }
+    }
+    list.push(engine.Setting { name: name.clone(), value: value.clone() })
+}
+
+/// Physics and the tag.
+/// Everything about the look of an object: color, picture and matter.
+pub fn Editor.look_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    e.color_rows(mut u, i, x, mut y)
+    y += 4.0
+    e.picture_rows(mut u, i, x, mut y)
+    e.material_rows(mut u, i, x, mut y)
+}
+
+priv fn Editor.physics_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    u.text(x, y + 3.0, "Физика", engine.DIM)
+    let all: [engine.Body; 4] = [.Static, .Dynamic, .Walker, .Ghost]
+    let at: i32 = 0
+    for k in 0..4 { if all[k] == e.scene.entities[i].body { at = k.to_i32() } }
+    let titles: [str; 4] = ["Стоит", "Падает", "Ходит", "Сквозной"]
+    let turn = u.pick(x + 76.0, y, u.wide - 76.0, titles, at.to_u64())
+    if turn != 0 {
+        e.scene.entities[i].body = all[((at + turn + 4) % 4).to_u64()]
+        // A map only stands, or lets everything through.
+        if e.scene.entities[i].shape is .Tiles { e.scene.entities[i].body = if at == 3 { .Static } else { .Ghost } }
+        if e.scene.entities[i].body is .Walker && e.scene.entities[i].script.is_empty() { e.say("Чтобы ходил, дай ему скрипт: Player3D.js, Player2D.js или PlayerTop.js") }
+    }
+    y += 30.0
+    u.text(x, y + 3.0, "Метка", engine.DIM)
+    e.scene.entities[i].tag = u.field(904, x + 76.0, y, u.wide - 76.0, e.scene.entities[i].tag)
+    y += 30.0
+}
+
+priv fn Editor.inspector(mut e: Editor, mut u: engine.Ui, wheel: i32) needs { std.sys.Fs } {
+    let wide = e.right()
+    if wide <= 0.0 { return }
+    let left = u.width - wide
+    let top = e.top()
+    let bottom = e.bottom(u)
+    u.rect(left, top, wide, bottom - top, engine.PANEL)
+    u.rect(left, top, 1.0, bottom - top, engine.LINE)
+    let x = left + 10.0
+    let y = top + 6.0 - e.inspector_scroll
+    u.wide = wide - 20.0
+    u.clip = top
+    // Rows below the panel lie under the animation.
+    u.floor = bottom
+    if e.selected is .Some(i) {
+        e.object_rows(mut u, i, x, mut y)
+    } else {
+        e.scene_rows(mut u, x, mut y)
+    }
+    u.clip = 0.0
+    u.floor = 100_000.0
+    // How far the panel can be scrolled.
+    let hidden = y + e.inspector_scroll + 4.0 - bottom
+    let to = if u.over(left, top, wide, bottom - top) { e.inspector_scroll - wheel.to_f32() * 40.0 } else { e.inspector_scroll }
+    e.inspector_scroll = std.f32.clamp(to, 0.0, std.f32.max(hidden, 0.0))
+}
+
+/// The animation an object starts with.
+priv fn Editor.clip_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    if e.scene.entities[i].shape is .Camera | .Speaker { return }
+    u.text(x, y + 3.0, "Анимация", engine.DIM)
+    let next = e.take_from(mut u, x + 86.0, y, u.wide - 86.0, .Clips, e.scene.entities[i].clip)
+    y += 30.0
+    let .Some(name) = next else { return }
+    e.scene.entities[i].clip = name
+    e.desk.owner = .None
+}
+
+/// A ribbon that stays behind the object when it moves.
+priv fn Editor.trail_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    if !part(mut u, x, mut y, "След", mut e.closed, 11) { return }
+    let on = e.scene.entities[i].trail > 0.0
+    let now = switch(mut u, x, mut y, if on { "След есть, виден в игре" } else { "Следа нет" }, on)
+    if now != on { e.scene.entities[i].trail = if now { 0.6 } else { 0.0 } }
+    if !now { return }
+    e.scene.entities[i].trail = row(mut u, 930, x, mut y, "Держится, с", e.scene.entities[i].trail, 0.01, 0.05, 30.0)
+    e.scene.entities[i].trail_width = row(mut u, 931, x, mut y, "Ширина", e.scene.entities[i].trail_width, 0.01, 0.01, 100.0)
+    e.scene.entities[i].trail_color = clamp_color(vector(mut u, 932, x, y, "Цвет следа", e.scene.entities[i].trail_color, 0.005))
+    y += 52.0
+    e.scene.entities[i].trail_glow = switch(mut u, x, mut y, "Светится", e.scene.entities[i].trail_glow)
+}
+
+priv fn Editor.object_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    let flat = e.scene.flat()
+    let kind = e.scene.entities[i].shape
+    let title = u.field(901, x, y - 1.0, u.wide, e.scene.entities[i].name)
+    if u.typing == 901 && e.renamed is .None { e.renamed = .Some((i, e.scene.entities[i].name.clone())) }
+    e.scene.entities[i].name = move title
+    if u.typing != 901 {
+        if e.renamed.clone() is .Some((k, old)) {
+            e.renamed = .None
+            if k < e.scene.entities.len() { e.follow_name(k, old) }
+        }
+    }
+    y += 26.0
+    let many = e.chosen().len()
+    if many > 1 {
+        u.text(x, y + 2.0, "Меняем все: $many", engine.DIM)
+        if u.button(x + u.half() + 4.0, y, u.half(), "Сгруппировать", false) {
+            e.group()
+            return
+        }
+        y += 30.0
+    }
+    if e.scene.entities[i].parent_index() is .Some(p) {
+        let above = e.scene.entities[p].name.clone()
+        if u.button(x, y, u.half(), short_name("В: $above", (u.half() / 8.0).to_u64()), false) {
+            e.choose(.Some(p))
+            return
+        }
+        if u.button(x + u.half() + 4.0, y, u.half(), "Вынести", false) { e.move_under(.None) }
+        y += 30.0
+    }
+    if flat {
+        e.scene.entities[i].position = pair(mut u, 10, x, y, "Место", e.scene.entities[i].position)
+        y += 28.0
+        if !(kind is .Lamp | .Speaker | .Text | .Camera) {
+            let turn = e.scene.entities[i].rotation.z
+            u.text(x, y + 2.0, "Поворот", engine.DIM)
+            let to = u.number(22, x + 80.0, y, 82.0, turn, 0.5, AXIS_COLORS[2])
+            e.scene.entities[i].rotation.z = if u.active == 22 { wrap_degrees(to) } else { to }
+            y += 28.0
+        }
+        if !kind.is_device() || kind is .Group {
+            e.scene.entities[i].scale = engine.sane_scale(pair(mut u, 30, x, y, "Размер", e.scene.entities[i].scale))
+            y += 28.0
+        }
+        y += 4.0
+    } else {
+        e.scene.entities[i].position = vector(mut u, 10, x, y, "Положение", e.scene.entities[i].position, 0.02)
+        y += 50.0
+        if !(kind is .Lamp | .Speaker | .Text) {
+            let r = vector(mut u, 20, x, y, "Поворот, °", e.scene.entities[i].rotation, 0.5)
+            e.scene.entities[i].rotation = if u.active >= 20 && u.active < 23 {
+                engine.vec3(wrap_degrees(r.x), wrap_degrees(r.y), wrap_degrees(r.z))
+            } else { r }
+            y += 50.0
+        }
+        if !kind.is_device() || kind is .Group {
+            e.scene.entities[i].scale = engine.sane_scale(vector(mut u, 30, x, y, "Размер", e.scene.entities[i].scale, 0.02))
+            y += 50.0
+        }
+    }
+    // Things with a material get their look from it.
+    let worn = false
+    if !flat && !kind.is_device() && !(kind is .Tiles | .Land | .Sprite) {
+        worn = e.wear_rows(mut u, i, x, mut y)
+        if !(e.panel is .Closed) { return }
+    }
+    if !worn && !(kind is .Camera | .Speaker | .Empty | .Group) && e.scene.entities[i].effect.is_empty() { e.color_rows(mut u, i, x, mut y) }
+    y += 4.0
+    if kind is .Model {
+        u.text(x, y + 3.0, "Модель", engine.DIM)
+        if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Models, e.scene.entities[i].model) is .Some(next) {
+            if !next.is_empty() {
+                e.scene.entities[i].model = next
+                e.fit = .Some(i)
+            }
+        }
+        y += 30.0
+    }
+    e.clip_rows(mut u, i, x, mut y)
+    if kind is .Land {
+        e.land_rows(mut u, i, x, mut y)
+        if e.selected != .Some(i) { return }
+    } else if kind is .Tiles { e.tile_rows(mut u, i, x, mut y) } else if worn { } else if !kind.is_device() || (kind is .Particles && e.scene.entities[i].effect.is_empty()) { e.picture_rows(mut u, i, x, mut y) }
+    if !worn && !kind.is_device() && !(kind is .Land) { e.material_rows(mut u, i, x, mut y) }
+    if flat || kind is .Sprite { e.scene.entities[i].order = count_row(mut u, x, mut y, "Слой", e.scene.entities[i].order, -1000, 1000) }
+    if kind.is_device() {
+        e.device_rows(mut u, i, x, mut y)
+    } else {
+        e.physics_rows(mut u, i, x, mut y)
+        if !(kind is .Tiles | .Land) { e.hitbox_rows(mut u, i, x, mut y) }
+        if kind is .Sprite { e.scene.entities[i].round = switch(mut u, x, mut y, if e.scene.entities[i].round { "Касается как круг" } else { "Касается как коробка" }, e.scene.entities[i].round) }
+        let seen = e.scene.entities[i].visible
+        e.scene.entities[i].visible = switch(mut u, x, mut y, if seen { "Видно в игре" } else { "В игре не видно" }, seen)
+        if !flat {
+            u.text(x, y + 3.0, "Тень", engine.DIM)
+            let now: u64 = match e.scene.entities[i].shade { .Usual => 0, .None => 1, .Only => 2 }
+            let turn = u.pick(x + 76.0, y, u.wide - 76.0, ["бросает", "не бросает", "видна только тень"], now)
+            y += 30.0
+            if turn != 0 { e.scene.entities[i].shade = [engine.Shade.Usual, .None, .Only][(now.to_i32() + turn).to_u64() % 3] }
+            let takes = e.scene.entities[i].shaded
+            e.scene.entities[i].shaded = switch(mut u, x, mut y, if takes { "Чужие тени на нём: видны" } else { "Чужие тени на нём: не видны" }, takes)
+        }
+    }
+    if !(kind is .Camera | .Speaker | .Sun | .Text | .Tiles | .Land) { e.trail_rows(mut u, i, x, mut y) }
+    y = e.script_rows(mut u, i, x, y)
+    y += 6.0
+    e.copy_rows(mut u, x, mut y)
+    if u.button(x, y, u.half(), "Копия", false) { e.duplicate() }
+    if u.button(x + u.half() + 4.0, y, u.half(), "Удалить", false) { e.delete() }
+    y += 30.0
+}
+
+/// The fields of one script of an object. The script being shown is in the first place for this time.
+priv fn Editor.field_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32, n: u64) needs { std.sys.Fs } {
+    if n >= e.script.len() { return }
+    if e.script[n].name == e.scene.entities[i].script {
+        if e.script[n].error is .Some(bad) {
+            let line = bad.line
+            let red = engine.RED
+            u.text(x, y, "Ошибка, строка $line:", red)
+            y += 20.0
+            // Break the message into lines that fit.
+            let row = ""
+            for w in bad.text.split(" ") {
+                if engine.text_width(row) + engine.text_width(w) > u.wide - 12.0 {
+                    u.text(x, y, row, red)
+                    y += 20.0
+                    row = ""
+                }
+                row = "$row$w "
+            }
+            u.text(x, y, row, red)
+            y += 26.0
+        } else {
+            for k in 0..e.script[n].fields.len() {
+                if !e.script[n].fields[k].shown { continue }
+                let name = e.script[n].fields[k].name.clone()
+                let kind = e.script[n].fields[k].kind.clone()
+                let now = setting_of(e.scene.entities[i], e.script[n], k)
+                let id = 1000 + k + n * 4000
+                u.text(x, y + 2.0, short_name(name, 13), engine.DIM)
+                let next = now.clone()
+                if kind == "bool" {
+                    if u.button(x + u.half() + 4.0, y, u.half(), if now == "true" { "да" } else { "нет" }, now == "true") { next = if now == "true" { "false" } else { "true" } }
+                } else if kind == "string" {
+                    next = u.field(id, x + u.half() + 4.0, y, u.half(), now)
+                    // The name of an object or of a file can be dropped here too.
+                    if e.towed(mut u, x + u.half() + 4.0, y, u.half()) is .Some(k) { next = e.scene.entities[k].name.clone() }
+                    if e.caught(mut u, x + u.half() + 4.0, y, u.half(), [.Sound, .Picture, .Material, .Prefab, .Effect, .Scene]) is .Some(file) { next = file }
+                } else if kind == "float" || kind == "int" || kind == "double" {
+                    // Dragging keeps the exact value here, not the two digits shown.
+                    let v = (std.num.parse_f64(now) ?? 0.0).to_f32()
+                    let to = u.number(id, x + u.half() + 4.0, y, u.half(), v, if kind == "int" { 0.1 } else { 0.05 }, engine.gray(0.6))
+                    if to != v { next = std.text.fmt_f32_fixed(to, 3) }
+                    if kind == "int" && !u.down && v != std.f32.round(v) { next = engine.number_text(std.f32.round(v)) }
+                } else if engine.is_thing_kind(kind) {
+                    let place = "$n#$name"
+                    let waits = e.picking == .Some(i) && e.picking_field == place
+                    let line = if waits { "щёлкни..." } else if now.is_empty() || now == "0" { "нет" } else { short_name(now, ((u.half() - 12.0) / 8.0).to_u64()) }
+                    let given = !now.is_empty() && now != "0"
+                    let wide = if given { u.half() - 28.0 } else { u.half() }
+                    if e.towed(mut u, x + u.half() + 4.0, y, u.half()) is .Some(k) {
+                        e.point_first(i, name, k)
+                        next = now.clone()
+                    } else if u.button(x + u.half() + 4.0, y, wide, line, waits) {
+                        e.picking = if waits { .None } else { .Some(i) }
+                        e.picking_field = place.clone()
+                        if !waits { e.say("Щёлкни по объекту в сцене или в списке. Ещё его можно перетащить сюда из списка") }
+                    }
+                    if given && u.button(x + u.half() * 2.0 - 20.0, y, 24.0, "x", false) { next = "" }
+                } else if kind == "GameObject[]" {
+                    let all: Vec<str> = []
+                    if !now.is_empty() && now != "0" { for part in now.split(",") { all.push(part.trim().clone()) } }
+                    let gone: Option<u64> = .None
+                    for q in 0..all.len() {
+                        y += 28.0
+                        u.box(x + 12.0, y, u.wide - 40.0, 26.0, 5.0, engine.RAISED, engine.LINE)
+                        u.text(x + 20.0, y + 3.0, short_name(all[q], 26), engine.TEXT)
+                        if u.button(x + u.wide - 24.0, y, 24.0, "x", false) { gone = .Some(q) }
+                    }
+                    y += 28.0
+                    let field = "$n#$name[]"
+                    let waits = e.picking == .Some(i) && e.picking_field == field
+                    if e.towed(mut u, x + 12.0, y, u.wide - 12.0) is .Some(k) {
+                        e.point_first(i, "$name[]", k)
+                    } else if u.button(x + 12.0, y, u.wide - 12.0, if waits { "щёлкни по объекту..." } else { "+ объект" }, waits) {
+                        e.picking = if waits { .None } else { .Some(i) }
+                        e.picking_field = move field
+                    }
+                    if gone is .Some(q) {
+                        let _ = try all.remove(q)
+                        next = joined(all)
+                    }
+                } else if engine.item_kind(kind) is .Some(of) && engine.is_plain_kind(of) {
+                    y += 24.0
+                    next = u.long_field(id, x, y, u.wide, if now == "0" { "" } else { now })
+                    if next.is_empty() && now == "0" { next = now.clone() }
+                } else if kind == "Vector3" || kind == "Vector2" || kind == "Color" {
+                    let v = engine.numbers_in(now)
+                    let to = vector(mut u, 1500 + k * 4 + n * 4000, x, y + 1.0, "", v, if kind == "Color" { 0.005 } else { 0.02 })
+                    y += 22.0
+                    if to != v {
+                        let a = std.text.fmt_f32_fixed(to.x, 3)
+                        let b = std.text.fmt_f32_fixed(to.y, 3)
+                        let c = std.text.fmt_f32_fixed(to.z, 3)
+                        next = "$a $b $c"
+                    }
+                } else { u.text(x + 132.0, y + 2.0, "только в скрипте", engine.DIM) }
+                if next != now { set_setting(mut e.scene.entities[i], name, next) }
+                y += 28.0
+            }
+        }
+    }
+}
+
+/// The script of an object and its public fields; answers where the next row goes.
+priv fn Editor.script_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, top: f32) -> f32 needs { std.sys.Fs } {
+    let y = top
+    let cx = x + 76.0
+    let cw = u.wide - 76.0
+    u.text(x, y + 3.0, "Скрипт", engine.DIM)
+    if e.take_from(mut u, cx, y, cw, .Scripts, e.scene.entities[i].script) is .Some(next) {
+        e.scene.entities[i].script = next
+        e.scene.entities[i].settings = []
+    }
+    y += 30.0
+    if u.button(x, y, u.half(), "Новый скрипт", false) { e.new_script() }
+    if u.button(x + u.half() + 4.0, y, u.half(), "Править", false) {
+        let name = e.scene.entities[i].script.clone()
+        if name.is_empty() { e.say("Сначала выбери или создай скрипт") } else { e.open_script(name) }
+    }
+    y += 30.0
+    e.field_rows(mut u, i, x, mut y, 0)
+    // Scripts after the first one.
+    let gone: Option<u64> = .None
+    for n in 1..e.scene.entities[i].more.len() + 1 {
+        u.rect(x, y, u.wide, 1.0, engine.LINE)
+        y += 8.0
+        u.text(x, y + 3.0, "И ещё", engine.DIM)
+        if e.take_from(mut u, cx, y, cw, .Scripts, e.scene.entities[i].more[n - 1].script.clone(), "убрать") is .Some(next) {
+            if next.is_empty() { gone = .Some(n - 1) } else {
+                e.scene.entities[i].more[n - 1].script = next
+                e.scene.entities[i].more[n - 1].settings = []
+            }
+        }
+        y += 30.0
+        if gone is .None && n < e.script.len() {
+            if u.button(x, y, u.wide, "Править", false) { e.open_script(e.scene.entities[i].more[n - 1].script.clone()) }
+            y += 30.0
+            e.scene.entities[i].swap_script(n)
+            e.field_rows(mut u, i, x, mut y, n)
+            e.scene.entities[i].swap_script(n)
+        }
+    }
+    if gone is .Some(n) { let _ = try e.scene.entities[i].more.remove(n) }
+    if !e.scene.entities[i].script.is_empty() {
+        u.text(x, y + 3.0, "Добавить", engine.DIM)
+        if e.take_from(mut u, cx, y, cw, .Scripts, "", "ещё скрипт") is .Some(next) {
+            if e.scene.entities[i].scripts().contains(next) { e.say("Такой скрипт на объекте уже есть") } else if !next.is_empty() { e.scene.entities[i].more.push(engine.MoreScript { script: next }) }
+        }
+        y += 32.0
+    }
+    let prefab = e.scene.entities[i].prefab
+    if u.button(x, y, u.wide, if prefab { "Заготовка: только для Instantiate" } else { "Сделать заготовкой" }, prefab) {
+        e.scene.entities[i].prefab = !prefab
+    }
+    y += 34.0
+    if !e.project.online() { return y }
+    u.text(x, y + 3.0, "По сети", engine.DIM)
+    let online = e.scene.entities[i].online
+    let at: i32 = match online { .Local => 0, .Shared => 1, .Player => 2 }
+    let titles: [str; 3] = ["у каждого свой", "общий", "игрок: каждому"]
+    let turn = u.pick(x + 76.0, y, u.wide - 76.0, titles, at.to_u64())
+    if turn != 0 {
+        let k = (at + turn + 3) % 3
+        e.scene.entities[i].online = if k == 1 { .Shared } else if k == 2 { .Player } else { .Local }
+        if k == 0 { e.scene.entities[i].everywhere = false }
+        if k == 2 { e.say("Каждый, кто подключится, получит свою копию этого объекта") }
+    }
+    y += 30.0
+    if !(e.scene.entities[i].online is .Local) && !e.scene.entities[i].script.is_empty() {
+        let all = e.scene.entities[i].everywhere
+        if u.button(x, y, u.wide, if all { "Скрипт работает у всех" } else { "Скрипт работает у владельца" }, all) { e.scene.entities[i].everywhere = !all }
+        y += 30.0
+    }
+    if !(e.scene.entities[i].online is .Local) {
+        if e.project.net.objects || e.project.net.players { e.sync_rows(mut u, i, x, mut y) } else {
+            u.text(x, y, "Сеть вручную: решают скрипты", engine.gray(0.40))
+            y += 26.0
+        }
+    }
+    y
+}
+
+priv fn Editor.status(mut e: Editor, mut u: engine.Ui, dt: f32) {
+    let y = u.height - TIPS
+    if !e.prefs.layout.tips {
+        e.message_time -= dt
+        if e.message_time > 0.0 {
+            u.rect(e.left(), e.bottom(u) - TIPS, engine.text_width(e.message) + 20.0, TIPS, engine.PANEL)
+            u.text(e.left() + 10.0, e.bottom(u) - TIPS + 3.0, e.message, engine.TEXT)
+        }
+        return
+    }
+    u.rect(0.0, y, u.width, TIPS, engine.gray(0.045))
+    u.rect(0.0, y, u.width, 1.0, engine.LINE)
+    if e.message_time > 0.0 {
+        e.message_time -= dt
+        u.text(10.0, y + 3.0, e.message, engine.TEXT)
+        return
+    }
+    if e.brush && e.selected is .Some(i) && e.scene.entities[i].shape is .Tiles {
+        u.text(10.0, y + 3.0, "Левая кнопка: рисовать   Shift: стирать   Ctrl: взять плитку из сцены   Правая кнопка: двигать вид   Колесо: ближе   B или Esc: закончить", engine.DIM)
+        return
+    }
+    if e.brush && e.on_land() {
+        u.text(10.0, y + 3.0, "Левая кнопка: кисть   Shift: наоборот   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить", engine.DIM)
+        return
+    }
+    if e.scene.flat() {
+        u.text(10.0, y + 3.0, "Правая кнопка: двигать вид   Колесо: ближе   B: рисовать плитками   Ctrl+P: найти всё   Alt: тянуть копию   F: к объекту   Ctrl+щелчок: выбрать ещё   Ctrl+G: группа", engine.DIM)
+        return
+    }
+    u.text(10.0, y + 3.0, "Правая кнопка + WASD: полёт   Колесо: ближе   Ctrl+P: найти всё   Alt: тянуть копию   F: к объекту   Ctrl+щелчок: выбрать ещё   Ctrl+G: группа   F5: играть", engine.DIM)
+}
+
+priv fn Editor.shortcuts(mut e: Editor, keys: engine.Keys) needs { std.sys.Fs } {
+    if keys.held(gles.KEY_CONTROL) {
+        if keys.hit(gles.KEY_S) { e.save() }
+        if keys.hit(gles.KEY_F) {
+            e.prefs.layout.list = true
+            e.wants_search = true
+        }
+        if keys.hit(gles.KEY_Z) { if !e.undo_film(true) && !e.undo_clip(true) { e.undo() } }
+        if keys.hit(gles.KEY_Y) { if !e.undo_film(false) && !e.undo_clip(false) { e.redo() } }
+        if keys.hit(gles.KEY_A) { e.choose_all() }
+        if keys.hit(gles.KEY_P) { e.open_palette() }
+        let shift = keys.held(gles.KEY_SHIFT)
+        if keys.hit(gles.KEY_C) { if shift { e.take_look() } else { e.take_copy() } }
+        if keys.hit(gles.KEY_V) && shift {
+            let before = e.scene.clone()
+            e.put_look()
+            e.commit(move before)
+            return
+        }
+        let before = e.scene.clone()
+        if keys.hit(gles.KEY_D) { e.duplicate() } else if keys.hit(gles.KEY_V) { e.paste() } else if keys.hit(gles.KEY_G) {
+            if keys.held(gles.KEY_SHIFT) { e.ungroup() } else { e.group() }
+        } else { return }
+        e.commit(move before)
+        return
+    }
+    if keys.hit(gles.KEY_F1) { e.help("scripts") }
+    if keys.hit(gles.KEY_F6) { e.prefs.layout.list = !e.prefs.layout.list }
+    if keys.hit(gles.KEY_F7) { e.prefs.layout.values = !e.prefs.layout.values }
+    if keys.hit(gles.KEY_F8) { e.toggle_desk() }
+    if keys.held(gles.KEY_CONTROL) && keys.hit(gles.KEY_SPACE) { e.toggle_files() }
+    if keys.hit(gles.KEY_F9) { e.prefs.layout.buttons = !e.prefs.layout.buttons }
+    if e.desk_keys(keys) || e.reel_keys(keys) { return }
+    if keys.hit(gles.KEY_W) { e.pick_tool(.Move) }
+    if keys.hit(gles.KEY_E) { e.pick_tool(.Rotate) }
+    if keys.hit(gles.KEY_R) { e.pick_tool(.Scale) }
+    if keys.hit(gles.KEY_B) { e.toggle_brush() }
+    // The brackets change the size of the brush.
+    if keys.hit(gles.Key.from_vk(0xDB)) { e.land_pad.radius = std.f32.max(e.land_pad.radius / 1.25, 0.3) }
+    if keys.hit(gles.Key.from_vk(0xDD)) { e.land_pad.radius = std.f32.min(e.land_pad.radius * 1.25, 200.0) }
+    if keys.hit(gles.KEY_F) { e.focus() }
+    if keys.hit(gles.KEY_G) { e.prefs.layout.snap = !e.prefs.layout.snap }
+    for n in 0..5 {
+        if !keys.hit(gles.Key.from_vk(0x31 + n.to_i32())) { continue }
+        if keys.held(gles.KEY_SHIFT) { e.keep_spot(n) } else { e.go_spot(n) }
+    }
+    // The block of digits on the right.
+    if keys.hit(gles.Key.from_vk(0x67)) { e.look_from(0.0, -1.5) }
+    if keys.hit(gles.Key.from_vk(0x61)) { e.look_from(0.0, 0.0) }
+    if keys.hit(gles.Key.from_vk(0x63)) { e.look_from(-std.f32.PI * 0.5, 0.0) }
+    e.small_steps(keys)
+    if keys.hit(gles.KEY_F5) { e.play() }
+    if keys.hit(gles.KEY_ESCAPE) {
+        e.picking = .None
+        if e.brush || !(e.menu is .Closed) { e.brush = false } else { e.choose_none() }
+        e.menu = .Closed
+    }
+    if keys.hit(gles.KEY_END) {
+        let before = e.scene.clone()
+        e.to_ground()
+        e.commit(move before)
+    }
+    if keys.hit(gles.KEY_DELETE) {
+        let before = e.scene.clone()
+        e.delete()
+        e.commit(move before)
+    }
+}
+
+/// Arrows and Page Up, Page Down move the chosen objects; L and H lock and hide them.
+priv fn Editor.small_steps(mut e: Editor, keys: engine.Keys) {
+    let .Some(i) = e.selected else { return }
+    let k: f32 = if keys.held(gles.KEY_SHIFT) { 10.0 } else { 1.0 }
+    let right: f32 = if keys.hit(gles.KEY_RIGHT) { k } else if keys.hit(gles.KEY_LEFT) { -k } else { 0.0 }
+    let ahead: f32 = if keys.hit(gles.KEY_UP) { k } else if keys.hit(gles.KEY_DOWN) { -k } else { 0.0 }
+    let up: f32 = if keys.hit(gles.KEY_PAGE_UP) { k } else if keys.hit(gles.KEY_PAGE_DOWN) { -k } else { 0.0 }
+    let lock = keys.hit(gles.KEY_L)
+    let hide = keys.hit(gles.KEY_H)
+    if right == 0.0 && ahead == 0.0 && up == 0.0 && !lock && !hide { return }
+    let before = e.scene.clone()
+    if lock { e.toggle_lock(i) } else if hide { e.toggle_unseen(i) } else { e.nudge(right, ahead, up) }
+    e.commit(move before)
+}
+
+/// The chosen object and its pose.
+pub fn Editor.pose_now(e: Editor) -> Option<(u64, engine.Pose)> {
+    let .Some(i) = e.selected else { return .None }
+    if i >= e.scene.entities.len() { return .None }
+    .Some((i, e.scene.entities[i].pose()))
+}
+
+/// Moves children after their parent has been moved.
+priv fn Editor.after_pose(mut e: Editor, was: Option<(u64, engine.Pose)>) {
+    let .Some((i, pose)) = was else { return }
+    if e.selected == .Some(i) && i < e.scene.entities.len() { e.spread(i, pose) }
+}
+
+/// Work in the view while a clip is shown: what is moved becomes a key.
+priv fn Editor.work_on_clip(mut e: Editor, mut u: engine.Ui, p: Projector, assets: engine.Assets, ray: engine.Ray, free: bool, more: bool, alt: bool) {
+    let shown = e.posed()
+    let rest = std.mem.replace(mut e.scene, shown.clone())
+    let was = e.pose_now()
+    e.work_in_view(mut u, p, assets, ray, free, more, false)
+    let after = std.mem.replace(mut e.scene, move rest)
+    let .Some((i, pose)) = was else { return }
+    if e.selected != .Some(i) || i >= after.entities.len() { return }
+    let now = after.entities[i].pose()
+    if now == pose { return }
+    e.desk.playing = false
+    let part = if e.desk.owner is .Some(o) { e.scene.holds(o, i) } else { false }
+    if part {
+        e.key_from_pose(i, now)
+        return
+    }
+    // Other objects of the scene are moved as usual.
+    let old = e.scene.entities[i].pose()
+    e.scene.entities[i].take_pose(old, now)
+    e.spread(i, old)
+}
+
+/// Everything that happens in one frame except drawing the 3D scene.
+pub fn Editor.frame(
+    mut e: Editor, mut u: engine.Ui, keys: engine.Keys, assets: engine.Assets,
+    looking: bool, wheel: i32, dt: f32,
+) needs { std.sys.Fs } {
+    if !(e.panel is .Closed) {
+        u.right = e.right_pressed
+        e.panel_frame(mut u, keys, assets, wheel, dt)
+        return
+    }
+    // Unsaved work is written now and then, in case something goes wrong.
+    e.save_age += dt
+    if e.save_age > 45.0 && !u.down && u.typing == 0 {
+        e.save_age = 0.0
+        e.autosave()
+    }
+    // Under the open line everything stands still.
+    let pressed = u.pressed
+    let mouse = u.mouse_x
+    if e.palette.open {
+        u.pressed = false
+        u.mouse_x = -10_000.0
+        u.typing = 0
+    }
+    // Typing is one change, from the click into a field to the click out of it.
+    if u.typing != 0 && e.before_typing is .None { e.before_typing = .Some(e.scene.clone()) }
+    if u.typing == 0 {
+        match move std.mem.replace(mut e.before_typing, .None) {
+            .Some(old) => e.commit(move old)
+            .None => {}
+        }
+    }
+    if u.pressed { e.before = .Some(e.scene.clone()) }
+    e.menu_click(mut u)
+    e.sure -= dt
+    e.watch_script(dt)
+    let was_typing = u.typing != 0
+    let w = u.width.to_i32()
+    let h = u.height.to_i32()
+    let in_view = e.in_view(u)
+    if in_view && wheel != 0 && !e.palette.open {
+        if e.camera.flat > 0.0 {
+            e.camera.flat = std.f32.clamp(e.camera.flat * std.f32.exp(-0.12 * wheel.to_f32()), 3.0, 120.0)
+        } else {
+            e.camera.position = e.camera.position.add(e.camera.forward().scale(wheel.to_f32() * 1.0))
+        }
+    }
+    let p = Projector { matrix: e.camera.view_projection(w, h), width: u.width, height: u.height }
+    let ray = e.camera.ray(u.mouse_x, u.mouse_y, w, h)
+    u.right = e.right_pressed
+    e.start_carry(u)
+    let on_edge = u.active >= EDGE_LEFT && u.active <= EDGE_DESK
+    e.edges(mut u)
+    let free = in_view && !looking && e.menu is .Closed && !on_edge
+    let more = keys.held(gles.KEY_CONTROL)
+    e.pad.sheet = .None
+    if e.selected is .Some(i) {
+        if e.scene.entities[i].shape is .Tiles {
+            if assets.texture(e.scene.entities[i].texture) is .Some(texture) {
+                let (width, height) = assets.picture_size(e.scene.entities[i].texture) ?? (1.0, 1.0)
+                e.pad.sheet = .Some(Sheet { texture, width, height })
+            }
+        }
+    }
+    e.land_pad.step = dt
+    if e.on_land() {
+        e.land_pad.pictures = []
+        if e.selected is .Some(i) { for g in e.scene.entities[i].land.grounds { e.land_pad.pictures.push(assets.texture(g)) } }
+        if is_model(e.land_pad.what) { if assets.model_index(e.land_pad.what) is .Some(m) { e.land_pad.proportions = assets.models[m].proportions } }
+    }
+    e.model_clips = if e.selected is .Some(i) { assets.model_clips(e.scene.entities[i]) } else { [] }
+    if e.brush {
+        let _ = e.devices(mut u, p)
+        e.brush_work(mut u, p, ray, free, keys.held(gles.KEY_SHIFT), more)
+    } else if e.reel_on() && e.picking is .None {
+        e.work_on_film(mut u, p, assets, ray, free, more)
+    } else if e.desk_on() && e.picking is .None {
+        e.work_on_clip(mut u, p, assets, ray, free, more, false)
+    } else {
+        let was = e.pose_now()
+        e.work_in_view(mut u, p, assets, ray, free, more, keys.held(gles.KEY_ALT))
+        e.after_pose(was)
+    }
+    e.object_list(mut u, wheel, more, keys.held(gles.KEY_SHIFT), e.right_pressed && e.menu is .Closed)
+    let was = e.pose_now()
+    let same = e.selected
+    let count = e.scene.entities.len()
+    let shown: Vec<engine.Entity> = []
+    if same is .Some(i) { if !e.also.is_empty() { shown.push(e.scene.entities[i].clone()) } }
+    e.inspector(mut u, wheel)
+    e.after_pose(was)
+    if !shown.is_empty() && e.selected == same && e.scene.entities.len() == count { e.change_all(shown[0]) }
+    e.film_over(mut u)
+    e.desk_panel(mut u, wheel, dt)
+    e.reel_panel(mut u, wheel, dt)
+    e.browser_panel(mut u, assets, wheel, dt)
+    e.edges(mut u)
+    e.top_bar(mut u)
+    e.status(mut u, dt)
+    e.finish_carry(mut u, assets, ray)
+    if !u.down && !(e.taken is .None) {
+        e.taken = .None
+        e.tow = .None
+    }
+    e.menu_picture(mut u)
+    if e.palette.open {
+        u.pressed = pressed
+        u.mouse_x = mouse
+        if pressed { u.active = 0 }
+        let _ = e.palette_frame(mut u, keys, wheel)
+    } else if !looking && !u.down && u.typing == 0 && !was_typing { e.shortcuts(keys) }
+    if e.wants_search {
+        e.wants_search = false
+        u.typing = SEARCH
+    }
+    e.preview = if e.reel_on() { [e.filmed()] } else if e.desk_on() { [e.posed()] } else { [] }
+    if u.released {
+        let before = std.mem.replace(mut e.before, .None)
+        match move before {
+            .Some(old) => e.commit(move old)
+            .None => {}
+        }
+    }
+}

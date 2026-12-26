@@ -1,0 +1,10 @@
+/// `server`: a game without a window, for players to connect to.
+Package {
+    name: "server"
+    version: "0.1.0"
+    entry: "server.main"
+    deps: [
+        Dep { name: "engine", source: .Path { path: "../engine" }, allow_ffi: true }
+        Dep { name: "net", source: .Path { path: "../net" }, allow_ffi: true }
+    ]
+}

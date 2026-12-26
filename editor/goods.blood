@@ -1,0 +1,274 @@
+/// Everything a project is made of: its files by kind, and changing their names in all places at once.
+namespace editor
+
+@derive(Copy, Eq, Show)
+pub enum Goods { Picture, Model, Material, Sound, Script, Prefab, Effect, Clip, Scene, Shader }
+
+pub const GOODS: [Goods; 10] = [.Picture, .Model, .Material, .Sound, .Script, .Prefab, .Effect, .Clip, .Scene, .Shader]
+
+pub const TRASH_FILES: str = "deleted_files"
+
+pub fn Goods.number(g: Goods) -> u64 {
+    for k in 0..10 { if GOODS[k] == g { return k } }
+    0
+}
+
+pub fn Goods.title(g: Goods) -> str {
+    match g {
+        .Picture => "Картинки"
+        .Model => "Модели"
+        .Material => "Материалы"
+        .Sound => "Звуки"
+        .Script => "Скрипты"
+        .Prefab => "Заготовки"
+        .Effect => "Эффекты"
+        .Clip => "Анимации"
+        .Scene => "Сцены"
+        .Shader => "Шейдеры"
+    }
+}
+
+pub fn Goods.word(g: Goods) -> str {
+    match g {
+        .Picture => "картинка"
+        .Model => "модель"
+        .Material => "материал"
+        .Sound => "звук"
+        .Script => "скрипт"
+        .Prefab => "заготовка"
+        .Effect => "эффект"
+        .Clip => "анимация"
+        .Scene => "сцена"
+        .Shader => "шейдер"
+    }
+}
+
+/// A thin line of this color marks the kind.
+pub fn Goods.color(g: Goods) -> engine.Rgba {
+    let c: (f32, f32, f32) = match g {
+        .Picture => (0.86, 0.40, 0.36)
+        .Model => (0.33, 0.72, 0.78)
+        .Material => (0.42, 0.74, 0.38)
+        .Sound => (0.90, 0.70, 0.28)
+        .Script => (0.40, 0.56, 0.95)
+        .Prefab => (0.30, 0.44, 0.86)
+        .Effect => (0.92, 0.52, 0.22)
+        .Clip => (0.72, 0.46, 0.88)
+        .Scene => (0.80, 0.80, 0.82)
+        .Shader => (0.52, 0.84, 0.66)
+    }
+    engine.Rgba { r: c.0, g: c.1, b: c.2, a: 1.0 }
+}
+
+pub fn Goods.folder(g: Goods) -> str {
+    match g {
+        .Picture => engine.TEXTURE_DIR.clone()
+        .Model => engine.MODEL_DIR.clone()
+        .Material => engine.MATERIAL_DIR.clone()
+        .Sound => engine.SOUND_DIR.clone()
+        .Script => engine.SCRIPT_DIR.clone()
+        .Prefab => engine.PREFAB_DIR.clone()
+        .Effect => engine.EFFECT_DIR.clone()
+        .Clip => engine.CLIP_DIR.clone()
+        .Scene => engine.LEVEL_DIR.clone()
+        .Shader => engine.SHADER_DIR.clone()
+    }
+}
+
+/// The end of the file that names in scenes go without.
+pub fn Goods.hidden_end(g: Goods) -> str {
+    match g {
+        .Material | .Prefab => ".json"
+        .Sound => ".wav"
+        .Effect => ".fx"
+        .Clip => engine.CLIP_END.clone()
+        _ => ""
+    }
+}
+
+pub fn Goods.path(g: Goods, name: str) -> str needs { std.sys.Fs } { if g is .Sound { engine.sound_path(name) } else { "${g.folder()}/$name${g.hidden_end()}" } }
+
+/// Names of all files of a kind, as scenes call them. Those in folders are called `folder/name`.
+pub fn goods_of(g: Goods) -> Vec<str> needs { std.sys.Fs } {
+    let dir = g.folder()
+    let files = match g {
+        .Picture => engine.files_in(dir, TEXTURE_KINDS)
+        .Model => engine.files_in(dir, [".glb", ".gltf", ".obj"])
+        .Script => engine.files_in(dir, engine.SCRIPT_ENDINGS)
+        .Shader => engine.files_in(dir, [".glsl"])
+        .Scene => engine.level_files()
+        .Sound => engine.files_in(dir, sound.SOUND_ENDS)
+        _ => engine.files_in(dir, [g.hidden_end()])
+    }
+    let cut = g.hidden_end().len()
+    if cut == 0 { return files }
+    let out: Vec<str> = []
+    for f in files { out.push(f[0..f.len() - cut].clone()) }
+    out
+}
+
+/// The folder in a name with its slash, and the rest.
+pub fn parted(name: str) -> (str, str) {
+    let at: u64 = 0
+    for k in 0..name.len() { if name.byte(k) == '/' { at = k + 1 } }
+    (name[0..at].clone(), name[at..name.len()].clone())
+}
+
+/// A name without its folder and ending, for people.
+pub fn Goods.plain(g: Goods, name: str) -> str {
+    if g is .Scene { return engine.level_title(name) }
+    let (_, last) = parted(name)
+    let end = last.len()
+    if g.hidden_end().is_empty() { for k in 1..last.len() { if last.byte(k) == '.' { end = k } } }
+    last[0..end].clone()
+}
+
+/// All folders under the folder of a kind, also empty ones.
+pub fn folders_of(g: Goods) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if g is .Scene { return out }
+    let work: Vec<str> = [""]
+    let at: u64 = 0
+    while at < work.len() && work.len() < 500 {
+        let here = work[at].clone()
+        at += 1
+        for f in std.sys.Fs.list("${g.folder()}/$here") ?? [] {
+            if !(f.kind is std.sys.FileKind.Dir) { continue }
+            out.push("$here${f.name}")
+            work.push("$here${f.name}/")
+        }
+    }
+    out.sort()
+    out
+}
+
+// --- Where a file is used --------------------------------------------------------
+
+/// Fields that hold a name of this kind; empty when the ending makes the name plain anywhere.
+priv fn Goods.fields(g: Goods) -> Vec<str> {
+    match g {
+        .Material => ["material"]
+        .Sound => ["sound"]
+        .Effect => ["effect"]
+        .Clip => ["clip"]
+        .Prefab => ["kind", "what", "plant"]
+        _ => []
+    }
+}
+
+priv fn quoted(s: str) -> str { std.json.encode(s.clone()) }
+
+/// Puts a new name in place of the old one in the text of a scene, a prefab, a material or an effect.
+pub fn Goods.swapped(g: Goods, text: str, old: str, new: str) -> str {
+    let a = quoted(old)
+    let b = quoted(new)
+    let fields = g.fields()
+    if fields.is_empty() { return text.replace(a, b) }
+    let out = text.clone()
+    for f in fields { for gap in [": ", ":"] { out = out.replace("\"$f\"$gap$a", "\"$f\"$gap$b") } }
+    out
+}
+
+/// Files that can speak of others.
+priv fn speaking_files() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = [engine.PROJECT_FILE.clone()]
+    for g in [Goods.Scene, .Prefab, .Material, .Effect, .Clip] { for n in goods_of(g) { out.push(g.path(n)) } }
+    out
+}
+
+/// Where a file is used: scenes and other files, then scripts that have its name in quotes.
+pub fn uses_of(g: Goods, name: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let own = g.path(name)
+    for path in speaking_files() {
+        if path == own { continue }
+        let text = std.sys.Fs.read_text(path) ?? ""
+        if g.swapped(text, name, "\u{1}") == text { continue }
+        let (_, file) = parted(path)
+        out.push(if path.starts_with(engine.LEVEL_DIR) { "сцена ${engine.level_title(file)}" } else if path == engine.PROJECT_FILE { "настройки проекта" } else { file })
+    }
+    let (_, last) = parted(name)
+    for s in goods_of(.Script) {
+        if g is .Script && s == name { continue }
+        let text = std.sys.Fs.read_text(Goods.Script.path(s)) ?? ""
+        if text.contains("\"$name\"") || text.contains("'$name'") || text.contains("\"$last\"") || text.contains("'$last'") { out.push("скрипт $s") }
+    }
+    out
+}
+
+/// Gives a file another name, or another folder, and tells everything that uses it. Answers how many files changed.
+pub fn rename_goods(g: Goods, old: str, new: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from = g.path(old)
+    let to = if g is .Sound { "${g.folder()}/$new${from[from.len() - 4..from.len()]}" } else { g.path(new) }
+    let (dir, _) = parted(to)
+    std.sys.Fs.make_dir_all(engine.folder_of_file(to))?
+    std.sys.Fs.write(to, std.sys.Fs.read(g.path(old))?)?
+    if g is .Model {
+        // What a model speaks of goes with it.
+        let (from_dir, _) = parted(g.path(old))
+        if from_dir != dir && !ends(old, ".glb") {
+            for part in parts_of(std.sys.Fs.read_text(g.path(old)) ?? "", ends(old, ".obj")) {
+                let (sub, file) = parted(part)
+                let _ = try bring("$from_dir$part", file, if sub.is_empty() { engine.folder_of_file(to) } else { "$dir$sub" })
+            }
+        }
+    }
+    std.sys.Fs.remove(g.path(old))?
+    let n: u64 = 0
+    for path in speaking_files() {
+        let text = std.sys.Fs.read_text(path) ?? ""
+        let next = g.swapped(text, old, new)
+        if next == text { continue }
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(next))?
+        n += 1
+    }
+    n
+}
+
+/// A name like the wanted one that no file has yet.
+pub fn free_goods(g: Goods, name: str) -> str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(g.path(name)) ?? false) { return name.clone() }
+    let end = name.len()
+    if g.hidden_end().is_empty() { for k in 1..name.len() { if name.byte(k) == '.' { end = k } } }
+    let n: u64 = 2
+    while std.sys.Fs.exists(g.path("${name[0..end]} $n${name[end..name.len()]}")) ?? false { n += 1 }
+    "${name[0..end]} $n${name[end..name.len()]}"
+}
+
+/// Puts a file into the folder of deleted ones, from where it can be taken back by hand.
+pub fn discard_goods(g: Goods, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = g.path(name)
+    let to = "$TRASH_FILES/$path"
+    let n: u64 = 1
+    while std.sys.Fs.exists(to)? {
+        n += 1
+        to = "$TRASH_FILES/$n/$path"
+    }
+    std.sys.Fs.make_dir_all(engine.folder_of_file(to))?
+    std.sys.Fs.write(to, std.sys.Fs.read(path)?)?
+    std.sys.Fs.remove(path)?
+}
+
+test "a renamed file keeps its places in scenes" {
+    provide { std.sys.MemFs } {
+        for g in GOODS { std.sys.Fs.make_dir_all(g.folder())? }
+        std.sys.write_text(Goods.Picture.path("a.png"), "x")?
+        std.sys.write_text(Goods.Sound.path("boom"), "y")?
+        std.sys.write_text(Goods.Script.path("Door.js"), "Sound.Play(\"boom\");")?
+        let s = engine.Scene.new_3d()
+        s.entities[0].texture = "a.png"
+        s.entities[0].sound = "boom"
+        s.entities[0].name = "boom"
+        s.save("levels/one.json")?
+        assert goods_of(.Sound) == ["boom"]
+        assert uses_of(.Sound, "boom") == ["сцена one", "скрипт Door.js"]
+        assert rename_goods(.Picture, "a.png", "стены/b.png")? == 1
+        assert rename_goods(.Sound, "boom", "bang")? == 1
+        let t = engine.Scene.load("levels/one.json")?
+        assert t.entities[0].texture == "стены/b.png" && t.entities[0].sound == "bang" && t.entities[0].name == "boom"
+        assert goods_of(.Picture) == ["стены/b.png"] && folders_of(.Picture) == ["стены"]
+        assert free_goods(.Picture, "стены/b.png") == "стены/b 2.png" && Goods.Picture.plain("стены/b.png") == "b"
+        discard_goods(.Sound, "bang")?
+        assert goods_of(.Sound).is_empty() && std.sys.Fs.exists("deleted_files/assets/sounds/bang.wav")?
+    }
+}

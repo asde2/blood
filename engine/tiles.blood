@@ -1,0 +1,363 @@
+/// Maps of tiles: one object with many cells, each showing a part of a tileset.
+///
+/// Cell (0, 0) has its lower left corner at the object; the size of the object is the size of a cell.
+/// Tiles are numbered along the rows of the picture from its top left corner; -1 is an empty cell.
+namespace engine
+
+const MOST_CELLS: i32 = 1_000_000
+
+/// Rows from the lowest up, `wide` cells each.
+@derive(Eq, Show, std.Json)
+pub struct TileMap {
+    pub left: i32 = 0
+    pub low: i32 = 0
+    pub wide: i32 = 0
+    pub cells: Vec<i32> = []
+    /// Tiles one can walk through.
+    pub open: Vec<i32> = []
+    /// Pixels of a tile in the picture, and between two of them.
+    pub size: i32 = 16
+    pub gap: i32 = 0
+}
+
+pub fn TileMap.tall(t: TileMap) -> i32 { if t.wide <= 0 { 0 } else { t.cells.len().to_i32() / t.wide } }
+
+pub fn TileMap.get(t: TileMap, x: i32, y: i32) -> i32 {
+    let i = x - t.left
+    let j = y - t.low
+    if i < 0 || j < 0 || i >= t.wide || j >= t.tall() { return -1 }
+    t.cells[(j * t.wide + i).to_u64()]
+}
+
+/// Makes the stored part reach a cell; answers whether it does.
+priv fn TileMap.reach(mut t: TileMap, x: i32, y: i32) -> bool {
+    if t.wide <= 0 {
+        t.left = x
+        t.low = y
+        t.wide = 1
+        t.cells = [-1]
+        return true
+    }
+    let tall = t.tall()
+    let left = std.num.min(t.left, x)
+    let low = std.num.min(t.low, y)
+    let right = std.num.max(t.left + t.wide, x + 1)
+    let top = std.num.max(t.low + tall, y + 1)
+    if left == t.left && low == t.low && right == t.left + t.wide && top == t.low + tall { return true }
+    let wide = right - left
+    if wide.to_i64() * (top - low).to_i64() > MOST_CELLS.to_i64() { return false }
+    let next: Vec<i32> = []
+    for j in low..top {
+        for i in left..right { next.push(t.get(i, j)) }
+    }
+    t.left = left
+    t.low = low
+    t.wide = wide
+    t.cells = move next
+    true
+}
+
+pub fn TileMap.set(mut t: TileMap, x: i32, y: i32, tile: i32) -> bool {
+    if t.get(x, y) == tile { return true }
+    if tile < 0 && (t.wide <= 0 || x < t.left || y < t.low || x >= t.left + t.wide || y >= t.low + t.tall()) { return true }
+    if !t.reach(x, y) { return false }
+    t.cells[((y - t.low) * t.wide + x - t.left).to_u64()] = tile
+    true
+}
+
+pub fn TileMap.clear(mut t: TileMap) {
+    t.wide = 0
+    t.cells.clear()
+}
+
+pub fn TileMap.is_open(t: TileMap, tile: i32) -> bool { tile < 0 || t.open.contains(tile) }
+
+/// Fills the cells joined to one that show the same tile, inside the map and a little around it.
+pub fn TileMap.fill(mut t: TileMap, x: i32, y: i32, tile: i32) {
+    let old = t.get(x, y)
+    if old == tile { return }
+    let from_x = std.num.min(t.left, x) - 1
+    let from_y = std.num.min(t.low, y) - 1
+    let to_x = std.num.max(t.left + t.wide, x + 1) + 1
+    let to_y = std.num.max(t.low + t.tall(), y + 1) + 1
+    // An empty place that is not closed would flow around everything.
+    if old < 0 {
+        from_x += 1
+        from_y += 1
+        to_x -= 1
+        to_y -= 1
+    }
+    let next: Vec<(i32, i32)> = [(x, y)]
+    let count: i32 = 0
+    while !next.is_empty() && count < 200_000 {
+        let (i, j) = next[next.len() - 1]
+        next.truncate(next.len() - 1)
+        if i < from_x || j < from_y || i >= to_x || j >= to_y || t.get(i, j) != old { continue }
+        if !t.set(i, j, tile) || t.get(i, j) == old { continue }
+        count += 1
+        next.push((i + 1, j))
+        next.push((i - 1, j))
+        next.push((i, j + 1))
+        next.push((i, j - 1))
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Block {
+    pub x: i32
+    pub y: i32
+    pub wide: i32
+    pub tall: i32
+}
+
+/// The solid cells joined into as few boxes as is easy: rows first, then equal rows on each other.
+pub fn TileMap.blocks(t: TileMap) -> Vec<Block> {
+    let out: Vec<Block> = []
+    // Blocks that ended in the row below, which can still grow up.
+    let below: Vec<u64> = []
+    for j in 0..t.tall() {
+        let now: Vec<u64> = []
+        let i: i32 = 0
+        while i < t.wide {
+            if t.is_open(t.cells[(j * t.wide + i).to_u64()]) {
+                i += 1
+                continue
+            }
+            let from = i
+            while i < t.wide && !t.is_open(t.cells[(j * t.wide + i).to_u64()]) { i += 1 }
+            let grown = false
+            for k in below {
+                if out[k].x == t.left + from && out[k].wide == i - from {
+                    out[k].tall += 1
+                    now.push(k)
+                    grown = true
+                }
+            }
+            if !grown {
+                now.push(out.len())
+                out.push(Block { x: t.left + from, y: t.low + j, wide: i - from, tall: 1 })
+            }
+        }
+        below = move now
+    }
+    out
+}
+
+/// Changes whenever the picture of the map does.
+pub fn TileMap.stamp(t: TileMap) -> u64 {
+    let h: u64 = 1469598103934665603
+    for v in [t.left, t.low, t.wide, t.size, t.gap] { h = (h ^ (v.to_i64() + 3_000_000_000).to_u64()).wrapping_mul(1099511628211) }
+    for v in t.cells { h = (h ^ (v.to_i64() + 3_000_000_000).to_u64()).wrapping_mul(1099511628211) }
+    h
+}
+
+/// Tiles in a row of a picture of this width, or in a column of this height.
+pub fn TileMap.count_in(t: TileMap, pixels: f32) -> i32 {
+    std.num.max((pixels.to_i32() + t.gap) / std.num.max(t.size + t.gap, 1), 1)
+}
+
+/// Left, top, width and height of a tile as parts of the picture.
+pub fn TileMap.part(t: TileMap, tile: i32, width: f32, height: f32) -> [f32; 4] {
+    let cols = t.count_in(width)
+    let step = (t.size + t.gap).to_f32()
+    [(tile % cols).to_f32() * step / width, (tile / cols).to_f32() * step / height, t.size.to_f32() / width, t.size.to_f32() / height]
+}
+
+/// Two triangles for every cell. The unit is a cell.
+pub fn TileMap.mesh_data(t: TileMap, width: f32, height: f32, inset: f32) -> MeshData {
+    let d = MeshData { vertices: [], indices: [] }
+    let n = vec3(0.0, 0.0, 1.0)
+    let white = vec3(1.0, 1.0, 1.0)
+    // Inside its borders, so neighbours in the picture do not show through.
+    let dx = inset / width
+    let dy = inset / height
+    for j in 0..t.tall() {
+        for i in 0..t.wide {
+            let tile = t.cells[(j * t.wide + i).to_u64()]
+            if tile < 0 { continue }
+            let p = t.part(tile, width, height)
+            let x = (t.left + i).to_f32()
+            let y = (t.low + j).to_f32()
+            let base = (d.vertices.len() / VERTEX_FLOATS).to_u32()
+            push_full_vertex(mut d, vec3(x, y, 0.0), n, p[0] + dx, 1.0 - (p[1] + p[3] - dy), white)
+            push_full_vertex(mut d, vec3(x + 1.0, y, 0.0), n, p[0] + p[2] - dx, 1.0 - (p[1] + p[3] - dy), white)
+            push_full_vertex(mut d, vec3(x + 1.0, y + 1.0, 0.0), n, p[0] + p[2] - dx, 1.0 - (p[1] + dy), white)
+            push_full_vertex(mut d, vec3(x, y + 1.0, 0.0), n, p[0] + dx, 1.0 - (p[1] + dy), white)
+            for k in [0u32, 1, 2, 0, 2, 3] { d.indices.push(base + k) }
+        }
+    }
+    d
+}
+
+/// The cell of a map under a point of the world.
+pub fn Entity.cell_at(e: Entity, p: Vec3) -> (i32, i32) { tile_cell(e.pose(), p) }
+
+pub fn tile_cell(pose: Pose, p: Vec3) -> (i32, i32) {
+    let q = pose.inward(p)
+    (std.f32.clamp(std.f32.floor(q.x), -1.0e6, 1.0e6).to_i32(), std.f32.clamp(std.f32.floor(q.y), -1.0e6, 1.0e6).to_i32())
+}
+
+/// A place in cells as a place in the world.
+pub fn cell_place(pose: Pose, x: f32, y: f32) -> Vec3 { pose.position.add(pose.axes[0].scale(x * pose.scale.x)).add(pose.axes[1].scale(y * pose.scale.y)) }
+
+/// The place of a block in the world, and its size.
+priv fn block_box(b: Block, pose: Pose, flat: bool) -> (Vec3, Vec3) {
+    let place = cell_place(pose, b.x.to_f32() + b.wide.to_f32() * 0.5, b.y.to_f32() + b.tall.to_f32() * 0.5)
+    (place, vec3(b.wide.to_f32() * pose.scale.x, b.tall.to_f32() * pose.scale.y, if flat { 1.0 } else { std.f32.max(pose.scale.z, 0.05) }))
+}
+
+/// Gives every solid map its invisible blocks, as children, before a level starts.
+pub fn Scene.add_blocks(mut s: Scene) {
+    let flat = s.flat()
+    for i in 0..s.entities.len() {
+        if !(s.entities[i].shape is .Tiles) || s.entities[i].body is .Ghost { continue }
+        let pose = s.entities[i].pose()
+        for b in s.entities[i].tiles.blocks() {
+            let (place, size) = block_box(b, pose, flat)
+            s.entities.push(block_entity(s.entities[i], i, place, size))
+        }
+    }
+}
+
+priv fn block_entity(map: Entity, i: u64, place: Vec3, size: Vec3) -> Entity {
+    let e = Entity.new(map.name, .Cube, place)
+    e.rotation = map.rotation
+    e.scale = size
+    e.tag = map.tag.clone()
+    e.body = .Static
+    e.block = true
+    e.parent = i.to_i32()
+    e
+}
+
+/// The object a collider belongs to: blocks of a tile map belong to the map.
+pub fn Game.real(g: Game, i: u64) -> u64 { if g.scene.entities[i].block { g.scene.entities[i].parent_index() ?? i } else { i } }
+
+/// Makes the blocks of a map fit its cells again.
+pub fn Game.renew_blocks(mut g: Game, i: u64) {
+    if g.scene.entities[i].body is .Ghost { return }
+    let pose = g.pose(i)
+    let blocks = g.scene.entities[i].tiles.blocks()
+    let old: Vec<u64> = []
+    for k in g.kids[i] { if g.scene.entities[k].block { old.push(k) } }
+    // Those who lay on a block that goes away must fall.
+    for k in old { if !g.gone[k] { g.world.wake_near(g.world.colliders[k].position, g.world.colliders[k].radius()) } }
+    for n in 0..std.num.max(blocks.len(), old.len()) {
+        if n >= blocks.len() {
+            g.off[old[n]] = true
+            g.gone[old[n]] = true
+            g.world.colliders[old[n]].solid = false
+            continue
+        }
+        let (place, size) = block_box(blocks[n], pose, g.world.flat)
+        let k = if n < old.len() { old[n] } else {
+            let e = block_entity(g.scene.entities[i], i, place, size)
+            e.parent = -1
+            let made = g.spawn_copy(e, place)
+            g.adopt(made, .Some(i))
+            made
+        }
+        g.off[k] = false
+        g.gone[k] = g.gone[i]
+        g.sizes[k] = size
+        g.world.colliders[k].half = size.scale(0.5)
+        g.world.colliders[k].axes = pose.axes
+        g.world.colliders[k].position = place
+        g.world.colliders[k].solid = !g.gone[i]
+        g.world.wake_near(place, size.length() * 0.5)
+    }
+}
+
+/// `map.GetTile(x, y)` and the others; `None` when it is not one of them.
+pub fn Game.call_tiles(mut g: Game, i: u64, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    if name != "GetTile" && name != "SetTile" && name != "WorldToCell" && name != "CellToWorld" && name != "ClearTiles" && name != "IsSolid" { return .None }
+    if !(g.scene.entities[i].shape is .Tiles) { fail wrong(f, "$name есть только у карты плиток") }
+    if name == "ClearTiles" {
+        g.scene.entities[i].tiles.clear()
+        if !g.new_maps.contains(i) { g.new_maps.push(i) }
+        return .Some(.Null)
+    }
+    if name == "WorldToCell" {
+        need_count(args, 1, 1, f, name)?
+        let (x, y) = tile_cell(g.pose(i), as_vector(args[0], f)?)
+        return .Some(.Vector(vec3(x.to_f32(), y.to_f32(), 0.0)))
+    }
+    // The cell is two numbers or a vector.
+    let at = vec3(0.0, 0.0, 0.0)
+    let used: u64 = 1
+    if !args.is_empty() && args[0] is .Vector(p) { at = p } else {
+        need_count(args, 2, 3, f, name)?
+        at = vec3(as_number(args[0], f)?, as_number(args[1], f)?, 0.0)
+        used = 2
+    }
+    if name == "CellToWorld" {
+        // The middle of the cell.
+        return .Some(.Vector(cell_place(g.pose(i), std.f32.floor(at.x) + 0.5, std.f32.floor(at.y) + 0.5)))
+    }
+    let x = std.f32.clamp(std.f32.floor(at.x), -1.0e6, 1.0e6).to_i32()
+    let y = std.f32.clamp(std.f32.floor(at.y), -1.0e6, 1.0e6).to_i32()
+    if name == "GetTile" { return .Some(.Number(g.scene.entities[i].tiles.get(x, y).to_f32())) }
+    if name == "IsSolid" { return .Some(.Flag(!g.scene.entities[i].tiles.is_open(g.scene.entities[i].tiles.get(x, y)))) }
+    if args.len() != used + 1 { fail wrong(f, "SetTile нужны клетка и номер плитки: SetTile(x, y, 5), а -1 убирает плитку") }
+    let tile = std.f32.clamp(std.f32.floor(if args[used] is .Null { -1.0 } else { as_number(args[used], f)? }), -1.0, 1_000_000.0).to_i32()
+    if g.scene.entities[i].tiles.get(x, y) == tile { return .Some(.Null) }
+    if !g.scene.entities[i].tiles.set(x, y, tile) { fail wrong(f, "карта получается слишком большой") }
+    if !g.new_maps.contains(i) { g.new_maps.push(i) }
+    .Some(.Null)
+}
+
+test "a map grows, fills and joins its blocks" {
+    let t = TileMap {}
+    assert t.set(0, 0, 3) && t.set(4, 0, 3) && t.set(-2, 2, 5)
+    assert t.left == -2 && t.low == 0 && t.wide == 7 && t.tall() == 3
+    assert t.get(0, 0) == 3 && t.get(-2, 2) == 5 && t.get(1, 0) == -1 && t.get(90, 0) == -1
+    assert t.set(100, 100, -1) && t.wide == 7
+    let r = TileMap {}
+    for x in 0i32..10 { let _ = r.set(x, 0, 1) }
+    for y in 1i32..5 {
+        let _ = r.set(0, y, 1)
+        let _ = r.set(9, y, 1)
+    }
+    assert r.blocks() == [Block { x: 0, y: 0, wide: 10, tall: 1 }, Block { x: 0, y: 1, wide: 1, tall: 4 }, Block { x: 9, y: 1, wide: 1, tall: 4 }]
+    r.fill(4, 2, 7)
+    assert r.get(1, 1) == 7 && r.get(8, 4) == 7 && r.get(0, 1) == 1 && r.get(4, 5) == -1
+    r.open.push(7)
+    assert r.blocks().len() == 3
+    r.fill(3, 0, 2)
+    assert r.get(9, 4) == 2 && r.get(4, 3) == 7
+    let s = r.stamp()
+    let _ = r.set(4, 3, 8)
+    assert r.stamp() != s
+}
+
+test "tiles hold those who walk, and scripts change them" {
+    let map = Entity.new("Карта", .Tiles, vec3(-5.0, 9.0, 0.0))
+    map.tag = "Ground"
+    for x in 0i32..20 { let _ = map.tiles.set(x, 0, 1) }
+    let ball = Entity.new("Мяч", .Sprite, vec3(0.0, 12.0, 0.0))
+    ball.body = .Dynamic
+    ball.script = "t.js"
+    let s = Scene.new()
+    s.view = .Flat
+    s.entities = [move map, move ball]
+    let text = "let map\nfunction Start() { map = GameObject.Find('Карта'); console.log(map.GetTile(3, 0), map.GetTile(3, 1), map.WorldToCell(new Vector3(-1.5, 9.2, 0)), map.CellToWorld(0, 0), map.childCount) }\nfunction OnCollisionEnter(other) { console.log('на', other.name, other.tag, Physics.Raycast(transform.position, Vector3.down, 5).gameObject.name) }\nfunction Dig() { const c = map.WorldToCell(transform.position + Vector3.down); for (let i = -2; i < 3; i++) map.SetTile(c.x + i, c.y, -1) }"
+    let l = Library { scripts: [parse_script("t.js", text)] }
+    let g = Game.new(move s)
+    g.wake_scripts(l)
+    for _i in 0..120 {
+        g.update(Controls {}, 1.0 / 60.0)
+        g.think(l, Input.none(), 1.0 / 60.0)
+    }
+    let out = ""
+    for x in g.log { out = "$out${x.text};" }
+    assert out == "1 -1 (3, 0, 0) (-4.5, 9.5, 0) 0;на Карта Ground Карта;"
+    assert std.f32.abs(g.world.colliders[1].position.y - 10.5) < 0.05
+    assert g.scene.entities.len() == 3
+    g.call_event(l, 0, Input.none(), "Dig", .None)
+    for _i in 0..60 {
+        g.update(Controls {}, 1.0 / 60.0)
+        g.think(l, Input.none(), 1.0 / 60.0)
+    }
+    assert g.scene.entities.len() == 4
+    assert g.world.colliders[1].position.y < 8.0
+}

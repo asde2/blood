@@ -1,0 +1,140 @@
+namespace engine
+
+priv fn js_run(text: str, others: Vec<Entity>, seconds: f32) -> Game {
+    let e = thing(.Cube, vec3(0.0, 5.0, -5.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    e.name = "Кубик"
+    e.script = "t.js"
+    let all: Vec<Entity> = [e]
+    for o in others { all.push(o.clone()) }
+    let g = level(all)
+    let l = Library { scripts: [parse_script("t.js", text)] }
+    g.wake_scripts(l)
+    for _i in 0..std.f32.round(seconds * 60.0).to_u64() {
+        g.update(STAY, 1.0 / 60.0)
+        g.think(l, Input.none(), 1.0 / 60.0)
+    }
+    g
+}
+
+priv fn js(body: str) -> str {
+    last_line(js_run("export let speed = 5\nconst State = { Idle: 'стоит', Run: 'бежит' }\nlet names = ['а', 'б']\nfunction Sum(...list) { let s = 0; for (const x of list) s += x; return s }\nfunction Twice(a, k = 2) { return a * k }\nconst Half = x => x / 2\nfunction Start() { $body }", [], 0.02))
+}
+
+test "javascript: values and signs" {
+    let cases: [(str, str); 34] = [
+        ("console.log(1 + 2 * 3, 7 / 2, 7 % 4, 2 ** 3 ** 2)", "7 3.5 3 512"),
+        ("console.log(1 === 1, 1 !== 1, '1' == 1, null == undefined)", "true false true true"),
+        ("console.log(0 || 'пусто', '' ?? 'нет', null ?? 'нет', 5 && 'да')", "пусто  нет да"),
+        ("let n = null; console.log(n?.name, n?.a.b.c, n?.[3], n?.Run())", "null null null null"),
+        ("console.log(typeof 1, typeof 'a', typeof {}, typeof (() => 1), typeof null)", "number string object function undefined"),
+        ("console.log(`Сумма: $${Sum(1, 2, 3)}, имя: $${`[$${name}]`}!`)", "Сумма: 6, имя: [Кубик]!"),
+        ("console.log(Twice(4), Twice(4, 3), Half(5))", "8 12 2.5"),
+        ("let i = 0; const a = [10, 20, 30]; console.log(a[i++], a[++i], i, a.length, a[9])", "10 30 2 3 null"),
+        ("const a = [1, 2]; a.push(3, 4); a.unshift(0); console.log(a, a.pop(), a.shift(), a)", "[1, 2, 3] 4 0 [1, 2, 3]"),
+        ("const a = [5, 1, 4]; a.sort(); console.log(a, a.sort((x, y) => y - x), a.indexOf(4), a.includes(7))", "[5, 4, 1] [5, 4, 1] 1 false"),
+        ("console.log([1, 2, 3, 4].filter(x => x % 2 == 0).map(x => x * 10).join('-'))", "20-40"),
+        ("console.log([1, 2, 3].reduce((s, x) => s + x, 10), [3, 8].find(x => x > 5), [3].find(x => x > 5))", "16 8 null"),
+        ("console.log([1, 2, 3].some(x => x > 2), [1, 2].every(x => x > 1), [4, 5].findIndex(x => x == 5))", "true false 1"),
+        ("const a = [1, 2, 3, 4, 5]; const b = a.splice(1, 2, 'x'); console.log(a, b, a.slice(-2), [...a, ...b].length)", "[1, x, 4, 5] [2, 3] [4, 5] 6"),
+        ("const o = { hp: 3, 'имя': 'кот', hit(n) { this.hp -= n; return this.hp } }; o.hit(2); o.x = 7; console.log(o.hp, o['имя'], 'x' in o, o.zzz)", "1 кот true null"),
+        ("const o = { a: 1, b: 2 }; delete o.a; const p = { ...o, c: 3 }; let s = ''; for (const k in p) s += k + p[k]; console.log(s, Object.keys(p), Object.values(p))", "b2c3 [b, c] [2, 3]"),
+        ("console.log(Object.entries({ a: 1 }).map(e => e[0] + '=' + e[1]))", "[a=1]"),
+        ("let s = State.Idle; switch (s) { case State.Run: console.log('нет'); break; case State.Idle: s = State.Run; default: console.log(s) }", "бежит"),
+        ("let n = 0; const add = () => n++; add(); add(); console.log(n)", "2"),
+        ("const all = []; for (let i = 0; i < 3; i++) all.push(() => i); console.log(all.map(f => f()))", "[0, 1, 2]"),
+        ("function make() { let c = 0; return { up: () => ++c, get: () => c } } const a = make(), b = make(); a.up(); a.up(); b.up(); console.log(a.get(), b.get())", "2 1"),
+        ("console.log(late(3)); function late(x) { return x > 0 ? x + late(x - 1) : 0 }", "6"),
+        ("console.log('Привет'.toUpperCase(), 'a,b'.split(','), 'кот'.length, 'abc'.slice(1), ' x '.trim(), 'ab'.repeat(2), '7'.padStart(3, '0'))", "ПРИВЕТ [a, b] 3 bc x abab 007"),
+        ("console.log(Math.max(1, 9, 4), Math.floor(2.7), Math.round(-2.5), Math.hypot(3, 4), Math.PI, (2.345).toFixed(1))", "9 2 -2 5 3.142 2.3"),
+        ("console.log(Number('4.5') + 1, parseInt('12px'), +'3', String(5) + 1, isNaN('x'), Number.isInteger(3))", "5.5 12 3 51 true true"),
+        ("console.log(Array.from({ length: 3 }, (_, i) => i * i), new Array(2).fill(0), Array.isArray([]))", "[0, 1, 4] [0, 0] true"),
+        ("let a = 0, b = 10; while (a < b) { a++; b--; if (a == 3) continue; if (a > 4) break } console.log(a, b)", "5 5"),
+        ("let n = 0; do { n += 2 } while (n < 5)\nconsole.log(n)", "6"),
+        ("const map = [[1, 2], [3, 4]]; map[1][0] = 9; console.log(map[1][0] + map[0][1], map[5]?.[1])", "11 null"),
+        ("const v = new Vector3(1, 2, 3); const w = v * 2 + Vector3.up; console.log(w, v.add(w).y, v.dot(w), w.magnitude > 8)", "(2, 5, 6) 7 30 true"),
+        ("let ok = true; for (let i = 0; i < 200; i++) { const n = Random.Range(0, names.length); if (n != 0 && n != 1) ok = false; const x = Random.Range(0.0, 1); if (x >= 1) ok = false } console.log(ok)", "true"),
+        ("let x; x ??= 4; x ??= 5; console.log(x); let y = 1\nlet z = y\n+ 2\nif (z == 3) console.log('три')", "три"),
+        ("const v = Vector3.up; v.x = 5; console.log(v)", "(5, 1, 0)"),
+        ("this.speed = 7; console.log(speed, this.name, transform.speed)", "7 Кубик 7"),
+    ]
+    for i in 0..34 {
+        let (body, want) = cases[i]
+        assert js(body) == want
+    }
+}
+
+test "javascript: mistakes are told in plain words" {
+    let cases: [(str, str); 12] = [
+        ("const a = 1; a = 2", "a объявлена через const, её нельзя менять: нужно let"),
+        ("b = 2", "неизвестное имя b (сначала объяви: let b = 0;)"),
+        ("let a = null; a.x()", "a сейчас пусто (null), поэтому .x взять неоткуда"),
+        ("float a = 1", "в JavaScript тип не пишут: let a = ..."),
+        ("foo()", "неизвестная функция foo"),
+        ("let a = 5; a()", "a это не функция"),
+        ("1 + 2", "эта строка ничего не делает: нужно присваивание = или вызов ()"),
+        ("while (true) {}", "цикл не заканчивается"),
+        ("throw new Error('всё плохо')", "всё плохо"),
+        ("console.log('a", "текст в кавычках не закрыт"),
+        ("new Foo()", "нет класса Foo: здесь есть Vector3, Vector2, Color, Array, Map, Set и твои class"),
+        ("function loop() { loop() } loop()", "функция вызывает сама себя без конца"),
+    ]
+    for i in 0..12 {
+        let (body, want) = cases[i]
+        assert js(body) == "t.js, строка 7: $want"
+    }
+    assert parse_script("a.js", "public float speed = 5;").error is .Some(e) && e.text.starts_with("это C#")
+    assert parse_script("a.js", "\nlet a = 1\nlet a = 2").error is .Some(e) && e.line == 3
+    // Old scripts are read as before.
+    assert parse_script("a.cs", "public float speed = 5; void Start() { }").error is .None
+}
+
+test "javascript: fields for the editor" {
+    let s = parse_script("a.js", "export let speed = 5\nexport let title = 'x', on = true\nexport let door = null\nexport let place = new Vector3(1, 2, 3)\nexport let tint = Color.red\nexport let list = [1, 2]\nexport let words = []\nlet hidden = 1\nexport const Fire = () => 1")
+    let out = ""
+    for f in s.fields { out = "$out${f.name}:${f.kind}:${f.shown} " }
+    assert out == "speed:float:true title:string:true on:bool:true door:GameObject:true place:Vector3:true tint:Color:true list:float[]:true words:string[]:true hidden:float:false "
+    assert !(s.method("Fire") is .None)
+}
+
+test "javascript: timers and functions of other scripts" {
+    let g = js_run("let n = 0\nfunction Start() {\n const id = setInterval(() => { n++; if (n == 3) { clearInterval(id); console.log('хватит', n) } }, 100)\n setTimeout(Say, 500)\n Invoke('Say', 0.7)\n Invoke(() => n = 50, 0.8)\n}\nfunction Say() { console.log('n', n) }", [], 1.0)
+    let out = ""
+    for x in g.log { out = "$out${x.text};" }
+    assert out == "хватит 3;n 3;"
+    assert g.log[1].times == 2
+    // Forgotten functions and objects do not pile up.
+    let h = js_run("let kept = { a: [1, { b: 2 }] }\nfunction Update() { for (let i = 0; i < 40; i++) { const o = { i, f: () => o.i }; o.f() } }", [], 2.0)
+    assert h.log.is_empty()
+    assert h.piles.len() < 1500
+}
+
+test "javascript: rays" {
+    let wall = thing(.Cube, vec3(0.0, 5.0, -15.0), vec3(4.0, 4.0, 1.0), .Static)
+    wall.name = "Стена"
+    let foe = thing(.Sphere, vec3(0.0, 5.0, -10.0), vec3(2.0, 2.0, 2.0), .Ghost)
+    foe.name = "Враг"
+    foe.tag = "Enemy"
+    let far = thing(.Cube, vec3(0.0, 5.0, -20.0), vec3(4.0, 4.0, 1.0), .Static)
+    far.name = "Дальше"
+    far.tag = "Enemy"
+    let out = ""
+    let g = js_run("function Start() {\n const p = transform.position\n let h = Physics.Raycast(p, Vector3.forward)\n console.log(h.gameObject.name, h.distance, h.point, h.normal)\n h = Physics.Raycast(p, Vector3.forward, 100, 'Enemy')\n console.log(h.transform.name, h.distance)\n console.log('мимо', Physics.Raycast(p, Vector3.forward, 5), Physics.Raycast(p, Vector3.up))\n console.log(Physics.RaycastAll(p, Vector3.forward, 100, true).map(x => x.gameObject.name))\n console.log('закрыт', Physics.Raycast(new Vector3(0, 5, -12), Vector3.forward, 100, 'Enemy'))\n console.log('видно', Physics.Linecast(p, new Vector3(9, 5, -15)), Physics.OverlapSphere(p, 4.9).length, Physics.CheckSphere(new Vector3(0, 5, -14), 0.6))\n console.log('пол', Physics.Raycast(p, Vector3.down).distance)\n const ray = Camera.main.ScreenPointToRay(new Vector3(0, 0, 0))\n Debug.DrawRay(ray, Color.red)\n Physics.Raycast(ray, 50)\n}", [wall, foe, far], 0.02)
+    for x in g.log { out = "$out${x.text}\n" }
+    assert out == "Стена 9.5 (0, 5, -14.5) (0, 0, 1)\nВраг 4\nмимо null null\n[Враг, Стена, Дальше]\nзакрыт null\nвидно null 1 true\nпол 5\n"
+}
+
+test "the look of the own object without transform" {
+    let s = Scene.new()
+    let e = thing(.Cube, vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0), .Static)
+    e.script = "t.js"
+    s.entities.push(move e)
+    let l = Library { scripts: [parse_script("t.js", "function Start() { color = new Vector3(0.25, 1, 0.5); position = new Vector3(1, 2, 3); console.log(color.x, position.y) }")] }
+    let g = start_game(move s, "a.json", [], l)
+    g.think(l, Input.none(), 0.02)
+    assert g.scene.entities[0].color == vec3(0.25, 1.0, 0.5) && g.log[g.log.len() - 1].text == "0.25 2"
+}
+
+test "javascript: == is loose and === is not" {
+    assert js("const id = 2; console.log('2' == id, '2' === id, '2' != id, '2' !== id, 'x' == 0, '' == 0, null == 0, null == undefined)") == "true false false true false true false true"
+    assert js("const p = { }; p[2] = 1; let n = 0; for (const id of Object.keys(p)) { if (id == 2) n++; } console.log(n)") == "1"
+}

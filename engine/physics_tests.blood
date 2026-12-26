@@ -1,0 +1,174 @@
+namespace engine
+
+priv fn thing(shape: Shape, position: Vec3, scale: Vec3, body: Body) -> Entity {
+    Entity { name: "x", shape, position, rotation: vec3(0.0, 0.0, 0.0), scale, color: vec3(1.0, 1.0, 1.0), body }
+}
+
+priv fn floor() -> Scene {
+    let s = Scene.new()
+    s.entities.push(thing(.Cube, vec3(0.0, -0.1, 0.0), vec3(40.0, 0.2, 40.0), .Static))
+    s
+}
+
+priv fn run_for(mut w: World, seconds: f32) {
+    for _i in 0..(seconds * 60.0).to_u64() { w.step(1.0 / 60.0) }
+}
+
+priv fn stroll(mut k: Walker, mut w: World, wish: Vec3, seconds: f32) {
+    for _i in 0..(seconds * 60.0).to_u64() { let _ = k.walk(mut w, wish, false, 7.5, 1.0 / 60.0) }
+}
+
+priv fn near_to(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) < by }
+
+test "distances agree with simple cases" {
+    let shapes: [Shape; 4] = [.Cube, .Sphere, .Cylinder, .Cone]
+    for i in 0..4 {
+        let c = thing(shapes[i], vec3(0.0, 0.0, 0.0), vec3(2.0, 2.0, 2.0), .Static).collider()
+        assert near_to(c.surface(vec3(0.0, -3.0, 0.0)).distance, 2.0, 0.01)
+        assert c.surface(vec3(0.0, -0.9, 0.0)).distance < 0.0
+        assert c.surface(vec3(0.0, -3.0, 0.0)).normal.sub(vec3(0.0, -1.0, 0.0)).length() < 0.01
+        assert near_to(c.surface(vec3(0.0, 4.0, 0.0)).distance, 3.0, 0.01)
+    }
+}
+
+test "every shape falls, lands and goes to sleep on the floor" {
+    let shapes: [Shape; 4] = [.Cube, .Sphere, .Cylinder, .Cone]
+    for i in 0..4 {
+        let s = floor()
+        s.entities.push(thing(shapes[i], vec3(0.0, 3.0, 0.0), vec3(1.0, 1.0, 1.0), .Dynamic))
+        let w = World.new(s)
+        run_for(mut w, 5.0)
+        assert near_to(w.colliders[1].position.y, 0.5, 0.03)
+        assert w.bodies[0].asleep()
+    }
+}
+
+test "a stack of boxes stays up" {
+    let s = floor()
+    for i in 0..5 { s.entities.push(thing(.Cube, vec3(0.0, 0.5 + i.to_f32() * 1.01, 0.0), vec3(1.0, 1.0, 1.0), .Dynamic)) }
+    let w = World.new(s)
+    run_for(mut w, 6.0)
+    assert near_to(w.colliders[5].position.y, 4.5, 0.12)
+    assert near_to(w.colliders[5].position.x, 0.0, 0.1)
+}
+
+test "a tilted box settles flat and a fast one does not cross the floor" {
+    let s = floor()
+    let e = thing(.Cube, vec3(0.0, 14.0, 0.0), vec3(1.0, 1.0, 1.0), .Dynamic)
+    e.rotation = vec3(30.0, 20.0, 40.0)
+    s.entities.push(move e)
+    let w = World.new(s)
+    run_for(mut w, 9.0)
+    assert near_to(w.colliders[1].position.y, 0.5, 0.04)
+}
+
+test "a ball rolls down a slope" {
+    let s = Scene.new()
+    let slope = thing(.Cube, vec3(0.0, 0.0, 0.0), vec3(20.0, 0.5, 10.0), .Static)
+    slope.rotation = vec3(0.0, 0.0, -20.0)
+    s.entities.push(move slope)
+    s.entities.push(thing(.Sphere, vec3(-5.0, 3.0, 0.0), vec3(1.0, 1.0, 1.0), .Dynamic))
+    let w = World.new(s)
+    run_for(mut w, 1.5)
+    assert w.colliders[1].position.x > -3.5
+    assert w.bodies[0].spin.z < -1.0
+}
+
+test "walking covers the expected distance and stops at a wall" {
+    let s = floor()
+    s.entities.push(thing(.Cube, vec3(6.0, 1.5, 0.0), vec3(1.0, 3.0, 8.0), .Static))
+    let w = World.new(s)
+    let k = Walker.new(vec3(0.0, 0.1, 0.0))
+    stroll(mut k, mut w, vec3(4.0, 0.0, 0.0), 1.0)
+    assert near_to(k.position.x, 3.9, 0.25)
+    assert k.grounded
+    stroll(mut k, mut w, vec3(4.0, 0.0, 0.0), 2.0)
+    assert near_to(k.position.x, 5.15, 0.02)
+}
+
+test "stairs can be climbed, a high ledge cannot" {
+    let s = floor()
+    for i in 0..5 {
+        let h = 0.3 * (i + 1).to_f32()
+        s.entities.push(thing(.Cube, vec3(2.0 + i.to_f32() * 0.6, h * 0.5, 0.0), vec3(0.6, h, 4.0), .Static))
+    }
+    let w = World.new(s)
+    let k = Walker.new(vec3(0.0, 0.0, 0.0))
+    stroll(mut k, mut w, vec3(3.0, 0.0, 0.0), 1.45)
+    assert near_to(k.position.y, 1.5, 0.08)
+    let s2 = floor()
+    s2.entities.push(thing(.Cube, vec3(3.0, 0.4, 0.0), vec3(2.0, 0.8, 4.0), .Static))
+    let w2 = World.new(s2)
+    let k2 = Walker.new(vec3(0.0, 0.0, 0.0))
+    stroll(mut k2, mut w2, vec3(3.0, 0.0, 0.0), 2.0)
+    assert k2.position.y < 0.05
+}
+
+test "a jump goes up about 1.4 and lands" {
+    let w = World.new(floor())
+    let k = Walker.new(vec3(0.0, 0.0, 0.0))
+    stroll(mut k, mut w, vec3(0.0, 0.0, 0.0), 0.2)
+    assert k.walk(mut w, vec3(0.0, 0.0, 0.0), true, 7.5, 1.0 / 60.0)
+    let top: f32 = 0.0
+    for _i in 0..60 {
+        let _ = k.walk(mut w, vec3(0.0, 0.0, 0.0), false, 7.5, 1.0 / 60.0)
+        top = std.f32.max(top, k.position.y)
+    }
+    assert near_to(top, 1.38, 0.1)
+    assert k.grounded
+}
+
+test "a walker pushes a box" {
+    let s = floor()
+    s.entities.push(thing(.Cube, vec3(2.0, 0.5, 0.0), vec3(1.0, 1.0, 1.0), .Dynamic))
+    let w = World.new(s)
+    let k = Walker.new(vec3(0.0, 0.0, 0.0))
+    for _i in 0..180 {
+        let _ = k.walk(mut w, vec3(4.0, 0.0, 0.0), false, 7.5, 1.0 / 60.0)
+        w.step(1.0 / 60.0)
+    }
+    assert w.colliders[1].position.x > 3.0
+    assert w.colliders[1].position.y < 0.7
+}
+
+test "standing on a slope does not slide" {
+    let s = Scene.new()
+    let slope = thing(.Cube, vec3(0.0, 0.0, 0.0), vec3(20.0, 0.5, 10.0), .Static)
+    slope.rotation = vec3(0.0, 0.0, 25.0)
+    s.entities.push(move slope)
+    let w = World.new(s)
+    let k = Walker.new(vec3(0.0, 1.0, 0.0))
+    stroll(mut k, mut w, vec3(0.0, 0.0, 0.0), 0.7)
+    let x = k.position.x
+    stroll(mut k, mut w, vec3(0.0, 0.0, 0.0), 2.0)
+    assert near_to(k.position.x, x, 0.02)
+}
+
+test "paths are blocked by walls" {
+    let s = floor()
+    s.entities.push(thing(.Cube, vec3(5.0, 1.0, 0.0), vec3(1.0, 2.0, 2.0), .Static))
+    let w = World.new(s)
+    assert near_to(w.clear_path(vec3(0.0, 1.0, 0.0), vec3(10.0, 1.0, 0.0), 0.0, .None), 0.45, 0.01)
+    assert w.clear_path(vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 9.0), 0.1, .None) == 1.0
+}
+
+test "loose bodies move evenly at any number of frames" {
+    for fps in [60.0f32, 75.0, 144.0, 165.0, 240.0, 500.0] {
+        let s = Scene.new()
+        s.view = .Flat
+        s.gravity = 0.0
+        s.entities.push(thing(.Cube, vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0), .Dynamic))
+        let w = World.new(s)
+        w.refresh()
+        assert w.set_speed(0, vec3(5.0, 0.0, 0.0))
+        let old: f32 = 0.0
+        let step: f32 = 0.0
+        for k in 0..60 {
+            w.step(1.0 / fps)
+            let x = w.colliders[0].position.x
+            if k > 1 { assert std.f32.abs((x - old) / step - 1.0) < 0.05 }
+            step = x - old
+            old = x
+        }
+    }
+}

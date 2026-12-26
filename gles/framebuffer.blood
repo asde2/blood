@@ -1,0 +1,237 @@
+/// Framebuffers, renderbuffers, queries and fences.
+namespace gles
+
+@derive(Copy, Eq, Show)
+pub struct Renderbuffer {
+    priv id: u32
+}
+
+pub fn Renderbuffer.id(r: Renderbuffer) -> u32 {
+    r.id
+}
+
+pub fn Renderbuffer.create() -> Renderbuffer needs { Gles } {
+    let ids: [u32; 1] = [0u32]
+    Gles.gen_renderbuffers(1i32, mut ids)
+    Renderbuffer { id: ids[0] }
+}
+
+pub fn Renderbuffer.destroy(r: Renderbuffer) needs { Gles } {
+    let ids: [u32; 1] = [r.id]
+    Gles.delete_renderbuffers(1i32, ids)
+}
+
+pub fn Renderbuffer.bind(r: Renderbuffer) needs { Gles } {
+    Gles.bind_renderbuffer(GL_RENDERBUFFER, r.id)
+}
+
+pub fn Renderbuffer.unbind() needs { Gles } {
+    Gles.bind_renderbuffer(GL_RENDERBUFFER, 0u32)
+}
+
+pub fn Renderbuffer.storage(
+    r: Renderbuffer,
+    internal: InternalFormat,
+    width: i32,
+    height: i32,
+) needs { Gles } {
+    Renderbuffer.bind(r)
+    Gles.renderbuffer_storage(GL_RENDERBUFFER, internal.raw(), width, height)
+}
+
+pub fn Renderbuffer.storage_multisample(
+    r: Renderbuffer,
+    samples: i32,
+    internal: InternalFormat,
+    width: i32,
+    height: i32,
+) needs { Gles } {
+    Renderbuffer.bind(r)
+    Gles.renderbuffer_storage_multisample(GL_RENDERBUFFER, samples, internal.raw(), width, height)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Framebuffer {
+    priv id: u32
+}
+
+pub fn Framebuffer.id(f: Framebuffer) -> u32 {
+    f.id
+}
+
+pub fn Framebuffer.create() -> Framebuffer needs { Gles } {
+    let ids: [u32; 1] = [0u32]
+    Gles.gen_framebuffers(1i32, mut ids)
+    Framebuffer { id: ids[0] }
+}
+
+pub fn Framebuffer.destroy(f: Framebuffer) needs { Gles } {
+    let ids: [u32; 1] = [f.id]
+    Gles.delete_framebuffers(1i32, ids)
+}
+
+pub fn Framebuffer.bind(f: Framebuffer) needs { Gles } {
+    Gles.bind_framebuffer(GL_FRAMEBUFFER, f.id)
+}
+
+pub fn Framebuffer.bind_target(f: Framebuffer, target: FramebufferTarget) needs { Gles } {
+    Gles.bind_framebuffer(target.raw(), f.id)
+}
+
+pub fn Framebuffer.unbind() needs { Gles } {
+    Gles.bind_framebuffer(GL_FRAMEBUFFER, 0u32)
+}
+
+pub fn Framebuffer.unbind_target(target: FramebufferTarget) needs { Gles } {
+    Gles.bind_framebuffer(target.raw(), 0u32)
+}
+
+/// Attaches a 2D texture (or one level of it) to the bound framebuffer.
+pub fn Framebuffer.attach_texture(
+    f: Framebuffer,
+    attachment: Attachment,
+    texture: Texture,
+    level: i32,
+) needs { Gles } {
+    Framebuffer.bind(f)
+    Gles.framebuffer_texture2d(GL_FRAMEBUFFER, attachment.raw(), GL_TEXTURE_2D, texture.id(), level)
+}
+
+/// Like `attach_texture`, with an explicit texture target (e.g. a cube face
+/// target from `CubeFace.target()` or `GL_TEXTURE_2D_ARRAY`).
+pub fn Framebuffer.attach_texture_target(
+    f: Framebuffer,
+    attachment: Attachment,
+    target: u32,
+    texture: Texture,
+    level: i32,
+) needs { Gles } {
+    Framebuffer.bind(f)
+    Gles.framebuffer_texture2d(GL_FRAMEBUFFER, attachment.raw(), target, texture.id(), level)
+}
+
+/// Attaches one layer of a 3D / array texture (or cube face).
+pub fn Framebuffer.attach_texture_layer(
+    f: Framebuffer,
+    attachment: Attachment,
+    texture: Texture,
+    level: i32,
+    layer: i32,
+) needs { Gles } {
+    Framebuffer.bind(f)
+    Gles.framebuffer_texture_layer(GL_FRAMEBUFFER, attachment.raw(), texture.id(), level, layer)
+}
+
+pub fn Framebuffer.attach_renderbuffer(
+    f: Framebuffer,
+    attachment: Attachment,
+    rb: Renderbuffer,
+) needs { Gles } {
+    Framebuffer.bind(f)
+    Gles.framebuffer_renderbuffer(GL_FRAMEBUFFER, attachment.raw(), GL_RENDERBUFFER, rb.id())
+}
+
+pub fn Framebuffer.status(f: Framebuffer) -> FramebufferStatus needs { Gles } {
+    Framebuffer.bind(f)
+    FramebufferStatus.from_raw(Gles.check_framebuffer_status(GL_FRAMEBUFFER))
+}
+
+pub fn Framebuffer.is_complete(f: Framebuffer) -> bool needs { Gles } {
+    Framebuffer.status(f).is_complete()
+}
+
+/// Selects the draw buffers written by fragment shaders (color attachment
+/// enums such as `Attachment.Color(0).raw()`; `GL_NONE` disables a slot).
+pub fn Framebuffer.draw_buffers(f: Framebuffer, buffers: [u32]) needs { Gles } {
+    Framebuffer.bind(f)
+    Gles.draw_buffers(buffers.len().to_i32(), buffers)
+}
+
+/// Blits a rectangle between the read and draw framebuffers.
+pub fn blit_framebuffer(
+    src_x0: i32,
+    src_y0: i32,
+    src_x1: i32,
+    src_y1: i32,
+    dst_x0: i32,
+    dst_y0: i32,
+    dst_x1: i32,
+    dst_y1: i32,
+    mask: u32,
+    filter: u32,
+) needs { Gles } {
+    Gles.blit_framebuffer(src_x0, src_y0, src_x1, src_y1, dst_x0, dst_y0, dst_x1, dst_y1, mask, filter)
+}
+
+// --- Query objects ---------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub struct Query {
+    priv id: u32
+}
+
+pub fn Query.id(q: Query) -> u32 {
+    q.id
+}
+
+pub fn Query.create() -> Query needs { Gles } {
+    let ids: [u32; 1] = [0u32]
+    Gles.gen_queries(1i32, mut ids)
+    Query { id: ids[0] }
+}
+
+pub fn Query.destroy(q: Query) needs { Gles } {
+    let ids: [u32; 1] = [q.id]
+    Gles.delete_queries(1i32, ids)
+}
+
+pub fn Query.begin(q: Query, target: QueryTarget) needs { Gles } {
+    Gles.begin_query(target.raw(), q.id)
+}
+
+pub fn Query.end(target: QueryTarget) needs { Gles } {
+    Gles.end_query(target.raw())
+}
+
+pub fn Query.available(q: Query) -> bool needs { Gles } {
+    let value: [u32; 1] = [0u32]
+    Gles.get_query_objectuiv(q.id, GL_QUERY_RESULT_AVAILABLE, mut value)
+    value[0] != 0u32
+}
+
+/// Blocking read of the query result (waits until it is available).
+pub fn Query.result(q: Query) -> u32 needs { Gles } {
+    let value: [u32; 1] = [0u32]
+    Gles.get_query_objectuiv(q.id, GL_QUERY_RESULT, mut value)
+    value[0]
+}
+
+// --- Sync fences -----------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub struct Fence {
+    priv handle: u64
+}
+
+pub fn Fence.handle(f: Fence) -> u64 {
+    f.handle
+}
+
+pub fn Fence.insert() -> Fence needs { Gles } {
+    let sync = Gles.fence_sync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0u32)
+    Fence { handle: sync }
+}
+
+pub fn Fence.wait(f: Fence, timeout_ns: u64) -> FenceStatus needs { Gles } {
+    let code = Gles.client_wait_sync(f.handle, GL_SYNC_FLUSH_COMMANDS_BIT, timeout_ns)
+    FenceStatus.from_raw(code)
+}
+
+pub fn Fence.wait_forever(f: Fence) -> FenceStatus needs { Gles } {
+    let code = Gles.client_wait_sync(f.handle, GL_SYNC_FLUSH_COMMANDS_BIT, GL_TIMEOUT_IGNORED)
+    FenceStatus.from_raw(code)
+}
+
+pub fn Fence.destroy(f: Fence) needs { Gles } {
+    Gles.delete_sync(f.handle)
+}

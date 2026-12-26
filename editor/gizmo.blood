@@ -1,0 +1,128 @@
+/// The handles around the selected entity: their geometry and what dragging them does.
+namespace editor
+
+@derive(Copy, Eq, Show)
+pub enum Tool {
+    Move
+    Rotate
+    Scale
+}
+
+@derive(Copy, Eq, Show)
+pub enum Handle {
+    Axis(u64)
+    Center
+}
+
+/// The world directions the three handles act along (move, scale) or around (rotate).
+pub fn handle_axes(tool: Tool, e: engine.Entity) -> [engine.Vec3; 3] {
+    let x = engine.vec3(1.0, 0.0, 0.0)
+    let y = engine.vec3(0.0, 1.0, 0.0)
+    let z = engine.vec3(0.0, 0.0, 1.0)
+    match tool {
+        .Move => [x, y, z]
+        .Scale => {
+            let o = e.orientation()
+            [o.axis(0), o.axis(1), o.axis(2)]
+        }
+        .Rotate => {
+            // Each ring turns exactly one of the three stored angles.
+            let ry = engine.Mat4.rotation_y(engine.radians(e.rotation.y))
+            let ryx = ry.mul(engine.Mat4.rotation_x(engine.radians(e.rotation.x)))
+            [ry.axis(0), y, ryx.axis(2)]
+        }
+    }
+}
+
+/// Two unit vectors that span the plane of a ring around `n`, with `u x v = n`.
+pub fn ring_basis(n: engine.Vec3) -> (engine.Vec3, engine.Vec3) {
+    let side = if std.f32.abs(n.y) < 0.9 { engine.vec3(0.0, 1.0, 0.0) } else { engine.vec3(1.0, 0.0, 0.0) }
+    let u = side.cross(n).normalized()
+    (u, n.cross(u))
+}
+
+pub struct Drag {
+    pub tool: Tool
+    pub handle: Handle
+    pub start: engine.Entity
+    pub ray: engine.Ray
+    pub mouse_x: f32
+    /// Seen from the side: the middle handle moves over x and y.
+    pub flat: bool = false
+    pub step: f32 = 0.5
+    pub turn: f32 = 15.0
+}
+
+priv fn snap(v: f32, step: f32, on: bool) -> f32 {
+    if on { std.f32.round(v / step) * step } else { v }
+}
+
+/// Keeps an angle between -180 and 180 degrees.
+pub fn wrap_degrees(a: f32) -> f32 { std.f32.rem_euclid(a + 180.0, 360.0) - 180.0 }
+
+priv fn nudge(v: engine.Vec3, axis: u64, value: f32) -> engine.Vec3 {
+    match axis {
+        0 => engine.vec3(value, v.y, v.z)
+        1 => engine.vec3(v.x, value, v.z)
+        _ => engine.vec3(v.x, v.y, value)
+    }
+}
+
+pub fn component(v: engine.Vec3, axis: u64) -> f32 {
+    match axis {
+        0 => v.x
+        1 => v.y
+        _ => v.z
+    }
+}
+
+priv fn ring_angle(ray: engine.Ray, center: engine.Vec3, n: engine.Vec3) -> Option<f32> {
+    let .Some(hit) = ray.plane(center, n) else { return .None }
+    let (u, v) = ring_basis(n)
+    let d = hit.sub(center)
+    .Some(std.f32.atan2(d.dot(v), d.dot(u)))
+}
+
+/// Moves `e` to where the drag has taken it. `snapped` rounds to its steps.
+pub fn Drag.apply(d: Drag, mut e: engine.Entity, ray: engine.Ray, mouse_x: f32, snapped: bool) {
+    let center = d.start.position
+    let axes = handle_axes(d.tool, d.start)
+    match d.handle {
+        .Axis(i) => {
+            if d.tool is .Rotate {
+                let .Some(from) = ring_angle(d.ray, center, axes[i]) else { return }
+                let .Some(to) = ring_angle(ray, center, axes[i]) else { return }
+                let angle = component(d.start.rotation, i) + (to - from) * 180.0 / std.f32.PI
+                e.rotation = nudge(d.start.rotation, i, wrap_degrees(snap(angle, d.turn, snapped)))
+                return
+            }
+            let .Some(from) = d.ray.along_axis(center, axes[i]) else { return }
+            let .Some(to) = ray.along_axis(center, axes[i]) else { return }
+            if d.tool is .Move {
+                let value = component(center, i) + to - from
+                e.position = nudge(center, i, snap(value, d.step, snapped))
+            } else {
+                if std.f32.abs(from) < 0.0001 { return }
+                let value = component(d.start.scale, i) * std.f32.max(to / from, 0.0)
+                e.scale = engine.sane_scale(nudge(d.start.scale, i, snap(value, d.step, snapped)))
+            }
+        }
+        .Center => {
+            if d.tool is .Move {
+                let up = if d.flat { engine.vec3(0.0, 0.0, 1.0) } else { engine.vec3(0.0, 1.0, 0.0) }
+                let .Some(from) = d.ray.plane(center, up) else { return }
+                let .Some(to) = ray.plane(center, up) else { return }
+                let p = center.add(to.sub(from))
+                if to.sub(from).length() > 300.0 { return }
+                e.position = if d.flat {
+                    engine.vec3(snap(p.x, d.step, snapped), snap(p.y, d.step, snapped), center.z)
+                } else {
+                    engine.vec3(snap(p.x, d.step, snapped), center.y, snap(p.z, d.step, snapped))
+                }
+            } else {
+                let k = std.f32.exp((mouse_x - d.mouse_x) * 0.006)
+                e.scale = engine.sane_scale(d.start.scale.scale(k))
+            }
+        }
+    }
+}

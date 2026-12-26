@@ -1,0 +1,18 @@
+{
+  "color": {
+    "x": 0.72,
+    "y": 0.74,
+    "z": 0.78
+  },
+  "texture": "",
+  "tile": 0.5,
+  "shine": 0.72,
+  "metal": 1.0,
+  "bump": 0.0,
+  "light": 0.0,
+  "alpha": 1.0,
+  "flow_x": 0.0,
+  "flow_y": 0.0,
+  "shader": "",
+  "knobs": []
+}

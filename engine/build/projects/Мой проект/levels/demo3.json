@@ -1,0 +1,5343 @@
+{
+ "version": 4,
+ "view": "Flat",
+ "sky": {
+  "x": 0.03,
+  "y": 0.03,
+  "z": 0.06
+ },
+ "ambient": 0.3,
+ "gravity": 0.0,
+ "fog": false,
+ "pixels": true,
+ "entities": [
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -7.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -6.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -5.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -4.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -3.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -2.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -1.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -0.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 0.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 1.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 2.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 3.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 5.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 6.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 7.5,
+    "y": 4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -7.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -6.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -5.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -4.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -3.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 1,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -2.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -1.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -0.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 0.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 1.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 2.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 3.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 5.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 6.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 7.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -7.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -6.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -5.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -4.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -3.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -2.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -1.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -0.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 0.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 1.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 2.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 3.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Куст",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 5,
+   "round": true,
+   "order": 1
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 5.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 6.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 7.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -7.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -6.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -5.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -4.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -3.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -2.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -1.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -0.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 0.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 1.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 2.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 3.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 1,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 5.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 6.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 7.5,
+    "y": 1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -7.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -6.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -5.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -4.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -3.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -2.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -1.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -0.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 0.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 1.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 2.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 3.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 5.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 6.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 7.5,
+    "y": 0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -7.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -6.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -5.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -4.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -3.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -2.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -1.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -0.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 0.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 1.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 2.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 3.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 5.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Куст",
+   "shape": "Sprite",
+   "position": {
+    "x": 5.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 5,
+   "round": true,
+   "order": 1
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 6.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 7.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -7.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -6.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -5.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -4.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -3.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -2.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -1.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -0.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 0.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 1.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 2.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 3.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 5.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 6.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 7.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -7.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Вода",
+   "shape": "Sprite",
+   "position": {
+    "x": -6.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 4,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Вода",
+   "shape": "Sprite",
+   "position": {
+    "x": -5.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 4,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -4.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -3.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -2.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -1.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 1,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -0.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 0.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 1.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 2.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 3.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 2,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 5.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 6.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 7.5,
+    "y": -2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -7.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Вода",
+   "shape": "Sprite",
+   "position": {
+    "x": -6.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 4,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Вода",
+   "shape": "Sprite",
+   "position": {
+    "x": -5.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 4,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Вода",
+   "shape": "Sprite",
+   "position": {
+    "x": -4.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 4,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -3.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -2.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -1.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": -0.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 0.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 1.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 2.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 3.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 5.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Пол",
+   "shape": "Sprite",
+   "position": {
+    "x": 6.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 0,
+   "body": "Ghost",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 7.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -7.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -6.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -5.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -4.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -3.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -2.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -1.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": -0.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 0.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 1.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 2.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 3.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 5.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 6.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Стена",
+   "shape": "Sprite",
+   "position": {
+    "x": 7.5,
+    "y": -4.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 3,
+   "body": "Static",
+   "order": 0
+  },
+  {
+   "name": "Герой",
+   "shape": "Sprite",
+   "position": {
+    "x": -5.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.9,
+    "y": 1.125,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "hero_sheet.png",
+   "cols": 4,
+   "fps": 8.0,
+   "order": 2,
+   "script": "PlayerTop.js",
+   "settings": [],
+   "body": "Walker",
+   "tag": "Player"
+  },
+  {
+   "name": "Ящик",
+   "shape": "Sprite",
+   "position": {
+    "x": 1.5,
+    "y": -0.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 6,
+   "body": "Dynamic",
+   "order": 1
+  },
+  {
+   "name": "Камера",
+   "shape": "Camera",
+   "position": {
+    "x": -5.5,
+    "y": 2.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.5,
+    "y": 0.5,
+    "z": 0.5
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "watch": "Follow",
+   "zoom": 9.0,
+   "body": "Ghost",
+   "target": "Герой"
+  },
+  {
+   "name": "Факел",
+   "shape": "Sprite",
+   "position": {
+    "x": -2.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 7,
+   "body": "Ghost",
+   "order": 1
+  },
+  {
+   "name": "Свет факела",
+   "shape": "Lamp",
+   "position": {
+    "x": -2.5,
+    "y": 3.8,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.5,
+    "y": 0.5,
+    "z": 0.5
+   },
+   "color": {
+    "x": 1,
+    "y": 0.72,
+    "z": 0.38
+   },
+   "power": 1.3,
+   "range": 5.0,
+   "body": "Ghost"
+  },
+  {
+   "name": "Огонь",
+   "shape": "Particles",
+   "position": {
+    "x": -2.5,
+    "y": 3.8,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.3,
+    "y": 0.3,
+    "z": 0.3
+   },
+   "color": {
+    "x": 1,
+    "y": 0.5,
+    "z": 0.15
+   },
+   "power": 18.0,
+   "range": 0.6,
+   "angle": 20.0,
+   "order": 2,
+   "glow": true,
+   "body": "Ghost",
+   "speed": 1.0
+  },
+  {
+   "name": "Факел",
+   "shape": "Sprite",
+   "position": {
+    "x": 4.5,
+    "y": 3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 7,
+   "body": "Ghost",
+   "order": 1
+  },
+  {
+   "name": "Свет факела",
+   "shape": "Lamp",
+   "position": {
+    "x": 4.5,
+    "y": 3.8,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.5,
+    "y": 0.5,
+    "z": 0.5
+   },
+   "color": {
+    "x": 1,
+    "y": 0.72,
+    "z": 0.38
+   },
+   "power": 1.3,
+   "range": 5.0,
+   "body": "Ghost"
+  },
+  {
+   "name": "Огонь",
+   "shape": "Particles",
+   "position": {
+    "x": 4.5,
+    "y": 3.8,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.3,
+    "y": 0.3,
+    "z": 0.3
+   },
+   "color": {
+    "x": 1,
+    "y": 0.5,
+    "z": 0.15
+   },
+   "power": 18.0,
+   "range": 0.6,
+   "angle": 20.0,
+   "order": 2,
+   "glow": true,
+   "body": "Ghost",
+   "speed": 1.0
+  },
+  {
+   "name": "Факел",
+   "shape": "Sprite",
+   "position": {
+    "x": -6.5,
+    "y": -1.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 7,
+   "body": "Ghost",
+   "order": 1
+  },
+  {
+   "name": "Свет факела",
+   "shape": "Lamp",
+   "position": {
+    "x": -6.5,
+    "y": -1.2,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.5,
+    "y": 0.5,
+    "z": 0.5
+   },
+   "color": {
+    "x": 1,
+    "y": 0.72,
+    "z": 0.38
+   },
+   "power": 1.3,
+   "range": 5.0,
+   "body": "Ghost"
+  },
+  {
+   "name": "Огонь",
+   "shape": "Particles",
+   "position": {
+    "x": -6.5,
+    "y": -1.2,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.3,
+    "y": 0.3,
+    "z": 0.3
+   },
+   "color": {
+    "x": 1,
+    "y": 0.5,
+    "z": 0.15
+   },
+   "power": 18.0,
+   "range": 0.6,
+   "angle": 20.0,
+   "order": 2,
+   "glow": true,
+   "body": "Ghost",
+   "speed": 1.0
+  },
+  {
+   "name": "Факел",
+   "shape": "Sprite",
+   "position": {
+    "x": 6.5,
+    "y": -3.5,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tileset.png",
+   "cols": 4,
+   "rows": 2,
+   "frame": 7,
+   "body": "Ghost",
+   "order": 1
+  },
+  {
+   "name": "Свет факела",
+   "shape": "Lamp",
+   "position": {
+    "x": 6.5,
+    "y": -3.2,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.5,
+    "y": 0.5,
+    "z": 0.5
+   },
+   "color": {
+    "x": 1,
+    "y": 0.72,
+    "z": 0.38
+   },
+   "power": 1.3,
+   "range": 5.0,
+   "body": "Ghost"
+  },
+  {
+   "name": "Огонь",
+   "shape": "Particles",
+   "position": {
+    "x": 6.5,
+    "y": -3.2,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.3,
+    "y": 0.3,
+    "z": 0.3
+   },
+   "color": {
+    "x": 1,
+    "y": 0.5,
+    "z": 0.15
+   },
+   "power": 18.0,
+   "range": 0.6,
+   "angle": 20.0,
+   "order": 2,
+   "glow": true,
+   "body": "Ghost",
+   "speed": 1.0
+  },
+  {
+   "name": "Подсказка",
+   "shape": "Text",
+   "position": {
+    "x": -5.5,
+    "y": 3.6,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 0.35,
+    "z": 0.1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "text": "WASD: ходить",
+   "body": "Ghost"
+  }
+ ]
+}

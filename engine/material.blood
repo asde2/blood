@@ -1,0 +1,339 @@
+/// Materials: the look of a surface with a name, kept in a file and worn by any number of objects.
+namespace engine
+
+pub const MATERIAL_DIR: str = "assets/materials"
+
+@derive(Eq, Show, std.Json)
+pub struct Material {
+    pub color: Vec3 = Vec3 { x: 0.8, y: 0.8, z: 0.82 }
+    pub texture: str = ""
+    pub tile: f32 = 0.5
+    pub shine: f32 = 0.3
+    pub metal: f32 = 0.0
+    pub bump: f32 = 0.0
+    pub light: f32 = 0.0
+    pub alpha: f32 = 1.0
+    pub flow_x: f32 = 0.0
+    pub flow_y: f32 = 0.0
+    pub shader: str = ""
+    pub knobs: Vec<Setting> = []
+    /// More than an object has by itself: pictures of relief and gloss, layers, lacquer.
+    pub maps: Maps = Maps {}
+    /// Nodes; while they are on, they decide everything.
+    pub graph: Graph = Graph {}
+    pub by_nodes: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Spread {
+    /// On what looks up.
+    Top
+    /// In the holes of the height map, or in spots.
+    Low
+    Spots
+    /// Where a picture is white.
+    Mask
+}
+
+/// Something that lies on the surface in places: snow, moss, rust, dust.
+@derive(Eq, Show, std.Json)
+pub struct Cover {
+    pub on: bool = true
+    pub texture: str = ""
+    pub color: Vec3 = Vec3 { x: 0.9, y: 0.93, z: 0.96 }
+    pub tile: f32 = 1.0
+    pub by: Spread = .Top
+    pub mask: str = ""
+    pub amount: f32 = 0.5
+    pub soft: f32 = 0.15
+    pub ragged: f32 = 0.4
+    pub shine: f32 = 0.2
+    pub metal: f32 = 0.0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Maps {
+    pub normal: str = ""
+    pub normal_power: f32 = 1.0
+    /// The green of the map looks down, as DirectX has it.
+    pub flip: bool = false
+    pub rough: str = ""
+    pub metal: str = ""
+    pub open: str = ""
+    pub open_power: f32 = 1.0
+    pub glow: str = ""
+    pub glow_color: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub glow_power: f32 = 1.0
+    pub height: str = ""
+    pub deep: f32 = 0.04
+    pub detail: str = ""
+    pub detail_tile: f32 = 8.0
+    pub detail_power: f32 = 0.5
+    /// The picture is laid from three sides.
+    pub three_sides: bool = false
+    pub coat: f32 = 0.0
+    pub soft: f32 = 0.0
+    pub sheen: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub rim: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Leaves and grass sway in the wind.
+    pub sway: f32 = 0.0
+    pub covers: Vec<Cover> = []
+}
+
+/// Shaders that materials make lie here.
+pub const MADE_SHADERS: str = "materials"
+
+priv fn three_text(v: Vec3) -> str { "${number_text(v.x)} ${number_text(v.y)} ${number_text(v.z)}" }
+
+/// The shader of these pictures and layers with its settings; `None` when the usual look is enough.
+pub fn Maps.shader(m: Maps) -> Option<Made> {
+    let covers: Vec<Cover> = []
+    for c in m.covers { if c.on { covers.push(c.clone()) } }
+    let bare = m.clone()
+    bare.covers = []
+    let usual = Maps {}
+    if bare == usual && covers.is_empty() { return .None }
+    let heads = ""
+    let knobs: Vec<Setting> = []
+    let body = ""
+    let pictures: u64 = 0
+    for (name, file) in [("normal_map", m.normal.clone()), ("rough_map", m.rough.clone()), ("metal_map", m.metal.clone()), ("open_map", m.open.clone()), ("glow_map", m.glow.clone()), ("height_map", m.height.clone()), ("detail_map", m.detail.clone())] {
+        if file.is_empty() { continue }
+        heads = "${heads}uniform sampler2D $name = \"\";\n"
+        knobs.push(Setting { name: name.clone(), value: file.clone() })
+        pictures += 1
+    }
+    let number = [("normal_power", m.normal_power, !m.normal.is_empty()), ("open_power", m.open_power, !m.open.is_empty()), ("glow_power", m.glow_power, !m.glow.is_empty()), ("deep", m.deep, !m.height.is_empty()), ("detail_tile", m.detail_tile, !m.detail.is_empty()), ("detail_power", m.detail_power, !m.detail.is_empty()), ("coat", m.coat, m.coat > 0.0), ("soft", m.soft, m.soft > 0.0), ("sway", m.sway, m.sway > 0.0)]
+    for i in 0..number.len() {
+        if !number[i].2 { continue }
+        heads = "${heads}uniform float ${number[i].0} = 0.0;\n"
+        knobs.push(Setting { name: number[i].0.clone(), value: number_text(number[i].1) })
+    }
+    let none = vec3(0.0, 0.0, 0.0)
+    let colors = [("glow_color", m.glow_color, !m.glow.is_empty()), ("sheen", m.sheen, m.sheen != none), ("rim", m.rim, m.rim != none)]
+    for i in 0..colors.len() {
+        if !colors[i].2 { continue }
+        heads = "${heads}uniform vec3 ${colors[i].0} = vec3(0.0);\n"
+        knobs.push(Setting { name: colors[i].0.clone(), value: three_text(colors[i].1) })
+    }
+    if !m.height.is_empty() {
+        body = "${body}    s.uv = deepened(height_map, s.uv, s.normal, deep);\n"
+        body = "${body}    s.color = base_color(s.uv);\n"
+    }
+    if m.three_sides { body = "${body}    float side_size = v_more.y > 0.0 ? v_more.y : 1.0;\n    s.color = v_tint.rgb * v_color.rgb * (v_more.x > 0.5 ? triplanar(u_texture, s.position, s.normal, side_size).rgb : vec3(1.0));\n" }
+    body = "${body}    vec3 first_normal = s.normal;\n"
+    if !m.normal.is_empty() {
+        let green = if m.flip { "-" } else { "" }
+        body = if m.three_sides {
+            "${body}    vec3 bend = triplanar(normal_map, s.position, first_normal, side_size).xyz * 2.0 - 1.0;\n    vec3 across = normalize(abs(first_normal.y) > 0.7 ? vec3(1.0, 0.0, 0.0) - first_normal * first_normal.x : cross(vec3(0.0, 1.0, 0.0), first_normal));\n    s.normal = normalize(first_normal + (across * bend.x + cross(first_normal, across) * ${green}bend.y) * normal_power);\n"
+        } else {
+            "${body}    vec3 bend = texture(normal_map, s.uv).xyz * 2.0 - 1.0;\n    s.normal = tilted(s.normal, s.uv, vec3(bend.x * normal_power, ${green}bend.y * normal_power, bend.z));\n"
+        }
+    }
+    let at = if m.three_sides { ("triplanar(", ", s.position, first_normal, side_size)") } else { ("texture(", ", s.uv)") }
+    if !m.detail.is_empty() { body = "${body}    s.color *= mix(vec3(1.0), texture(detail_map, s.uv * detail_tile).rgb * 2.0, detail_power);\n" }
+    // The slider of gloss stays: it makes the map stronger or weaker.
+    if !m.rough.is_empty() { body = "${body}    s.shine = clamp((1.0 - ${at.0}rough_map${at.1}.g) * (0.5 + s.shine), 0.0, 1.0);\n" }
+    if !m.metal.is_empty() { body = "${body}    s.metal = ${at.0}metal_map${at.1}.r;\n" }
+    if !m.open.is_empty() { body = "${body}    s.open = mix(1.0, ${at.0}open_map${at.1}.r, open_power);\n" }
+    if !m.glow.is_empty() { body = "${body}    s.glow += ${at.0}glow_map${at.1}.rgb * glow_color * glow_power;\n" }
+    if m.coat > 0.0 { body = "${body}    s.coat = coat;\n" }
+    if m.soft > 0.0 { body = "${body}    s.soft = soft;\n" }
+    for i in 0..covers.len() {
+        let c = covers[i].clone()
+        if !c.texture.is_empty() {
+            heads = "${heads}uniform sampler2D cover${i}_map = \"\";\n"
+            knobs.push(Setting { name: "cover${i}_map", value: c.texture.clone() })
+            pictures += 1
+        }
+        if c.by is .Mask && !c.mask.is_empty() {
+            heads = "${heads}uniform sampler2D cover${i}_mask = \"\";\n"
+            knobs.push(Setting { name: "cover${i}_mask", value: c.mask.clone() })
+            pictures += 1
+        }
+        heads = "${heads}uniform vec3 cover${i}_color = vec3(1.0);\nuniform vec3 cover${i}_look = vec3(0.0);\nuniform vec3 cover${i}_edge = vec3(0.0);\n"
+        knobs.push(Setting { name: "cover${i}_color", value: three_text(c.color) })
+        knobs.push(Setting { name: "cover${i}_look", value: three_text(vec3(c.tile, c.shine, c.metal)) })
+        knobs.push(Setting { name: "cover${i}_edge", value: three_text(vec3(1.0 - c.amount, std.f32.max(c.soft, 0.005), c.ragged)) })
+        let place = match c.by {
+            .Top => "s.normal.y"
+            .Low => if m.height.is_empty() { "1.0 - dot(s.color, vec3(0.333))" } else { "1.0 - texture(height_map, s.uv).r" }
+            .Spots => "clouds(s.position.xz * 0.9 + s.position.y * 0.7) * 1.15"
+            .Mask => if c.mask.is_empty() { "0.0" } else { "texture(cover${i}_mask, s.uv).r" }
+        }
+        body = "${body}    float k$i = smoothstep(cover${i}_edge.x - cover${i}_edge.y, cover${i}_edge.x + cover${i}_edge.y, $place + (clouds(s.position.xz * 2.3 + s.position.y * 1.7 + ${i}.0 * 9.0) - 0.5) * cover${i}_edge.z);\n"
+        let paint = if c.texture.is_empty() { "cover${i}_color * (0.92 + 0.16 * noise(s.position * 9.0))" } else { "cover${i}_color * triplanar(cover${i}_map, s.position, first_normal, cover${i}_look.x).rgb" }
+        body = "${body}    s.color = mix(s.color, $paint, k$i);\n    s.shine = mix(s.shine, cover${i}_look.y, k$i);\n    s.metal = mix(s.metal, cover${i}_look.z, k$i);\n    s.normal = normalize(mix(s.normal, first_normal, k$i * 0.6));\n    s.glow *= 1.0 - k$i;\n"
+    }
+    if m.sheen != none { body = "${body}    s.sheen = sheen;\n" }
+    if m.rim != none { body = "${body}    s.glow += rim * pow(1.0 - clamp(dot(first_normal, s.view), 0.0, 1.0), 3.0);\n" }
+    let text = "// Сделано редактором материалов. Правки здесь пропадут.\n$heads\nvoid surface(inout Surface s)\n{\n$body}\n"
+    if m.sway > 0.0 { text = "$text\nvoid vertex(inout Vertex v)\n{\n    float high = clamp(v.local.y + 0.5, 0.0, 1.0);\n    float t = TIME * 1.7 + v.position.x * 0.6 + v.position.z * 0.4;\n    v.position.xz += vec2(sin(t) + sin(t * 2.3) * 0.4, cos(t * 0.8) * 0.6) * high * high * sway * 0.2;\n}\n" }
+    .Some(Made { text, knobs, error: if pictures > MOST_PICTURES { "Картинок $pictures, а можно не больше $MOST_PICTURES" } else { "" }, bad: 0 })
+}
+
+/// The shader a material needs, from its nodes or its pictures.
+pub fn Material.made(m: Material, kinds: Vec<NodeKind>) -> Option<Made> { if m.by_nodes { .Some(m.graph.shader(kinds, .None)) } else { m.maps.shader() } }
+
+/// Files from sets of pictures have the same beginning and tell at the end what they are.
+const MAP_WORDS: [(str, str); 8] = [
+    ("normal", " normal normalgl nrm nor norm nmap "), ("rough", " rough roughness rgh "), ("metal", " metal metallic metalness mtl met "), ("open", " ao ambientocclusion occlusion occ ambient "),
+    ("height", " height displacement disp heightmap parallax bump "), ("glow", " emissive emission emit glow "), ("color", " color colour albedo basecolor base diffuse diff col "), ("flip", " normaldx ")
+]
+
+/// The beginning of a picture name and what it is by its last word.
+pub fn map_word(file: str) -> (str, str) {
+    let end = file.len()
+    for k in 1..file.len() { if file.byte(k) == '.' { end = k } }
+    let at: u64 = 0
+    for k in 0..end { if file.byte(k) == '_' || file.byte(k) == '-' || file.byte(k) == ' ' { at = k + 1 } }
+    let word = recased(file[at..end], false)
+    for k in 0..8 { if at > 1 && MAP_WORDS[k].1.contains(" $word ") { return (recased(file[0..at - 1], false), MAP_WORDS[k].0.clone()) } }
+    (recased(file[0..end], false), "color")
+}
+
+/// Finds the other pictures of the set a picture is from; answers how many.
+pub fn Material.find_maps(mut m: Material, files: Vec<str>) -> u64 {
+    if m.texture.is_empty() { return 0 }
+    let (stem, _) = map_word(m.texture)
+    let n: u64 = 0
+    let good = false
+    for f in files {
+        let (s, what) = map_word(f)
+        if s != stem || f == m.texture { continue }
+        n += 1
+        if what == "normal" {
+            m.maps.normal = f.clone()
+            m.maps.flip = false
+            good = true
+        } else if what == "flip" && !good {
+            m.maps.normal = f.clone()
+            m.maps.flip = true
+        } else if what == "rough" { m.maps.rough = f.clone() } else if what == "metal" { m.maps.metal = f.clone() } else if what == "open" { m.maps.open = f.clone() } else if what == "height" { m.maps.height = f.clone() } else if what == "glow" { m.maps.glow = f.clone() } else {
+            n -= 1
+        }
+    }
+    n
+}
+
+/// Makes relief, gloss and heights out of one color picture. All three have the size of the picture.
+pub fn maps_of(p: image.Image) -> (image.Image, image.Image, image.Image) {
+    let w = p.w.to_u64()
+    let h = p.h.to_u64()
+    let gray: Vec<f32> = Vec.with_capacity(w * h)
+    let sum: f32 = 0.0
+    for i in 0..w * h {
+        let v = (p.pixels[i * 4].to_f32() * 0.3 + p.pixels[i * 4 + 1].to_f32() * 0.59 + p.pixels[i * 4 + 2].to_f32() * 0.11) / 255.0
+        gray.push(v)
+        sum += v
+    }
+    let mean = sum / std.num.max(w * h, 1).to_f32()
+    // Neighbours count too, and the edges go on at the other side.
+    let calm: Vec<f32> = Vec.with_capacity(w * h)
+    for y in 0..h {
+        for x in 0..w {
+            let s: f32 = 0.0
+            for (a, b, k) in [(0u64, 0u64, 4.0f32), (1, 0, 2.0), (w - 1, 0, 2.0), (0, 1, 2.0), (0, h - 1, 2.0), (1, 1, 1.0), (w - 1, 1, 1.0), (1, h - 1, 1.0), (w - 1, h - 1, 1.0)] { s += gray[(y + b) % h * w + (x + a) % w] * k }
+            calm.push(s / 16.0)
+        }
+    }
+    let normal: Vec<u8> = Vec.with_capacity(w * h * 4)
+    let rough: Vec<u8> = Vec.with_capacity(w * h * 4)
+    let height: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        for x in 0..w {
+            let dx = calm[y * w + (x + 1) % w] - calm[y * w + (x + w - 1) % w]
+            let dy = calm[(y + 1) % h * w + x] - calm[(y + h - 1) % h * w + x]
+            let n = vec3(-dx * 4.0, dy * 4.0, 1.0).normalized()
+            for v in [n.x, n.y, n.z] { normal.push(std.f32.clamp(v * 127.5 + 127.5, 0.0, 255.0).to_u8()) }
+            normal.push(255)
+            let r = std.f32.clamp(0.72 - (calm[y * w + x] - mean) * 0.8, 0.0, 1.0)
+            let t = std.f32.clamp(0.5 + (calm[y * w + x] - mean) * 1.3, 0.0, 1.0)
+            for _k in 0..3 { rough.push((r * 255.0).to_u8()) }
+            rough.push(255)
+            for _k in 0..3 { height.push((t * 255.0).to_u8()) }
+            height.push(255)
+        }
+    }
+    (image.Image { w: p.w, h: p.h, pixels: normal }, image.Image { w: p.w, h: p.h, pixels: rough }, image.Image { w: p.w, h: p.h, pixels: height })
+}
+
+/// A material together with its name.
+pub struct Named {
+    pub name: str
+    pub material: Material
+}
+
+/// The look an object has now, as a material.
+pub fn Entity.look(e: Entity) -> Material {
+    Material {
+        color: e.color, texture: e.texture.clone(), tile: e.tile, shine: e.shine, metal: e.metal, bump: e.bump, light: e.light
+        alpha: e.alpha, flow_x: e.flow_x, flow_y: e.flow_y, shader: e.shader.clone(), knobs: e.knobs.clone()
+    }
+}
+
+pub fn Entity.dress(mut e: Entity, m: Material) {
+    e.color = m.color
+    e.texture = m.texture.clone()
+    // Models carry their pictures by themselves.
+    e.tile = m.tile
+    e.shine = m.shine
+    e.metal = m.metal
+    e.bump = m.bump
+    e.light = m.light
+    e.alpha = m.alpha
+    e.flow_x = m.flow_x
+    e.flow_y = m.flow_y
+    e.shader = m.shader.clone()
+    e.knobs = m.knobs.clone()
+}
+
+pub fn material_names() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for f in files_in(MATERIAL_DIR, [".json"]) { out.push(f[0..f.len() - 5].clone()) }
+    out
+}
+
+pub fn load_material(name: str) -> Option<Material> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$MATERIAL_DIR/$name.json") ?? ""
+    if text.is_empty() { return .None }
+    let m = std.json.decode<Material>(text) catch { _ => return .None }
+    .Some(m)
+}
+
+pub fn Material.save(m: Material, name: str) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    std.sys.Fs.make_dir_all(MATERIAL_DIR)?
+    std.sys.Fs.write_atomic("$MATERIAL_DIR/$name.json", std.bytes.of_str(std.json.format_pretty(std.json.encode(m))?))?
+}
+
+pub fn load_materials() -> Vec<Named> needs { std.sys.Fs } {
+    let out: Vec<Named> = []
+    for name in material_names() { if load_material(name) is .Some(material) { out.push(Named { name: name.clone(), material }) } }
+    out
+}
+
+/// Gives everything that wears a material its look, as the files are now. A material without a file leaves the last look.
+pub fn Scene.dress(mut s: Scene, all: Vec<Named>) {
+    for e in mut s.entities {
+        if e.material.is_empty() { continue }
+        for m in all { if m.name == e.material { e.dress(m.material) } }
+    }
+}
+
+test "a material is one look for many objects" {
+    provide { std.sys.MemFs } {
+        let gold = Entity.new("Куб", .Cube, vec3(0.0, 0.0, 0.0))
+        gold.wear(4)
+        gold.alpha = 0.5
+        gold.look().save("Золото")?
+        assert material_names() == ["Золото"]
+        let s = Scene.sample()
+        s.entities[1].material = "Золото"
+        s.entities[2].material = "Золото"
+        s.entities[3].material = "Нет такого"
+        let was = s.entities[3].clone()
+        s.dress(load_materials())
+        assert s.entities[1].look() == gold.look() && s.entities[2].metal == 1.0 && s.entities[3] == was
+        assert s.entities[0].alpha == 1.0
+    }
+}

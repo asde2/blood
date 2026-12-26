@@ -1,0 +1,70 @@
+/// A free-fly camera. Yaw 0 looks along -Z; angles are in radians.
+namespace engine
+
+@derive(Copy)
+pub struct Camera {
+    pub position: Vec3
+    pub yaw: f32
+    pub pitch: f32
+    /// Above 0: a flat view without perspective, this many units high.
+    pub flat: f32 = 0.0
+    /// Degrees from the top to the bottom of the picture.
+    pub fov: f32 = 63.0
+}
+
+pub fn Camera.forward(c: Camera) -> Vec3 {
+    let (sy, cy) = std.f32.sin_cos(c.yaw)
+    let (sp, cp) = std.f32.sin_cos(c.pitch)
+    vec3(sy * cp, sp, -cy * cp)
+}
+
+pub fn Camera.view(c: Camera) -> Mat4 {
+    Mat4.look_to(c.position, c.forward(), vec3(0.0, 1.0, 0.0))
+}
+
+/// Pitch stops just short of straight up and down.
+pub fn Camera.turn(mut c: Camera, yaw: f32, pitch: f32) {
+    c.yaw += yaw
+    c.pitch = std.f32.clamp(c.pitch + pitch, -1.5, 1.5)
+}
+
+/// WASD moves, Space / Ctrl go up and down, Shift is faster.
+pub fn Camera.fly(mut c: Camera, window: gles.Window, dt: f32) needs { gles.Win } {
+    let f = c.forward()
+    let r = f.cross(vec3(0.0, 1.0, 0.0)).normalized()
+    let dir = vec3(0.0, 0.0, 0.0)
+    if window.key_down(gles.KEY_W) { dir = dir.add(f) }
+    if window.key_down(gles.KEY_S) { dir = dir.sub(f) }
+    if window.key_down(gles.KEY_D) { dir = dir.add(r) }
+    if window.key_down(gles.KEY_A) { dir = dir.sub(r) }
+    if window.key_down(gles.KEY_SPACE) { dir.y += 1.0 }
+    if window.key_down(gles.KEY_CONTROL) { dir.y -= 1.0 }
+    let speed: f32 = if window.key_down(gles.KEY_SHIFT) { 15.0 } else { 5.0 }
+    c.position = c.position.add(dir.normalized().scale(speed * dt))
+}
+
+/// Projection times view for a window of this size.
+pub fn Camera.view_projection(c: Camera, width: i32, height: i32) -> Mat4 {
+    let aspect = std.num.max(width, 1).to_f32() / std.num.max(height, 1).to_f32()
+    if c.flat > 0.0 { return Mat4.orthographic(c.flat * aspect * 0.5, c.flat * 0.5, -200.0, 200.0).mul(c.view()) }
+    Mat4.perspective(radians(std.f32.clamp(c.fov, 5.0, 150.0)), aspect, 0.1, 500.0).mul(c.view())
+}
+
+/// The ray through a window pixel (origin at the top left).
+pub fn Camera.ray(c: Camera, x: f32, y: f32, width: i32, height: i32) -> Ray {
+    let w = std.num.max(width, 1).to_f32()
+    let h = std.num.max(height, 1).to_f32()
+    let (s, k) = std.f32.sin_cos(radians(std.f32.clamp(c.fov, 5.0, 150.0)) * 0.5)
+    let tan = s / k
+    let f = c.forward()
+    let r = f.cross(vec3(0.0, 1.0, 0.0)).normalized()
+    let u = r.cross(f)
+    if c.flat > 0.0 {
+        let ox = (2.0 * x / w - 1.0) * c.flat * 0.5 * w / h
+        let oy = (1.0 - 2.0 * y / h) * c.flat * 0.5
+        return Ray { origin: c.position.add(r.scale(ox)).add(u.scale(oy)).sub(f.scale(150.0)), dir: f }
+    }
+    let sx = (2.0 * x / w - 1.0) * tan * w / h
+    let sy = (1.0 - 2.0 * y / h) * tan
+    Ray { origin: c.position, dir: f.add(r.scale(sx)).add(u.scale(sy)).normalized() }
+}

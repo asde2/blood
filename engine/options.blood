@@ -1,0 +1,213 @@
+/// What a player can change: picture, frames, mouse and loudness. The project gives the start,
+/// the pause menu and scripts change it, and `settings.json` keeps only what differs.
+namespace engine
+
+const SETTINGS_FILE: str = "settings.json"
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Options {
+    /// Size of the window, or of the picture inside it when it covers the screen.
+    pub width: i32 = 1280
+    pub height: i32 = 720
+    pub fullscreen: bool = false
+    pub vsync: bool = true
+    pub fps: i32 = 0
+    pub show_fps: bool = false
+    /// 1 is the usual speed of the mouse.
+    pub sensitivity: f32 = 1.0
+    pub effects: f32 = 0.7
+    pub music: f32 = 0.4
+    pub quality: Quality = Quality {}
+    /// Its place in the table of words; -1 is that of the computer.
+    pub language: i32 = -1
+}
+
+pub fn Project.options(p: Project) -> Options {
+    Options { width: p.width, height: p.height, fullscreen: p.fullscreen, vsync: p.vsync, fps: p.fps, show_fps: p.show_fps, sensitivity: p.sensitivity, quality: p.quality }
+}
+
+priv const OPTION_NAMES: [str; 18] = ["width", "height", "fullscreen", "vsync", "fps", "showFps", "sensitivity", "effectsVolume", "musicVolume", "shadows", "antialiasing", "renderScale", "bloom", "corners", "smoothing", "upscaler", "sharpness", "language"]
+
+/// The value of a setting; `None` when there is no such one.
+pub fn Options.read(o: Options, name: str) -> Option<Value> {
+    match name {
+        "width" => .Some(.Number(o.width.to_f32()))
+        "height" => .Some(.Number(o.height.to_f32()))
+        "fullscreen" => .Some(.Flag(o.fullscreen))
+        "vsync" => .Some(.Flag(o.vsync))
+        "fps" => .Some(.Number(o.fps.to_f32()))
+        "showFps" => .Some(.Flag(o.show_fps))
+        "sensitivity" => .Some(.Number(o.sensitivity))
+        "effectsVolume" => .Some(.Number(o.effects))
+        "musicVolume" => .Some(.Number(o.music))
+        "shadows" => .Some(.Number(o.quality.shadows.to_f32()))
+        "antialiasing" => .Some(.Number(o.quality.samples.to_f32()))
+        "renderScale" => .Some(.Number(o.quality.scale))
+        "bloom" => .Some(.Flag(o.quality.bloom))
+        "corners" => .Some(.Flag(o.quality.corners))
+        "smoothing" => .Some(.Text(EDGE_NAMES[o.quality.edges.number()].clone()))
+        "upscaler" => .Some(.Text(ENLARGE_NAMES[o.quality.enlarge.number()].clone()))
+        "sharpness" => .Some(.Number(o.quality.sharp))
+        "quality" => .Some(.Text(level_name(o.quality)))
+        "language" => .Some(.Number(o.language.to_f32()))
+        _ => .None
+    }
+}
+
+const LEVELS: [str; 4] = ["low", "medium", "high", "ultra"]
+
+/// `low` to `ultra`, or `custom` when single things were changed.
+pub fn level_name(q: Quality) -> str {
+    for i in 0..4 { if quality_level(i) == q { return LEVELS[i].clone() } }
+    "custom"
+}
+
+/// Changes a setting; answers what is wrong, or nothing.
+pub fn Options.write(mut o: Options, name: str, v: Value) -> Option<str> {
+    if name == "quality" {
+        let level: Option<u64> = .None
+        match v {
+            .Number(n) => { if n >= 0.0 && n < 4.0 { level = .Some(n.to_u64()) } }
+            .Text(t) => { for i in 0..4 { if LEVELS[i] == t { level = .Some(i) } } }
+            _ => {}
+        }
+        let .Some(k) = level else { return .Some("Settings.quality бывает \"low\", \"medium\", \"high\" или \"ultra\"") }
+        o.quality = quality_level(k)
+        return .None
+    }
+    if name == "smoothing" || name == "upscaler" {
+        let .Text(t) = v else { return .Some("Settings.$name это слово в кавычках") }
+        if name == "smoothing" {
+            for i in 0..4 {
+                if EDGE_NAMES[i] == t {
+                    o.quality.edges = EdgeKind.of(i)
+                    return .None
+                }
+            }
+            return .Some("Settings.smoothing бывает \"none\", \"fxaa\", \"smaa\" или \"taa\"")
+        }
+        for i in 0..5 {
+            if ENLARGE_NAMES[i] == t {
+                o.quality.enlarge = Enlarge.of(i)
+                return .None
+            }
+        }
+        return .Some("Settings.upscaler бывает \"none\", \"sharp\", \"temporal\", \"dlss\" или \"fsr\"")
+    }
+    if name == "fullscreen" || name == "vsync" || name == "showFps" || name == "bloom" || name == "corners" {
+        let .Flag(on) = v else { return .Some("Settings.$name бывает true или false") }
+        match name {
+            "fullscreen" => { o.fullscreen = on }
+            "vsync" => { o.vsync = on }
+            "showFps" => { o.show_fps = on }
+            "bloom" => { o.quality.bloom = on }
+            _ => { o.quality.corners = on }
+        }
+        return .None
+    }
+    if o.read(name) is .None { return .Some("у Settings нет $name${hinted(name, names_of("Settings"))}") }
+    let .Number(n) = v else { return .Some("Settings.$name это число") }
+    if !(n > -100_000.0 && n < 100_000.0) { return .Some("такое число сюда не подходит") }
+    match name {
+        "width" => { o.width = std.f32.clamp(n, 320.0, 7680.0).to_i32() }
+        "height" => { o.height = std.f32.clamp(n, 240.0, 4320.0).to_i32() }
+        "fps" => { o.fps = std.f32.clamp(n, 0.0, 1000.0).to_i32() }
+        "sensitivity" => { o.sensitivity = std.f32.clamp(n, 0.01, 20.0) }
+        "effectsVolume" => { o.effects = std.f32.clamp(n, 0.0, 1.0) }
+        "musicVolume" => { o.music = std.f32.clamp(n, 0.0, 1.0) }
+        "sharpness" => { o.quality.sharp = std.f32.clamp(n, 0.0, 1.0) }
+        "language" => { o.language = std.f32.clamp(n, -1.0, 200.0).to_i32() }
+        "shadows" => { o.quality.shadows = shadow_size(n) }
+        "antialiasing" => { o.quality.samples = if n >= 8.0 { 8 } else if n >= 4.0 { 4 } else if n >= 2.0 { 2 } else { 0 } }
+        _ => { o.quality.scale = std.f32.clamp(n, 0.25, 2.0) }
+    }
+    .None
+}
+
+priv fn shadow_size(n: f32) -> i32 { if n < 1.0 { 0 } else if n < 1500.0 { 1024 } else if n < 3000.0 { 2048 } else { 4096 } }
+
+/// DLSS and FSR work only on Direct3D 11, whatever the project says.
+pub fn Options.backend(o: Options, p: Project) -> gles.Backend { if o.quality.wants_direct3d() { .Direct3D11 } else { p.api.backend() } }
+
+/// The part of the inner picture that makes a window over the whole screen look like the chosen size.
+pub fn Options.inner_quality(o: Options, p: Project, height: i32) -> Quality {
+    let q = o.quality
+    if o.fullscreen && (o.width != p.width || o.height != p.height) && height > 0 {
+        q.scale = std.f32.clamp(q.scale * o.height.to_f32() / height.to_f32(), 0.2, 2.0)
+    }
+    q
+}
+
+@derive(std.Json)
+priv struct Chosen { values: Vec<Setting> = [] }
+
+priv fn word_of(v: Value) -> str {
+    match v {
+        .Flag(b) => if b { "true" } else { "false" }
+        .Number(n) => number_text(n)
+        .Text(t) => t.clone()
+        _ => ""
+    }
+}
+
+pub fn load_options(p: Project) -> Options needs { std.sys.Fs } {
+    let o = p.options()
+    let text = std.sys.Fs.read_text(SETTINGS_FILE) ?? "{}"
+    let c = std.json.decode<Chosen>(text) ?? Chosen {}
+    for s in c.values {
+        let v: Value = if s.value == "true" || s.value == "false" { .Flag(s.value == "true") } else if s.name == "smoothing" || s.name == "upscaler" { .Text(s.value.clone()) } else { .Number((std.num.parse_f64(s.value) ?? 0.0).to_f32()) }
+        let _ = o.write(s.name, v)
+    }
+    o
+}
+
+pub fn store_options(p: Project, o: Options) needs { std.sys.Fs } {
+    let c = Chosen {}
+    let first = p.options()
+    for k in 0..18 {
+        let now = word_of(o.read(OPTION_NAMES[k]) ?? .Null)
+        if now != word_of(first.read(OPTION_NAMES[k]) ?? .Null) { c.values.push(Setting { name: OPTION_NAMES[k].clone(), value: now }) }
+    }
+    // Losing the choice is not worth stopping the game.
+    std.sys.write_text(SETTINGS_FILE, std.json.encode(c)) catch { std.sys.IoError { .. } => {} }
+}
+
+/// `Settings.SetResolution(1920, 1080, true)` and `Settings.Reset()`.
+pub fn Game.call_settings(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Reset" {
+        g.options = g.first_options
+        return .Null
+    }
+    if name == "Save" { return .Null }
+    if name != "SetResolution" { fail wrong(f, "у Settings нет $name${hinted(name, names_of("Settings"))}") }
+    if args.len() < 2 || args.len() > 3 { fail wrong(f, "нужны ширина и высота: Settings.SetResolution(1920, 1080, true)") }
+    let o = g.options
+    let names: [str; 3] = ["width", "height", "fullscreen"]
+    for k in 0..args.len() { if o.write(names[k], args[k]) is .Some(why) { fail wrong(f, why) } }
+    g.options = o
+    .Null
+}
+
+test "only what the player changed is kept" {
+    provide { std.sys.MemFs } {
+        let p = Project {}
+        assert load_options(p) == p.options()
+        // A file of an older version.
+        std.sys.write_text("settings.json", "{\"effects\":0.5,\"mouse\":0.5,\"chose_screen\":false}")?
+        assert load_options(p) == p.options()
+        let o = p.options()
+        assert o.write("sensitivity", .Number(2.5)) is .None && o.write("quality", .Text("low")) is .None
+        assert o.write("fps", .Number(144.0)) is .None && o.write("fullscreen", .Flag(true)) is .None
+        assert !(o.write("fps", .Text("много")) is .None) && !(o.write("speed", .Number(1.0)) is .None)
+        store_options(p, o)
+        assert load_options(p) == o
+        assert level_name(load_options(p).quality) == "low"
+        assert o.write("upscaler", .Text("dlss")) is .None && o.write("smoothing", .Text("smaa")) is .None && !(o.write("upscaler", .Text("magic")) is .None)
+        store_options(p, o)
+        assert load_options(p).quality.enlarge is .Dlss && load_options(p).quality.edges is .Smaa
+        assert load_options(p).backend(p) is .Direct3D11
+        // The rest still follows the project.
+        p.width = 1920
+        assert load_options(p).width == 1920 && load_options(p).fps == 144
+    }
+}

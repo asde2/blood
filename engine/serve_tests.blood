@@ -1,0 +1,41 @@
+/// A server without players.
+namespace engine
+
+test "a server opens scenes, obeys the console and is packed" {
+    provide { std.sys.MemFs } {
+        for d in [LEVEL_DIR, "bin", "assets/scripts", "assets/sounds"] { std.sys.Fs.make_dir_all(d)? }
+        let s = floor()
+        let a = thing(.Cube, vec3(0.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Static)
+        a.script = "Rules.js"
+        a.online = .Shared
+        s.entities.push(move a)
+        let p = thing(.Cube, vec3(3.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Walker)
+        p.online = .Player
+        s.entities.push(move p)
+        s.entities.push(Entity.fresh("Камера", .Camera, vec3(0.0, 3.0, 9.0), false))
+        s.save("$LEVEL_DIR/Арена.json")?
+        s.save("$LEVEL_DIR/Лес.json")?
+        std.sys.write_text("$SCRIPT_DIR/Rules.js", "function OnCommand(name, words) { console.log(name, words.length, Network.isDedicated, Network.players.length); }")?
+        let h = Host { game: [], scripts: Library { scripts: [] }, config: ServerConfig { players: 4 }, project: Project { multiplayer: .Some(true) } }
+        assert h.open("Арена", 5)
+        h.step(0.016)
+        // Nobody plays here, so the player of the scene is put away.
+        assert h.game[0].gone[2] && h.game[0].net.id == 1 && h.game[0].net.players.is_empty()
+        h.says.clear()
+        h.command("гол 1 красные", 1)
+        h.step(0.016)
+        h.command("scene Лес", 1)
+        h.command("scene Море", 1)
+        h.command("status", 1)
+        assert h.says.len() == 5
+        assert h.says[0] == "гол 2 true 0" && h.says[1] == "Сцена: Лес" && h.says[2] == "Нет сцены Море" && h.says[3] == "Сцена Лес, играют 0 из 4: никого"
+        h.command("stop", 1)
+        assert h.stop
+        for f in ["server.exe", "server-linux", "libEGL.dll", "libGLESv2.dll"] { std.sys.write_text("bin/$f", f)? }
+        pack_server("bin")?
+        std.sys.write_text("$SERVER_DIR/$SERVER_FILE", "{\"port\": 9000}")?
+        pack_server("bin")?
+        // What was set up there stays.
+        assert std.sys.Fs.read_text("$SERVER_DIR/$SERVER_FILE")? == "{\"port\": 9000}" && std.sys.Fs.exists("$SERVER_DIR/assets/scripts/Rules.js")? && std.sys.Fs.exists("$SERVER_DIR/levels/Лес.json")?
+    }
+}

@@ -1,0 +1,627 @@
+/// Work on waves of sound: cutting, mixing, filters, echo, reverberation, speed and pitch.
+namespace engine
+
+/// A sound as numbers from -1 to 1. Without a right side both ears hear the left one.
+@derive(Eq)
+pub struct Tape {
+    pub left: Vec<f32> = []
+    pub right: Vec<f32> = []
+    pub rate: u32 = 44100
+}
+
+pub fn Tape.len(t: Tape) -> u64 { t.left.len() }
+
+pub fn Tape.stereo(t: Tape) -> bool { !t.right.is_empty() }
+
+pub fn Tape.seconds(t: Tape) -> f32 { t.left.len().to_f32() / std.num.max(t.rate, 1).to_f32() }
+
+pub fn Tape.twin(t: Tape) -> Tape { Tape { left: t.left.clone(), right: t.right.clone(), rate: t.rate } }
+
+pub fn Tape.from_clip(c: sound.Clip) -> Tape {
+    let out = Tape { rate: c.rate }
+    let n = c.samples.len() / std.num.max(c.channels, 1).to_u64()
+    if c.channels == 2 {
+        for i in 0..n {
+            out.left.push(c.samples[i * 2].to_f32() / 32768.0)
+            out.right.push(c.samples[i * 2 + 1].to_f32() / 32768.0)
+        }
+    } else { for i in 0..n { out.left.push(c.samples[i].to_f32() / 32768.0) } }
+    out
+}
+
+priv fn whole_sample(v: f32) -> i16 { (std.f32.clamp(v, -1.0, 1.0) * 32767.0).to_i16() }
+
+pub fn Tape.to_clip(t: Tape) -> sound.Clip {
+    let out: Vec<i16> = Vec.with_capacity(t.left.len() * if t.stereo() { 2 } else { 1 })
+    for i in 0..t.left.len() {
+        out.push(whole_sample(t.left[i]))
+        if t.stereo() { out.push(whole_sample(t.right[i])) }
+    }
+    sound.Clip { samples: move out, channels: if t.stereo() { 2 } else { 1 }, rate: t.rate }
+}
+
+pub fn Tape.to_stereo(mut t: Tape) { if !t.stereo() { t.right = t.left.clone() } }
+
+pub fn Tape.to_mono(mut t: Tape) {
+    if !t.stereo() { return }
+    for i in 0..t.left.len() { t.left[i] = (t.left[i] + t.right[i]) * 0.5 }
+    t.right = []
+}
+
+// --- Cutting ---------------------------------------------------------------------------
+
+priv fn piece(v: Vec<f32>, a: u64, b: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(b - a)
+    for i in a..b { out.push(v[i]) }
+    out
+}
+
+pub fn Tape.part(t: Tape, a: u64, b: u64) -> Tape {
+    let to = std.num.min(b, t.len())
+    let from = std.num.min(a, to)
+    Tape { left: piece(t.left, from, to), right: if t.stereo() { piece(t.right, from, to) } else { [] }, rate: t.rate }
+}
+
+pub fn Tape.cut(mut t: Tape, a: u64, b: u64) {
+    let n = t.len()
+    let head = t.part(0, a)
+    let tail = t.part(b, n)
+    for v in tail.left { head.left.push(v) }
+    for v in tail.right { head.right.push(v) }
+    t = move head
+}
+
+/// Puts another sound in; it gets the rate and the sides of this one.
+pub fn Tape.insert(mut t: Tape, at: u64, other: Tape) {
+    let o = if other.rate == t.rate { other.twin() } else { other.resampled(t.rate) }
+    if t.left.is_empty() {
+        t = move o
+        return
+    }
+    if o.stereo() { t.to_stereo() } else if t.stereo() { o.to_stereo() }
+    let n = t.len()
+    let head = t.part(0, at)
+    let tail = t.part(at, n)
+    for v in o.left { head.left.push(v) }
+    for v in o.right { head.right.push(v) }
+    for v in tail.left { head.left.push(v) }
+    for v in tail.right { head.right.push(v) }
+    t = move head
+}
+
+/// Adds another sound over this one from a place on; the sound grows when it is needed.
+pub fn Tape.lay(mut t: Tape, at: u64, other: Tape, loud: f32) {
+    let o = if other.rate == t.rate { other.twin() } else { other.resampled(t.rate) }
+    if o.stereo() { t.to_stereo() } else if t.stereo() { o.to_stereo() }
+    while t.left.len() < at + o.left.len() {
+        t.left.push(0.0)
+        if o.stereo() { t.right.push(0.0) }
+    }
+    for i in 0..o.left.len() { t.left[at + i] += o.left[i] * loud }
+    for i in 0..o.right.len() { t.right[at + i] += o.right[i] * loud }
+}
+
+/// Replaces a part by the result of some work on it.
+pub fn Tape.put_back(mut t: Tape, a: u64, b: u64, move p: Tape) {
+    let n = t.len()
+    let head = t.part(0, a)
+    let tail = t.part(b, n)
+    if p.stereo() || t.stereo() {
+        p.to_stereo()
+        head.to_stereo()
+        if !tail.left.is_empty() { tail.to_stereo() }
+    }
+    for v in p.left { head.left.push(v) }
+    for v in p.right { head.right.push(v) }
+    for v in tail.left { head.left.push(v) }
+    for v in tail.right { head.right.push(v) }
+    t = move head
+}
+
+// --- Loudness ---------------------------------------------------------------------------
+
+pub fn Tape.top(t: Tape) -> f32 {
+    let m: f32 = 0.0
+    for v in t.left { m = std.f32.max(m, std.f32.abs(v)) }
+    for v in t.right { m = std.f32.max(m, std.f32.abs(v)) }
+    m
+}
+
+pub fn Tape.scale(mut t: Tape, k: f32) {
+    for i in 0..t.left.len() { t.left[i] *= k }
+    for i in 0..t.right.len() { t.right[i] *= k }
+}
+
+pub fn Tape.normalize(mut t: Tape, top: f32) {
+    let m = t.top()
+    if m > 0.00001 { t.scale(top / m) }
+}
+
+/// Grows from silence, or goes down to it.
+pub fn Tape.fade(mut t: Tape, into: bool) {
+    let n = t.left.len()
+    for i in 0..n {
+        let k = (i.to_f32() + 0.5) / n.to_f32()
+        let g = if into { k } else { 1.0 - k }
+        let s = g * g * (3.0 - 2.0 * g)
+        t.left[i] *= s
+        if t.stereo() { t.right[i] *= s }
+    }
+}
+
+pub fn Tape.reverse(mut t: Tape) {
+    t.left.reverse()
+    t.right.reverse()
+}
+
+priv fn Tape.heard_at(t: Tape, i: u64, least: f32) -> bool { std.f32.abs(t.left[i]) > least || (t.stereo() && std.f32.abs(t.right[i]) > least) }
+
+/// Takes silence off both ends.
+pub fn Tape.trimmed(t: Tape) -> Tape {
+    let least = std.f32.max(t.top() * 0.004, 0.0005)
+    let a: u64 = 0
+    let b = t.len()
+    while a < b && !t.heard_at(a, least) { a += 1 }
+    while b > a && !t.heard_at(b - 1, least) { b -= 1 }
+    t.part(a, b)
+}
+
+/// Moves the wave so that its middle is zero.
+priv fn centred(mut v: Vec<f32>) {
+    if v.is_empty() { return }
+    let sum: f64 = 0.0
+    for x in v { sum += x.to_f64() }
+    let m = (sum / v.len().to_f64()).to_f32()
+    for i in 0..v.len() { v[i] -= m }
+}
+
+// --- Filters ----------------------------------------------------------------------------
+
+@derive(Copy)
+priv struct Biquad {
+    b0: f32
+    b1: f32
+    b2: f32
+    a1: f32
+    a2: f32
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Sieve { Low, High, Band, Peak, LowShelf, HighShelf }
+
+/// `q` is how narrow it is, `gain` in decibels is for the last three.
+priv fn biquad(kind: Sieve, rate: f32, freq: f32, q: f32, gain: f32) -> Biquad {
+    let w = std.f32.TAU * std.f32.clamp(freq, 10.0, rate * 0.48) / rate
+    let (s, c) = std.f32.sin_cos(w)
+    let al = s / (2.0 * std.f32.max(q, 0.05))
+    let a = std.f32.pow(10.0, gain / 40.0)
+    let r = 2.0 * std.f32.sqrt(a) * al
+    let (b0, b1, b2, a0, a1, a2): (f32, f32, f32, f32, f32, f32) = match kind {
+        .Low => ((1.0 - c) * 0.5, 1.0 - c, (1.0 - c) * 0.5, 1.0 + al, -2.0 * c, 1.0 - al)
+        .High => ((1.0 + c) * 0.5, -1.0 - c, (1.0 + c) * 0.5, 1.0 + al, -2.0 * c, 1.0 - al)
+        .Band => (al, 0.0, -al, 1.0 + al, -2.0 * c, 1.0 - al)
+        .Peak => (1.0 + al * a, -2.0 * c, 1.0 - al * a, 1.0 + al / a, -2.0 * c, 1.0 - al / a)
+        .LowShelf => (a * ((a + 1.0) - (a - 1.0) * c + r), 2.0 * a * ((a - 1.0) - (a + 1.0) * c), a * ((a + 1.0) - (a - 1.0) * c - r), (a + 1.0) + (a - 1.0) * c + r, -2.0 * ((a - 1.0) + (a + 1.0) * c), (a + 1.0) + (a - 1.0) * c - r)
+        .HighShelf => (a * ((a + 1.0) + (a - 1.0) * c + r), -2.0 * a * ((a - 1.0) + (a + 1.0) * c), a * ((a + 1.0) + (a - 1.0) * c - r), (a + 1.0) - (a - 1.0) * c + r, 2.0 * ((a - 1.0) - (a + 1.0) * c), (a + 1.0) - (a - 1.0) * c - r)
+    }
+    Biquad { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+}
+
+priv fn Biquad.run(f: Biquad, mut v: Vec<f32>) {
+    let z1: f32 = 0.0
+    let z2: f32 = 0.0
+    for i in 0..v.len() {
+        let x = v[i]
+        let y = f.b0 * x + z1
+        z1 = f.b1 * x - f.a1 * y + z2
+        z2 = f.b2 * x - f.a2 * y
+        v[i] = y
+    }
+}
+
+pub fn Tape.sieve(mut t: Tape, kind: Sieve, freq: f32, q: f32, gain: f32) {
+    let f = biquad(kind, t.rate.to_f32(), freq, q, gain)
+    f.run(mut t.left)
+    f.run(mut t.right)
+}
+
+// --- Room and echo ------------------------------------------------------------------------
+
+priv fn echo_side(mut v: Vec<f32>, delay: u64, back: f32, mix: f32) {
+    let wet: Vec<f32> = Vec.with_capacity(v.len())
+    for i in 0..v.len() {
+        let was = if i >= delay { wet[i - delay] * back + v[i - delay] } else { 0.0 }
+        wet.push(was)
+    }
+    for i in 0..v.len() { v[i] += wet[i] * mix }
+}
+
+/// Repeats that get quieter; the sound becomes longer by its tail.
+pub fn Tape.echo(mut t: Tape, seconds: f32, back: f32, mix: f32, tail: bool) {
+    let delay = std.num.max((seconds * t.rate.to_f32()).to_u64(), 1)
+    let b = std.f32.clamp(back, 0.0, 0.95)
+    if tail {
+        let times = if b < 0.02 { 1.0 } else { std.f32.min(std.f32.ceil(std.f32.ln(0.01) / std.f32.ln(b)), 40.0) }
+        t.quiet_end((delay.to_f32() * (times + 1.0)).to_u64())
+    }
+    echo_side(mut t.left, delay, b, mix)
+    // The other ear hears it a little later.
+    echo_side(mut t.right, delay + (t.rate / 90).to_u64(), b, mix)
+}
+
+pub fn Tape.quiet_end(mut t: Tape, n: u64) {
+    let two = t.stereo()
+    for _i in 0..std.num.min(n, t.rate.to_u64() * 30) {
+        t.left.push(0.0)
+        if two { t.right.push(0.0) }
+    }
+}
+
+const COMBS: [u64; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617]
+const PASSES: [u64; 4] = [556, 441, 341, 225]
+
+priv fn room_side(input: Vec<f32>, rate: f32, size: f32, soft: f32, off: u64) -> Vec<f32> {
+    let sum: Vec<f32> = Vec.with_capacity(input.len())
+    for _v in input { sum.push(0.0) }
+    let back = 0.7 + 0.28 * size
+    for k in 0..8 {
+        let len = ((COMBS[k] + off).to_f32() * rate / 44100.0).to_u64() + 1
+        let line: Vec<f32> = Vec.with_capacity(len)
+        for _i in 0..len { line.push(0.0) }
+        let at: u64 = 0
+        let kept: f32 = 0.0
+        for i in 0..input.len() {
+            let y = line[at]
+            kept = y * (1.0 - soft) + kept * soft + 1.0e-18
+            line[at] = input[i] * 0.03 + kept * back
+            sum[i] += y
+            at += 1
+            if at == len { at = 0 }
+        }
+    }
+    for k in 0..4 {
+        let len = ((PASSES[k] + off).to_f32() * rate / 44100.0).to_u64() + 1
+        let line: Vec<f32> = Vec.with_capacity(len)
+        for _i in 0..len { line.push(0.0) }
+        let at: u64 = 0
+        for i in 0..sum.len() {
+            let y = line[at]
+            line[at] = sum[i] + y * 0.5
+            sum[i] = y - sum[i]
+            at += 1
+            if at == len { at = 0 }
+        }
+    }
+    sum
+}
+
+/// The sound of a room: `size` and `soft` from 0 to 1, `mix` is how much of it is heard.
+pub fn Tape.room(mut t: Tape, size: f32, soft: f32, mix: f32, tail: bool) {
+    if tail { t.quiet_end(((0.6 + size * size * 3.6) * t.rate.to_f32()).to_u64()) }
+    t.to_stereo()
+    let input: Vec<f32> = Vec.with_capacity(t.left.len())
+    for i in 0..t.left.len() { input.push((t.left[i] + t.right[i]) * 0.5) }
+    let a = room_side(input, t.rate.to_f32(), size, soft * 0.9, 0)
+    let b = room_side(input, t.rate.to_f32(), size, soft * 0.9, 23)
+    for i in 0..input.len() {
+        t.left[i] = t.left[i] * (1.0 - mix * 0.4) + a[i] * mix * 3.0
+        t.right[i] = t.right[i] * (1.0 - mix * 0.4) + b[i] * mix * 3.0
+    }
+}
+
+// --- Color ---------------------------------------------------------------------------------
+
+pub fn Tape.drive(mut t: Tape, power: f32) {
+    let k = 1.0 + power * power * 60.0
+    let g = 1.0 / tanh_of(std.f32.min(k, 4.0))
+    for i in 0..t.left.len() { t.left[i] = tanh_of(t.left[i] * k) * g * 0.8 }
+    for i in 0..t.right.len() { t.right[i] = tanh_of(t.right[i] * k) * g * 0.8 }
+}
+
+pub fn tanh_of(x: f32) -> f32 {
+    if x > 4.0 { return 1.0 }
+    if x < -4.0 { return -1.0 }
+    let a = std.f32.exp(x)
+    let b = 1.0 / a
+    (a - b) / (a + b)
+}
+
+/// Fewer steps of loudness and fewer samples, as on old machines.
+pub fn Tape.crush(mut t: Tape, bits: f32, hertz: f32) {
+    let steps = std.f32.pow(2.0, std.f32.clamp(bits, 1.0, 16.0) - 1.0)
+    let hold = std.f32.max(t.rate.to_f32() / std.f32.max(hertz, 100.0), 1.0)
+    let left: f32 = 0.0
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    for i in 0..t.left.len() {
+        if left <= 0.0 {
+            left += hold
+            a = std.f32.round(t.left[i] * steps) / steps
+            if t.stereo() { b = std.f32.round(t.right[i] * steps) / steps }
+        }
+        left -= 1.0
+        t.left[i] = a
+        if t.stereo() { t.right[i] = b }
+    }
+}
+
+priv fn read_between(v: Vec<f32>, at: f32) -> f32 {
+    if at < 0.0 { return 0.0 }
+    let i = at.to_u64()
+    if i + 1 >= v.len() { return if i < v.len() { v[i] } else { 0.0 } }
+    let k = at - i.to_f32()
+    v[i] * (1.0 - k) + v[i + 1] * k
+}
+
+/// Copies that float around the sound. Short delays with feedback give a flanger, long ones a choir.
+pub fn Tape.chorus(mut t: Tape, delay_ms: f32, depth_ms: f32, speed: f32, back: f32, mix: f32) {
+    t.to_stereo()
+    let r = t.rate.to_f32()
+    for side in 0..2 {
+        let from = if side == 0 { t.left.clone() } else { t.right.clone() }
+        let line = from.clone()
+        let shift: f32 = if side == 0 { 0.0 } else { 1.7 }
+        for i in 0..from.len() {
+            let d = (delay_ms + depth_ms * (0.5 + 0.5 * std.f32.sin(i.to_f32() / r * speed * std.f32.TAU + shift))) * 0.001 * r
+            let y = if i.to_f32() > d + 1.0 { read_between(line, i.to_f32() - d - 0.001) } else { 0.0 }
+            line[i] = from[i] + y * back
+            let out = from[i] * (1.0 - mix * 0.5) + y * mix
+            if side == 0 { t.left[i] = out } else { t.right[i] = out }
+        }
+    }
+}
+
+/// Loudness that goes up and down.
+pub fn Tape.tremble(mut t: Tape, speed: f32, depth: f32) {
+    let r = t.rate.to_f32()
+    for i in 0..t.left.len() {
+        let k = 1.0 - depth * (0.5 + 0.5 * std.f32.sin(i.to_f32() / r * speed * std.f32.TAU))
+        t.left[i] *= k
+        if t.stereo() { t.right[i] *= k }
+    }
+}
+
+/// Pitch that goes up and down; `depth` in semitones.
+pub fn Tape.vibrate(mut t: Tape, speed: f32, depth: f32) {
+    let r = t.rate.to_f32()
+    let wide = depth * 0.0595 * r / (std.f32.TAU * std.f32.max(speed, 0.1))
+    let a = t.left.clone()
+    let b = t.right.clone()
+    for i in 0..a.len() {
+        let at = i.to_f32() - wide * (1.0 + std.f32.sin(i.to_f32() / r * speed * std.f32.TAU))
+        t.left[i] = read_between(a, at)
+        if t.stereo() { t.right[i] = read_between(b, at) }
+    }
+}
+
+/// Multiplied by a tone: a robot.
+pub fn Tape.ring(mut t: Tape, freq: f32, mix: f32) {
+    let r = t.rate.to_f32()
+    for i in 0..t.left.len() {
+        let k = 1.0 - mix + mix * std.f32.sin((i.to_f32() * freq / r - std.f32.floor(i.to_f32() * freq / r)) * std.f32.TAU)
+        t.left[i] *= k
+        if t.stereo() { t.right[i] *= k }
+    }
+}
+
+/// Makes loud places quieter, so that all of it can be louder. `least` and `lift` in decibels.
+pub fn Tape.press(mut t: Tape, least: f32, ratio: f32, attack: f32, release: f32, lift: f32) {
+    let r = t.rate.to_f32()
+    let up = std.f32.exp(-1.0 / (std.f32.max(attack, 0.0001) * r))
+    let down = std.f32.exp(-1.0 / (std.f32.max(release, 0.001) * r))
+    let level: f32 = 0.0
+    let edge = std.f32.pow(10.0, least / 20.0)
+    let more = std.f32.pow(10.0, lift / 20.0)
+    for i in 0..t.left.len() {
+        let x = std.f32.max(std.f32.abs(t.left[i]), if t.stereo() { std.f32.abs(t.right[i]) } else { 0.0 })
+        level = if x > level { up * level + (1.0 - up) * x } else { down * level + (1.0 - down) * x }
+        let g = if level > edge { std.f32.pow(level / edge, 1.0 / std.f32.max(ratio, 1.0) - 1.0) } else { 1.0 }
+        t.left[i] *= g * more
+        if t.stereo() { t.right[i] *= g * more }
+    }
+}
+
+/// Silence where it is quieter than `least` decibels.
+pub fn Tape.gate(mut t: Tape, least: f32) {
+    let edge = std.f32.pow(10.0, least / 20.0)
+    let r = t.rate.to_f32()
+    let fall = std.f32.exp(-1.0 / (0.05 * r))
+    let level: f32 = 0.0
+    let g: f32 = 0.0
+    for i in 0..t.left.len() {
+        let x = std.f32.max(std.f32.abs(t.left[i]), if t.stereo() { std.f32.abs(t.right[i]) } else { 0.0 })
+        level = std.f32.max(x, level * fall)
+        let to: f32 = if level > edge { 1.0 } else { 0.0 }
+        g += (to - g) * if to > g { 0.02 } else { 0.001 }
+        t.left[i] *= g
+        if t.stereo() { t.right[i] *= g }
+    }
+}
+
+/// 0 is mono, 1 as it was, 2 wide.
+pub fn Tape.widen(mut t: Tape, k: f32) {
+    t.to_stereo()
+    // A sound that is the same on both sides gets a difference from a short delay.
+    let same = t.left == t.right
+    let late = (t.rate / 70).to_u64()
+    let copy = if same { t.left.clone() } else { [] }
+    for i in 0..t.left.len() {
+        let m = (t.left[i] + t.right[i]) * 0.5
+        let s = if same { if i >= late { copy[i - late] * 0.35 } else { 0.0 } } else { (t.left[i] - t.right[i]) * 0.5 }
+        t.left[i] = m + s * k
+        t.right[i] = m - s * k
+    }
+}
+
+pub fn Tape.pan(mut t: Tape, to: f32) {
+    t.to_stereo()
+    let a = if to > 0.0 { 1.0 - to } else { 1.0 }
+    let b = if to < 0.0 { 1.0 + to } else { 1.0 }
+    for i in 0..t.left.len() {
+        t.left[i] *= a
+        t.right[i] *= b
+    }
+}
+
+// --- Speed and pitch --------------------------------------------------------------------------
+
+priv fn sample_at(v: Vec<f32>, i: u64) -> f32 { if i < v.len() { v[i] } else { 0.0 } }
+
+priv fn stretched_by(v: Vec<f32>, step: f32) -> Vec<f32> {
+    let n = (v.len().to_f64() / step.to_f64()).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(n)
+    // Reading faster than the sound was recorded needs its highest tones gone.
+    let from = v.clone()
+    if step > 1.01 {
+        let f = biquad(.Low, 44100.0, 44100.0 * 0.46 / step, 0.707, 0.0)
+        f.run(mut from)
+        f.run(mut from)
+    }
+    for i in 0..n {
+        let at = i.to_f64() * step.to_f64()
+        let k = at.to_u64()
+        let t = (at - k.to_f64()).to_f32()
+        let b = sample_at(from, k)
+        let c = sample_at(from, k + 1)
+        let a = if k > 0 { sample_at(from, k - 1) } else { b }
+        let d = sample_at(from, k + 2)
+        // A smooth curve through four samples.
+        out.push(b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a))))
+    }
+    out
+}
+
+pub fn Tape.resampled(t: Tape, rate: u32) -> Tape {
+    if rate == t.rate { return t.twin() }
+    let step = t.rate.to_f32() / rate.to_f32()
+    Tape { left: stretched_by(t.left, step), right: if t.stereo() { stretched_by(t.right, step) } else { [] }, rate }
+}
+
+/// Faster and higher together, as a record that is turned faster.
+pub fn Tape.speed(mut t: Tape, k: f32) {
+    let s = std.f32.clamp(k, 0.05, 20.0)
+    t.left = stretched_by(t.left, s)
+    if t.stereo() { t.right = stretched_by(t.right, s) }
+}
+
+/// Another length with the same pitch: short pieces are laid over each other where they fit best.
+pub fn Tape.stretch(mut t: Tape, k: f32) {
+    let longer = std.f32.clamp(k, 0.1, 10.0)
+    let n = t.left.len()
+    let window = (t.rate / 22).to_u64()
+    if n < window * 2 || std.f32.abs(longer - 1.0) < 0.001 { return }
+    let hop = window / 2
+    let seek = window / 3
+    let size = (n.to_f32() * longer).to_u64()
+    let a: Vec<f32> = Vec.with_capacity(size + window)
+    let b: Vec<f32> = []
+    for _i in 0..size + window { a.push(0.0) }
+    if t.stereo() { b = a.clone() }
+    let to: u64 = 0
+    let natural: u64 = 0
+    while to + window < size + window {
+        let want = (to.to_f32() / longer).to_u64()
+        let best = std.num.min(want, n - window)
+        if to > 0 {
+            // The place nearby that goes on most like the piece before.
+            let first = if want > seek { want - seek } else { 0 }
+            let last = std.num.min(want + seek, n - window)
+            let top: f32 = -1.0e30
+            let p = first
+            while p <= last && natural + hop < n {
+                let sum: f32 = 0.0
+                let i: u64 = 0
+                while i < hop {
+                    sum += t.left[p + i] * t.left[natural + i]
+                    i += 6
+                }
+                if sum > top {
+                    top = sum
+                    best = p
+                }
+                p += 4
+            }
+        }
+        for i in 0..window {
+            let w = 0.5 - 0.5 * std.f32.cos(std.f32.TAU * (i.to_f32() + 0.5) / window.to_f32())
+            // The very beginning has nothing before it to be mixed with.
+            let g = if to == 0 && i < hop { 1.0 } else { w }
+            a[to + i] += t.left[best + i] * g
+            if t.stereo() { b[to + i] += t.right[best + i] * g }
+        }
+        natural = std.num.min(best + hop, n - window)
+        to += hop
+    }
+    while a.len() > size { let _ = try a.pop() }
+    while b.len() > size { let _ = try b.pop() }
+    t.left = move a
+    t.right = move b
+}
+
+/// Higher or lower by semitones without changing the length.
+pub fn Tape.pitch(mut t: Tape, semitones: f32) {
+    let k = std.f32.pow(2.0, semitones / 12.0)
+    t.stretch(k)
+    t.speed(k)
+}
+
+// --- Ready voices ------------------------------------------------------------------------------
+
+pub const VOICES: [str; 10] = ["Телефон", "Рация", "Под водой", "Пещера", "За стеной", "Робот", "Монстр", "Мультяшный", "Старое радио", "Мощнее"]
+
+pub fn Tape.disguise(mut t: Tape, k: u64) {
+    match k {
+        0 => {
+            t.sieve(.High, 400.0, 0.8, 0.0)
+            t.sieve(.Low, 3200.0, 0.8, 0.0)
+            t.sieve(.Peak, 1500.0, 1.0, 6.0)
+        }
+        1 => {
+            t.sieve(.High, 600.0, 1.0, 0.0)
+            t.sieve(.Low, 2600.0, 1.0, 0.0)
+            t.drive(0.35)
+            t.crush(8.0, 11000.0)
+        }
+        2 => {
+            t.sieve(.Low, 500.0, 0.9, 0.0)
+            t.sieve(.Low, 700.0, 0.7, 0.0)
+            t.vibrate(3.0, 0.3)
+        }
+        3 => {
+            t.echo(0.23, 0.45, 0.4, true)
+            t.room(0.95, 0.3, 0.55, true)
+        }
+        4 => {
+            t.sieve(.Low, 420.0, 0.7, 0.0)
+            t.room(0.4, 0.8, 0.3, true)
+        }
+        5 => {
+            t.ring(55.0, 0.75)
+            t.chorus(6.0, 1.0, 0.6, 0.5, 0.5)
+        }
+        6 => {
+            t.pitch(-7.0)
+            t.drive(0.22)
+            t.sieve(.LowShelf, 160.0, 0.7, 7.0)
+        }
+        7 => { t.pitch(6.0) }
+        8 => {
+            t.sieve(.High, 300.0, 0.7, 0.0)
+            t.sieve(.Low, 4000.0, 0.7, 0.0)
+            t.drive(0.15)
+            let seed: u32 = 77
+            for i in 0..t.left.len() {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223)
+                t.left[i] += (seed >> 16).to_f32() / 32768.0 * 0.012 - 0.012
+            }
+            t.to_mono()
+        }
+        _ => {
+            t.press(-18.0, 4.0, 0.005, 0.12, 8.0)
+            t.sieve(.LowShelf, 110.0, 0.7, 4.0)
+            t.sieve(.HighShelf, 6500.0, 0.7, 3.0)
+            t.normalize(0.95)
+        }
+    }
+    if t.top() > 1.0 { t.normalize(0.98) }
+}

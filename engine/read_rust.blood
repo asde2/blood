@@ -1,0 +1,377 @@
+/// What Blood, Rust and TypeScript have besides JavaScript; the reader in `javascript.blood` asks here.
+namespace engine
+
+pub fn Tongue.rusty(t: Tongue) -> bool { t is .Blood | .Rust }
+
+/// Jumps over a type: `number | null`, `Array<string>`, `(x: number) => void`, `Vec<f32>`, `&mut [i32]`.
+pub fn Parser.skip_shape(mut p: Parser) {
+    while true {
+        while p.is_sign("&") || p.is_sign("*") || p.is_word("mut") || p.is_word("readonly") || p.is_word("keyof") || p.is_word("typeof") || p.is_word("dyn") || p.is_word("move") || p.is_word("view") || (p.is_sign("|") && p.tongue is .TypeScript) { p.step() }
+        if p.is_sign("(") || p.is_sign("{") || p.is_sign("[") {
+            p.at = std.num.min(closing(p.tokens, p.at) + 1, p.tokens.len() - 1)
+            if p.take("=>") || p.take("->") {
+                p.skip_shape()
+                return
+            }
+        } else if !(p.tokens[p.at].mark is .End) {
+            p.step()
+            while p.is_sign(".") { for _k in 0..2 { p.step() } }
+            if p.is_sign("<") {
+                let depth: u64 = 0
+                while !(p.tokens[p.at].mark is .End) {
+                    if p.is_sign("<") { depth += 1 }
+                    if p.is_sign(">") || p.is_sign(">=") { depth -= 1 }
+                    if p.is_sign(">=") {
+                        // `Array<number>= []`
+                        p.tokens[p.at].text = "="
+                        break
+                    }
+                    p.step()
+                    if depth == 0 { break }
+                }
+            }
+        }
+        while p.is_sign("[") && !p.on_new_line() { p.at = std.num.min(closing(p.tokens, p.at) + 1, p.tokens.len() - 1) }
+        if !(p.tongue is .TypeScript) || !(p.is_sign("|") || p.is_sign("&")) { return }
+    }
+}
+
+/// `: Type` after a name, when the language has it.
+pub fn Parser.maybe_shape(mut p: Parser) {
+    if p.tongue is .JavaScript { return }
+    if p.tongue is .TypeScript && p.is_sign("?") && (p.peek(1).text == ":" || p.peek(1).text == "," || p.peek(1).text == ")") { p.step() }
+    if p.take(":") { p.skip_shape() }
+}
+
+/// Lines that only say something about types; answers whether there was one.
+pub fn Parser.skip_shapes_line(mut p: Parser) -> bool fails { ScriptError } {
+    let line = p.line()
+    if p.tongue is .TypeScript {
+        if (p.is_word("interface") || p.is_word("type") || p.is_word("declare")) && p.peek(1).mark is .Name {
+            let plain = p.is_word("type")
+            p.step()
+            if plain {
+                let _ = p.name()?
+                if p.is_sign("<") { while !p.is_sign("=") && !(p.tokens[p.at].mark is .End) { p.step() } }
+                p.need("=")?
+                p.skip_shape()
+                let _ = p.take(";")
+                return true
+            }
+            while !p.is_sign("{") && !p.is_sign(";") && !(p.tokens[p.at].mark is .End) && !(p.on_new_line() && p.line() != line) { p.step() }
+            if p.is_sign("{") { p.at = std.num.min(closing(p.tokens, p.at) + 1, p.tokens.len() - 1) }
+            let _ = p.take(";")
+            return true
+        }
+    }
+    if p.tongue.rusty() {
+        if p.is_word("use") || p.is_word("mod") || p.is_word("namespace") || p.is_word("extern") {
+            while p.line() == line && !p.is_sign(";") && !(p.tokens[p.at].mark is .End) { p.step() }
+            let _ = p.take(";")
+            return true
+        }
+        if p.take("#") || p.take("@") {
+            // `#[derive(...)]` and `@derive(...)`
+            if p.is_sign("!") || p.tokens[p.at].mark is .Name { p.step() }
+            if p.is_sign("[") || p.is_sign("(") { p.at = std.num.min(closing(p.tokens, p.at) + 1, p.tokens.len() - 1) }
+            return true
+        }
+    }
+    if p.is_word("enum") && !(p.tongue is .JavaScript) {
+        p.step()
+        let c = Choices { name: p.name()?, items: [] }
+        p.need("{")?
+        while !p.is_sign("}") && !(p.tokens[p.at].mark is .End) {
+            let before = p.tokens[p.at - 1].text.clone()
+            if p.tokens[p.at].mark is .Name && (before == "{" || before == "," || p.tongue.rusty() && p.on_new_line()) { c.items.push(p.tokens[p.at].text.clone()) }
+            p.step()
+        }
+        p.need("}")?
+        p.script.enums.push(move c)
+        return true
+    }
+    false
+}
+
+/// The value at the end of a function that says what it gives back.
+pub fn Parser.give_back(mut p: Parser, at: u64) -> u64 {
+    if at == 0 { return at }
+    let line = p.script.nodes[at].line
+    match p.script.nodes[at].op {
+        .Block => {
+            let n = p.script.nodes[at].list.len()
+            if n > 0 {
+                let last = p.give_back(p.script.nodes[at].list[n - 1])
+                p.script.nodes[at].list[n - 1] = last
+            }
+            at
+        }
+        .If => {
+            let b = p.give_back(p.script.nodes[at].b)
+            let c = p.give_back(p.script.nodes[at].c)
+            p.script.nodes[at].b = b
+            p.script.nodes[at].c = c
+            at
+        }
+        .Try => {
+            let b = p.give_back(p.script.nodes[at].b)
+            let a = p.give_back(p.script.nodes[at].a)
+            p.script.nodes[at].a = a
+            p.script.nodes[at].b = b
+            at
+        }
+        .Set | .AddTo | .TakeFrom | .TimesTo | .DivideTo | .RestTo | .Keep | .Declare | .While | .DoWhile | .For | .Each | .Return | .Throw | .Break | .Continue | .Many | .Switch => at
+        _ => p.make(.Return, at, 0, line)
+    }
+}
+
+/// `for x in list { }` and `for i in 0..10 { }`
+pub fn Parser.rust_for(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    p.step()
+    let names: Vec<str> = []
+    let round = p.take("(")
+    while true {
+        let _ = p.take("&")
+        if p.is_word("mut") { p.step() }
+        names.push(p.name()?)
+        if !p.take(",") { break }
+    }
+    if round { p.need(")")? }
+    if !p.is_word("in") { fail ScriptError { line, text: "в for нужно in: for x in список, for i in 0..10" } }
+    p.step()
+    if p.is_word("mut") || p.is_word("move") { p.step() }
+    // `(0..10).rev()` is not a count, but `0..10` in brackets is.
+    let from = p.js_expression()?
+    if p.is_sign("..") || p.is_sign("..=") {
+        let last = p.is_sign("..=")
+        p.step()
+        let end = p.js_expression()?
+        let inside = p.js_block()?
+        let to = p.secret()
+        let step = p.secret()
+        let item = p.secret()
+        let v = p.word(item, line)
+        let own = p.add(Node { op: .Declare, text: names[0].clone(), a: v, line, list: [] })
+        let body = p.add(Node { op: .Block, list: [own, inside], line })
+        let one = p.count_node(1.0, line)
+        let list: Vec<u64> = []
+        for (name, a) in [(to.clone(), end), (step.clone(), one), (item.clone(), from)] { list.push(p.add(Node { op: .Declare, text: name.clone(), a, line, list: [] })) }
+        let first = p.many(list, line)
+        return p.counting(item, to, step, first, body, last, line)
+    }
+    let inside = p.js_block()?
+    let item = p.secret()
+    let list: Vec<u64> = []
+    for k in 0..names.len() {
+        let a = if names.len() == 1 { p.word(item, line) } else { p.at_index(item, k, line) }
+        list.push(p.add(Node { op: .Declare, text: names[k].clone(), a, line, list: [] }))
+    }
+    list.push(inside)
+    let b = p.add(Node { op: .Block, list, line })
+    p.add(Node { op: .Each, text: item, a: from, b, line, list: [] })
+}
+
+/// `match x { 1 => ..., 2 | 3 => ..., _ => ... }`; with `value` it gives one back.
+pub fn Parser.rust_match(mut p: Parser, line: u64, value: bool) -> u64 fails { ScriptError } {
+    let on = p.js_expression()?
+    p.need("{")?
+    let held = p.secret()
+    let rows: Vec<(u64, u64, u64)> = []
+    while !p.is_sign("}") {
+        let at = p.line()
+        if p.tokens[p.at].mark is .End { fail ScriptError { line, text: "скобка { у match не закрыта" } }
+        let ask: u64 = 0
+        while true {
+            if p.is_word("_") {
+                p.step()
+                ask = p.make(.True, 0, 0, at)
+            } else {
+                let w = if value { on } else { p.word(held, at) }
+                let q = p.js_unary()?
+                let same: u64 = 0
+                if p.is_sign("..") || p.is_sign("..=") {
+                    let last = p.is_sign("..=")
+                    p.step()
+                    let r = p.js_unary()?
+                    let low = p.make(.GreaterEqual, w, q, at)
+                    let high = p.make(if last { .LessEqual } else { .Less }, w, r, at)
+                    same = p.make(.And, low, high, at)
+                } else { same = p.make(.Equal, w, q, at) }
+                ask = if ask == 0 { same } else { p.make(.Or, ask, same, at) }
+            }
+            if !p.take("|") { break }
+        }
+        if p.is_word("if") {
+            p.step()
+            let more = p.js_expression()?
+            ask = p.make(.And, ask, more, at)
+        }
+        p.need("=>")?
+        let what = if value { p.rust_value()? } else if p.is_sign("{") { p.js_block()? } else { p.js_statement_free()? }
+        rows.push((ask, what, at))
+        let _ = p.take(",")
+    }
+    p.need("}")?
+    let c: u64 = 0
+    let k = rows.len()
+    while k > 0 {
+        k -= 1
+        c = p.add(Node { op: if value { .Choose } else { .If }, a: rows[k].0, b: rows[k].1, c, line: rows[k].2, list: [] })
+    }
+    if value { return c }
+    let hold = p.add(Node { op: .Declare, text: held, a: on, line, list: [] })
+    p.add(Node { op: .Block, list: if c == 0 { [hold] } else { [hold, c] }, line })
+}
+
+/// A command after `=>`, which ends with a comma or a new line.
+pub fn Parser.js_statement_free(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    if p.is_word("return") {
+        p.step()
+        let a: u64 = 0
+        if !p.is_sign(",") && !p.is_sign("}") && !p.on_new_line() { a = p.js_expression()? }
+        return p.make(.Return, a, 0, line)
+    }
+    if p.is_word("break") || p.is_word("continue") {
+        let op: Op = if p.is_word("break") { .Break } else { .Continue }
+        p.step()
+        return p.make(op, 0, 0, line)
+    }
+    p.js_expression()?
+}
+
+/// `{ value }` or a value.
+pub fn Parser.rust_value(mut p: Parser) -> u64 fails { ScriptError } {
+    if !p.is_sign("{") { return p.js_expression()? }
+    let line = p.line()
+    p.step()
+    let e = p.js_expression()?
+    let _ = p.take(";")
+    if !p.is_sign("}") { fail ScriptError { line, text: "если if или match даёт значение, в { } может быть только оно" } }
+    p.need("}")?
+    e
+}
+
+/// `if a { b } else { c }` as a value.
+pub fn Parser.rust_if(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    let a = p.js_expression()?
+    let b = p.rust_value()?
+    if !p.is_word("else") { fail ScriptError { line, text: "если if даёт значение, ему нужно else" } }
+    p.step()
+    let c: u64 = 0
+    if p.is_word("if") {
+        p.step()
+        c = p.rust_if(line)?
+    } else { c = p.rust_value()? }
+    p.add(Node { op: .Choose, a, b, c, line, list: [] })
+}
+
+/// `{ x => ... }` of Blood.
+pub fn Parser.is_blood_closure(p: Parser) -> bool {
+    if !(p.tongue is .Blood) || !p.is_sign("{") { return false }
+    let k: u64 = 1
+    while p.peek(k).mark is .Name && p.peek(k + 1).text == "," { k += 2 }
+    p.peek(k).mark is .Name && p.peek(k + 1).mark is .Sign && p.peek(k + 1).text == "=>"
+}
+
+/// The parameters are read; the body is what stands up to `end`.
+pub fn Parser.closure(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    let first = p.script.nodes.len()
+    let params: Vec<str> = []
+    let defaults: Vec<u64> = []
+    let body: u64 = 0
+    if p.tongue is .Blood {
+        p.need("{")?
+        while p.tokens[p.at].mark is .Name {
+            params.push(p.name()?)
+            defaults.push(0)
+            if !p.take(",") { break }
+        }
+        p.need("=>")?
+        let list: Vec<u64> = []
+        while !p.is_sign("}") {
+            if p.tokens[p.at].mark is .End { fail ScriptError { line, text: "скобка { не закрыта" } }
+            list.push(p.js_statement()?)
+        }
+        p.need("}")?
+        body = p.add(Node { op: .Block, list, line })
+        body = p.give_back(body)
+    } else {
+        if !p.take("||") {
+            p.need("|")?
+            while !p.is_sign("|") {
+                let _ = p.take("&")
+                if p.is_word("mut") { p.step() }
+                params.push(p.name()?)
+                defaults.push(0)
+                p.maybe_shape()
+                if !p.take(",") { break }
+            }
+            p.need("|")?
+        }
+        if p.take("->") { p.skip_shape() }
+        if p.is_sign("{") { body = p.give_back(p.js_block()?) } else {
+            let e = p.js_expression()?
+            body = if p.script.nodes[e].op is .Set | .AddTo | .TakeFrom | .TimesTo | .DivideTo { e } else { p.make(.Return, e, 0, line) }
+        }
+    }
+    let at = p.close_function(first, params, defaults, false, body, true)
+    p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+}
+
+/// `println!`, `format!` and `vec!`
+pub fn Parser.rust_macro(mut p: Parser, name: str, line: u64) -> u64 fails { ScriptError } {
+    p.need("!")?
+    if name == "vec" {
+        p.need("[")?
+        let list = p.js_items("]")?
+        if p.take(";") {
+            // `vec![0; 5]`
+            let n = p.js_expression()?
+            p.need("]")?
+            let one = p.add(Node { op: .MakeList, list, line, number: 1.0 })
+            return p.help(.Times, [one, n], line)
+        }
+        p.need("]")?
+        return p.add(Node { op: .MakeList, list, line, number: 1.0 })
+    }
+    let args = p.js_arguments()?
+    if name != "println" && name != "print" && name != "format" && name != "panic" { fail ScriptError { line, text: "$name! пока не поддерживается" } }
+    let all: Vec<u64> = [p.words("{}", line)]
+    if args.is_empty() { args.push(p.words("", line)) }
+    // `{name}` inside the text.
+    if p.script.nodes[args[0]].op is .Text {
+        let text = p.script.nodes[args[0]].text.clone()
+        let pairs: Vec<u64> = []
+        let from: u64 = 0
+        for k in 0..text.len() {
+            if text.byte(k) == '{' { from = k + 1 }
+            if text.byte(k) == '}' && from > 0 && from <= k {
+                let word = if spot(text[from..k], ":") is .Some(c) { text[from..from + c].clone() } else { text[from..k].clone() }
+                if !word.is_empty() && is_letter(word.byte(0)) {
+                    let a = p.word(word, line)
+                    pairs.push(p.add(Node { op: .Pair, text: word, a, line, list: [] }))
+                }
+                from = 0
+            }
+        }
+        if !pairs.is_empty() { args.push(p.add(Node { op: .MakeObject, list: pairs, whole: true, line })) }
+    }
+    for x in args { all.push(x) }
+    let made = p.help(.Format, all, line)
+    if name == "format" { return made }
+    if name == "panic" { return p.make(.Throw, made, 0, line) }
+    p.help(.Print, [made], line)
+}
+
+/// `.None`, `.Some(x)`, `.Red`
+pub fn Parser.dot_name(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    let name = p.name()?
+    if name == "None" { return p.make(.Null, 0, 0, line) }
+    if (name == "Some" || name == "Ok") && p.take("(") {
+        let e = p.js_expression()?
+        p.need(")")?
+        return e
+    }
+    p.words(name, line)
+}

@@ -1,0 +1,281 @@
+/// The scripts that come with the engine, with a tick for each: for a new project, and to take more of them later.
+namespace editor
+
+priv const GROUPS: [str; 8] = ["Игроки", "Враги", "Предметы", "Двери, кнопки, платформы", "Меню и сцены", "Движение и вид", "Для демо-сцен", "Другие"]
+
+/// Which scripts belong to a group, by their names without the ending.
+priv const MEMBERS: [str; 6] = [
+    " Player2D Player3D PlayerTop PlayerRobot PlayerRunner PlayerShooter PlayerGun TileHero CameraEyes CameraBehind "
+    " Enemy Chaser Guard Follow Shooter PathWalker TargetRobot "
+    " Coin TweenCoin Key Chest Bullet "
+    " Door EventDoor Button EventButton Patrol TweenLift Spring Lava "
+    " PauseMenu SaveMenu OpenScene Finish Talker CutsceneZone NetworkMenu NetworkScore NetworkByHand ServerRules "
+    " Spin TrailBall "
+]
+
+pub struct StockItem {
+    pub name: str
+    group: u64
+    /// The first words of the script about itself.
+    about: str
+}
+
+pub struct Stock {
+    pub items: Vec<StockItem> = []
+    /// Names without a tick.
+    pub off: Vec<str> = []
+    /// Without it scripts for the network are neither shown nor taken.
+    pub network: bool = true
+    scroll: u64 = 0
+}
+
+priv fn group_of(name: str) -> u64 {
+    let base = name.clone()
+    for part in name.split(".") {
+        base = part.clone()
+        break
+    }
+    for g in 0..6 { if MEMBERS[g].contains(" $base ") { return g } }
+    if base.starts_with("Lang") || base.starts_with("Handy") { 6 } else { 7 }
+}
+
+/// The comment a script begins with, in one line.
+priv fn about_of(text: str) -> str {
+    let out = ""
+    for l in text.split("\n") {
+        let t = l.trim()
+        let cut: u64 = if t.starts_with("//") || t.starts_with("--") { 2 } else if t.starts_with("# ") { 1 } else { 0 }
+        if cut == 0 { break }
+        let words = t[cut..t.len()].trim().clone()
+        out = if out.is_empty() { words } else { "$out $words" }
+    }
+    out
+}
+
+/// Reads the scripts of a folder, group by group.
+pub fn read_stock(dir: str) -> Stock needs { std.sys.Fs } {
+    let all: Vec<StockItem> = []
+    for name in engine.files_in(dir, engine.SCRIPT_ENDINGS) {
+        all.push(StockItem { name: name.clone(), group: group_of(name), about: about_of(std.sys.Fs.read_text("$dir/$name") ?? "") })
+    }
+    let s = Stock {}
+    for g in 0..8 { for x in all { if x.group == g { s.items.push(StockItem { name: x.name.clone(), group: g, about: x.about.clone() }) } } }
+    s
+}
+
+pub fn Stock.on(s: Stock, name: str) -> bool { !s.off.contains(name) && s.offers(name) }
+
+pub fn Stock.offers(s: Stock, name: str) -> bool { s.network || !(name.starts_with("Network") || name.starts_with("Server")) }
+
+/// How many there are to choose from.
+pub fn Stock.size(s: Stock) -> u64 {
+    let n: u64 = 0
+    for x in s.items { if s.offers(x.name) { n += 1 } }
+    n
+}
+
+pub fn Stock.count(s: Stock) -> u64 {
+    let n: u64 = 0
+    for x in s.items { if s.on(x.name) { n += 1 } }
+    n
+}
+
+pub fn Stock.set(mut s: Stock, name: str, on: bool) {
+    if on { s.off.retain { x => x != name } } else if !s.off.contains(name) { s.off.push(name.clone()) }
+}
+
+pub fn Stock.set_all(mut s: Stock, on: bool) {
+    s.off = []
+    if !on { for x in s.items { s.off.push(x.name.clone()) } }
+}
+
+priv const STOCK_ROW: f32 = 25.0
+
+/// A square with or without a tick; `part` is a group with some of its scripts ticked.
+priv fn tick(mut u: engine.Ui, x: f32, y: f32, on: bool, part: bool, hot: bool) {
+    u.box(x, y, 15.0, 15.0, 3.5, if on { engine.gray(0.85) } else { engine.gray(0.045) }, if hot { engine.gray(0.75) } else { engine.gray(0.34) })
+    if on {
+        let c = engine.gray(0.05)
+        u.line(engine.Point { x: x + 3.5, y: y + 7.5 }, engine.Point { x: x + 6.5, y: y + 10.5 }, 2.0, c)
+        u.line(engine.Point { x: x + 6.5, y: y + 10.5 }, engine.Point { x: x + 11.5, y: y + 4.5 }, 2.0, c)
+    } else if part { u.rect(x + 4.0, y + 6.5, 7.0, 2.0, engine.gray(0.75)) }
+}
+
+/// The list with ticks, in as many columns as fit. What a script does is written under the list.
+pub fn Stock.frame(mut s: Stock, mut u: engine.Ui, x: f32, top: f32, wide: f32, bottom: f32, wheel: i32) {
+    if s.items.is_empty() { return }
+    // Titles are lines without a script; a title never stands last in a column.
+    let columns = std.f32.clamp(std.f32.floor(wide / 235.0), 1.0, 4.0).to_u64()
+    let shown = std.f32.max((bottom - top - 30.0) / STOCK_ROW, 2.0).to_u64()
+    let lines: Vec<(u64, Option<u64>)> = []
+    let group: u64 = 99
+    for i in 0..s.items.len() {
+        if !s.offers(s.items[i].name) { continue }
+        if s.items[i].group != group {
+            group = s.items[i].group
+            lines.push((group, .None))
+        }
+        lines.push((group, .Some(i)))
+    }
+    let tall = std.num.max(shown, (lines.len() + columns * 2) / columns)
+    let last = if tall > shown { tall - shown } else { 0 }
+    if wheel > 0 { s.scroll -= std.num.min(s.scroll, 2) }
+    if wheel < 0 { s.scroll += 2 }
+    s.scroll = std.num.min(s.scroll, last)
+    let w = wide / columns.to_f32()
+    let at: u64 = 0
+    let about = ""
+    for l in lines {
+        if l.1 is .None && at % tall == tall - 1 { at += 1 }
+        let row = at % tall
+        let px = x + (at / tall).to_f32() * w
+        at += 1
+        if row < s.scroll || row >= s.scroll + shown { continue }
+        let y = top + (row - s.scroll).to_f32() * STOCK_ROW
+        let hot = u.active == 0 && u.over(px, y, w - 8.0, STOCK_ROW)
+        let hit = hot && u.pressed
+        if hit { u.active = 1 }
+        if hot { u.box(px, y, w - 8.0, STOCK_ROW, 5.0, engine.RAISED, engine.RAISED) }
+        if l.1 is .Some(i) {
+            let name = s.items[i].name.clone()
+            tick(mut u, px + 20.0, y + 5.0, s.on(name), false, hot)
+            u.text(px + 44.0, y + 2.0, short_name(name, std.f32.max((w - 60.0) / 8.0, 4.0).to_u64()), if s.on(name) { engine.TEXT } else { engine.DIM })
+            if hot { about = s.items[i].about.clone() }
+            if hit { s.set(name, !s.on(name)) }
+            continue
+        }
+        let all = true
+        let some = false
+        for k in s.items { if k.group == l.0 && s.offers(k.name) { if s.on(k.name) { some = true } else { all = false } } }
+        tick(mut u, px + 4.0, y + 5.0, all, some, hot)
+        u.text(px + 28.0, y + 2.0, GROUPS[l.0], engine.gray(0.98))
+        if hit {
+            let names: Vec<str> = []
+            for k in s.items { if k.group == l.0 && s.offers(k.name) { names.push(k.name.clone()) } }
+            for n in names { s.set(n, !all) }
+        }
+    }
+    u.text(x, bottom - 24.0, engine.shortened(if about.is_empty() { "Наведи на скрипт, чтобы узнать, что он делает" } else { about }, wide), engine.DIM)
+}
+
+/// Takes away scripts without a tick, and prefabs that cannot work without them.
+pub fn Stock.thin_out(s: Stock, assets: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$assets/scripts"
+    for x in s.items {
+        if s.on(x.name) { continue }
+        if std.sys.Fs.exists("$dir/${x.name}")? { std.sys.Fs.remove("$dir/${x.name}")? }
+    }
+    for f in engine.files_in("$assets/prefabs", [".json"]) {
+        let p = std.json.decode<engine.Prefab>(std.sys.Fs.read_text("$assets/prefabs/$f") ?? "") ?? engine.Prefab { entities: [] }
+        let whole = true
+        for e in p.entities { for name in e.scripts() { if !std.sys.Fs.exists("$dir/$name")? { whole = false } } }
+        if !whole { std.sys.Fs.remove("$assets/prefabs/$f")? }
+    }
+}
+
+// --- Later, in a project ---------------------------------------------------------
+
+/// Opens the list of scripts of the engine that this project does not have.
+pub fn Editor.open_stock(mut e: Editor) needs { std.sys.Fs } {
+    e.refresh_files()
+    e.stock = read_stock("$ENGINE_DIR/${engine.SCRIPT_DIR}")
+    let have = e.script_files.clone()
+    let online = e.project.online()
+    e.stock.items.retain { x => !have.contains(x.name) && (online || !(x.name.starts_with("Network") || x.name.starts_with("Server"))) }
+    e.stock.set_all(false)
+    e.panel = .Stock
+}
+
+/// Copies one file of the engine into the project, if it is not there yet.
+pub fn borrow_file(dir: str, name: str) needs { std.sys.Fs } {
+    try {
+        if !std.sys.Fs.exists("$dir/$name")? && std.sys.Fs.exists("$ENGINE_DIR/$dir/$name")? {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.write_atomic("$dir/$name", std.sys.Fs.read("$ENGINE_DIR/$dir/$name")?)?
+        }
+    } catch { std.sys.IoError { .. } => {} }
+}
+
+/// What a land needs: a project made before lands has none of it.
+pub fn Editor.bring_ground(mut e: Editor) needs { std.sys.Fs } {
+    for t in ["meadow.png", "dirt.png", "rock.png", "snow.png", "gravel.png", "sand.png"] { borrow_file(engine.TEXTURE_DIR, t) }
+    for m in ["tree.obj", "tree.mtl", "rock.obj", "rock.mtl"] { borrow_file(engine.MODEL_DIR, m) }
+    borrow_file(engine.SHADER_DIR, "Water.glsl")
+    e.refresh_files()
+}
+
+/// Copies the ticked ones into the project.
+pub fn Editor.take_stock(mut e: Editor) needs { std.sys.Fs } {
+    let dir = engine.SCRIPT_DIR
+    let n: u64 = 0
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        for x in e.stock.items {
+            if !e.stock.on(x.name) || std.sys.Fs.exists("$dir/${x.name}")? { continue }
+            std.sys.Fs.write_atomic("$dir/${x.name}", std.sys.Fs.read("$ENGINE_DIR/$dir/${x.name}")?)?
+            n += 1
+        }
+        e.say("Добавлено скриптов: $n")
+    } catch { std.sys.IoError { .. } => e.say("Не удалось скопировать скрипты") }
+    e.open_panel(.Scripts)
+}
+
+pub fn Editor.stock_panel(mut e: Editor, mut u: engine.Ui, wheel: i32) needs { std.sys.Fs } {
+    if e.stock.items.is_empty() {
+        u.text(30.0, 76.0, "Все стандартные скрипты уже есть в проекте", engine.TEXT)
+        if u.button(30.0, 106.0, 110.0, "Назад", false) { e.open_panel(.Scripts) }
+        return
+    }
+    let n = e.stock.count()
+    u.text(30.0, 71.0, "Стандартные скрипты, которых нет в проекте. Отметь нужные", engine.TEXT)
+    let x = std.f32.max(u.width - 30.0 - 440.0, 30.0)
+    let y: f32 = if u.width > 960.0 { 68.0 } else { 98.0 }
+    if u.main_button(x, y, 130.0, "Добавить: $n") && n > 0 {
+        e.take_stock()
+        return
+    }
+    if u.button(x + 136.0, y, 80.0, "Все", false) { e.stock.set_all(true) }
+    if u.button(x + 222.0, y, 110.0, "Ни одного", false) { e.stock.set_all(false) }
+    if u.button(x + 338.0, y, 102.0, "Назад", false) {
+        e.open_panel(.Scripts)
+        return
+    }
+    e.stock.frame(mut u, 30.0, y + 42.0, u.width - 60.0, u.height - 44.0, wheel)
+}
+
+test "scripts say what they do and know their group" {
+    assert about_of("// Монета. Физика.\n// Звенит.\nlet a = 1\n// нет") == "Монета. Физика. Звенит."
+    assert about_of("# Кубик\nimport math") == "Кубик" && about_of("let a = 1").is_empty()
+    assert group_of("Coin.js") == 2 && group_of("Button.js") == 3 && group_of("LangCpp.cpp") == 6 && group_of("Мой.js") == 7
+}
+
+test "scripts of the engine are taken later" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("$ENGINE_DIR/assets/scripts")?
+        std.sys.Fs.make_dir_all("assets/scripts")?
+        for n in ["Coin.js", "Door.js", "Spin.js"] { std.sys.write_text("$ENGINE_DIR/assets/scripts/$n", "// $n")? }
+        std.sys.write_text("assets/scripts/Coin.js", "своё")?
+        let e = Editor.new(engine.Scene.sample())
+        e.open_stock()
+        assert e.stock.items.len() == 2 && e.stock.count() == 0 && e.panel is .Stock
+        e.stock.set("Spin.js", true)
+        e.take_stock()
+        assert e.panel is .Scripts && std.sys.Fs.read_text("assets/scripts/Spin.js")? == "// Spin.js"
+        assert !std.sys.Fs.exists("assets/scripts/Door.js")? && std.sys.Fs.read_text("assets/scripts/Coin.js")? == "своё"
+    }
+}
+
+test "an old project gets the ground and the materials" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("$ENGINE_DIR/${engine.TEXTURE_DIR}")?
+        std.sys.write_text("$ENGINE_DIR/${engine.TEXTURE_DIR}/meadow.png", "new")?
+        std.sys.write_text("$ENGINE_DIR/${engine.TEXTURE_DIR}/rock.png", "new")?
+        std.sys.Fs.make_dir_all(engine.TEXTURE_DIR)?
+        std.sys.write_text("${engine.TEXTURE_DIR}/rock.png", "mine")?
+        let e = Editor.new(engine.Scene.new_3d())
+        e.bring_ground()
+        assert std.sys.Fs.read_text("${engine.TEXTURE_DIR}/meadow.png")? == "new"
+        assert std.sys.Fs.read_text("${engine.TEXTURE_DIR}/rock.png")? == "mine"
+        assert e.textures.contains("meadow.png")
+    }
+}

@@ -1,0 +1,1701 @@
+/// Playing together: what is the same on all computers, whose it is, and messages about it.
+///
+/// One player is the host, the others join. Every shared object belongs to one player: only there
+/// its script and physics run, and the others see where it is. This file does not touch sockets:
+/// messages wait in `inbox` and `outbox`, so two games can be tested in one program.
+namespace engine
+
+/// How an object behaves in a game with several players.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Online {
+    /// Every computer has its own.
+    Local
+    /// The same for all; the host moves it.
+    Shared
+    /// Every player gets a copy.
+    Player
+}
+
+@derive(Copy, Eq, Show)
+pub enum NetMode {
+    Off
+    Host
+    /// Still connecting while `Net.id` is 0.
+    Client
+}
+
+/// What scripts ask of the sockets.
+pub enum NetWish {
+    Host(i32)
+    Join(str, i32)
+    Leave
+    Look(i32)
+}
+
+pub struct NetLink {
+    pub socket: i32
+    pub player: u32
+    /// Has said hello, and has loaded the scene.
+    pub known: bool = false
+    pub ready: bool = false
+    /// Seconds since it was heard.
+    pub silence: f32 = 0.0
+}
+
+pub struct NearGame {
+    pub address: str
+    pub name: str
+    pub players: f32
+    /// What its host has called it.
+    pub title: str = ""
+    pub age: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct Seen {
+    time: f32
+    position: Vec3
+    turn: [f32; 4]
+}
+
+/// An object of another player, a little behind the truth so that it moves smoothly.
+priv struct Phantom {
+    index: u64
+    seen: Vec<Seen>
+}
+
+/// What the others know about an object of ours.
+priv struct Told {
+    index: u64
+    position: Vec3
+    turn: [f32; 4]
+    look: Vec<u8> = []
+    clip: str = ""
+    clip_time: f32 = 0.0
+    clip_speed: f32 = 1.0
+    fields: Vec<(str, Value)> = []
+    /// When it may be told about again.
+    next: f32 = 0.0
+}
+
+pub struct Net {
+    pub mode: NetMode = .Off
+    /// The number of this player: 1 is the host, 0 is nobody yet.
+    pub id: u32 = 0
+    pub players: Vec<u32> = []
+    pub links: Vec<NetLink> = []
+    pub wishes: Vec<NetWish> = []
+    pub inbox: Vec<(i32, Vec<u8>)> = []
+    /// Socket and message.
+    pub outbox: Vec<(i32, Vec<u8>)> = []
+    /// The most bytes that wait for one player.
+    pub waiting: i32 = 0
+    pub note: str = ""
+    pub address: str = ""
+    pub ping: f32 = 0.0
+    pub games: Vec<NearGame> = []
+    pub looked: f32 = 0.0
+    pub name: str = ""
+    /// A server without a player of its own, how many players it takes, and the word that opens it.
+    pub dedicated: bool = false
+    pub limit: u64 = 31
+    pub password: str = ""
+    /// Who has sent the message that runs now.
+    pub sender: u32 = 0
+    vars: Vec<(str, Value)> = []
+    clock: f32 = 0.0
+    beat: f32 = 0.0
+    second: f32 = 0.0
+    begun: bool = false
+    last_player: u32 = 1
+    counter: u32 = 0
+    /// For every object of the level: its number for all computers, and its player; 0 is nobody.
+    numbers: Vec<u32> = []
+    owners: Vec<u32> = []
+    /// Made while the level runs: the object and the one it was copied from.
+    made: Vec<(u64, u64)> = []
+    /// The number of the object whose place the next copy takes, for a `Pool`.
+    pub instead: u32 = 0
+    phantoms: Vec<Phantom> = []
+    marks: Vec<Told> = []
+    /// How far behind the clock of every player is.
+    lags: Vec<(u32, f32)> = []
+    news: Vec<(str, Value)> = []
+    /// What the engine does by itself, and whether that has been settled.
+    pub rules: NetRules = NetRules {}
+    pub ruled: bool = false
+    /// Our own rules while we are guests of others.
+    home: Option<NetRules> = .None
+    pub port: i32 = 7777
+    /// What others see in the list of games.
+    pub title: str = ""
+    /// What every player has said about itself when it came, as bytes.
+    cards: Vec<(u32, Vec<u8>)> = []
+    /// Our own.
+    card: Vec<u8> = [0]
+    order: u32 = 0
+    /// The last quick message with a name from a player.
+    latest: Vec<(u32, str, u32)> = []
+    /// How far our clock is behind that of the host.
+    pub ahead: f32 = 0.0
+    /// Objects just asked for, and how long not to ask again.
+    claims: Vec<(u64, f32)> = []
+    /// A message is being carried out, so it must not be sent again.
+    obeying: bool = false
+    /// The scene the host has chosen.
+    ordered: str = ""
+}
+
+const NET_VERSION: u32 = 4
+/// The most players together with the host.
+pub const MOST_PLAYERS: i32 = 100
+pub const NET_PORT: i32 = 7777
+
+const SAY_HELLO: u8 = 1
+const SAY_WELCOME: u8 = 2
+const SAY_REFUSED: u8 = 3
+const SAY_SCENE: u8 = 4
+const SAY_READY: u8 = 5
+const SAY_CAME: u8 = 6
+const SAY_LEFT: u8 = 7
+const SAY_STATE: u8 = 8
+const SAY_MADE: u8 = 9
+const SAY_ACTIVE: u8 = 10
+const SAY_LOOK: u8 = 11
+const SAY_CLIP: u8 = 12
+const SAY_FIELD: u8 = 13
+const SAY_CALL: u8 = 14
+const SAY_VAR: u8 = 15
+const SAY_PING: u8 = 16
+const SAY_PONG: u8 = 17
+const SAY_OWNER: u8 = 18
+/// Between the sockets only: the word for quick messages.
+pub const SAY_DOOR: u8 = 19
+pub const SAY_FAST: u8 = 20
+pub const SAY_NOTE: u8 = 21
+/// The host puts an object of a player where it says.
+const SAY_PLACE: u8 = 22
+const SAY_RULES: u8 = 23
+
+// --- Bytes ---------------------------------------------------------------------
+
+pub struct Parcel { pub bytes: Vec<u8> }
+
+pub fn parcel(kind: u8) -> Parcel { Parcel { bytes: [kind] } }
+
+pub fn Parcel.u32(mut p: Parcel, v: u32) { for k in 0u32..4 { p.bytes.push(((v >> (8 * k)) & 255).to_u8()) } }
+pub fn Parcel.i16(mut p: Parcel, v: f32) {
+    let n = (std.f32.clamp(std.f32.round(v), -32767.0, 32767.0) + 32768.0).to_u32()
+    p.bytes.push((n & 255).to_u8())
+    p.bytes.push((n >> 8).to_u8())
+}
+pub fn Parcel.f32(mut p: Parcel, v: f32) { p.u32(std.f32.to_bits(v)) }
+pub fn Parcel.vec(mut p: Parcel, v: Vec3) {
+    p.f32(v.x)
+    p.f32(v.y)
+    p.f32(v.z)
+}
+pub fn Parcel.turn(mut p: Parcel, q: [f32; 4]) { for k in 0..4 { p.i16(q[k] * 32767.0) } }
+pub fn Parcel.text(mut p: Parcel, s: str) {
+    let n = std.num.min(s.len(), 60_000)
+    p.u32(n.to_u32())
+    for i in 0..n { p.bytes.push(s.byte(i)) }
+}
+
+/// Reads what may have come from anywhere: past the end everything is zero, and `bad` is set.
+pub struct Opener {
+    pub bytes: Vec<u8>
+    pub at: u64 = 0
+    pub bad: bool = false
+}
+
+pub fn Opener.u8(mut r: Opener) -> u8 {
+    if r.at >= r.bytes.len() {
+        r.bad = true
+        return 0
+    }
+    r.at += 1
+    r.bytes[r.at - 1]
+}
+pub fn Opener.u32(mut r: Opener) -> u32 {
+    let v: u32 = 0
+    for k in 0u32..4 { v = v | (r.u8().to_u32() << (8 * k)) }
+    v
+}
+pub fn Opener.i16(mut r: Opener) -> f32 {
+    let low = r.u8().to_u32()
+    (low | (r.u8().to_u32() << 8)).to_f32() - 32768.0
+}
+pub fn Opener.f32(mut r: Opener) -> f32 {
+    let v = std.f32.from_bits(r.u32())
+    if std.f32.is_finite(v) { v } else {
+        r.bad = true
+        0.0
+    }
+}
+pub fn Opener.vec(mut r: Opener) -> Vec3 {
+    let x = r.f32()
+    let y = r.f32()
+    let z = r.f32()
+    let v = vec3(x, y, z)
+    if v.length() < 200_000.0 { v } else {
+        r.bad = true
+        vec3(0.0, 0.0, 0.0)
+    }
+}
+pub fn Opener.turn(mut r: Opener) -> [f32; 4] {
+    let q: [f32; 4] = [0.0; 4]
+    for k in 0..4 { q[k] = r.i16() / 32767.0 }
+    unit_turn(q)
+}
+pub fn Opener.text(mut r: Opener) -> str {
+    let n = r.u32().to_u64()
+    if n > 60_000 || r.at + n > r.bytes.len() {
+        r.bad = true
+        return ""
+    }
+    r.at += n
+    std.text.from_utf8_slice(r.bytes[r.at - n..r.at]) ?? ""
+}
+
+/// Numbers, texts, places, objects, lists and tables; functions become nothing.
+pub fn Game.pack_value(g: Game, mut p: Parcel, v: Value, depth: u64) {
+    match v {
+        .Number(n) => {
+            p.bytes.push(1)
+            p.f32(if std.f32.is_finite(n) { n } else { 0.0 })
+        }
+        .Flag(b) => p.bytes.push(if b { 3 } else { 2 })
+        .Text(t) => {
+            p.bytes.push(4)
+            p.text(t)
+        }
+        .Vector(a) => {
+            p.bytes.push(5)
+            p.vec(a)
+        }
+        .Object(i) => {
+            p.bytes.push(6)
+            p.u32(g.number_of(i))
+        }
+        .List(i) => {
+            if depth > 5 {
+                p.bytes.push(0)
+                return
+            }
+            let n = std.num.min(g.piles[i].items.len(), 2000)
+            let map = g.piles[i].map
+            p.bytes.push(if map { 8 } else { 7 })
+            p.u32(n.to_u32())
+            for k in 0..n {
+                if map { p.text(g.piles[i].keys[k]) }
+                g.pack_value(mut p, g.piles[i].items[k], depth + 1)
+            }
+        }
+        _ => p.bytes.push(0)
+    }
+}
+
+pub fn Game.unpack_value(mut g: Game, mut r: Opener, depth: u64) -> Value {
+    let kind = r.u8()
+    if kind == 1 { return .Number(r.f32()) }
+    if kind == 2 || kind == 3 { return .Flag(kind == 3) }
+    if kind == 4 { return .Text(r.text()) }
+    if kind == 5 { return .Vector(r.vec()) }
+    if kind == 6 { return if g.by_number(r.u32()) is .Some(i) { .Object(i) } else { .Null } }
+    if kind == 7 || kind == 8 {
+        let n = r.u32()
+        if n > 2000 || depth > 6 {
+            r.bad = true
+            return .Null
+        }
+        let items: Vec<Value> = []
+        let keys: Vec<str> = []
+        for _k in 0..n {
+            if r.bad { return .Null }
+            if kind == 8 { keys.push(r.text()) }
+            items.push(g.unpack_value(mut r, depth + 1))
+        }
+        return g.keep(Pile { items: move items, keys: move keys, kind: 0, whole: false, fixed: false, map: kind == 8, loose: true })
+    }
+    .Null
+}
+
+// --- Turns ---------------------------------------------------------------------
+
+priv fn unit_turn(q: [f32; 4]) -> [f32; 4] {
+    let n = std.f32.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if n < 0.0001 { return [0.0, 0.0, 0.0, 1.0] }
+    [q[0] / n, q[1] / n, q[2] / n, q[3] / n]
+}
+
+/// Three axes as four numbers that can be mixed.
+pub fn turn_of(a: [Vec3; 3]) -> [f32; 4] {
+    let t = a[0].x + a[1].y + a[2].z
+    if t > 0.0 { return unit_turn([a[1].z - a[2].y, a[2].x - a[0].z, a[0].y - a[1].x, t + 1.0]) }
+    if a[0].x > a[1].y && a[0].x > a[2].z { return unit_turn([1.0 + a[0].x - a[1].y - a[2].z, a[1].x + a[0].y, a[2].x + a[0].z, a[1].z - a[2].y]) }
+    if a[1].y > a[2].z { return unit_turn([a[1].x + a[0].y, 1.0 + a[1].y - a[0].x - a[2].z, a[2].y + a[1].z, a[2].x - a[0].z]) }
+    unit_turn([a[2].x + a[0].z, a[2].y + a[1].z, 1.0 + a[2].z - a[0].x - a[1].y, a[0].y - a[1].x])
+}
+
+pub fn axes_of(q: [f32; 4]) -> [Vec3; 3] {
+    let x = q[0]
+    let y = q[1]
+    let z = q[2]
+    let w = q[3]
+    [
+        vec3(1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y))
+        vec3(2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x))
+        vec3(2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y))
+    ]
+}
+
+priv fn mix_turn(a: [f32; 4], b: [f32; 4], part: f32) -> [f32; 4] {
+    // The short way round.
+    let same = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+    let s: f32 = if same < 0.0 { -1.0 } else { 1.0 }
+    let q: [f32; 4] = [0.0; 4]
+    for k in 0..4 { q[k] = a[k] + (b[k] * s - a[k]) * part }
+    unit_turn(q)
+}
+
+// --- Whose is it -----------------------------------------------------------------
+
+/// The number all computers know an object by; 0 when only this one has it.
+pub fn Game.number_of(g: Game, i: u64) -> u32 { if i < g.net.numbers.len() { g.net.numbers[i] } else if i < g.first_count { (i + 1).to_u32() } else { 0 } }
+
+pub fn Game.by_number(g: Game, n: u32) -> Option<u64> {
+    if n == 0 { return .None }
+    if n.to_u64() <= g.first_count { return .Some(n.to_u64() - 1) }
+    for (i, _from) in g.net.made { if g.net.numbers[i] == n { return .Some(i) } }
+    .None
+}
+
+/// The player an object belongs to, by itself or through its parents; 0 for those that are not shared.
+pub fn Game.owner_of(g: Game, i: u64) -> u32 {
+    if g.net.id == 0 { return 0 }
+    let at = i.to_i32()
+    let steps: u64 = 0
+    while at >= 0 && steps < 50 {
+        let k = at.to_u64()
+        if k < g.net.owners.len() && g.net.owners[k] != 0 { return g.net.owners[k] }
+        at = g.scene.entities[k].parent
+        steps += 1
+    }
+    0
+}
+
+/// Belongs to somebody else, so its script and physics run there.
+pub fn Game.foreign(g: Game, i: u64) -> bool {
+    if g.net.id == 0 { return false }
+    let o = g.owner_of(i)
+    o != 0 && o != g.net.id
+}
+
+/// Whether the script of an object must be silent on this computer.
+pub fn Game.silent(g: Game, i: u64) -> bool { g.net.id != 0 && !g.scene.entities[i].everywhere && g.foreign(i) }
+
+/// An object gets another owner on this computer.
+priv fn Game.give(mut g: Game, i: u64, player: u32) {
+    g.fit_net()
+    if i >= g.net.owners.len() || g.net.owners[i] == player { return }
+    let mine = g.net.owners[i] == g.net.id || g.net.owners[i] == 0
+    g.net.owners[i] = player
+    if player == 0 {
+        // Nobody's: every computer has its own again.
+        g.net.marks.retain { m => m.index != i }
+        g.net.phantoms.retain { p => p.index != i }
+        if g.scene.entities[i].body is .Dynamic && !g.gone[i] { g.world.loosen(i) }
+        return
+    }
+    if mine && player != g.net.id {
+        let kept: Vec<Told> = []
+        for x in std.mem.replace(mut g.net.marks, []) { if x.index != i { kept.push(Told { index: x.index, position: x.position, turn: x.turn, look: x.look.clone(), clip: x.clip.clone(), clip_time: x.clip_time, clip_speed: x.clip_speed, fields: x.fields.clone(), next: x.next }) } }
+        g.net.marks = move kept
+        g.make_phantom(i)
+        return
+    }
+    if player == g.net.id {
+        let kept: Vec<Phantom> = []
+        for x in std.mem.replace(mut g.net.phantoms, []) { if x.index != i { kept.push(Phantom { index: x.index, seen: x.seen.clone() }) } }
+        g.net.phantoms = move kept
+        if g.scene.entities[i].body is .Dynamic && !g.gone[i] { g.world.loosen(i) }
+    }
+}
+
+/// Makes an object belong to a player, everywhere.
+pub fn Game.set_owner(mut g: Game, i: u64, player: u32) {
+    if g.net.id == 0 || g.number_of(i) == 0 { return }
+    g.give(i, player)
+    let p = parcel(SAY_OWNER)
+    p.u32(g.number_of(i))
+    p.u32(player)
+    g.tell(p)
+}
+
+/// Loose things that our player pushes become ours, so they move at once.
+pub fn Game.claim_near(mut g: Game, i: u64) {
+    if !g.net.rules.push { return }
+    let found: Vec<u64> = []
+    for near in g.world.near(g.world.colliders[i].position, g.world.colliders[i].radius() + 0.2) {
+        let k = near.to_u64()
+        if k == i || k >= g.net.owners.len() || g.gone[k] || !(g.scene.entities[k].body is .Dynamic) || !g.foreign(k) { continue }
+        let waits = false
+        for c in g.net.claims { waits = waits || c.0 == k }
+        if !waits && g.touch(i, k) { found.push(k) }
+    }
+    for k in found {
+        g.net.claims.push((k, 0.5))
+        g.set_owner(k, g.net.id)
+    }
+}
+
+priv fn Game.fit_net(mut g: Game) {
+    while g.net.numbers.len() < g.scene.entities.len() {
+        g.net.numbers.push(if g.net.numbers.len() < g.first_count { (g.net.numbers.len() + 1).to_u32() } else { 0 })
+        g.net.owners.push(0)
+    }
+}
+
+/// Only its picture stays here: no falling, no walking.
+priv fn Game.make_phantom(mut g: Game, i: u64) {
+    g.world.drop_body(i)
+    for p in g.net.phantoms { if p.index == i { return } }
+    g.net.phantoms.push(Phantom { index: i, seen: [] })
+}
+
+/// The shared objects of the scene get their owner. Runs once in every level.
+priv fn Game.begin_net(mut g: Game) {
+    g.net.begun = true
+    g.net.numbers = []
+    g.net.owners = []
+    g.net.made = []
+    g.net.phantoms = []
+    g.net.marks = []
+    g.fit_net()
+    for i in 0..g.first_count {
+        if g.scene.entities[i].online is .Local || g.scene.is_template(i) || !g.net.rules.objects { continue }
+        g.net.owners[i] = 1
+        if g.net.id != 1 { g.make_phantom(i) }
+        // Nobody plays on a server, so the player that stands in the scene is only a pattern.
+    }
+    if g.net.dedicated && g.net.rules.players { for i in 0..g.first_count { if g.scene.entities[i].online is .Player && !g.scene.is_template(i) { g.set_active(i, false) } } }
+}
+
+// --- Sending ---------------------------------------------------------------------
+
+/// To everybody else: the host writes to all, others to the host, who passes it on.
+priv fn Game.tell(mut g: Game, p: Parcel) {
+    for l in g.net.links { if l.ready || g.net.mode is .Client { g.net.outbox.push((l.socket, p.bytes.clone())) } }
+}
+
+/// The same, also to those who are still loading or in another scene.
+priv fn Game.tell_known(mut g: Game, p: Parcel) {
+    for l in g.net.links { if l.known || g.net.mode is .Client { g.net.outbox.push((l.socket, p.bytes.clone())) } }
+}
+
+priv fn Game.pass_known(mut g: Game, but: u32, bytes: Vec<u8>) {
+    if !(g.net.mode is .Host) { return }
+    for l in g.net.links { if l.known && l.player != but { g.net.outbox.push((l.socket, bytes.clone())) } }
+}
+
+/// Everybody plays by the rules of the host.
+pub fn Game.tell_rules(mut g: Game) {
+    if !(g.net.mode is .Host) { return }
+    let p = parcel(SAY_RULES)
+    g.net.rules.write(mut p)
+    g.tell_known(p)
+}
+
+priv fn Game.say_to(mut g: Game, player: u32, p: Parcel) {
+    for l in g.net.links { if l.player == player { g.net.outbox.push((l.socket, p.bytes.clone())) } }
+}
+
+/// The host passes a message on to everybody but the one who sent it.
+priv fn Game.pass_on(mut g: Game, but: u32, bytes: Vec<u8>) {
+    if !(g.net.mode is .Host) { return }
+    for l in g.net.links { if l.ready && l.player != but { g.net.outbox.push((l.socket, bytes.clone())) } }
+}
+
+priv fn Game.made_parcel(g: Game, i: u64, from: u64) -> Parcel {
+    let p = parcel(SAY_MADE)
+    p.u32(g.net.numbers[i])
+    p.u32(g.net.owners[i])
+    p.u32((from + 1).to_u32())
+    p.text(g.scene.entities[from].name)
+    p.vec(g.world.colliders[i].position)
+    p.turn(turn_of(g.world.colliders[i].axes))
+    p.u32(g.net.instead)
+    p
+}
+
+/// The number of an object that others know too; 0 is one of our own.
+pub fn Game.net_number(g: Game, i: u64) -> u32 { if g.net.id == 0 || i >= g.net.owners.len() || g.net.owners[i] == 0 { 0 } else { g.net.numbers[i] } }
+
+/// Forgets what was told about an object: its place belongs to a new one.
+priv fn Game.net_forget(mut g: Game, i: u64) {
+    g.net.made.retain { x => x.0 != i }
+    g.net.marks.retain { m => m.index != i }
+    g.net.phantoms.retain { p => p.index != i }
+}
+
+/// What an object looks like, as bytes: only told when it changes.
+priv fn Game.look_parcel(g: Game, i: u64) -> Parcel {
+    let p = parcel(SAY_LOOK)
+    p.u32(g.net.numbers[i])
+    p.vec(g.scene.entities[i].color)
+    p.vec(g.sizes[i])
+    p.bytes.push((if g.scene.entities[i].visible { 1u8 } else { 0u8 }) | (if g.scene.entities[i].flip { 2u8 } else { 0u8 }))
+    p.f32(g.scene.entities[i].frame.to_f32())
+    p.f32(g.scene.entities[i].frames.to_f32())
+    p.f32(g.scene.entities[i].fps)
+    p.text(g.scene.entities[i].text)
+    p.text(g.scene.entities[i].material)
+    p
+}
+
+priv fn Game.clip_parcel(g: Game, i: u64) -> Parcel {
+    let p = parcel(SAY_CLIP)
+    p.u32(g.net.numbers[i])
+    if g.act_of(i) is .Some(k) {
+        p.text(g.acts[k].clip)
+        p.f32(g.acts[k].speed)
+        p.bytes.push(if g.acts[k].loops { 0u8 } else { 1u8 })
+    } else {
+        p.text("")
+        p.f32(1.0)
+        p.bytes.push(0u8)
+    }
+    p
+}
+
+priv fn Game.field_parcel(g: Game, i: u64, name: str, v: Value) -> Parcel {
+    let p = parcel(SAY_FIELD)
+    p.u32(g.number_of(i))
+    p.text(name)
+    g.pack_value(mut p, v, 0)
+    p
+}
+
+/// Values that can be compared and sent often.
+priv fn is_simple(v: Value) -> bool { v is .Number(_) | .Flag(_) | .Text(_) | .Vector(_) }
+
+/// The visible variables of the scripts of an object.
+priv fn Game.shown_fields(g: Game, l: Library, i: u64, what: SyncWhat) -> Vec<(str, Value)> {
+    let out: Vec<(str, Value)> = []
+    if !what.fields { return out }
+    for m in g.minds {
+        if m.object != i { continue }
+        for f in l.scripts[m.script].fields {
+            if f.fixed || (if what.only.is_empty() { !f.shown } else { !what.only.contains(f.name) }) { continue }
+            for s in m.slots { if s.name == f.name && is_simple(s.value) { out.push((f.name.clone(), s.value.clone())) } }
+        }
+    }
+    out
+}
+
+/// Tells the others what has changed about our objects.
+priv fn Game.tell_changes(mut g: Game, l: Library) {
+    let state = parcel(SAY_STATE)
+    state.u32(g.net.id)
+    state.f32(g.net.clock)
+    let count: u64 = 0
+    let slow = g.net.second <= 0.0
+    g.fit_net()
+    for i in 0..g.net.owners.len() {
+        if g.net.owners[i] != g.net.id || g.gone[i] { continue }
+        let at: Option<u64> = .None
+        for k in 0..g.net.marks.len() { if g.net.marks[k].index == i { at = .Some(k) } }
+        let p = g.world.colliders[i].position
+        let q = turn_of(g.world.colliders[i].axes)
+        let k = at ?? g.net.marks.len()
+        let fresh = at is .None
+        if fresh { g.net.marks.push(Told { index: i, position: p, turn: q }) }
+        let what = g.sync_of(i)
+        if what.rate > 0 {
+            if !fresh && g.net.clock < g.net.marks[k].next { continue }
+            g.net.marks[k].next = g.net.clock + 1.0 / what.rate.to_f32() - 0.001
+        }
+        let old = g.net.marks[k].turn
+        let same = std.f32.abs(old[0] * q[0] + old[1] * q[1] + old[2] * q[2] + old[3] * q[3])
+        if what.place && (fresh || p.sub(g.net.marks[k].position).length() > 0.002 || same < 0.99999) {
+            g.net.marks[k].position = p
+            g.net.marks[k].turn = q
+            state.u32(g.net.numbers[i])
+            state.vec(p)
+            state.turn(q)
+            count += 1
+        }
+        let look = g.look_parcel(i)
+        if what.look && look.bytes != g.net.marks[k].look {
+            g.tell(look)
+            g.net.marks[k].look = look.bytes.clone()
+        }
+        if g.act_of(i) is .Some(a) && what.clips {
+            let again = !g.acts[a].loops && g.acts[a].time < g.net.marks[k].clip_time
+            if g.acts[a].clip != g.net.marks[k].clip || again || g.acts[a].speed != g.net.marks[k].clip_speed {
+                g.tell(g.clip_parcel(i))
+                g.net.marks[k].clip = g.acts[a].clip.clone()
+                g.net.marks[k].clip_speed = g.acts[a].speed
+            }
+            g.net.marks[k].clip_time = g.acts[a].time
+        }
+        for (name, v) in g.shown_fields(l, i, what) {
+            let known = false
+            let here = g.net.marks[k].fields.len()
+            for n in 0..here {
+                if g.net.marks[k].fields[n].0 == name {
+                    known = true
+                    if !g.same(g.net.marks[k].fields[n].1, v) {
+                        g.net.marks[k].fields[n].1 = v.clone()
+                        g.tell(g.field_parcel(i, name, v))
+                    }
+                }
+            }
+            if !known {
+                g.net.marks[k].fields.push((name.clone(), v.clone()))
+                g.tell(g.field_parcel(i, name, v))
+            }
+        }
+    }
+    if count > 0 { g.tell(state) }
+    if slow { g.net.second = 1.0 }
+}
+
+/// Everything a new player must know about the level.
+priv fn Game.tell_all(mut g: Game, l: Library, player: u32) {
+    for (i, from) in g.net.made.clone() { if !g.gone[i] { g.say_to(player, g.made_parcel(i, from)) } }
+    // Things that have changed hands since the scene began.
+    for i in 0..std.num.min(g.first_count, g.net.owners.len()) {
+        let usual: u32 = if g.scene.entities[i].online is .Local || g.scene.is_template(i) || !g.net.rules.objects { 0 } else { 1 }
+        if g.net.owners[i] == usual { continue }
+        let p = parcel(SAY_OWNER)
+        p.u32(g.net.numbers[i])
+        p.u32(g.net.owners[i])
+        g.say_to(player, p)
+    }
+    let state = parcel(SAY_STATE)
+    state.u32(1)
+    state.f32(g.net.clock)
+    for i in 0..g.net.owners.len() {
+        if g.net.owners[i] == 0 { continue }
+        if g.off[i] {
+            if i < g.first_count {
+                let p = parcel(SAY_ACTIVE)
+                p.u32(g.net.numbers[i])
+                p.bytes.push(0)
+                g.say_to(player, p)
+            }
+            continue
+        }
+        if g.gone[i] { continue }
+        let what = g.sync_of(i)
+        if what.place {
+            state.u32(g.net.numbers[i])
+            state.vec(g.world.colliders[i].position)
+            state.turn(turn_of(g.world.colliders[i].axes))
+        }
+        if what.look { g.say_to(player, g.look_parcel(i)) }
+        if what.clips && !(g.act_of(i) is .None) { g.say_to(player, g.clip_parcel(i)) }
+        for (name, v) in g.shown_fields(l, i, what) { g.say_to(player, g.field_parcel(i, name, v)) }
+    }
+    g.say_to(player, state)
+}
+
+// --- What scripts do -----------------------------------------------------------------
+
+/// Tells the others that an object was made here, when it is a shared one or a script wants it.
+pub fn Game.net_made(mut g: Game, i: u64, from: u64, owner: u32, wanted: bool) {
+    if g.net.id == 0 || (!wanted && (g.scene.entities[from].online is .Local || !g.net.rules.spawn)) { return }
+    g.fit_net()
+    // The one from the scene, also when a copy was copied.
+    let first = from
+    for (k, source) in g.net.made { if k == from { first = source } }
+    if g.net.instead != 0 { g.net_forget(i) }
+    g.net.counter += 1
+    g.net.numbers[i] = (g.net.id << 20) + g.net.counter
+    g.net.owners[i] = owner
+    g.net.made.push((i, first))
+    g.tell(g.made_parcel(i, first))
+    if owner != g.net.id && owner != 0 { g.make_phantom(i) }
+}
+
+/// An object was switched on, off or destroyed.
+pub fn Game.net_active(mut g: Game, i: u64, on: bool) {
+    if g.net.id == 0 || g.net.obeying || i >= g.net.owners.len() || g.net.owners[i] == 0 { return }
+    let p = parcel(SAY_ACTIVE)
+    p.u32(g.net.numbers[i])
+    p.bytes.push(if on { 1u8 } else { 0u8 })
+    g.tell(p)
+}
+
+/// A variable of an object of somebody else was changed here.
+pub fn Game.net_field(mut g: Game, i: u64, name: str, v: Value) {
+    if g.net.id == 0 || g.net.obeying || !g.net.rules.calls || !g.foreign(i) || g.number_of(i) == 0 { return }
+    let p = g.field_parcel(i, name, v)
+    if g.net.mode is .Host { g.say_to(g.owner_of(i), p) } else { g.tell(p) }
+}
+
+/// Sounds and effects of a shared object are for everybody: its script runs only here. Sounds
+/// without a place that a player makes stay with that player.
+pub fn Game.net_noise(mut g: Game, m: u64, what: str, args: Vec<Value>) {
+    if g.net.id == 0 || g.net.obeying || !g.net.rules.sounds || m >= g.minds.len() { return }
+    let i = g.minds[m].object
+    if g.scene.entities[i].everywhere || g.owner_of(i) != g.net.id || g.number_of(i) == 0 { return }
+    let near = what == "Sound.PlayAt" || what == "Effects.Play"
+    if !near && !(what == "Sound.Play" && g.scene.entities[i].online is .Shared && g.net.players.len() > 1 && !g.is_guest(i)) { return }
+    g.net_call(0, 0, i, what, args)
+}
+
+/// Made for a player, not by the scene.
+priv fn Game.is_guest(g: Game, i: u64) -> bool {
+    for (k, from) in g.net.made { if k == i { return g.scene.entities[from].online is .Player } }
+    g.scene.entities[i].online is .Player
+}
+
+/// Runs a function on other computers: 0 everybody, 1 the host, 2 the owner, 3 one player.
+pub fn Game.net_call(mut g: Game, scope: u8, to: u32, i: u64, name: str, args: Vec<Value>) {
+    let p = parcel(SAY_CALL)
+    p.bytes.push(scope)
+    p.u32(to)
+    p.u32(g.net.id)
+    p.u32(g.number_of(i))
+    p.text(name)
+    p.u32(args.len().to_u32())
+    for v in args { g.pack_value(mut p, v, 0) }
+    if g.net.mode is .Host && scope != 0 { g.say_to(to, p) } else { g.tell(p) }
+}
+
+/// `Rpc("Name", ...)`, `RpcServer`, `RpcOwner`, `RpcOthers` and `RpcTo(player, "Name", ...)`.
+pub fn Game.call_rpc(mut g: Game, l: Library, m: u64, input: Input, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    let kind: u64 = match name {
+        "Rpc" | "rpc" => 0
+        "RpcServer" => 1
+        "RpcOwner" => 2
+        "RpcTo" | "rpc_id" => 3
+        "RpcOthers" => 4
+        _ => return .None
+    }
+    let skip: u64 = if kind == 3 { 1 } else { 0 }
+    if args.len() < skip + 1 { fail wrong(f, if kind == 3 { "нужны номер игрока и имя функции: RpcTo(2, \"Привет\")" } else { "нужно имя функции: $name(\"Привет\")" }) }
+    let method = as_text(args[skip], f)?
+    if l.scripts[g.minds[m].script].method(method) is .None { fail wrong(f, "в скрипте нет функции $method") }
+    let rest: Vec<Value> = []
+    for k in skip + 1..args.len() { rest.push(args[k].clone()) }
+    let i = g.minds[m].object
+    let me = g.net.id
+    let to: u32 = if kind == 1 { 1 } else if kind == 2 { g.owner_of(i) } else if kind == 3 { std.f32.clamp(as_number(args[0], f)?, 0.0, 1_000_000.0).to_u32() } else { 0 }
+    let here = me == 0 || kind == 0 || (kind != 4 && (to == me || to == 0))
+    if me != 0 && (kind == 0 || kind == 4 || (to != me && to != 0)) {
+        if g.number_of(i) == 0 { fail wrong(f, "$name работает у объектов сцены и у созданных через Network.Spawn. Этот есть только у тебя") }
+        g.net_call(if kind == 4 { 0 } else { kind.to_u8() }, to, i, method, rest)
+    }
+    if here {
+        let before = g.net.sender
+        g.net.sender = me
+        g.call_with(l, m, input, method, move rest)
+        g.net.sender = before
+    }
+    .Some(.Null)
+}
+
+priv fn Game.set_var(mut g: Game, name: str, move v: Value) {
+    for x in mut g.net.vars {
+        if x.0 == name {
+            x.1 = move v
+            return
+        }
+    }
+    if g.net.vars.len() < 1000 { g.net.vars.push((name.clone(), move v)) }
+}
+
+/// `Network.Host()`, `Join`, `Leave`, `Find`, `Set`, `Get`, `Spawn`, `SetOwner`, `Kick`.
+pub fn Game.call_network(mut g: Game, l: Library, input: Input, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Host" || name == "Join" {
+        // `Network.Host("password", 8)`, `Network.Join(address, port, "password")`, or everything in { }.
+        let host = name == "Host"
+        need_count(args, if host { 0 } else { 1 }, 3, f, name)?
+        let port = NET_PORT
+        g.net.password = ""
+        g.net.title = ""
+        g.net.card = [0]
+        if host { g.net.limit = MOST_PLAYERS.to_u64() - 1 }
+        let from: u64 = if host { 0 } else { 1 }
+        for v in args[from..args.len()] {
+            if v is .Null { continue }
+            if v is .Text(t) { g.net.password = t.clone() } else if v is .Number(n) {
+                // A small number is how many may play.
+                if host && n < 32.0 { g.net.limit = std.f32.clamp(n, 1.0, 31.0).to_u64() } else { port = std.f32.clamp(n, 1.0, 65535.0).to_i32() }
+            } else {
+                for (key, x) in g.words(v, f, if host { "Network.Host({ port: 7777, players: 8 })" } else { "Network.Join(address, { port: 7777, data: \"Кот\" })" })? {
+                    match key {
+                        "port" => { port = std.f32.clamp(as_number(x, f)?, 1.0, 65535.0).to_i32() }
+                        "password" => { g.net.password = as_text(x, f)? }
+                        "data" => {
+                            let p = Parcel { bytes: [] }
+                            g.pack_value(mut p, x, 0)
+                            if p.bytes.len() > 20_000 { fail wrong(f, "data слишком большое: это для имени и вида игрока") }
+                            g.net.card = p.bytes.clone()
+                        }
+                        "players" if host => { g.net.limit = std.f32.clamp(as_number(x, f)?, 1.0, MOST_PLAYERS.to_f32()).to_u64() }
+                        "name" if host => { g.net.title = as_text(x, f)?.replace("|", " ") }
+                        _ => fail wrong(f, "у Network.$name нет настройки $key. Есть: ${if host { "port, password, players, name, data" } else { "port, password, data" }}")
+                    }
+                }
+            }
+        }
+        g.net.port = port
+        g.net.wishes.push(if host { NetWish.Host(port) } else { NetWish.Join(as_text(args[0], f)?, port) })
+        return .Null
+    }
+    if name == "Find" {
+        need_count(args, 0, 1, f, name)?
+        let port = if args.len() == 1 { std.f32.clamp(as_number(args[0], f)?, 1.0, 65535.0).to_i32() } else { NET_PORT }
+        g.net.wishes.push(NetWish.Look(port))
+        return .Null
+    }
+    if name == "Rules" {
+        need_count(args, 0, 1, f, name)?
+        return g.call_rules(args, f)?
+    }
+    if name == "Manual" {
+        need_count(args, 0, 0, f, name)?
+        if g.net.mode is .Client && g.net.id != 0 { return .Null }
+        g.net.rules.set_all(false)
+        g.net.ruled = true
+        g.tell_rules()
+        return .Null
+    }
+    if name == "Sync" {
+        need_count(args, 2, 2, f, name)?
+        return g.call_sync(args, f)?
+    }
+    if name == "Send" || name == "SendFast" {
+        need_count(args, 1, 3, f, name)?
+        return g.call_send(l, input, name == "SendFast", args, f)?
+    }
+    if name == "Info" {
+        need_count(args, 0, 1, f, name)?
+        let who = if args.is_empty() { g.net.id } else { std.f32.clamp(as_number(args[0], f)?, 0.0, 1_000_000.0).to_u32() }
+        for (p, bytes) in g.net.cards { if p == who {
+            let r = Opener { bytes: bytes.clone() }
+            return g.unpack_value(mut r, 0)
+        } }
+        return .Null
+    }
+    if name == "Destroy" {
+        need_count(args, 1, 1, f, name)?
+        let i = g.as_object(args[0], f)?
+        if g.number_of(i) != 0 && g.net.id != 0 {
+            let p = parcel(SAY_ACTIVE)
+            p.u32(g.number_of(i))
+            p.bytes.push(0u8)
+            g.tell(p)
+        }
+        let before = g.net.obeying
+        g.net.obeying = true
+        g.set_active(i, false)
+        g.net.obeying = before
+        return .Null
+    }
+    if name == "Leave" {
+        g.net.wishes.push(NetWish.Leave)
+        return .Null
+    }
+    if name == "Set" {
+        need_count(args, 2, 2, f, name)?
+        let key = as_text(args[0], f)?
+        g.set_var(key, args[1].clone())
+        if g.net.id != 0 {
+            let p = parcel(SAY_VAR)
+            p.text(key)
+            g.pack_value(mut p, args[1], 0)
+            g.tell_known(p)
+        }
+        return .Null
+    }
+    if name == "Get" {
+        need_count(args, 1, 2, f, name)?
+        let key = as_text(args[0], f)?
+        for x in g.net.vars { if x.0 == key { return x.1.clone() } }
+        return if args.len() == 2 { args[1].clone() } else { .Null }
+    }
+    if name == "Spawn" {
+        need_count(args, 2, 3, f, name)?
+        let which: Option<u64> = if args[0] is .Object(i) { .Some(i) } else { g.find_named(as_text(args[0], f)?) }
+        let .Some(i) = which else { fail wrong(f, "нет объекта с таким именем") }
+        if g.scene.entities.len() - g.first_count > 20_000 { fail wrong(f, "создано слишком много объектов") }
+        let owner = if args.len() == 3 { std.f32.clamp(as_number(args[2], f)?, 0.0, 1_000_000.0).to_u32() } else if g.net.rules.objects { g.net.id } else { 0 }
+        if owner != g.net.id && owner != 0 && !(g.net.mode is .Host) { fail wrong(f, "отдать новый объект другому игроку может только хозяин игры") }
+        return .Object(g.make_shared(l, i, as_vector(args[1], f)?, owner))
+    }
+    if name == "SetOwner" {
+        need_count(args, 1, 2, f, name)?
+        g.set_owner(g.as_object(args[0], f)?, if args.len() == 2 { std.f32.clamp(as_number(args[1], f)?, 0.0, 1_000_000.0).to_u32() } else { g.net.id })
+        return .Null
+    }
+    if name == "Kick" {
+        need_count(args, 1, 2, f, name)?
+        if !(g.net.mode is .Host) { fail wrong(f, "выгнать игрока может только хозяин игры") }
+        let why = if args.len() == 2 { as_text(args[1], f)? } else { "" }
+        g.drop_player(std.f32.clamp(as_number(args[0], f)?, 0.0, 1_000_000.0).to_u32(), if why.is_empty() { "Тебя отключил хозяин игры" } else { why })
+        return .Null
+    }
+    fail wrong(f, "у Network нет $name${hinted(name, names_of("Network"))}")
+}
+
+/// A copy that all players see.
+pub fn Game.make_shared(mut g: Game, l: Library, i: u64, at: Vec3, owner: u32) -> u64 {
+    let made = g.spawn_family(i, at)
+    for k in made {
+        g.add_mind(l, k)
+        g.wake_clip(l, k)
+    }
+    g.net_made(made[0], i, owner, true)
+    made[0]
+}
+
+pub fn Game.read_network(mut g: Game, name: str) -> Option<Value> {
+    match name {
+        "id" => .Some(.Number(g.net.id.to_f32()))
+        "isHost" | "isServer" => .Some(.Flag(g.net.mode is .Host))
+        "isDedicated" => .Some(.Flag(g.net.dedicated))
+        "isClient" => .Some(.Flag(g.net.mode is .Client && g.net.id != 0))
+        "isConnected" => .Some(.Flag(g.net.id != 0))
+        "isConnecting" => .Some(.Flag(g.net.mode is .Client && g.net.id == 0))
+        "sender" => .Some(.Number(g.net.sender.to_f32()))
+        "ping" => .Some(.Number(g.net.ping * 1000.0))
+        "address" => .Some(.Text(g.net.address.clone()))
+        "status" => .Some(.Text(g.net.note.clone()))
+        "port" => .Some(.Number(g.net.port.to_f32()))
+        "time" => .Some(.Number(g.net.clock + g.net.ahead))
+        "players" => {
+            let items: Vec<Value> = []
+            for p in g.net.players { items.push(.Number(p.to_f32())) }
+            .Some(g.keep(Pile { items: move items, kind: 3, whole: true, fixed: false, loose: true }))
+        }
+        "games" => {
+            let list: Vec<Value> = []
+            for k in 0..g.net.games.len() {
+                let items: Vec<Value> = [.Text(g.net.games[k].address.clone()), .Text(g.net.games[k].name.clone()), .Number(g.net.games[k].players), .Text(g.net.games[k].title.clone())]
+                list.push(g.keep(Pile { items: move items, keys: ["address", "name", "players", "title"], kind: 0, whole: false, fixed: false, map: true, loose: true }))
+            }
+            .Some(g.keep(Pile { items: move list, kind: 0, whole: false, fixed: false, loose: true }))
+        }
+        _ => .None
+    }
+}
+
+// --- Receiving -------------------------------------------------------------------
+
+/// Answers whether the bytes may go on as they are; otherwise what is left of them has been sent.
+priv fn Game.hear_state(mut g: Game, l: Library, input: Input, mut r: Opener, from: u32) -> bool {
+    let step = 1.0 / g.net.rules.rate.to_f32()
+    let judged = g.has_judge(l, "AllowMove")
+    let clean = parcel(SAY_STATE)
+    let refused = false
+    let owner = r.u32()
+    let time = r.f32()
+    if g.net.mode is .Host && owner != from { return false }
+    clean.u32(owner)
+    clean.f32(time)
+    // Clocks differ; what counts is how late the news usually are.
+    let d = g.net.clock - time
+    let lag = d
+    let known = false
+    for x in mut g.net.lags {
+        if x.0 == owner {
+            known = true
+            x.1 = if std.f32.abs(d - x.1) > 1.0 { d } else { x.1 + (d - x.1) * 0.05 }
+            lag = x.1
+        }
+    }
+    if !known { g.net.lags.push((owner, d)) }
+    while r.at < r.bytes.len() && !r.bad {
+        let n = r.u32()
+        let p = r.vec()
+        let q = r.turn()
+        if r.bad { return true }
+        let .Some(i) = g.by_number(n) else { continue }
+        if i >= g.net.owners.len() || (g.net.mode is .Host && g.net.owners[i] != from) || g.net.owners[i] == g.net.id { continue }
+        if judged {
+            if !(g.judge(l, input, "AllowMove", [.Object(i), .Vector(p), .Number(from.to_f32())], from) is .None) {
+                refused = true
+                // The owner goes back to where the host has it.
+                let back = parcel(SAY_PLACE)
+                back.u32(n)
+                back.vec(g.world.colliders[i].position)
+                back.turn(turn_of(g.world.colliders[i].axes))
+                g.say_to(from, back)
+                continue
+            }
+            clean.u32(n)
+            clean.vec(p)
+            clean.turn(q)
+        }
+        for x in mut g.net.phantoms {
+            if x.index != i { continue }
+            let count = x.seen.len()
+            // After a rest it starts from where it stood, not from long ago.
+            if count > 0 && time - x.seen[count - 1].time > step * 2.5 { x.seen.push(Seen { time: time - step, position: x.seen[count - 1].position, turn: x.seen[count - 1].turn }) }
+            x.seen.push(Seen { time, position: p, turn: q })
+            if x.seen.len() > 12 + (g.net.rules.delay * g.net.rules.rate.to_f32()).to_u64() { let _ = try x.seen.remove(0) }
+        }
+    }
+    if refused { g.pass_on(from, clean.bytes) }
+    !refused
+}
+
+/// Moves the objects of the others along what is known.
+priv fn Game.move_phantoms(mut g: Game, dt: f32) {
+    let moves: Vec<(u64, Vec3, [f32; 4])> = []
+    for x in mut g.net.phantoms {
+        let n = x.seen.len()
+        if n == 0 || g.gone[x.index] { continue }
+        let owner = if x.index < g.net.owners.len() { g.net.owners[x.index] } else { 0 }
+        let lag: f32 = 0.0
+        for y in g.net.lags { if y.0 == (if g.net.mode is .Client && n == 1 { 1 } else { owner }) { lag = y.1 } }
+        if g.net.rules.delay <= 0.0 {
+            // The newest, as it came.
+            moves.push((x.index, x.seen[n - 1].position, x.seen[n - 1].turn))
+            continue
+        }
+        let t = g.net.clock - lag - g.net.rules.delay
+        let k: u64 = 0
+        while k + 1 < n && x.seen[k + 1].time <= t { k += 1 }
+        if k + 1 >= n || t <= x.seen[k].time {
+            let s = if k + 1 >= n { x.seen[n - 1] } else { x.seen[k] }
+            moves.push((x.index, s.position, s.turn))
+            continue
+        }
+        let a = x.seen[k]
+        let b = x.seen[k + 1]
+        let part = (t - a.time) / std.f32.max(b.time - a.time, 0.0001)
+        // A jump across the level is not a fast walk.
+        if b.position.sub(a.position).length() > 8.0 { part = 1.0 }
+        moves.push((x.index, a.position.add(b.position.sub(a.position).scale(part)), mix_turn(a.turn, b.turn, part)))
+    }
+    for (i, p, q) in moves {
+        let was = g.world.colliders[i].position
+        g.world.colliders[i].axes = axes_of(q)
+        if was != p { g.place(i, p) }
+        let v = p.sub(was).scale(1.0 / std.f32.max(dt, 0.001))
+        g.world.colliders[i].velocity = if v.length() < 60.0 { v } else { vec3(0.0, 0.0, 0.0) }
+    }
+}
+
+/// Runs a function another computer asks for.
+priv fn Game.obey_call(mut g: Game, l: Library, input: Input, i: u64, name: str, args: Vec<Value>, from: u32) {
+    let before = g.net.sender
+    g.net.sender = from
+    let done = false
+    for m in 0..g.minds.len() {
+        if g.minds[m].object != i || g.minds[m].broken || g.gone[i] { continue }
+        let .Some(method) = l.scripts[g.minds[m].script].method(name) else { continue }
+        done = true
+        g.call_found(l, m, input, method, args.clone())
+    }
+    let f = Frame { locals: [], answer: .Null }
+    if name == "UI.Message" {
+        done = true
+        if !args.is_empty() { g.toast(g.text_of(args[0]), 5.0) }
+    }
+    if name.starts_with("Sound.") || name.starts_with("Effects.") {
+        done = true
+        g.net.obeying = true
+        try {
+            if name.starts_with("Sound.Play") { let _ = g.call_sound(name[6..name.len()], args, f)? }
+            if name == "Effects.Play" { let _ = g.call_effects("Play", args, f)? }
+        } catch { ScriptError { .. } => {} }
+        g.net.obeying = false
+    }
+    if !done && !g.gone[i] {
+        // A function of the engine, like AddForce.
+        try { let _ = g.call_on(input, i, name, args, f)? } catch { ScriptError { .. } => {} }
+    }
+    g.net.sender = before
+}
+
+/// The host lets a player go.
+pub fn Game.drop_player(mut g: Game, player: u32, why: str) {
+    if player <= 1 { return }
+    let kept: Vec<NetLink> = []
+    let was = false
+    for x in std.mem.replace(mut g.net.links, []) {
+        if x.player == player {
+            was = x.known
+            if !why.is_empty() {
+                let p = parcel(SAY_REFUSED)
+                p.text(why)
+                g.net.outbox.push((x.socket, p.bytes.clone()))
+            }
+            // An empty message closes the connection.
+            g.net.outbox.push((x.socket, []))
+        } else { kept.push(NetLink { socket: x.socket, player: x.player, known: x.known, ready: x.ready, silence: x.silence }) }
+    }
+    g.net.links = move kept
+    if !was { return }
+    let p = parcel(SAY_LEFT)
+    p.u32(player)
+    g.tell(p)
+    g.forget_player(player)
+}
+
+priv fn Game.forget_player(mut g: Game, player: u32) {
+    g.net.players.retain { x => x != player }
+    g.net.obeying = true
+    if g.net.rules.leave { for i in 0..g.net.owners.len() { if g.net.owners[i] == player && !g.gone[i] { g.set_active(i, false) } } } else {
+        for i in 0..g.net.owners.len() { if g.net.owners[i] == player { g.give(i, 1) } }
+    }
+    g.net.cards.retain { x => x.0 != player }
+    g.net.latest.retain { x => x.0 != player }
+    g.net.obeying = false
+    g.net.news.push(("OnPlayerLeft", .Number(player.to_f32())))
+}
+
+/// The connection is over.
+pub fn Game.net_over(mut g: Game, why: str) {
+    if g.net.mode is .Off { return }
+    let was = g.net.id != 0
+    g.net.mode = .Off
+    g.net.note = why.clone()
+    g.net.obeying = true
+    for i in 0..g.net.owners.len() {
+        // Copies of other players go away with them.
+        let copy = i >= g.first_count && g.net.owners[i] != 0 && g.net.owners[i] != g.net.id
+        if copy && !g.gone[i] { g.set_active(i, false) }
+        g.net.owners[i] = 0
+    }
+    g.net.obeying = false
+    g.net.id = 0
+    g.net.players = []
+    g.net.links = []
+    g.net.phantoms = []
+    g.net.marks = []
+    g.net.lags = []
+    g.net.vars = []
+    g.net.begun = false
+    g.net.cards = []
+    g.net.latest = []
+    g.net.ahead = 0.0
+    if std.mem.replace(mut g.net.home, .None) is .Some(r) { g.net.rules = r }
+    if was || !why.is_empty() { g.net.news.push(("OnDisconnected", .Text(why.clone()))) }
+}
+
+/// This computer is the host now.
+pub fn Game.net_open(mut g: Game) {
+    g.net_over("")
+    g.net.mode = .Host
+    g.net.id = 1
+    g.net.players = if g.net.dedicated { [] } else { [1] }
+    g.net.last_player = 1
+    g.net.note = "Жду игроков"
+    g.net.cards = [(1, g.net.card.clone())]
+    g.begin_net()
+    g.net.news.push(("OnConnected", .Null))
+}
+
+pub fn Game.net_connecting(mut g: Game) {
+    g.net_over("")
+    g.net.mode = .Client
+    g.net.note = "Подключаюсь"
+}
+
+/// A connection has opened: a player for the host, or the host for a player.
+pub fn Game.net_came(mut g: Game, socket: i32) {
+    if g.net.mode is .Host {
+        if g.net.links.len() >= MOST_PLAYERS.to_u64() {
+            g.net.outbox.push((socket, []))
+            return
+        }
+        g.net.last_player += 1
+        g.net.links.push(NetLink { socket, player: g.net.last_player })
+        return
+    }
+    if !(g.net.mode is .Client) { return }
+    g.net.links = [NetLink { socket, player: 1 }]
+    let p = parcel(SAY_HELLO)
+    p.u32(NET_VERSION)
+    p.text(g.net.name)
+    p.text(g.net.password)
+    for b in g.net.card { p.bytes.push(b) }
+    g.net.outbox.push((socket, p.bytes.clone()))
+}
+
+pub fn Game.net_gone(mut g: Game, socket: i32) {
+    if g.net.mode is .Client {
+        g.net_over(if g.net.id == 0 { "Не получилось подключиться" } else { "Связь с хозяином игры пропала" })
+        return
+    }
+    let who: u32 = 0
+    for x in g.net.links { if x.socket == socket { who = x.player } }
+    g.drop_player(who, "")
+}
+
+pub fn Game.hear(mut g: Game, l: Library, input: Input, socket: i32, bytes: Vec<u8>) {
+    let at: Option<u64> = .None
+    for k in 0..g.net.links.len() { if g.net.links[k].socket == socket { at = .Some(k) } }
+    let .Some(link) = at else { return }
+    let from = g.net.links[link].player
+    g.net.links[link].silence = 0.0
+    let r = Opener { bytes: bytes.clone() }
+    let kind = r.u8()
+    let host = g.net.mode is .Host
+    if host && !g.net.links[link].known {
+        if kind != SAY_HELLO { return }
+        let version = r.u32()
+        let name = r.text()
+        if version != NET_VERSION || name != g.net.name {
+            g.drop_player(from, if version != NET_VERSION { "У вас разные версии движка" } else { "Это другая игра: $name и ${g.net.name}" })
+            return
+        }
+        let word = r.text()
+        if !g.net.password.is_empty() && word != g.net.password {
+            g.drop_player(from, if word.is_empty() { "Нужен пароль" } else { "Неверный пароль" })
+            return
+        }
+        if g.net.players.len() >= g.net.limit {
+            g.drop_player(from, "Мест нет: играют ${g.net.players.len()}")
+            return
+        }
+        let start = r.at
+        let card = g.unpack_value(mut r, 0)
+        if r.bad || r.at - start > 20_000 { return }
+        // The scripts of the host decide too.
+        if g.judge(l, input, "AllowJoin", [.Number(from.to_f32()), card], from) is .Some(why) {
+            g.drop_player(from, if why.is_empty() { "Хозяин игры не пустил" } else { why })
+            return
+        }
+        // A script may have sent somebody away meanwhile.
+        let still: Option<u64> = .None
+        for k in 0..g.net.links.len() { if g.net.links[k].socket == socket { still = .Some(k) } }
+        let .Some(place) = still else { return }
+        let bytes2 = bytes[start..r.at].to_vec()
+        g.net.cards.push((from, bytes2.clone()))
+        g.net.links[place].known = true
+        g.net.players.push(from)
+        let p = parcel(SAY_WELCOME)
+        p.u32(from)
+        p.text(g.name)
+        p.u32(g.net.players.len().to_u32())
+        for x in g.net.players { p.u32(x) }
+        p.u32(g.net.vars.len().to_u32())
+        for (key, v) in g.net.vars {
+            p.text(key)
+            g.pack_value(mut p, v, 0)
+        }
+        g.net.rules.write(mut p)
+        p.u32(g.net.cards.len().to_u32())
+        for (who, b) in g.net.cards {
+            p.u32(who)
+            for x in b { p.bytes.push(x) }
+        }
+        g.say_to(from, p)
+        let came = parcel(SAY_CAME)
+        came.u32(from)
+        for x in bytes2 { came.bytes.push(x) }
+        g.pass_known(from, came.bytes)
+        g.net.note = "Игроков: ${g.net.players.len()}"
+        g.net.news.push(("OnPlayerJoined", .Number(from.to_f32())))
+        return
+    }
+    if host {
+        if kind == SAY_READY {
+            g.net.links[link].ready = r.text() == g.name
+            if !g.net.links[link].ready { return }
+            g.tell_all(l, from)
+            g.net.news.push(("OnPlayerReady", .Number(from.to_f32())))
+            if !g.net.rules.players { return }
+            // Everybody gets an object of their own.
+            for i in 0..g.first_count {
+                if !(g.scene.entities[i].online is .Player) || g.scene.is_template(i) { continue }
+                let side = (from - 1).to_f32() * 1.4
+                let start = g.scene.entities[i].pose()
+                let made = g.make_shared(l, i, start.position.add(start.axes[0].scale(side)), from)
+                g.world.colliders[made].axes = start.axes
+                g.say_to(from, g.look_parcel(made))
+            }
+            return
+        }
+        if kind == SAY_SCENE {
+            let scene = r.text()
+            if !g.net.rules.scene || r.bad { return }
+            if g.judge(l, input, "AllowScene", [.Text(scene.clone()), .Number(from.to_f32())], from) is .None { g.next_scene = .Some(scene) }
+            return
+        }
+        if kind == SAY_PING {
+            let p = parcel(SAY_PONG)
+            p.f32(r.f32())
+            p.f32(g.net.clock)
+            g.say_to(from, p)
+            return
+        }
+        if kind != SAY_VAR && kind != SAY_NOTE && kind != SAY_FAST && !g.net.links[link].ready { return }
+    } else {
+        if kind == SAY_WELCOME {
+            g.net.id = r.u32()
+            let scene = r.text()
+            g.net.players = []
+            let n = r.u32()
+            if n > 100 { return }
+            for _k in 0..n { g.net.players.push(r.u32()) }
+            let vars = r.u32()
+            if vars > 1000 { return }
+            for _k in 0..vars {
+                let key = r.text()
+                let v = g.unpack_value(mut r, 0)
+                g.set_var(key, move v)
+            }
+            let rules = read_rules(mut r)
+            if g.net.home is .None { g.net.home = .Some(g.net.rules.clone()) }
+            g.net.rules = move rules
+            g.net.cards = []
+            let cards = r.u32()
+            if cards > 200 { return }
+            for _k in 0..cards {
+                let who = r.u32()
+                let start = r.at
+                let _ = g.unpack_value(mut r, 0)
+                if r.bad { return }
+                g.net.cards.push((who, bytes[start..r.at].to_vec()))
+            }
+            g.net.note = "Подключено"
+            g.net.news.push(("OnConnected", .Null))
+            g.host_scene(scene)
+            return
+        }
+        if kind == SAY_REFUSED {
+            g.net_over(r.text())
+            g.net.outbox.push((socket, []))
+            return
+        }
+        if g.net.id == 0 { return }
+        if kind == SAY_SCENE {
+            g.host_scene(r.text())
+            return
+        }
+        if kind == SAY_RULES {
+            let rules = read_rules(mut r)
+            if !r.bad { g.net.rules = move rules }
+            return
+        }
+        if kind == SAY_CAME {
+            let who = r.u32()
+            g.net.cards.push((who, bytes[r.at..bytes.len()].to_vec()))
+            g.net.players.push(who)
+            g.net.news.push(("OnPlayerJoined", .Number(who.to_f32())))
+            return
+        }
+        if kind == SAY_LEFT {
+            g.forget_player(r.u32())
+            return
+        }
+        if kind == SAY_PONG {
+            let d = g.net.clock - r.f32()
+            let first = g.net.ping == 0.0
+            g.net.ping = if first { d } else { g.net.ping + (d - g.net.ping) * 0.3 }
+            let far = r.f32() + d * 0.5 - g.net.clock
+            if !r.bad { g.net.ahead = if first || std.f32.abs(far - g.net.ahead) > 0.5 { far } else { g.net.ahead + (far - g.net.ahead) * 0.2 } }
+            return
+        }
+    }
+    if kind == SAY_NOTE || kind == SAY_FAST { return g.hear_note(l, input, mut r, from, kind == SAY_FAST) }
+    if kind == SAY_VAR {
+        let key = r.text()
+        let v = g.unpack_value(mut r, 0)
+        if r.bad { return }
+        if !(g.judge(l, input, "AllowSet", [.Text(key.clone()), v.clone(), .Number(from.to_f32())], from) is .None) {
+            // The one who asked gets the old value back.
+            let old: Value = .Null
+            for x in g.net.vars { if x.0 == key { old = x.1.clone() } }
+            let p = parcel(SAY_VAR)
+            p.text(key)
+            g.pack_value(mut p, old, 0)
+            g.say_to(from, p)
+            return
+        }
+        g.set_var(key, move v)
+        g.pass_known(from, bytes)
+        return
+    }
+    if !g.net.begun { return }
+    if kind == SAY_STATE {
+        if g.hear_state(l, input, mut r, from) { g.pass_on(from, bytes) }
+        return
+    }
+    if kind == SAY_CALL {
+        let scope = r.u8()
+        let to = r.u32()
+        let caller = r.u32()
+        if host { caller = from }
+        let n = r.u32()
+        let name = r.text()
+        let count = r.u32()
+        if count > 50 || r.bad { return }
+        let args: Vec<Value> = []
+        for _k in 0..count { args.push(g.unpack_value(mut r, 0)) }
+        if r.bad { return }
+        if g.has_judge(l, "AllowCall") {
+            let what: Value = if g.by_number(n) is .Some(i) { .Object(i) } else { .Null }
+            let list = g.loose_list(args.clone(), false)
+            if !(g.judge(l, input, "AllowCall", [what, .Text(name.clone()), list, .Number(from.to_f32())], from) is .None) { return }
+        }
+        if host && scope == 0 { g.pass_on(from, bytes) }
+        if scope != 0 && to != g.net.id {
+            if host { g.say_to(to, Parcel { bytes: bytes.clone() }) }
+            return
+        }
+        if g.by_number(n) is .Some(i) { g.obey_call(l, input, i, name, args, caller) }
+        return
+    }
+    if kind == SAY_MADE {
+        let n = r.u32()
+        let owner = r.u32()
+        let template = r.u32().to_u64()
+        let name = r.text()
+        let p = r.vec()
+        let q = r.turn()
+        let instead = r.u32()
+        if r.bad || (host && owner != from && owner != 0) || !(g.by_number(n) is .None) || n.to_u64() <= g.first_count { return }
+        if g.scene.entities.len() - g.first_count > 20_000 { return }
+        if !(g.judge(l, input, "AllowSpawn", [.Text(name.clone()), .Vector(p), .Number(from.to_f32())], from) is .None) {
+            let away = parcel(SAY_ACTIVE)
+            away.u32(n)
+            away.bytes.push(0u8)
+            g.say_to(from, away)
+            return
+        }
+        let which: Option<u64> = .None
+        if template >= 1 && template <= g.first_count { if g.scene.entities[template - 1].name == name { which = .Some(template - 1) } }
+        if which is .None { which = g.find_named(name) }
+        let .Some(i) = which else {
+            g.write_log("По сети пришёл объект $name, а здесь такого нет. Сцены должны быть одинаковые", true)
+            return
+        }
+        // The old one is not needed any more: the new one takes its place.
+        let kept = std.mem.replace(mut g.vacant, [])
+        if instead != 0 { if g.by_number(instead) is .Some(old) { if old >= g.first_count && g.gone[old] && g.net.owners[old] == owner && g.fates[old].from == i.to_i32() {
+            g.clear_places(g.family_of(old))
+            g.net_forget(old)
+        } } }
+        let made = g.spawn_family(i, p)
+        g.vacant = move kept
+        for k in made {
+            g.add_mind(l, k)
+            g.wake_clip(l, k)
+        }
+        let one = made[0]
+        g.world.colliders[one].axes = axes_of(q)
+        g.fit_net()
+        g.net.numbers[one] = n
+        g.net.owners[one] = owner
+        g.net.made.push((one, i))
+        if owner != g.net.id && owner != 0 { g.make_phantom(one) }
+        g.pass_on(from, bytes)
+        return
+    }
+    let n = r.u32()
+    let .Some(i) = g.by_number(n) else { return }
+    g.fit_net()
+    if i >= g.net.owners.len() { return }
+    let owned = !host || g.net.owners[i] == from
+    if kind == SAY_OWNER {
+        let to = r.u32()
+        if r.bad { return }
+        if !(g.judge(l, input, "AllowOwner", [.Object(i), .Number(to.to_f32()), .Number(from.to_f32())], from) is .None) {
+            let p = parcel(SAY_OWNER)
+            p.u32(n)
+            p.u32(g.net.owners[i])
+            g.say_to(from, p)
+            return
+        }
+        g.give(i, to)
+        g.pass_on(from, bytes)
+        return
+    }
+    if kind == SAY_PLACE {
+        let p = r.vec()
+        let q = r.turn()
+        if r.bad || host { return }
+        g.world.colliders[i].axes = axes_of(q)
+        g.place(i, p)
+        return
+    }
+    if kind == SAY_ACTIVE {
+        let on = r.u8() == 1
+        if !on && host { if !(g.judge(l, input, "AllowDestroy", [.Object(i), .Number(from.to_f32())], from) is .None) {
+            let p = parcel(SAY_ACTIVE)
+            p.u32(n)
+            p.bytes.push(1u8)
+            g.say_to(from, p)
+            return
+        } }
+        g.net.obeying = true
+        if on != !g.off[i] { g.set_active(i, on) }
+        g.net.obeying = false
+        g.pass_on(from, bytes)
+        return
+    }
+    if kind == SAY_LOOK && owned && g.net.owners[i] != 0 {
+        g.scene.entities[i].color = r.vec()
+        let size = r.vec()
+        let bits = r.u8()
+        g.scene.entities[i].visible = bits & 1 != 0
+        g.scene.entities[i].flip = bits & 2 != 0
+        g.scene.entities[i].frame = std.f32.clamp(r.f32(), 0.0, 10_000.0).to_i32()
+        g.scene.entities[i].frames = std.f32.clamp(r.f32(), 0.0, 10_000.0).to_i32()
+        g.scene.entities[i].fps = std.f32.clamp(r.f32(), 0.0, 240.0)
+        g.scene.entities[i].text = r.text()
+        let material = r.text()
+        if material != g.scene.entities[i].material { for m in 0..g.materials.len() { if g.materials[m].name == material { g.scene.entities[i].dress(g.materials[m].material) } } }
+        g.scene.entities[i].material = material
+        if !r.bad && size != g.sizes[i] { g.resize(i, size) }
+        g.pass_on(from, bytes)
+        return
+    }
+    if kind == SAY_CLIP && owned && g.net.owners[i] != 0 {
+        let clip = r.text()
+        let speed = r.f32()
+        let once = r.u8() == 1
+        if clip.is_empty() { g.stop_clip(i) } else {
+            let _ = g.play_clip(l, i, clip, 0.15, once)
+            if g.act_of(i) is .Some(k) { g.acts[k].speed = speed }
+        }
+        g.pass_on(from, bytes)
+        return
+    }
+    if kind == SAY_FIELD {
+        let name = r.text()
+        let v = g.unpack_value(mut r, 0)
+        if r.bad { return }
+        if !(g.judge(l, input, "AllowChange", [.Object(i), .Text(name.clone()), v.clone(), .Number(from.to_f32())], from) is .None) {
+            if g.field_of(i, name) is .Some((m, k)) { g.say_to(from, g.field_parcel(i, name, g.minds[m].slots[k].value)) }
+            return
+        }
+        if g.field_of(i, name) is .Some((m, k)) {
+            let same = match g.minds[m].slots[k].value {
+                .Number(_) => v is .Number(_)
+                .Flag(_) => v is .Flag(_)
+                .Text(_) => v is .Text(_)
+                .Vector(_) => v is .Vector(_)
+                _ => g.minds[m].slots[k].kind == 0
+            }
+            if same { g.minds[m].slots[k].value = move v }
+        }
+        // The owner tells everybody by itself; a wish goes to the owner.
+        if host { if owned { g.pass_on(from, bytes) } else { g.say_to(g.net.owners[i], Parcel { bytes: bytes.clone() }) } }
+    }
+}
+
+/// The host is in this scene: everybody follows, or the scripts decide.
+priv fn Game.host_scene(mut g: Game, scene: str) {
+    if scene == g.name && !g.net.begun || !g.net.rules.scene && scene == g.name { return g.enter_net() }
+    if !g.net.rules.scene {
+        g.net.news.push(("OnHostScene", .Text(scene.clone())))
+        return
+    }
+    g.net.ordered = scene.clone()
+    g.next_scene = .Some(scene.clone())
+}
+
+/// A player has the scene of the host.
+priv fn Game.enter_net(mut g: Game) {
+    g.begin_net()
+    g.net.ordered = ""
+    let p = parcel(SAY_READY)
+    p.text(g.name)
+    g.tell(p)
+}
+
+/// The connection goes on into a new scene.
+pub fn Game.net_from(mut g: Game, old: Game) {
+    let n = old.net
+    g.net.mode = n.mode
+    g.net.id = n.id
+    g.net.players = n.players.clone()
+    // The host waits until everybody has loaded it.
+    for x in n.links { g.net.links.push(NetLink { socket: x.socket, player: x.player, known: x.known, ready: g.net.mode is .Client }) }
+    g.net.last_player = n.last_player
+    g.net.counter = n.counter
+    g.net.clock = n.clock
+    g.net.note = n.note.clone()
+    g.net.name = n.name.clone()
+    g.net.dedicated = n.dedicated
+    g.net.limit = n.limit
+    g.net.password = n.password.clone()
+    g.net.address = n.address.clone()
+    g.net.ping = n.ping
+    g.net.ahead = n.ahead
+    g.net.rules = n.rules.clone()
+    g.net.ruled = n.ruled
+    g.net.home = n.home.clone()
+    g.net.port = n.port
+    g.net.title = n.title.clone()
+    g.net.card = n.card.clone()
+    g.net.order = n.order
+    for (p, b) in n.cards { g.net.cards.push((p, b.clone())) }
+    for (p, w, k) in n.latest { g.net.latest.push((p, w.clone(), k)) }
+    for (key, v) in n.vars { if is_simple(v) { g.net.vars.push((key.clone(), v.clone())) } }
+    for (s, b) in n.outbox { g.net.outbox.push((s, b.clone())) }
+    for (s, b) in n.inbox { g.net.inbox.push((s, b.clone())) }
+    if g.net.id == 0 { return }
+    if g.net.mode is .Host {
+        g.begin_net()
+        let p = parcel(SAY_SCENE)
+        p.text(g.name)
+        for x in g.net.links { if x.known { g.net.outbox.push((x.socket, p.bytes.clone())) } }
+    } else { g.enter_net() }
+}
+
+/// Reads messages and moves the objects of the others; before scripts.
+pub fn Game.net_read(mut g: Game, l: Library, input: Input, dt: f32) {
+    if g.net.mode is .Off && g.net.news.is_empty() { return }
+    g.net.clock += dt
+    for (socket, bytes) in std.mem.replace(mut g.net.inbox, []) { g.hear(l, input, socket, bytes) }
+    g.move_phantoms(dt)
+    for (name, v) in std.mem.replace(mut g.net.news, []) {
+        for m in 0..g.minds.len() {
+            if g.silent(g.minds[m].object) || !g.minds[m].started { continue }
+            let args: Vec<Value> = []
+            if l.scripts[g.minds[m].script].method(name) is .Some(q) { if !l.scripts[g.minds[m].script].methods[q].params.is_empty() { args.push(v.clone()) } }
+            g.call_with(l, m, input, name, move args)
+        }
+    }
+}
+
+/// Tells the others what is new; after scripts.
+pub fn Game.net_write(mut g: Game, l: Library, dt: f32) {
+    if g.net.mode is .Off { return }
+    for x in mut g.net.links { x.silence += dt }
+    for x in mut g.net.claims { x.1 -= dt }
+    g.net.claims.retain { x => x.1 > 0.0 }
+    let lost: Vec<i32> = []
+    for x in g.net.links { if x.silence > 12.0 { lost.push(x.socket) } }
+    for s in lost {
+        g.net.outbox.push((s, []))
+        g.net_gone(s)
+    }
+    if g.net.id == 0 { return }
+    // Only the host chooses scenes; others ask.
+    if g.next_scene is .Some(name) {
+        if g.net.rules.scene && g.net.mode is .Client && name != g.net.ordered {
+            let p = parcel(SAY_SCENE)
+            p.text(name)
+            g.tell(p)
+            g.next_scene = .None
+        }
+    }
+    g.net.second -= dt
+    if g.net.second <= 0.0 && g.net.mode is .Client {
+        let p = parcel(SAY_PING)
+        p.f32(g.net.clock)
+        g.tell(p)
+    }
+    if g.net.second <= 0.0 { g.net.second = 1.0 }
+    g.net.beat -= dt
+    // When the line is full, old places are worth less than waiting.
+    if g.net.beat > 0.0 || g.net.waiting > 60_000 || !g.net.begun { return }
+    g.net.beat = 1.0 / g.net.rules.rate.to_f32()
+    if g.net.links.is_empty() { return }
+    g.tell_changes(l)
+}

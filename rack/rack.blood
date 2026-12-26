@@ -1,0 +1,152 @@
+/// Keyboards with a MIDI plug, and plugins that make or change sound. The work is in `midi.c` and `plugins.c`.
+namespace rack
+
+pub extern service Keyboards {
+    pub fn look() -> i32 = "brack_midi";
+    pub fn name(k: i32, @ptr mut out: [u8], cap: i32) -> i32 = "brack_midi_name";
+    pub fn next() -> u32 = "brack_midi_next";
+    pub fn close() = "brack_midi_close";
+}
+
+pub extern service Plugins {
+    pub fn kinds(path: [u8], @ptr mut out: [u8], cap: i32) -> i32 = "brack_kinds";
+    pub fn error(@ptr mut out: [u8], cap: i32) -> i32 = "brack_error";
+    pub fn places(@ptr mut out: [u8], cap: i32) -> i32 = "brack_places";
+    pub fn open(path: [u8], which: i32) -> i32 = "brack_open";
+    pub fn close(h: i32) = "brack_close";
+    pub fn instrument(h: i32) -> i32 = "brack_instrument";
+    pub fn dirty(h: i32) -> i32 = "brack_dirty";
+    pub fn knobs(h: i32) -> i32 = "brack_knobs";
+    pub fn knob(h: i32, k: i32, mut now: f32, mut steps: i32, @ptr mut out: [u8], cap: i32) -> i32 = "brack_knob";
+    pub fn turn(h: i32, k: i32, v: f32) = "brack_turn";
+    pub fn make(h: i32, sound: [f32], notes: [i32], mut out: [f32], tempo: f32) -> i32 = "brack_make";
+    pub fn state(h: i32) -> u64 = "brack_state";
+    pub fn state_take(mut out: [u8]) = "brack_state_take";
+    pub fn restore(h: i32, state: [u8]) -> i32 = "brack_restore";
+    /// Remembers the current folder, where every plugin call comes back to; 0 forgets it.
+    pub fn home(here: i32) = "brack_home";
+    pub fn tick() = "brack_tick";
+    pub fn show(h: i32) -> i32 = "brack_show";
+    pub fn hide(h: i32) = "brack_hide";
+    pub fn shown(h: i32) -> i32 = "brack_shown";
+}
+
+/// What a MIDI keyboard says.
+@derive(Copy, Eq, Show)
+pub enum Touch {
+    Down { key: i32, loud: f32 }
+    Up { key: i32 }
+    /// The pedal that lets notes ring.
+    Pedal { down: bool }
+    /// A wheel or a knob: its number and where it stands from 0 to 1.
+    Wheel { number: i32, at: f32 }
+}
+
+/// What a message means; most of them mean nothing here.
+pub fn read_touch(m: u32) -> Option<Touch> {
+    let kind = m & 0xF0
+    let a = ((m >> 8) & 127).to_i32()
+    let b = ((m >> 16) & 127).to_i32()
+    if kind == 0x90 && b > 0 { return .Some(Touch.Down { key: a, loud: b.to_f32() / 127.0 }) }
+    // Many keyboards say "down without strength" for up.
+    if kind == 0x80 || kind == 0x90 { return .Some(Touch.Up { key: a }) }
+    if kind == 0xB0 && a == 64 { return .Some(Touch.Pedal { down: b >= 64 }) }
+    if kind == 0xB0 && a < 120 { return .Some(Touch.Wheel { number: a, at: b.to_f32() / 127.0 }) }
+    .None
+}
+
+pub fn next_touch() -> Option<Touch> needs { Keyboards } {
+    for _k in 0..200 {
+        let m = Keyboards.next()
+        if m == 0 { return .None }
+        if read_touch(m) is .Some(t) { return .Some(t) }
+    }
+    .None
+}
+
+/// The names of the keyboards that are connected.
+pub fn keyboards() -> Vec<str> needs { Keyboards } {
+    let out: Vec<str> = []
+    for k in 0..Keyboards.look() {
+        let b: [u8; 200] = [0u8; 200]
+        let n = Keyboards.name(k, mut b, 200)
+        out.push(std.text.from_utf8_slice(b[0..n.to_u64()]) ?? "MIDI")
+    }
+    out
+}
+
+/// One plugin of a file.
+pub struct Kind {
+    pub name: str
+    pub author: str
+    pub instrument: bool
+}
+
+/// What is in a file, or why it cannot be opened.
+pub enum Inside {
+    These(Vec<Kind>)
+    Broken(str)
+}
+
+pub fn trouble() -> str needs { Plugins } {
+    let b: [u8; 300] = [0u8; 300]
+    let n = Plugins.error(mut b, 299)
+    std.text.from_utf8_slice(b[0..n.to_u64()]) ?? "Плагин не открылся"
+}
+
+pub fn inside(path: str) -> Inside needs { Plugins } {
+    let b: [u8; 60000] = [0u8; 60000]
+    let n = Plugins.kinds(path, mut b, 60000)
+    if n < 0 { return .Broken(trouble()) }
+    let out: Vec<Kind> = []
+    for line in (std.text.from_utf8_slice(b[0..n.to_u64()]) ?? "").split("\n") {
+        let p = line.split("\t")
+        if p.len() == 3 { out.push(Kind { name: p[1].clone(), author: p[2].clone(), instrument: p[0] == "1" }) }
+    }
+    if out.is_empty() { return .Broken("В файле нет плагинов") }
+    .These(move out)
+}
+
+/// Folders of this computer where plugins are put.
+pub fn places() -> Vec<str> needs { Plugins } {
+    let b: [u8; 4000] = [0u8; 4000]
+    let n = Plugins.places(mut b, 4000)
+    let out: Vec<str> = []
+    for p in (std.text.from_utf8_slice(b[0..n.to_u64()]) ?? "").split("\n") { if !p.is_empty() { out.push(p.replace("\\", "/")) } }
+    out
+}
+
+/// Everything that was turned in a plugin, to be kept in a file.
+pub fn state_of(h: i32) -> Vec<u8> needs { Plugins } {
+    let n = Plugins.state(h)
+    let out: Vec<u8> = Vec.with_capacity(n + 1)
+    for _k in 0..n { out.push(0u8) }
+    if n > 0 { Plugins.state_take(mut out) }
+    out
+}
+
+pub struct Knob {
+    pub name: str
+    pub words: str
+    /// From 0 to 1, and how many steps there are between; 0 is a smooth one.
+    pub at: f32
+    pub steps: i32
+}
+
+/// A knob, or `None` when it is not for people.
+pub fn knob(h: i32, k: i32) -> Option<Knob> needs { Plugins } {
+    let b: [u8; 700] = [0u8; 700]
+    let at: f32 = 0.0
+    let steps: i32 = 0
+    let n = Plugins.knob(h, k, mut at, mut steps, mut b, 699)
+    if n <= 0 { return .None }
+    let text = std.text.from_utf8_slice(b[0..n.to_u64()]) ?? ""
+    let two = text.split("\t")
+    .Some(Knob { name: two[0].clone(), words: if two.len() > 1 { two[1].trim().clone() } else { "" }, at, steps })
+}
+
+test "words of a MIDI keyboard" {
+    assert read_touch(0x7F3C90) == .Some(Touch.Down { key: 60, loud: 1.0 })
+    assert read_touch(0x003C95) == .Some(Touch.Up { key: 60 }) && read_touch(0x403C80) == .Some(Touch.Up { key: 60 })
+    assert read_touch(0x7F40B0) == .Some(Touch.Pedal { down: true }) && read_touch(0x0007C0) is .None
+}

@@ -1,0 +1,116 @@
+/// Classes, errors that are caught, and values taken apart.
+namespace engine
+
+test "classes in JavaScript" {
+    let text = """
+class Unit {
+    hp = 10;
+    static count = 0;
+    #secret = 3;
+    constructor(name, hp = 5) {
+        this.name = name;
+        this.hp += hp;
+        Unit.count++;
+    }
+    hit(n) { this.hp -= n; if (this.hp <= 0) this.die(); return this; }
+    die() { console.log(this.name + " всё"); }
+    get half() { return this.hp / 2; }
+    set power(x) { this.hp = x * 10; }
+    static make(n) { return new Unit(n); }
+}
+
+class Boss extends Unit {
+    minions = [];
+    constructor(name) {
+        super(name, 100);
+        this.call = () => this.name + "!";
+    }
+    die() { super.die(); console.log("босс"); }
+    toText() { return this.name + ":" + this.hp; }
+}
+
+let all = [];
+const first = new Unit("поле");
+
+function Start() {
+    const a = new Unit("Кот");
+    a.hit(3).hit(2);
+    const b = new Boss("Дракон");
+    console.log(a.hp, a.half, b.hp, b.call(), b.toText());
+    a.power = 4;
+    console.log(a.hp, b instanceof Unit, a instanceof Boss, Unit.count, Unit.make("я").name);
+    b.hit(500);
+    all.push(a, b);
+    console.log(all.map(x => x.name).join(","), first.name);
+    const f = a.hit;
+    setTimeout(() => console.log("потом", a.hit(1).hp), 10);
+}
+"""
+    assert told("t.js", text) == "10 5 110 Дракон! Дракон:110|40 true false 3 я|Дракон всё|босс|Кот,Дракон поле|потом 39"
+}
+
+test "a class can be the script" {
+    let text = """
+export default class Player extends MonoBehaviour {
+    speed: number = 5;
+    private count = 0;
+    Start() { this.hp = 3; this.show("да"); }
+    show(word: string): void { console.log(word, this.speed, this.hp, this.count, this.name); }
+    update(dt: number) { this.count++; if (this.count === 2) console.log("кадр"); }
+}
+"""
+    assert told("t.ts", text) == "да 5 3 0 Кубик|кадр"
+    let s = parse_script("t.ts", text)
+    assert s.fields[0].name == "speed" && s.fields[0].shown && !s.fields[1].shown
+}
+
+test "errors are caught" {
+    let text = """
+class Broken extends Error { constructor(m, code) { super(m); this.code = code; } }
+
+function deep(n) { let here = n; if (n === 0) throw new Broken("дно", 7); return deep(n - 1); }
+
+function Start() {
+    let x = 1;
+    try { x = 2; deep(3); console.log("нет"); } catch (e) { console.log(e.message, e.code, x, e instanceof Broken); } finally { console.log("всегда"); }
+    try { let q = null; q.go(); } catch (e) { console.log(e.name); }
+    try { throw "слово"; } catch (e) { console.log(e); }
+    try { throw new Error("раз"); } catch { console.log("пусто"); }
+    console.log(give());
+    try { throw new Error("два"); } catch (e) { console.log(`$${e}`); }
+}
+
+function give() { try { return 1; } finally { console.log("потом"); } }
+"""
+    let got = told("t.js", text)
+    assert got == "дно 7 2 true|всегда|Error|слово|пусто|потом|1|Error: два"
+}
+
+test "values are taken apart" {
+    let text = """
+const { a, b: [c, d], e = 5 } = { a: 1, b: [2, 3] };
+
+function Start() {
+    let [x, y = 9, ...rest] = [1, null, 3, 4];
+    console.log(a, c, d, e, x, y, rest);
+    [x, y] = [y, x];
+    console.log(x, y);
+    const { x: px, z } = transform.position;
+    console.log(px, z);
+    for (const [k, v] of Object.entries({ hp: 3, mp: 4 })) console.log(k + "=" + v);
+    for (const { n } of [{ n: 1 }, { n: 2 }]) console.log(n);
+    
+    show({ name: "Кот" }, [7, 8]);
+    [[1, 2], [3, 4]].forEach(([p, q]) => console.log(p * q + 100));
+    const bag = new Map([["a", 1]]);
+    bag.set("b", 2).set("a", 5);
+    for (const [k, v] of bag) console.log(k, v);
+    const set = new Set([1, 2, 2]);
+    set.add(3);
+    console.log(bag.size, bag.has("b"), bag.get("c"), set.size, set.has(2), [...set]);
+}
+
+function show({ name, hp = 3 }, [p]) { console.log(name, hp, p); }
+"""
+    assert told("t.js", text) == "1 2 3 5 1 9 [3, 4]|9 1|0 0|hp=3|mp=4|1|2|Кот 3 7|102|112|a 5|b 2|2 true null 3 true [1, 2, 3]"
+}

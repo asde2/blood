@@ -1,0 +1,1203 @@
+/// Ruby: its words are turned into those of JavaScript.
+namespace engine
+
+pub fn Turn.turn_ruby(mut w: Turn) fails { ScriptError } {
+    w.ruby_ends()?
+    // `@name` outside classes and `$name` are variables of the script.
+    let inside: u64 = 0
+    let known: Vec<str> = []
+    for k in 0..w.all.len() {
+        if w.all[k].mark is .Name && w.at(k) == "class" && w.ends[k] > k && !is_script_parent(w.at(k + 3)) { inside = std.num.max(inside, w.ends[k]) }
+        if k < inside || !(w.all[k].mark is .Name) { continue }
+        let x = w.at(k)
+        if x.starts_with("@") && !x.starts_with("@@") {
+            let name = x[1..x.len()].clone()
+            if !known.contains(name) { known.push(name) }
+        }
+    }
+    while !w.is_end(w.i) { w.ruby_member()? }
+    let taken: Vec<str> = w.globals.clone()
+    for x in known { if !taken.contains(x) {
+        w.put("let")
+        w.put_name(x)
+        w.put("= null ;")
+    } }
+    let rest = std.mem.replace(mut w.out, std.mem.replace(mut w.heads, []))
+    w.add_all(rest)
+}
+
+/// Finds the `end` of every word that begins a block.
+pub fn Turn.ruby_ends(mut w: Turn) fails { ScriptError } {
+    for _k in 0..w.all.len() { w.ends.push(0) }
+    let open: Vec<u64> = []
+    // The loop whose `do` has not come yet.
+    let waits = false
+    for k in 0..w.all.len() {
+        if w.at(k) == ";" && w.all[k].mark is .Sign { waits = false }
+        if !(w.all[k].mark is .Name) { continue }
+        let x = w.at(k)
+        let last = if k > 0 { w.at(k - 1) } else { ";" }
+        if last == "." || last == "&." || last == "def" { continue }
+        if x == "end" {
+            if open.is_empty() { fail ScriptError { line: w.all[k].line, text: "лишнее end" } }
+            w.ends[open[open.len() - 1]] = k
+            open.truncate(open.len() - 1)
+            continue
+        }
+        let starts = k == 0 || (w.all[k - 1].mark is .Sign && last != ")" && last != "]" && last != "}") || is_one_of("then do else and or not begin ensure in", last) && w.all[k - 1].mark is .Name
+        if x == "do" {
+            if waits { waits = false } else { open.push(k) }
+        } else if x == "def" { if !w.ruby_short_def(k) { open.push(k) } } else if is_one_of("class module begin case", x) && w.at(k + 1) != ":" { open.push(k) } else if is_one_of("if unless while until for", x) && starts {
+            open.push(k)
+            if x != "if" && x != "unless" { waits = true }
+        }
+    }
+    if !open.is_empty() {
+        let k = open[open.len() - 1]
+        fail ScriptError { line: w.all[k].line, text: "${w.at(k)} не закрыт: нужно end" }
+    }
+}
+
+/// Whether `def name(a) = value` stands at `k`.
+priv fn Turn.ruby_short_def(w: Turn, k: u64) -> bool {
+    let q = k + 2
+    if w.at(q) == "." { q += 2 }
+    if w.at(q) == "(" { q = w.close(q) + 1 }
+    w.at(q) == "=" && w.all[q].gap
+}
+
+/// The first of `stops` in from..to outside brackets and blocks.
+priv fn Turn.ruby_find(w: Turn, from: u64, to: u64, stops: [str]) -> u64 {
+    let k = from
+    while k < to && !w.is_end(k) {
+        let x = w.at(k)
+        if !(w.all[k].mark is .Text | .Woven) { for s in 0..stops.len() { if stops[s] == x && !(k > 0 && w.at(k - 1) == "." && w.all[k].mark is .Name) { return k } } }
+        if w.ends[k] > k { k = w.ends[k] } else if w.all[k].mark is .Sign && (x == "(" || x == "[" || x == "{") { k = w.close(k) }
+        k += 1
+    }
+    std.num.min(to, w.all.len() - 1)
+}
+
+/// The end of a command.
+priv fn Turn.ruby_line(w: Turn) -> u64 {
+    let end = w.ruby_find(w.i, w.all.len(), [";", "}", ")", "]", "end", "else", "elsif", "when", "rescue", "ensure"])
+    if w.limit > w.i { std.num.min(end, w.limit) } else { end }
+}
+
+priv fn Turn.ruby_top(w: Turn) -> bool { w.class.is_empty() || w.class == "·own" }
+
+priv fn Turn.ruby_member(mut w: Turn) fails { ScriptError } {
+    if w.skip(";") { return }
+    let x = w.here()
+    let next = w.after(1)
+    if is_one_of("require require_relative include extend load using", x) || (is_one_of("private public protected module_function", x) && next != "def") {
+        w.i = w.ruby_line()
+        return
+    }
+    if is_one_of("private public protected", x) { w.i += 1 }
+    if w.here() == "def" { return w.ruby_def()? }
+    if x == "class" || x == "module" { return w.ruby_class()? }
+    if x.starts_with("attr_") {
+        let end = w.ruby_line()
+        for k in w.i + 1..end { if w.all[k].mark is .Text { w.ruby_field(w.all[k].text.clone(), w.ruby_top()) } }
+        w.i = end
+        return
+    }
+    if !w.is_name(w.i) || next != "=" { fail w.wrong("здесь может быть только \\$$x = 5, def или class, а стоит: $x. Команды пиши внутри def start") }
+    if w.after(2) == "Struct" && w.after(4) == "new" { return w.ruby_struct()? }
+    let name = ruby_bare(x)
+    w.i += 2
+    let end = w.ruby_line()
+    let top = w.ruby_top()
+    if !top { w.put("static") } else if x.starts_with("$$") || (w.class == "·own" && x.starts_with("@")) { w.put("export") }
+    if w.class.is_empty() { w.put("let") }
+    w.put_name(name)
+    if top { w.globals.push(name) }
+    w.put("=")
+    w.ruby_value(end)?
+    w.put(";")
+}
+
+/// `$name`, `@name` and `@@name` without their signs.
+priv fn ruby_bare(x: str) -> str {
+    let k: u64 = 0
+    while k < x.len() && (x.byte(k) == '$' || x.byte(k) == '@') { k += 1 }
+    x[k..x.len()].clone()
+}
+
+priv fn Turn.ruby_field(mut w: Turn, name: str, top: bool) {
+    if w.fields.contains(name) || (top && w.globals.contains(name)) { return }
+    if w.class.is_empty() { w.put("let") }
+    w.put_name(name)
+    w.put("= null ;")
+    if top { w.globals.push(name.clone()) } else { w.fields.push(name.clone()) }
+}
+
+/// `Item = Struct.new(:name, :count)`
+priv fn Turn.ruby_struct(mut w: Turn) fails { ScriptError } {
+    let name = w.here()
+    let open = w.i + 5
+    let names: Vec<str> = []
+    for k in open..w.close(open) { if w.all[k].mark is .Text { names.push(w.all[k].text.clone()) } }
+    w.classes.push(name.clone())
+    w.put("class")
+    w.put_name(name)
+    w.put("{")
+    for x in names {
+        w.put_name(x)
+        w.put("= null ;")
+    }
+    w.put("constructor (")
+    for k in 0..names.len() {
+        if k > 0 { w.put(",") }
+        w.put_name(names[k])
+    }
+    w.put(") {")
+    for x in names {
+        w.put("this .")
+        w.put_name(x)
+        w.put("=")
+        w.put_name(x)
+        w.put(";")
+    }
+    w.put("}")
+    w.i = w.close(open) + 1
+    if w.here() == "do" {
+        let end = w.ends[w.i]
+        let old = (std.mem.replace(mut w.class, name.clone()), std.mem.replace(mut w.fields, names.clone()))
+        w.i += 1
+        while w.i < end { w.ruby_member()? }
+        w.class = old.0
+        w.fields = old.1
+        w.i = end + 1
+    }
+    w.put("}")
+}
+
+priv fn Turn.ruby_class(mut w: Turn) fails { ScriptError } {
+    let end = w.ends[w.i]
+    let module = w.here() == "module"
+    w.i += 1
+    let name = w.take_name()?
+    let parent = ""
+    if w.skip("<") {
+        parent = w.take_name()?
+        while w.skip("::") || w.skip(".") { parent = w.take_name()? }
+    }
+    let own = is_script_parent(parent)
+    let around = std.mem.replace(mut w.out, [])
+    w.put("class")
+    w.put_name(name)
+    if !parent.is_empty() {
+        w.put("extends")
+        w.put_name(if own { "Script" } else { parent })
+    }
+    w.put("{")
+    let old = (std.mem.replace(mut w.class, if own { "·own" } else { name.clone() }), std.mem.replace(mut w.fields, []), std.mem.replace(mut w.class_name, name.clone()), std.mem.replace(mut w.still, module))
+    let from = w.i
+    while w.i < end { w.ruby_member()? }
+    if !own {
+        // Every `@name` is a variable of the thing.
+        for k in from..end { if w.is_name(k) && w.at(k).starts_with("@") && !w.at(k).starts_with("@@") { w.ruby_field(ruby_bare(w.at(k)), false) } }
+    }
+    w.class = old.0
+    w.fields = old.1
+    w.class_name = old.2
+    w.still = old.3
+    w.i = end + 1
+    w.put("}")
+    let made = std.mem.replace(mut w.out, move around)
+    if w.class.is_empty() { w.add_all(made) } else { for y in made { w.heads.push(y.clone()) } }
+}
+
+priv fn Turn.ruby_def(mut w: Turn) fails { ScriptError } {
+    let at = w.i
+    let short = w.ruby_short_def(at)
+    w.i += 1
+    let still = w.still
+    if w.here() == "self" && w.after(1) == "." {
+        still = true
+        w.i += 2
+    }
+    if !w.is_name(w.i) { fail w.wrong("такое имя функции пока не поддерживается: ${w.here()}") }
+    let name = w.take_name()?
+    let setter = w.here() == "=" && !w.all[w.i].gap
+    if setter { w.i += 1 }
+    let params: Vec<str> = []
+    let from = w.i
+    let to = w.i
+    if w.here() == "(" {
+        from = w.i + 1
+        to = w.close(w.i)
+        w.i = to + 1
+    } else if w.here() != ";" && !short {
+        to = w.ruby_line()
+        w.i = to
+    }
+    if still && !w.ruby_top() { w.put("static") }
+    if setter { w.put("set") } else if name != "initialize" { w.put("function") }
+    w.put_name(if name == "initialize" { if w.class == "·own" { "awake" } else { "constructor" } } else { name })
+    if name == "initialize" && w.class == "·own" {
+        w.out.truncate(w.out.len() - 1)
+        w.put("function Awake")
+    }
+    w.ruby_params(from, to, mut params)?
+    let end = if short { 0 } else { w.ends[at] }
+    let stop = if short { w.ruby_line() } else { end }
+    // `yield` calls the block that came with the call.
+    let yields = false
+    for k in w.i..stop { if w.is_name(k) && (w.at(k) == "yield" || w.at(k) == "block_given?") { yields = true } }
+    if yields {
+        w.out.truncate(w.out.len() - 1)
+        if w.before() != "(" { w.put(",") }
+        w.put("·block = null )")
+    }
+    if short {
+        w.i += 1
+        w.put("{ return")
+        w.ruby_value(w.ruby_line())?
+        w.put("; }")
+        return
+    }
+    w.put("{")
+    w.ruby_locals(w.i, end, params)
+    let block = std.mem.replace(mut w.block, false)
+    let limit = std.mem.replace(mut w.limit, 0)
+    w.maker = name
+    w.ruby_guarded(end)?
+    w.maker = ""
+    w.limit = limit
+    w.block = block
+    w.put("}")
+    w.i = end + 1
+}
+
+/// `(a, b = 2, *rest, key: 3)`
+priv fn Turn.ruby_params(mut w: Turn, from: u64, to: u64, mut names: Vec<str>) fails { ScriptError } {
+    w.put("(")
+    let first = true
+    for (a, b) in w.pieces(from, to) {
+        if !first { w.put(",") }
+        first = false
+        if w.at(a) == "(" {
+            w.put("[")
+            let one = true
+            for (p, _q) in w.pieces(a + 1, w.close(a)) {
+                if !one { w.put(",") }
+                one = false
+                w.put_name(w.at(p))
+                names.push(w.at(p))
+            }
+            w.put("]")
+            continue
+        }
+        let k = a
+        if w.at(k) == "*" {
+            w.put("...")
+            k += 1
+        }
+        while w.at(k) == "&" || w.at(k) == "**" { k += 1 }
+        if !w.is_name(k) {
+            w.i = a
+            fail w.wrong("здесь нужно имя параметра")
+        }
+        w.put_name(w.at(k))
+        names.push(w.at(k))
+        if (w.at(k + 1) == "=" || w.at(k + 1) == ":") && k + 2 < b {
+            w.put("=")
+            w.expr_to(k + 2, b)?
+        }
+    }
+    w.put(")")
+}
+
+/// Names begin where they get their first value.
+priv fn Turn.ruby_locals(mut w: Turn, from: u64, to: u64, params: Vec<str>) {
+    let names: Vec<str> = []
+    for k in from..to {
+        if !(w.all[k].mark is .Name) || k > 0 && (w.at(k - 1) == "." || w.at(k - 1) == "&." || w.at(k - 1) == "|") { continue }
+        let x = w.at(k)
+        if x.starts_with("$$") || x.starts_with("@") || (x.byte(0) >= 'A' && x.byte(0) <= 'Z') { continue }
+        let q = k + 1
+        if w.at(q) == "," && k > 0 && (w.at(k - 1) == ";" || w.at(k - 1) == ",") { while w.at(q) == "," && w.is_name(q + 1) { q += 2 } }
+        if !is_one_of("= += -= *= /= ||= &&= **= %= <<", w.at(q)) || w.at(q) == "<<" { continue }
+        if !names.contains(x) && !params.contains(x) && !w.globals.contains(x) { names.push(x) }
+    }
+    for x in names {
+        w.put("let")
+        w.put_name(x)
+        w.put("= null ;")
+    }
+}
+
+/// Lines up to `end`, with `rescue` and `ensure` among them.
+priv fn Turn.ruby_guarded(mut w: Turn, end: u64) fails { ScriptError } {
+    let saves = w.ruby_find(w.i, end, ["rescue", "ensure"])
+    // `x rescue y` in one line is another thing.
+    while saves < end && w.at(saves - 1) != ";" { saves = w.ruby_find(saves + 1, end, ["rescue", "ensure"]) }
+    if saves >= end { return w.ruby_lines(end)? }
+    w.put("try {")
+    w.ruby_lines(saves)?
+    w.put("}")
+    if w.here() == "rescue" {
+        w.i += 1
+        let head = w.ruby_find(w.i, end, [";", "then"])
+        let arrow = w.find(w.i, head, ["=>"])
+        w.put("catch (")
+        w.put_name(if arrow < head { w.at(arrow + 1) } else { "error" })
+        w.put(") {")
+        w.i = head
+        let next = w.ruby_find(w.i, end, ["rescue", "ensure", "else"])
+        while next < end && w.at(next - 1) != ";" { next = w.ruby_find(next + 1, end, ["rescue", "ensure", "else"]) }
+        if w.at(next) == "rescue" && next < end {
+            w.i = next
+            fail w.wrong("второй rescue пока не поддерживается: проверь вид ошибки внутри одного")
+        }
+        w.ruby_lines(next)?
+        w.put("}")
+    }
+    if w.skip("ensure") {
+        w.put("finally {")
+        w.ruby_lines(end)?
+        w.put("}")
+    }
+}
+
+pub fn Turn.ruby_lines(mut w: Turn, end: u64) fails { ScriptError } {
+    while w.i < end { w.ruby_statement()? }
+}
+
+/// `x if y` and the like: the place of the word after a command.
+priv fn Turn.ruby_modifier(w: Turn, from: u64, to: u64) -> u64 {
+    let k = from + 1
+    while k < to {
+        k = w.ruby_find(k, to, ["if", "unless", "while", "until", "rescue"])
+        if k >= to { return to }
+        if w.ends[k] <= k { return k }
+        k = w.ends[k] + 1
+    }
+    to
+}
+
+priv fn Turn.ruby_statement(mut w: Turn) fails { ScriptError } {
+    if w.skip(";") { return }
+    let line = w.line()
+    w.depth += 1
+    if w.depth > 60 { fail ScriptError { line, text: "слишком много вложенных блоков" } }
+    w.ruby_inside()?
+    w.depth -= 1
+}
+
+priv fn Turn.ruby_inside(mut w: Turn) fails { ScriptError } {
+    let x = w.here()
+    if w.is_name(w.i) && w.ends[w.i] > w.i {
+        let end = w.ends[w.i]
+        // `if ... end.to_s` and `begin ... end while` are rare.
+        if x == "if" || x == "unless" { return w.ruby_if(end)? }
+        if x == "while" || x == "until" {
+            w.i += 1
+            let head = w.ruby_find(w.i, end, [";", "do"])
+            w.put(if x == "while" { "while (" } else { "while ( ! (" })
+            w.expr_to(w.i, head)?
+            w.put(if x == "while" { ") {" } else { ") ) {" })
+            w.i = head + 1
+            w.ruby_loop(end)?
+            return
+        }
+        if x == "for" {
+            w.i += 1
+            let mid = w.find(w.i, end, ["in"])
+            let head = w.ruby_find(mid, end, [";", "do"])
+            w.ruby_for(w.i, mid, mid + 1, head)?
+            w.i = head + 1
+            w.ruby_loop(end)?
+            return
+        }
+        if x == "case" { return w.ruby_case(end)? }
+        if x == "begin" {
+            w.i += 1
+            let again = w.at(end + 1)
+            if again == "while" || again == "until" {
+                w.put("do {")
+                w.ruby_lines(end)?
+                w.i = end + 2
+                let stop = w.ruby_line()
+                w.put(if again == "while" { "} while (" } else { "} while ( ! (" })
+                w.expr(stop)?
+                w.put(if again == "while" { ") ;" } else { ") ) ;" })
+                return
+            }
+            w.ruby_guarded(end)?
+            w.i = end + 1
+            return
+        }
+        if x == "def" || x == "class" { fail w.wrong("$x внутри функции пока не поддерживается") }
+    }
+    if x == "end" { fail w.wrong("лишнее end") }
+    let end = w.ruby_line()
+    if end == w.i { fail w.wrong("здесь не к месту: ${w.here()}") }
+    let mark = w.ruby_modifier(w.i, end)
+    if mark < end {
+        // `go if ready`
+        let way = w.at(mark)
+        let from = w.i
+        if way == "rescue" {
+            w.put("try {")
+            w.ruby_command(from, mark)?
+            w.put("; } catch ( error ) {")
+            w.expr_to(mark + 1, end)?
+            w.put("; }")
+        } else {
+            w.put(if way == "if" { "if (" } else if way == "unless" { "if ( ! (" } else if way == "while" { "while (" } else { "while ( ! (" })
+            w.expr_to(mark + 1, end)?
+            w.put(if way == "if" || way == "while" { ") {" } else { ") ) {" })
+            w.ruby_command(from, mark)?
+            w.put("; }")
+        }
+        w.i = end
+        return
+    }
+    let from = w.i
+    w.ruby_command(from, end)?
+    w.put(";")
+    w.i = end
+}
+
+priv fn Turn.ruby_loop(mut w: Turn, end: u64) fails { ScriptError } {
+    let block = std.mem.replace(mut w.block, false)
+    w.ruby_lines(end)?
+    w.block = block
+    w.put("}")
+    w.i = end + 1
+}
+
+/// The head of `for (const names of value) {`.
+priv fn Turn.ruby_for(mut w: Turn, names: u64, stop: u64, from: u64, to: u64) fails { ScriptError } {
+    let all = w.pieces(names, stop)
+    w.put("for ( const")
+    if all.len() > 1 {
+        w.put("[")
+        for k in 0..all.len() {
+            if k > 0 { w.put(",") }
+            w.put_name(w.at(all[k].0))
+        }
+        w.put("] of ·Couples (")
+        w.expr_to(from, to)?
+        w.put(")")
+    } else {
+        w.put_name(if all.is_empty() { "it" } else { w.at(all[0].0) })
+        w.put("of")
+        w.around_each(from, to)?
+    }
+    w.put(") {")
+}
+
+priv fn Turn.ruby_if(mut w: Turn, end: u64) fails { ScriptError } {
+    let back = w.here() == "unless"
+    w.i += 1
+    while true {
+        let head = w.ruby_find(w.i, end, [";", "then"])
+        w.put(if back { "if ( ! (" } else { "if (" })
+        w.expr_to(w.i, head)?
+        w.put(if back { ") ) {" } else { ") {" })
+        back = false
+        w.i = head + 1
+        let _ = w.skip("then")
+        let next = w.ruby_find(w.i, end, ["elsif", "else"])
+        w.ruby_lines(next)?
+        w.put("}")
+        if next >= end { break }
+        w.i = next + 1
+        w.put("else")
+        if w.at(next) == "elsif" { continue }
+        w.put("{")
+        w.ruby_lines(end)?
+        w.put("}")
+        break
+    }
+    w.i = end + 1
+}
+
+priv fn Turn.ruby_case(mut w: Turn, end: u64) fails { ScriptError } {
+    w.i += 1
+    let held = ""
+    let head = w.ruby_find(w.i, end, [";", "when"])
+    if head > w.i {
+        held = w.secret()
+        w.put("{ let")
+        w.put_name(held)
+        w.put("=")
+        w.expr_to(w.i, head)?
+        w.put(";")
+    }
+    w.i = head
+    let first = true
+    while w.i < end {
+        if w.skip(";") { continue }
+        if w.skip("else") {
+            w.put(if first { "{" } else { "else {" })
+            w.ruby_lines(end)?
+            w.put("}")
+            break
+        }
+        if w.here() == "in" { fail w.wrong("case ... in пока не поддерживается: пиши when") }
+        w.need("when")?
+        let stop = w.ruby_find(w.i, end, [";", "then"])
+        w.put(if first { "if (" } else { "else if (" })
+        first = false
+        let one = true
+        for (a, b) in w.pieces(w.i, stop) {
+            if !one { w.put("||") }
+            one = false
+            if held.is_empty() { w.expr_to(a, b)? } else if b == a + 1 && w.is_name(a) && (w.is_class(w.at(a)) || is_one_of("String Integer Float Numeric Array Hash Symbol Proc", w.at(a))) {
+                w.put_name(held)
+                w.put("instanceof")
+                w.put_name(if w.at(a) == "Numeric" { "number" } else if w.at(a) == "Symbol" { "String" } else { w.at(a) })
+            } else {
+                w.put_name(held)
+                let k = w.range_at(a, b)
+                if k < b || w.at(a) == "(" {
+                    w.put("·in")
+                    w.span(a, b)?
+                } else {
+                    w.put("===")
+                    w.expr_to(a, b)?
+                }
+            }
+        }
+        w.put(") {")
+        w.i = stop + 1
+        let next = w.ruby_find(w.i, end, ["when", "else"])
+        w.ruby_lines(next)?
+        w.put("}")
+    }
+    w.i = end + 1
+    if !held.is_empty() { w.put("}") }
+}
+
+/// The block that ends the command from..to: its place, or `to`.
+priv fn Turn.ruby_last_block(w: Turn, from: u64, to: u64) -> u64 {
+    let k = from
+    while k < to {
+        if w.at(k) == "do" && w.ends[k] + 1 == to { return k }
+        if w.ends[k] > k { k = w.ends[k] } else if w.all[k].mark is .Sign && (w.at(k) == "(" || w.at(k) == "[" || w.at(k) == "{") {
+            if w.at(k) == "{" && w.close(k) + 1 == to && k > from && (w.all[k - 1].mark is .Name || w.at(k - 1) == ")") { return k }
+            k = w.close(k)
+        }
+        k += 1
+    }
+    to
+}
+
+/// One command from..to without `if` after it.
+priv fn Turn.ruby_command(mut w: Turn, from: u64, to: u64) fails { ScriptError } {
+    let x = w.at(from)
+    w.i = from
+    if x == "return" || x == "next" || x == "break" {
+        if x == "next" && !w.block {
+            w.put("continue")
+            return
+        }
+        if x == "break" {
+            w.put("break")
+            return
+        }
+        w.put("return")
+        if to > from + 1 {
+            let several = w.pieces(from + 1, to).len() > 1
+            if several { w.put("[") }
+            w.expr_to(from + 1, to)?
+            if several { w.put("]") }
+        }
+        return
+    }
+    if x == "redo" || x == "retry" { fail w.wrong("$x пока не поддерживается") }
+    if x == "raise" {
+        w.put("throw")
+        return w.ruby_raise(from + 1, to)?
+    }
+    if (x == "puts" || x == "p" || x == "print" || x == "pp") && !w.owns.contains(x) && w.at(from + 1) != "=" && w.at(from + 1) != "." {
+        let a = from + 1
+        let b = to
+        if w.at(a) == "(" && w.close(a) + 1 == b && !w.all[a].gap {
+            a += 1
+            b -= 1
+        }
+        let parts: Vec<(u64, u64)> = if w.ruby_command_at(a, b) < b { [(a, b)] } else { w.pieces(a, b) }
+        if x == "print" {
+            w.put("·Echo (")
+            w.expr_to(a, b)?
+            w.put(")")
+            return
+        }
+        for k in 0..parts.len() {
+            if k > 0 { w.put(";") }
+            w.put("·Print (")
+            w.expr_to(parts[k].0, parts[k].1)?
+            w.put(")")
+        }
+        if parts.is_empty() { w.put("·Print ( )") }
+        return
+    }
+    // Loops made of blocks.
+    let block = w.ruby_last_block(from, to)
+    if block < to && block > from {
+        let name_at = block - 1
+        let args: (u64, u64) = (0, 0)
+        if w.at(name_at) == ")" {
+            let open = name_at
+            while open > from && w.close(open) != name_at { open -= 1 }
+            args = (open + 1, name_at)
+            name_at = open - 1
+        }
+        let name = w.at(name_at)
+        let inner = block + 1
+        let names: (u64, u64) = (0, 0)
+        if w.at(inner) == "|" {
+            let bar = w.find(inner + 1, to, ["|"])
+            names = (inner + 1, bar)
+            inner = bar + 1
+        }
+        let end = to - 1
+        let called = name_at > from && w.at(name_at - 1) == "."
+        let looped = true
+        if name == "loop" && name_at == from { w.put("while ( true ) {") } else if called && (name == "each" || name == "each_pair" || name == "each_char" || name == "each_key") && args.1 == 0 {
+            w.ruby_for(names.0, names.1, from, name_at - 1)?
+            if name == "each_key" { fail w.wrong("each_key пока не поддерживается: пиши keys.each") }
+        } else if called && name == "each_with_index" && w.pieces(names.0, names.1).len() == 2 && w.at(names.0) != "(" {
+            let two = w.pieces(names.0, names.1)
+            w.put("for ( const [")
+            w.put_name(w.at(two[1].0))
+            w.put(",")
+            w.put_name(w.at(two[0].0))
+            w.put("] of ·Numbered (")
+            w.expr_to(from, name_at - 1)?
+            w.put(") ) {")
+        } else if called && (name == "times" || name == "upto" || name == "downto") {
+            w.put("for ( const")
+            w.put_name(if names.1 > names.0 { w.at(names.0) } else { "it" })
+            w.put("of ·Range (")
+            if name == "times" { w.expr_to(from, name_at - 1)? } else {
+                w.expr_to(from, name_at - 1)?
+                w.put(", (")
+                w.expr_to(args.0, args.1)?
+                w.put(if name == "upto" { ") + 1" } else { ") - 1 , - 1" })
+            }
+            w.put(") ) {")
+        } else { looped = false }
+        if looped {
+            let limit = std.mem.replace(mut w.limit, end)
+            w.i = inner
+            w.ruby_loop(end)?
+            w.limit = limit
+            return
+        }
+    }
+    let op = w.ruby_find(from, to, ["=", "+=", "-=", "*=", "/=", "||=", "&&=", "%=", "**=", "<<"])
+    if op < to && op > from {
+        let sign = w.at(op)
+        let left = w.pieces(from, op)
+        if left.len() > 1 {
+            w.put("[")
+            for k in 0..left.len() {
+                if k > 0 { w.put(",") }
+                w.expr_to(left[k].0, left[k].1)?
+            }
+            w.put("] =")
+            w.i = op + 1
+            return w.ruby_value(to)?
+        }
+        if sign == "<<" {
+            let plain = w.at(op - 1) != ")"
+            if plain {
+                w.expr_to(from, op)?
+                w.put("=")
+            }
+            // `list << a << b` goes from the left.
+            let ends: Vec<u64> = [op]
+            while w.ruby_find(ends[ends.len() - 1] + 1, to, ["<<"]) < to { ends.push(w.ruby_find(ends[ends.len() - 1] + 1, to, ["<<"])) }
+            for _k in ends { w.put("·Shove (") }
+            w.expr_to(from, op)?
+            for k in 0..ends.len() {
+                w.put(",")
+                w.expr_to(ends[k] + 1, if k + 1 < ends.len() { ends[k + 1] } else { to })?
+                w.put(")")
+            }
+            return
+        }
+        w.expr_to(from, op)?
+        if sign == "&&=" {
+            w.put("=")
+            w.expr_to(from, op)?
+            w.put("&& (")
+            w.expr_to(op + 1, to)?
+            w.put(")")
+            return
+        }
+        w.put(if sign == "||=" { "??=" } else { sign })
+        w.i = op + 1
+        return w.ruby_value(to)?
+    }
+    w.expr_to(from, to)?
+}
+
+/// A value after `=`: several of them make a list.
+priv fn Turn.ruby_value(mut w: Turn, end: u64) fails { ScriptError } {
+    let several = w.pieces(w.i, end).len() > 1 && w.ruby_command_at(w.i, end) >= end
+    if several { w.put("[") }
+    w.expr_to(w.i, end)?
+    if several { w.put("]") }
+    w.i = end
+}
+
+/// `raise "text"`, `raise Broken, "text"`, `raise Broken.new("text")`
+priv fn Turn.ruby_raise(mut w: Turn, from: u64, to: u64) fails { ScriptError } {
+    let a = from
+    let b = to
+    if w.at(a) == "(" && w.close(a) + 1 == b {
+        a += 1
+        b -= 1
+    }
+    let parts = w.pieces(a, b)
+    if parts.is_empty() {
+        w.put("new Error (")
+        w.put_text("ошибка")
+        w.put(")")
+        return
+    }
+    if parts.len() == 1 && !(w.all[a].mark is .Name) {
+        w.put("new Error (")
+        w.expr_to(a, b)?
+        w.put(")")
+        return
+    }
+    if parts.len() == 1 && b > a + 1 { return w.expr_to(a, b)? }
+    w.put("new")
+    w.put_name(ruby_error(w.at(a), w.classes))
+    w.put("(")
+    if parts.len() > 1 { w.expr_to(parts[1].0, parts[1].1)? } else { w.put_text(w.at(a)) }
+    w.put(")")
+}
+
+priv fn ruby_error(name: str, classes: Vec<str>) -> str { if classes.contains(name) || is_error_name(name) { name.clone() } else { "Error" } }
+
+/// Where a call without brackets begins its values, or `to`.
+priv fn Turn.ruby_command_at(w: Turn, from: u64, to: u64) -> u64 {
+    if !w.is_name(from) || w.at(from).starts_with("@") || w.at(from).starts_with("$$") && w.at(from + 1) != "." { return to }
+    if is_one_of("not nil true false self if unless while case begin do then and or yield lambda proc", w.at(from)) && !(w.at(from) == "yield") && w.at(from + 1) != "." { return to }
+    let k = from + 1
+    while (w.at(k) == "." || w.at(k) == "&." || w.at(k) == "::") && w.is_name(k + 1) { k += 2 }
+    if k >= to || !w.all[k].gap { return to }
+    let x = w.at(k)
+    let good = match w.all[k].mark {
+        .Text | .Woven | .Number => true
+        .Name => !is_one_of("if unless while until and or do then in rescue end else", x)
+        .Sign => (x == "->") || ((x == "-" || x == "*" || x == "&" || x == "[") && !w.all[std.num.min(k + 1, w.all.len() - 1)].gap && (x != "[" || w.owns.contains(w.at(k - 1))))
+        _ => false
+    }
+    if good { k } else { to }
+}
+
+/// `{ |a, b| ... }` and `do |a, b| ... end`
+priv fn Turn.ruby_block(mut w: Turn) fails { ScriptError } {
+    let round = w.here() == "{"
+    let end = if round { w.close(w.i) } else { w.ends[w.i] }
+    w.i += 1
+    let names: Vec<str> = []
+    if w.here() == "|" {
+        let bar = w.find(w.i + 1, end, ["|"])
+        w.ruby_params(w.i + 1, bar, mut names)?
+        w.i = bar + 1
+    } else {
+        let quiet = ""
+        for k in w.i..end { if w.is_name(k) && (w.at(k) == "it" || w.at(k) == "_1") && w.at(k - 1) != "." { quiet = w.at(k) } }
+        w.put("(")
+        if !quiet.is_empty() { w.put_name(quiet) }
+        w.put(")")
+    }
+    w.put("=> {")
+    let block = std.mem.replace(mut w.block, true)
+    let limit = std.mem.replace(mut w.limit, end)
+    w.ruby_guarded(end)?
+    w.limit = limit
+    w.block = block
+    w.put("}")
+    w.i = end + 1
+}
+
+/// A block goes into the brackets of the call before it.
+priv fn Turn.ruby_trailing(mut w: Turn, name: str) fails { ScriptError } {
+    if w.before() == ")" {
+        w.out.truncate(w.out.len() - 1)
+        if w.before() != "(" { w.put(",") }
+    } else { w.put("(") }
+    if w.owns.contains(name) {
+        w.put("·named { ·block :")
+        w.ruby_block()?
+        w.put("}")
+    } else { w.ruby_block()? }
+    w.put(")")
+}
+
+priv fn Turn.ruby_hash(mut w: Turn) fails { ScriptError } {
+    let end = w.close(w.i)
+    w.put("·Dict ( [")
+    let first = true
+    for (a, b) in w.pieces(w.i + 1, end) {
+        let x = a
+        let y = b
+        while x < y && w.at(x) == ";" { x += 1 }
+        while y > x && w.at(y - 1) == ";" { y -= 1 }
+        if x >= y { continue }
+        if !first { w.put(",") }
+        first = false
+        w.put("[")
+        if w.at(x + 1) == ":" {
+            w.put_text(w.all[x].text.clone())
+            w.put(",")
+            w.expr_to(x + 2, y)?
+        } else {
+            let c = w.find(x, y, ["=>"])
+            w.expr_to(x, c)?
+            w.put(",")
+            w.expr_to(c + 1, y)?
+        }
+        w.put("]")
+    }
+    w.put("] )")
+    w.i = end + 1
+}
+
+pub fn Turn.ruby_expr(mut w: Turn, end: u64) fails { ScriptError } {
+    let from = w.i
+    // `move 1, 2` is `move(1, 2)`.
+    let bare = w.ruby_command_at(from, end)
+    if bare < end {
+        let block = w.ruby_last_block(bare, end)
+        let own = block < end && w.at(block) == "do"
+        if w.at(from) == "yield" { w.put("·block") } else { w.expr_to(from, bare)? }
+        w.put("(")
+        w.ruby_arguments(bare, if own { block } else { end })?
+        w.put(")")
+        if own {
+            w.i = block
+            w.ruby_trailing(w.at(bare - 1))?
+        }
+        w.i = end
+        return
+    }
+    if w.find(from, end, [","]) < end {
+        let first = true
+        for (a, b) in w.pieces(from, end) {
+            if !first { w.put(",") }
+            first = false
+            w.expr_to(a, b)?
+        }
+        w.i = end
+        return
+    }
+    if w.range(end)? { return }
+    while w.i < end {
+        let x = w.here()
+        let next = w.after(1)
+        let last = w.before()
+        if w.is_name(w.i) {
+            if last != "." && last != "?." { if w.ruby_word(x, next, end)? { continue } }
+            w.i += 1
+            w.put_name(x)
+            if w.here() == "(" && !w.all[w.i].gap {
+                let stop = w.close(w.i)
+                w.put("(")
+                w.ruby_arguments(w.i + 1, stop)?
+                w.put(")")
+                w.i = stop + 1
+            }
+            if w.i < end && (w.here() == "{" || (w.here() == "do" && w.ends[w.i] > w.i)) { w.ruby_trailing(x)? }
+            continue
+        }
+        if w.all[w.i].mark is .Sign {
+            if x == "(" {
+                let stop = w.close(w.i)
+                w.put("(")
+                w.expr_to(w.i + 1, stop)?
+                w.put(")")
+                w.i = stop + 1
+                continue
+            }
+            if x == "[" {
+                let stop = w.close(w.i)
+                if w.wants() {
+                    w.put("[")
+                    w.expr_to(w.i + 1, stop)?
+                    w.put("]")
+                } else {
+                    let k = w.range_at(w.i + 1, stop)
+                    if k < stop {
+                        // `list[1..3]`
+                        w.put(". slicing (")
+                        w.expr_to(w.i + 1, k)?
+                        w.put(",")
+                        if stop > k + 1 { w.expr_to(k + 1, stop)? } else { w.put("- 1") }
+                        w.put(if w.at(k) == ".." { ", true )" } else { ", false )" })
+                    } else if w.pieces(w.i + 1, stop).len() > 1 {
+                        w.put(". slice (")
+                        w.expr_to(w.i + 1, stop)?
+                        w.put(")")
+                    } else {
+                        w.put("[")
+                        w.expr_to(w.i + 1, stop)?
+                        w.put("]")
+                    }
+                }
+                w.i = stop + 1
+                continue
+            }
+            if x == "{" {
+                if w.wants() { w.ruby_hash()? } else { w.ruby_trailing("")? }
+                continue
+            }
+            if x == "->" {
+                // `->(x) { x * 2 }`
+                w.i += 1
+                let names: Vec<str> = []
+                let open = w.find(w.i, end, ["{", "do"])
+                if w.here() == "(" { w.ruby_params(w.i + 1, w.close(w.i), mut names)? } else { w.ruby_params(w.i, open, mut names)? }
+                let stop = if w.at(open) == "{" { w.close(open) } else { w.ends[open] }
+                w.put("=> {")
+                let block = std.mem.replace(mut w.block, true)
+                let limit = std.mem.replace(mut w.limit, stop)
+                w.i = open + 1
+                w.ruby_guarded(stop)?
+                w.limit = limit
+                w.block = block
+                w.put("}")
+                w.i = stop + 1
+                continue
+            }
+            if x == "&" && w.wants() {
+                // `map(&:name)`
+                w.i += 1
+                if w.all[w.i].mark is .Text {
+                    w.put("( ·x ) => ·x .")
+                    w.put_name(w.all[w.i].text.clone())
+                    w.i += 1
+                }
+                continue
+            }
+            if x == "*" && w.wants() {
+                w.i += 1
+                w.put("...")
+                continue
+            }
+            if x == "=~" { fail w.wrong("=~ пока не поддерживается: пиши include?") }
+            let sign = if x == "&." { "?." } else if x == "::" { "." } else if x == "%" { "·%" } else if x == "*" { "·*" } else if x == "<=>" { "·<>" } else if x == "<<" { "·<<" } else { "" }
+            if !sign.is_empty() {
+                w.i += 1
+                w.put(sign)
+                continue
+            }
+            if x == "." && next == "(" {
+                // `twice.(4)`
+                w.i += 1
+                continue
+            }
+            if x == ";" {
+                w.i += 1
+                continue
+            }
+        }
+        w.pass()
+    }
+}
+
+/// Values of a call; `name: value` keeps its name.
+priv fn Turn.ruby_arguments(mut w: Turn, from: u64, to: u64) fails { ScriptError } {
+    // `foo("a" => 1)` is a dictionary without brackets.
+    let parts = w.pieces(from, to)
+    if !parts.is_empty() && w.find(parts[parts.len() - 1].0, to, ["=>"]) < to && w.at(from) != "->" {
+        let first = true
+        let open = false
+        for (a, b) in parts {
+            let c = w.find(a, b, ["=>"])
+            if c < b && !open {
+                if !first { w.put(",") }
+                w.put("·Dict ( [")
+                open = true
+                first = true
+            }
+            if !first { w.put(",") }
+            first = false
+            if open {
+                w.put("[")
+                w.expr_to(a, c)?
+                w.put(",")
+                w.expr_to(c + 1, b)?
+                w.put("]")
+            } else { w.expr_to(a, b)? }
+        }
+        if open { w.put("] )") }
+        return
+    }
+    w.arguments(from, to, ":")?
+}
+
+/// Words with a meaning of their own; answers whether it was one.
+priv fn Turn.ruby_word(mut w: Turn, x: str, next: str, end: u64) -> bool fails { ScriptError } {
+    if x == "nil" || x == "and" || x == "or" || x == "not" || x == "self" {
+        w.i += 1
+        w.put(if x == "nil" { "null" } else if x == "and" { "&&" } else if x == "or" { "||" } else if x == "not" { "!" } else { "this" })
+        return true
+    }
+    if x.starts_with("@@") {
+        w.i += 1
+        if !w.ruby_top() {
+            w.put_name(w.class_name.clone())
+            w.put(".")
+        }
+        w.put_name(ruby_bare(x))
+        return true
+    }
+    if x.starts_with("@") || x.starts_with("$$") {
+        w.i += 1
+        if x.starts_with("@") && !w.ruby_top() { w.put("this .") }
+        w.put_name(ruby_bare(x))
+        return true
+    }
+    if w.ends[w.i] > w.i && is_one_of("if unless case begin while", x) {
+        let stop = w.ends[w.i]
+        w.put("·do {")
+        let limit = std.mem.replace(mut w.limit, stop + 1)
+        w.ruby_inside()?
+        w.limit = limit
+        w.put("}")
+        w.i = stop + 1
+        return true
+    }
+    if x == "raise" {
+        w.put("·do { throw")
+        w.ruby_raise(w.i + 1, end)?
+        w.put("; }")
+        w.i = end
+        return true
+    }
+    if x == "super" {
+        w.i += 1
+        w.put("super")
+        if w.here() != "(" {
+            // Without brackets it gives on what came.
+            fail w.wrong("после super нужны скобки: super(...) или super()")
+        }
+        let stop = w.close(w.i)
+        // Which function goes on is known from the place it stands in.
+        if !w.maker.is_empty() && w.maker != "initialize" {
+            w.put(".")
+            w.put_name(w.maker.clone())
+        }
+        w.put("(")
+        w.ruby_arguments(w.i + 1, stop)?
+        w.put(")")
+        w.i = stop + 1
+        return true
+    }
+    if x == "yield" || x == "block_given?" {
+        w.i += 1
+        if x == "block_given?" {
+            w.put("( ·block != null )")
+            return true
+        }
+        w.put("·block (")
+        if w.here() == "(" && !w.all[w.i].gap {
+            let stop = w.close(w.i)
+            w.expr_to(w.i + 1, stop)?
+            w.i = stop + 1
+        }
+        w.put(")")
+        return true
+    }
+    if (x == "lambda" || x == "proc") && (next == "{" || next == "do") {
+        w.i += 1
+        w.ruby_block()?
+        return true
+    }
+    if x == "rand" {
+        w.i += 1
+        if w.here() != "(" || w.close(w.i) == w.i + 1 {
+            if w.here() == "(" { w.i += 2 }
+            w.put("Random . value")
+            return true
+        }
+        let stop = w.close(w.i)
+        let k = w.range_at(w.i + 1, stop)
+        w.put("·BetweenWhole (")
+        if k < stop {
+            w.expr_to(w.i + 1, k)?
+            w.put(", (")
+            w.expr_to(k + 1, stop)?
+            w.put(if w.at(k) == ".." { ") )" } else { ") - 1 )" })
+        } else {
+            w.put("0 , (")
+            w.expr_to(w.i + 1, stop)?
+            w.put(") - 1 )")
+        }
+        w.i = stop + 1
+        return true
+    }
+    if x == "sleep" { fail w.wrong("игра не может спать: для пауз есть Invoke") }
+    if (next == "." || next == "::") && w.after(2) == "new" {
+        // `Unit.new("Кот")`
+        w.i += 3
+        let open = w.here() == "(" && !w.all[w.i].gap
+        let stop = if open { w.close(w.i) } else { w.i }
+        let parts = if open { w.pieces(w.i + 1, stop) } else { [] }
+        if x == "Array" {
+            if open { w.i = stop + 1 }
+            if parts.is_empty() { w.put("[ ]") } else if w.here() == "{" || w.here() == "do" {
+                w.put("·Range (")
+                w.expr_to(parts[0].0, parts[0].1)?
+                w.put(") . map (")
+                w.ruby_block()?
+                w.put(")")
+            } else {
+                w.put("·Times ( [")
+                if parts.len() > 1 { w.expr_to(parts[1].0, parts[1].1)? } else { w.put("null") }
+                w.put("] ,")
+                w.expr_to(parts[0].0, parts[0].1)?
+                w.put(")")
+            }
+            return true
+        }
+        if x == "Hash" {
+            w.put("·Hash (")
+            if !parts.is_empty() { w.expr_to(parts[0].0, parts[0].1)? }
+            w.put(")")
+        } else {
+            if !(x == "Vector3" || x == "Vector2" || x == "Color") { w.put("new") }
+            w.put_name(if x == "self" { w.class_name.clone() } else { if x.ends_with("Error") { ruby_error(x, w.classes) } else { x } })
+            w.put("(")
+            if open { w.ruby_arguments(w.i + 1, stop)? }
+            w.put(")")
+        }
+        if open { w.i = stop + 1 }
+        return true
+    }
+    if next == "(" && !w.owns.contains(x) {
+        let open = w.i + 1
+        let way = if x == "puts" || x == "p" || x == "print" { "·Print" } else if x == "Integer" { "·WholeNumber" } else if x == "Float" { "·Number" } else if x == "String" { "·Words" } else if x == "Array" { "·List" } else { "" }
+        if !way.is_empty() {
+            w.as_call(way, open)?
+            return true
+        }
+        if x == "format" || x == "sprintf" {
+            let stop = w.close(open)
+            w.put("·Format (")
+            w.put_text("%")
+            w.put(",")
+            w.expr_to(open + 1, stop)?
+            w.put(")")
+            w.i = stop + 1
+            return true
+        }
+    }
+    false
+}
+

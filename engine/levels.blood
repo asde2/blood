@@ -1,0 +1,106 @@
+/// Scene files: every .json in `levels/` is a scene.
+namespace engine
+
+pub const LEVEL_DIR: str = "levels"
+const OLD_SCENE: str = "scene.json"
+const OLD_AUTOSAVE: str = "scene_autosave.json"
+
+/// Names without the folder, for example `level1.json`; `level2` comes before `level10`.
+pub fn level_files() -> Vec<str> needs { std.sys.Fs } {
+    let out = files_in(LEVEL_DIR, [".json"])
+    out.sort_by { a, b => if a.len() == b.len() || !(a.starts_with("level") && b.starts_with("level")) { std.Ord.cmp(a, b) } else if a.len() < b.len() { Ordering.Less } else { Ordering.Greater } }
+    out
+}
+
+pub fn level_path(file: str) -> str { "$LEVEL_DIR/$file" }
+
+pub fn level_title(file: str) -> str {
+    let name = file.clone()
+    if file.ends_with(".json") { name = file[0..file.len() - 5].clone() }
+    if name.starts_with("level") && name.len() > 5 {
+        let rest = name[5..name.len()].clone()
+        return "Сцена $rest"
+    }
+    if name.starts_with("demo") {
+        let rest = name[4..name.len()].clone()
+        return "Демо $rest"
+    }
+    name
+}
+
+/// The file of a scene by its name as people or scripts write it.
+pub fn find_level(files: Vec<str>, name: str) -> Option<str> {
+    for f in files {
+        if f == name || f == "$name.json" || level_title(f) == name { return .Some(f.clone()) }
+    }
+    .None
+}
+
+/// Whether a name can be a file name on Windows.
+pub fn good_name(name: str) -> bool {
+    if name.is_empty() || name.trim() != name || name.ends_with(".") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c < 32 { return false }
+        if c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' { return false }
+    }
+    true
+}
+
+/// The first unused `levelN.json`.
+pub fn new_level_file() -> str needs { std.sys.Fs } {
+    for n in 1..1000 {
+        let file = "level$n.json"
+        let used = std.sys.Fs.exists(level_path(file)) ?? true
+        if !used { return file }
+    }
+    "level1000.json"
+}
+
+/// Copies the single scene of older versions into `levels/` once.
+pub fn bring_old_scene() needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(LEVEL_DIR)?
+        let first = level_path("level1.json")
+        if std.sys.Fs.exists(first)? { return }
+        if std.sys.Fs.exists(OLD_SCENE)? { std.sys.Fs.write_atomic(first, std.sys.Fs.read(OLD_SCENE)?)? }
+        if std.sys.Fs.exists(OLD_AUTOSAVE)? {
+            std.sys.Fs.write_atomic("$first.autosave", std.sys.Fs.read(OLD_AUTOSAVE)?)?
+        }
+    } catch {
+        // The game still works with the levels that are there.
+        std.sys.IoError { .. } => return
+    }
+}
+
+test "scenes are found by any of their names" {
+    let files: Vec<str> = ["level1.json", "Лес.json"]
+    assert find_level(files, "Лес") == .Some("Лес.json")
+    assert find_level(files, "Сцена 1") == .Some("level1.json")
+    assert find_level(files, "level1") == .Some("level1.json")
+    assert find_level(files, "Поле") is .None
+    assert good_name("Мой лес 2")
+    assert !good_name("a/b")
+    assert !good_name(" a")
+    assert !good_name("")
+}
+
+test "level names" {
+    assert level_title("level12.json") == "Сцена 12"
+    assert level_title("demo2.json") == "Демо 2"
+    assert level_title("Замок.json") == "Замок"
+}
+
+test "levels are found in playing order, and the old scene is brought over" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text(OLD_SCENE, "old")?
+        bring_old_scene()
+        assert std.sys.Fs.read_text("levels/level1.json")? == "old"
+        std.sys.write_text(OLD_SCENE, "newer")?
+        bring_old_scene()
+        assert std.sys.Fs.read_text("levels/level1.json")? == "old"
+        for n in ["level10.json", "level2.json", "demo1.json", "notes.txt"] { std.sys.write_text(level_path(n), "x")? }
+        assert level_files() == ["demo1.json", "level1.json", "level2.json", "level10.json"]
+        assert new_level_file() == "level3.json"
+    }
+}

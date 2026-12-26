@@ -1,0 +1,318 @@
+/// Rays: what a straight line meets first, for shooting, seeing and feeling the ground.
+namespace engine
+
+@derive(Copy)
+pub struct RayHit {
+    pub object: u64
+    pub distance: f32
+    pub point: Vec3
+    pub normal: Vec3
+    /// The named hitbox that was met.
+    pub zone: Option<u64> = .None
+}
+
+@derive(Copy)
+pub struct DrawnLine {
+    pub a: Vec3
+    pub b: Vec3
+    pub color: Vec3
+    /// Seconds it stays.
+    pub left: f32
+}
+
+/// Where a line enters a slab between -1 and 1 and leaves it.
+priv fn slab(o: f32, d: f32) -> (f32, f32) {
+    if std.f32.abs(d) < 0.0000001 { return if std.f32.abs(o) <= 1.0 { (-1.0e20, 1.0e20) } else { (1.0e20, -1.0e20) } }
+    let a = (-1.0 - o) / d
+    let b = (1.0 - o) / d
+    (std.f32.min(a, b), std.f32.max(a, b))
+}
+
+/// The two places where `a t t + b t + c` is 0.
+priv fn roots(a: f32, b: f32, c: f32) -> Option<(f32, f32)> {
+    if std.f32.abs(a) < 0.0000001 {
+        if std.f32.abs(b) < 0.0000001 { return .None }
+        return .Some((-c / b, -c / b))
+    }
+    let d = b * b - 4.0 * a * c
+    if d < 0.0 { return .None }
+    let s = std.f32.sqrt(d)
+    let x = (-b - s) / (2.0 * a)
+    let y = (-b + s) / (2.0 * a)
+    .Some((std.f32.min(x, y), std.f32.max(x, y)))
+}
+
+/// How far along the ray the shape begins; `None` when the ray misses it or starts inside.
+pub fn Collider.meets(c: Collider, from: Vec3, dir: Vec3) -> Option<f32> {
+    if !c.parts.is_empty() {
+        let near: Option<f32> = .None
+        for f in c.parts {
+            let one = Collider { shape: f.shape, half: f.half, position: c.position.add(c.to_world(f.shift)), axes: [c.to_world(f.axes[0]), c.to_world(f.axes[1]), c.to_world(f.axes[2])] }
+            if one.meets(from, dir) is .Some(t) { if near is .None || t < (near ?? 0.0) { near = .Some(t) } }
+        }
+        return near
+    }
+    let h = vec3(std.f32.max(c.half.x, 0.00001), std.f32.max(c.half.y, 0.00001), std.f32.max(c.half.z, 0.00001))
+    let p = c.to_local(from.sub(c.position)).sub(c.shift)
+    let q = c.to_local(dir)
+    // Measured in halves of the shape every shape is round or has sides at 1.
+    let o = vec3(p.x / h.x, p.y / h.y, p.z / h.z)
+    let d = vec3(q.x / h.x, q.y / h.y, q.z / h.z)
+    if c.field is .Some(f) { return f.meets(p, q, h) }
+    let t: Option<f32> = match c.shape {
+        .Sphere => if roots(d.dot(d), 2.0 * o.dot(d), o.dot(o) - 1.0) is .Some((a, _)) { .Some(a) } else { .None }
+        .Cylinder => {
+            let (y0, y1) = slab(o.y, d.y)
+            let side = d.x * d.x + d.z * d.z
+            let inside = o.x * o.x + o.z * o.z - 1.0
+            if side < 0.0000001 { if inside <= 0.0 && y0 < 1.0e19 { .Some(y0) } else { .None } } else if roots(side, 2.0 * (o.x * d.x + o.z * d.z), inside) is .Some((a, b)) {
+                let enter = std.f32.max(a, y0)
+                if enter <= std.f32.min(b, y1) { .Some(enter) } else { .None }
+            } else { .None }
+        }
+        .Cone => {
+            // The radius is 1 at the bottom and 0 at the top.
+            let r = (1.0 - o.y) * 0.5
+            let k = -d.y * 0.5
+            let best: Option<f32> = .None
+            if roots(d.x * d.x + d.z * d.z - k * k, 2.0 * (o.x * d.x + o.z * d.z - r * k), o.x * o.x + o.z * o.z - r * r) is .Some((a, b)) {
+                for t in [b, a] {
+                    let y = o.y + d.y * t
+                    if t >= 0.0 && y >= -1.0 && y <= 1.0 { best = .Some(t) }
+                }
+            }
+            if std.f32.abs(d.y) > 0.0000001 {
+                let t = (-1.0 - o.y) / d.y
+                let x = o.x + d.x * t
+                let z = o.z + d.z * t
+                if t >= 0.0 && x * x + z * z <= 1.0 && (best is .None || t < (best ?? 0.0)) { best = .Some(t) }
+            }
+            best
+        }
+        _ => {
+            let (x0, x1) = slab(o.x, d.x)
+            let (y0, y1) = slab(o.y, d.y)
+            let (z0, z1) = slab(o.z, d.z)
+            let enter = std.f32.max(x0, std.f32.max(y0, z0))
+            if enter <= std.f32.min(x1, std.f32.min(y1, z1)) { .Some(enter) } else { .None }
+        }
+    }
+    let .Some(at) = t else { return .None }
+    if at < 0.0 { .None } else { .Some(at) }
+}
+
+/// Everything a ray meets, the nearest first. Passable things count only when `all`;
+/// with a tag only objects with it count, passable ones too, and solid ones still stop the ray.
+pub fn Game.rays(g: Game, from: Vec3, dir: Vec3, far: f32, all: bool, tag: str, skip: Option<u64>) -> Vec<RayHit> {
+    let out: Vec<RayHit> = []
+    for i in 0..g.scene.entities.len() {
+        if g.gone[i] || g.scene.entities[i].shape.is_device() || g.scene.entities[i].shape is .Tiles { continue }
+        let who = g.real(i)
+        let zone = !g.scene.entities[i].zone.is_empty()
+        // Things with zones are met only there.
+        if zone { if !g.scene.entities[i].visible || !g.scene.entities[i].zone_rays { continue } } else if g.shielded(i) { continue }
+        if skip is .Some(own) { if g.belongs(who, own) { continue } }
+        let c = g.world.colliders[i].position.sub(from)
+        let reach = g.world.colliders[i].radius()
+        // The ball around it is passed by, or too far.
+        let along = c.dot(dir)
+        if along < -reach || along - reach > far || c.sub(dir.scale(along)).length() > reach { continue }
+        if !zone && !g.world.colliders[i].solid && !all && (tag.is_empty() || g.scene.entities[who].tag != tag) { continue }
+        let .Some(t) = g.world.colliders[i].meets(from, dir) else { continue }
+        if t > far { continue }
+        let point = from.add(dir.scale(t))
+        let n = g.world.colliders[i].surface(point.sub(dir.scale(0.0001))).normal
+        let hit = RayHit { object: who, distance: t, point, normal: n, zone: if zone { .Some(i) } else { .None } }
+        let k = out.len()
+        out.push(hit)
+        while k > 0 && out[k - 1].distance > hit.distance {
+            out[k] = out[k - 1]
+            k -= 1
+        }
+        out[k] = hit
+    }
+    out
+}
+
+/// Whether an object has zones that rays meet.
+priv fn Game.shielded(g: Game, i: u64) -> bool {
+    for z in g.zones_of(i) { if g.scene.entities[z].zone_rays { return true } }
+    false
+}
+
+/// Whether an object is `own` or lies somewhere inside it.
+pub fn Game.belongs(g: Game, i: u64, own: u64) -> bool {
+    let at = i
+    for _k in 0..32 {
+        if at == own { return true }
+        let .Some(p) = g.scene.entities[at].parent_index() else { return false }
+        at = p
+    }
+    false
+}
+
+/// What scripts get for a hit.
+pub fn Game.hit_value(mut g: Game, h: RayHit) -> Value {
+    g.map_of([
+        ("gameObject", .Object(h.object)), ("transform", .Object(h.object)), ("collider", .Object(h.object)),
+        ("point", .Vector(h.point)), ("normal", .Vector(h.normal)), ("distance", .Number(h.distance)),
+        ("hitbox", .Text(if h.zone is .Some(z) { g.scene.entities[z].zone.clone() } else { "" })),
+    ])
+}
+
+/// A ray `{ origin, direction }` or two vectors at the beginning of the arguments, and how many it took.
+pub fn Game.ray_in(g: Game, args: Vec<Value>, f: Frame) -> (Vec3, Vec3, u64) fails { ScriptError } {
+    if !args.is_empty() && args[0] is .List(i) {
+        if g.piles[i].map {
+            let a = as_vector(g.map_value(i, "origin") ?? .Null, f)?
+            let b = as_vector(g.map_value(i, "direction") ?? .Null, f)?
+            return (a, b, 1)
+        }
+    }
+    if args.len() < 2 { fail wrong(f, "лучу нужны место и направление: Physics.Raycast(откуда, куда, расстояние)") }
+    (as_vector(args[0], f)?, as_vector(args[1], f)?, 2)
+}
+
+/// `Physics.Raycast(...)` and the like.
+pub fn Game.call_physics(mut g: Game, m: u64, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    let own = g.minds[m].object
+    if name == "Raycast" || name == "RaycastAll" || name == "Linecast" {
+        need_count(args, 1, 4, f, name)?
+        let (from, dir, used) = g.ray_in(args, f)?
+        let _ = finite(from, f)?
+        let far: f32 = 1000.0
+        if name == "Linecast" {
+            dir = dir.sub(from)
+            far = dir.length()
+            if far < 0.000001 { return .Null }
+        }
+        if dir.length() < 0.000001 { fail wrong(f, "направление луча нулевое") }
+        dir = dir.normalized()
+        let all = false
+        let tag = ""
+        for k in used..args.len() {
+            match args[k] {
+                .Number(n) => { far = std.f32.clamp(n, 0.0, 100_000.0) }
+                .Text(t) => { tag = t.clone() }
+                .Flag(b) => { all = b }
+                .Null => {}
+                _ => fail wrong(f, "после направления идут расстояние и метка: Physics.Raycast(место, направление, 10, \"Enemy\")")
+            }
+        }
+        let hits = g.rays(from, dir, far, all, tag, .Some(own))
+        let list: Vec<Value> = []
+        for h in hits {
+            let fits = tag.is_empty() || g.scene.entities[h.object].tag == tag
+            if name == "RaycastAll" {
+                if fits { list.push(g.hit_value(h)) }
+                continue
+            }
+            // Something else is in the way.
+            return if fits { g.hit_value(h) } else { .Null }
+        }
+        return if name == "RaycastAll" { g.loose_list(move list, false) } else { .Null }
+    }
+    if name == "FreeDistance" {
+        need_count(args, 2, 4, f, name)?
+        let from = as_vector(args[0], f)?
+        let to = as_vector(args[1], f)?
+        let r = if args.len() > 2 { std.f32.clamp(as_number(args[2], f)?, 0.0, 10.0) } else { 0.2 }
+        let skip: Option<u64> = if args.len() > 3 { if args[3] is .Object(k) { .Some(k) } else { .None } } else { .Some(own) }
+        return .Number(g.world.clear_path(from, to, r, skip) * to.sub(from).length())
+    }
+    if name == "OverlapSphere" || name == "OverlapCircle" || name == "CheckSphere" {
+        need_count(args, 2, 3, f, name)?
+        let p = as_vector(args[0], f)?
+        let r = std.f32.max(as_number(args[1], f)?, 0.0)
+        let tag = if args.len() == 3 { as_text(args[2], f)? } else { "" }
+        let list: Vec<Value> = []
+        for i in 0..g.scene.entities.len() {
+            if g.gone[i] || g.scene.entities[i].shape.is_device() || g.scene.entities[i].shape is .Tiles { continue }
+            if !g.scene.entities[i].zone.is_empty() { continue }
+            let who = g.real(i)
+            if g.belongs(who, own) || (!tag.is_empty() && g.scene.entities[who].tag != tag) { continue }
+            if g.world.colliders[i].position.sub(p).length() > r + g.world.colliders[i].radius() { continue }
+            if g.world.colliders[i].surface(p).distance > r { continue }
+            if name == "CheckSphere" {
+                if g.world.colliders[i].solid || !tag.is_empty() { return .Flag(true) }
+                continue
+            }
+            let known = false
+            for v in list { if v is .Object(k) { if k == who { known = true } } }
+            if !known { list.push(.Object(who)) }
+        }
+        return if name == "CheckSphere" { .Flag(false) } else { g.loose_list(move list, false) }
+    }
+    fail wrong(f, "у Physics нет $name${hinted(name, names_of("Physics"))}")
+}
+
+/// `Debug.DrawRay(from, direction, color, seconds)` and `Debug.DrawLine(a, b, ...)`.
+pub fn Game.draw_debug(mut g: Game, name: str, args: Vec<Value>, f: Frame) fails { ScriptError } {
+    if name == "ShowPaths" {
+        need_count(args, 1, 1, f, name)?
+        g.show_paths = as_flag(args[0], f)?
+        return
+    }
+    if name == "ShowHitboxes" {
+        need_count(args, 1, 1, f, name)?
+        g.show_boxes = as_flag(args[0], f)?
+        return
+    }
+    if name != "DrawRay" && name != "DrawLine" { fail wrong(f, "у Debug нет $name${hinted(name, names_of("Debug"))}") }
+    need_count(args, 1, 4, f, name)?
+    let (a, b, used) = g.ray_in(args, f)?
+    let color = if args.len() > used { as_vector(args[used], f)? } else { vec3(1.0, 0.3, 0.3) }
+    let left = if args.len() > used + 1 { std.f32.clamp(as_number(args[used + 1], f)?, 0.0, 60.0) } else { 0.0 }
+    if g.lines.len() < 1000 { g.lines.push(DrawnLine { a, b: if name == "DrawRay" { a.add(b) } else { b }, color, left }) }
+}
+
+/// Lines drawn by scripts, over the picture.
+pub fn Game.show_lines(g: Game, mut u: Ui) {
+    if g.lines.is_empty() && !g.show_boxes && !g.show_paths { return }
+    let boxes: Vec<DrawnLine> = if g.show_boxes { g.hitbox_lines() } else { [] }
+    for l in g.lines { boxes.push(l) }
+    if g.show_paths { for l in g.route_lines() { boxes.push(l) } }
+    let m = g.camera().view_projection(u.width.to_i32(), u.height.to_i32())
+    for l in boxes {
+        let a = l.a
+        let b = l.b
+        let wa = m.point_w(a)
+        let wb = m.point_w(b)
+        // The part behind the camera is cut off.
+        let near: f32 = 0.05
+        if wa < near && wb < near { continue }
+        if wa < near { a = a.add(b.sub(a).scale((near - wa) / (wb - wa))) } else if wb < near { b = b.add(a.sub(b).scale((near - wb) / (wa - wb))) }
+        let p = m.point(a)
+        let q = m.point(b)
+        let pw = m.point_w(a)
+        let qw = m.point_w(b)
+        u.line(
+            Point { x: (p.x / pw + 1.0) * 0.5 * u.width, y: (1.0 - p.y / pw) * 0.5 * u.height },
+            Point { x: (q.x / qw + 1.0) * 0.5 * u.width, y: (1.0 - q.y / qw) * 0.5 * u.height },
+            2.0, Rgba { r: l.color.x, g: l.color.y, b: l.color.z },
+        )
+    }
+}
+
+test "rays meet every shape where its skin is" {
+    let axes: [Vec3; 3] = [vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0)]
+    for shape in [Shape.Cube, .Sphere, .Cylinder, .Cone, .Sprite] {
+        let c = Collider { shape, half: if shape is .Cone { vec3(1.0, 2.0, 1.0) } else { vec3(1.0, 2.0, 0.5) }, position: vec3(3.0, 1.0, -2.0), axes }
+            let met: u64 = 0
+        for k in 0..400 {
+            let a = k.to_f32() * 0.7
+            let from = c.position.add(vec3(std.f32.sin(a) * 6.0, std.f32.sin(a * 0.37) * 5.0, std.f32.cos(a) * 6.0))
+            let to = c.position.add(vec3(std.f32.sin(a * 1.3) * 0.9, std.f32.cos(a * 0.9) * 1.8, std.f32.sin(a * 2.1) * 0.45))
+            let dir = to.sub(from).normalized()
+            // Walking along the ray must agree.
+            let t: f32 = 0.0
+            while t < 12.0 && c.surface(from.add(dir.scale(t))).distance > 0.0 { t += 0.005 }
+            if c.meets(from, dir) is .Some(at) {
+                met += 1
+                assert std.f32.abs(at - t) < 0.02
+            } else { assert t >= 11.9 }
+        }
+        assert met > 200
+        assert c.meets(vec3(3.0, 1.0, 10.0), vec3(0.0, 0.0, 1.0)) is .None
+    }
+}

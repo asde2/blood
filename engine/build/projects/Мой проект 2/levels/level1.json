@@ -1,0 +1,185 @@
+{
+  "version": 4,
+  "view": "Flat",
+  "sky": {
+    "x": 0.55,
+    "y": 0.7,
+    "z": 0.86
+  },
+  "ambient": 1.0,
+  "gravity": 20.0,
+  "fog": false,
+  "pixels": false,
+  "bloom": 0.35,
+  "exposure": 1.0,
+  "contrast": 1.0,
+  "saturation": 1.0,
+  "vignette": 0.0,
+  "fog_power": 1.0,
+  "fog_own": false,
+  "fog_color": {
+    "x": 0.7,
+    "y": 0.75,
+    "z": 0.8
+  },
+  "shadow_soft": 1.0,
+  "shadow_dark": 1.0,
+  "reverb": 0.0,
+  "reverb_size": 0.6,
+  "muffle": 0.0,
+  "shadow_live": false,
+  "shadow_far": 85.0,
+  "shadow_color": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "corners": 0.6,
+  "rays": 0.0,
+  "film": 0.0,
+  "tint": {
+    "x": 1.0,
+    "y": 1.0,
+    "z": 1.0
+  },
+  "clouds": 0.0,
+  "stars": 0.0,
+  "sky_picture": "",
+  "sky_turn": 0.0,
+  "sky_power": 1.0,
+  "screen": "",
+  "screen_knobs": [],
+  "entities": [
+    {
+      "name": "Камера",
+      "shape": "Camera",
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "scale": {
+        "x": 0.5,
+        "y": 0.5,
+        "z": 0.5
+      },
+      "color": {
+        "x": 1.0,
+        "y": 1.0,
+        "z": 1.0
+      },
+      "body": "Ghost",
+      "speed": 2.0,
+      "texture": "",
+      "tile": 0.5,
+      "model": "",
+      "script": "",
+      "settings": [],
+      "more": [],
+      "prefab": false,
+      "tag": "",
+      "target": "",
+      "visible": true,
+      "power": 1.0,
+      "range": 10.0,
+      "angle": 60.0,
+      "watch": "Fixed",
+      "zoom": 10.0,
+      "order": 0,
+      "round": false,
+      "cols": 1,
+      "rows": 1,
+      "fps": 0.0,
+      "frame": 0,
+      "frames": 0,
+      "flip": false,
+      "text": "",
+      "sound": "",
+      "loops": true,
+      "weight": 0.0,
+      "glow": false,
+      "effect": "",
+      "trail": 0.0,
+      "trail_width": 0.3,
+      "trail_color": {
+        "x": 1.0,
+        "y": 0.8,
+        "z": 0.4
+      },
+      "trail_glow": true,
+      "shine": 0.3,
+      "metal": 0.0,
+      "bump": 0.0,
+      "light": 0.0,
+      "shader": "",
+      "knobs": [],
+      "parent": -1,
+      "folded": false,
+      "unseen": false,
+      "locked": false,
+      "clip": "",
+      "tiles": {
+        "left": 0,
+        "low": 0,
+        "wide": 0,
+        "cells": [],
+        "open": [],
+        "size": 16,
+        "gap": 0
+      },
+      "land": {
+        "side": 0,
+        "heights": [],
+        "paint": [],
+        "more": [],
+        "grounds": [],
+        "looks": [],
+        "tile": 0.25
+      },
+      "material": "",
+      "alpha": 1.0,
+      "flow_x": 0.0,
+      "flow_y": 0.0,
+      "block": false,
+      "zone": "",
+      "zone_rays": true,
+      "own_body": false,
+      "body_box": {
+        "name": "Хитбокс",
+        "kind": "Cube",
+        "shift": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "size": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "turn": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "on": true,
+        "rays": true
+      },
+      "body_more": [],
+      "shade": "Usual",
+      "shaded": true,
+      "casts": "Auto",
+      "shadow_soft": 1.0,
+      "zones": [],
+      "online": "Local",
+      "everywhere": false,
+      "hand": "All",
+      "part": "Whole"
+    }
+  ]
+}

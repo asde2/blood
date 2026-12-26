@@ -1,0 +1,978 @@
+/// Core GLES types, typed enums, error helpers, info queries and render state.
+namespace gles
+
+// --- Errors ----------------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub struct Error {
+    pub code: u32
+}
+
+pub fn Error.name(e: Error) -> str {
+    if (e.code == GL_INVALID_ENUM) {
+        return "GL_INVALID_ENUM"
+    }
+    if (e.code == GL_INVALID_VALUE) {
+        return "GL_INVALID_VALUE"
+    }
+    if (e.code == GL_INVALID_OPERATION) {
+        return "GL_INVALID_OPERATION"
+    }
+    if (e.code == GL_OUT_OF_MEMORY) {
+        return "GL_OUT_OF_MEMORY"
+    }
+    if (e.code == 0x0502u32) {
+        return "GL_INVALID_FRAMEBUFFER_OPERATION"
+    }
+    if (e.code == GL_INVALID_INDEX) {
+        return "GL_INVALID_INDEX"
+    }
+    "GL_UNKNOWN_ERROR"
+}
+
+/// Drains and returns one pending GL error, if any.
+pub fn take_error() -> Option<Error> needs { Gles } {
+    let code = Gles.get_error()
+    if (code == 0u32) {
+        .None
+    } else {
+        .Some(Error { code })
+    }
+}
+
+/// Drains all pending GL errors.
+pub fn clear_errors() needs { Gles } {
+    while (Gles.get_error() != 0u32) {}
+}
+
+// --- Colors ----------------------------------------------------------------
+
+@derive(Copy, Show)
+pub struct Color {
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    pub a: f32
+}
+
+pub fn Color.rgb(r: f32, g: f32, b: f32) -> Color {
+    Color { r, g, b, a: 1.0 }
+}
+
+pub fn Color.rgba(r: f32, g: f32, b: f32, a: f32) -> Color {
+    Color { r, g, b, a }
+}
+
+// --- Typed enums -----------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub enum Primitive {
+    Points,
+    Lines,
+    LineLoop,
+    LineStrip,
+    Triangles,
+    TriangleStrip,
+    TriangleFan,
+}
+
+pub fn Primitive.raw(p: Primitive) -> u32 {
+    match p {
+        .Points => GL_POINTS,
+        .Lines => GL_LINES,
+        .LineLoop => GL_LINE_LOOP,
+        .LineStrip => GL_LINE_STRIP,
+        .Triangles => GL_TRIANGLES,
+        .TriangleStrip => GL_TRIANGLE_STRIP,
+        .TriangleFan => GL_TRIANGLE_FAN,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ShaderKind {
+    Vertex,
+    Fragment,
+}
+
+pub fn ShaderKind.raw(k: ShaderKind) -> u32 {
+    match k {
+        .Vertex => GL_VERTEX_SHADER,
+        .Fragment => GL_FRAGMENT_SHADER,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum BlendFactor {
+    Zero,
+    One,
+    SrcColor,
+    OneMinusSrcColor,
+    DstColor,
+    OneMinusDstColor,
+    SrcAlpha,
+    OneMinusSrcAlpha,
+    DstAlpha,
+    OneMinusDstAlpha,
+    ConstantColor,
+    OneMinusConstantColor,
+    ConstantAlpha,
+    OneMinusConstantAlpha,
+    SrcAlphaSaturate,
+}
+
+pub fn BlendFactor.raw(f: BlendFactor) -> u32 {
+    match f {
+        .Zero => GL_ZERO,
+        .One => GL_ONE,
+        .SrcColor => GL_SRC_COLOR,
+        .OneMinusSrcColor => GL_ONE_MINUS_SRC_COLOR,
+        .DstColor => GL_DST_COLOR,
+        .OneMinusDstColor => GL_ONE_MINUS_DST_COLOR,
+        .SrcAlpha => GL_SRC_ALPHA,
+        .OneMinusSrcAlpha => GL_ONE_MINUS_SRC_ALPHA,
+        .DstAlpha => GL_DST_ALPHA,
+        .OneMinusDstAlpha => GL_ONE_MINUS_DST_ALPHA,
+        .ConstantColor => GL_CONSTANT_COLOR,
+        .OneMinusConstantColor => GL_ONE_MINUS_CONSTANT_COLOR,
+        .ConstantAlpha => GL_CONSTANT_ALPHA,
+        .OneMinusConstantAlpha => GL_ONE_MINUS_CONSTANT_ALPHA,
+        .SrcAlphaSaturate => GL_SRC_ALPHA_SATURATE,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum BlendEquation {
+    Add,
+    Subtract,
+    ReverseSubtract,
+    Min,
+    Max,
+}
+
+pub fn BlendEquation.raw(e: BlendEquation) -> u32 {
+    match e {
+        .Add => GL_FUNC_ADD,
+        .Subtract => GL_FUNC_SUBTRACT,
+        .ReverseSubtract => GL_FUNC_REVERSE_SUBTRACT,
+        .Min => GL_MIN,
+        .Max => GL_MAX,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Capability {
+    Blend,
+    CullFace,
+    DepthTest,
+    Dither,
+    PolygonOffsetFill,
+    SampleAlphaToCoverage,
+    SampleCoverage,
+    ScissorTest,
+    StencilTest,
+    RasterizerDiscard,
+    PrimitiveRestartFixedIndex,
+}
+
+pub fn Capability.raw(c: Capability) -> u32 {
+    match c {
+        .Blend => GL_BLEND,
+        .CullFace => GL_CULL_FACE,
+        .DepthTest => GL_DEPTH_TEST,
+        .Dither => GL_DITHER,
+        .PolygonOffsetFill => GL_POLYGON_OFFSET_FILL,
+        .SampleAlphaToCoverage => GL_SAMPLE_ALPHA_TO_COVERAGE,
+        .SampleCoverage => GL_SAMPLE_COVERAGE,
+        .ScissorTest => GL_SCISSOR_TEST,
+        .StencilTest => GL_STENCIL_TEST,
+        .RasterizerDiscard => GL_RASTERIZER_DISCARD,
+        .PrimitiveRestartFixedIndex => GL_PRIMITIVE_RESTART_FIXED_INDEX,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum CompareFunc {
+    Never,
+    Less,
+    Equal,
+    LessEqual,
+    Greater,
+    NotEqual,
+    GreaterEqual,
+    Always,
+}
+
+pub fn CompareFunc.raw(f: CompareFunc) -> u32 {
+    match f {
+        .Never => GL_NEVER,
+        .Less => GL_LESS,
+        .Equal => GL_EQUAL,
+        .LessEqual => GL_LEQUAL,
+        .Greater => GL_GREATER,
+        .NotEqual => GL_NOTEQUAL,
+        .GreaterEqual => GL_GEQUAL,
+        .Always => GL_ALWAYS,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum CullFace {
+    Front,
+    Back,
+    FrontAndBack,
+}
+
+pub fn CullFace.raw(f: CullFace) -> u32 {
+    match f {
+        .Front => GL_FRONT,
+        .Back => GL_BACK,
+        .FrontAndBack => GL_FRONT_AND_BACK,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Winding {
+    Ccw,
+    Cw,
+}
+
+pub fn Winding.raw(w: Winding) -> u32 {
+    match w {
+        .Ccw => GL_CCW,
+        .Cw => GL_CW,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum BufferTarget {
+    Array,
+    ElementArray,
+    Uniform,
+    PixelPack,
+    PixelUnpack,
+    CopyRead,
+    CopyWrite,
+    TransformFeedback,
+    DrawIndirect,
+    ShaderStorage,
+    AtomicCounter,
+    DispatchIndirect,
+}
+
+pub fn BufferTarget.raw(t: BufferTarget) -> u32 {
+    match t {
+        .Array => GL_ARRAY_BUFFER,
+        .ElementArray => GL_ELEMENT_ARRAY_BUFFER,
+        .Uniform => GL_UNIFORM_BUFFER,
+        .PixelPack => GL_PIXEL_PACK_BUFFER,
+        .PixelUnpack => GL_PIXEL_UNPACK_BUFFER,
+        .CopyRead => GL_COPY_READ_BUFFER,
+        .CopyWrite => GL_COPY_WRITE_BUFFER,
+        .TransformFeedback => GL_TRANSFORM_FEEDBACK_BUFFER,
+        .DrawIndirect => GL_DRAW_INDIRECT_BUFFER,
+        .ShaderStorage => GL_SHADER_STORAGE_BUFFER,
+        .AtomicCounter => GL_ATOMIC_COUNTER_BUFFER,
+        .DispatchIndirect => GL_DISPATCH_INDIRECT_BUFFER,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum BufferUsage {
+    StreamDraw,
+    StreamRead,
+    StreamCopy,
+    StaticDraw,
+    StaticRead,
+    StaticCopy,
+    DynamicDraw,
+    DynamicRead,
+    DynamicCopy,
+}
+
+pub fn BufferUsage.raw(u: BufferUsage) -> u32 {
+    match u {
+        .StreamDraw => GL_STREAM_DRAW,
+        .StreamRead => GL_STREAM_READ,
+        .StreamCopy => GL_STREAM_COPY,
+        .StaticDraw => GL_STATIC_DRAW,
+        .StaticRead => GL_STATIC_READ,
+        .StaticCopy => GL_STATIC_COPY,
+        .DynamicDraw => GL_DYNAMIC_DRAW,
+        .DynamicRead => GL_DYNAMIC_READ,
+        .DynamicCopy => GL_DYNAMIC_COPY,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum IndexType {
+    U8,
+    U16,
+    U32,
+}
+
+pub fn IndexType.raw(t: IndexType) -> u32 {
+    match t {
+        .U8 => GL_UNSIGNED_BYTE,
+        .U16 => GL_UNSIGNED_SHORT,
+        .U32 => GL_UNSIGNED_INT,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum VertexType {
+    Byte,
+    UnsignedByte,
+    Short,
+    UnsignedShort,
+    Int,
+    UnsignedInt,
+    Float,
+    HalfFloat,
+    Fixed,
+}
+
+pub fn VertexType.raw(t: VertexType) -> u32 {
+    match t {
+        .Byte => GL_BYTE,
+        .UnsignedByte => GL_UNSIGNED_BYTE,
+        .Short => GL_SHORT,
+        .UnsignedShort => GL_UNSIGNED_SHORT,
+        .Int => GL_INT,
+        .UnsignedInt => GL_UNSIGNED_INT,
+        .Float => GL_FLOAT,
+        .HalfFloat => GL_HALF_FLOAT,
+        .Fixed => GL_FIXED,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum TextureTarget {
+    Texture2D,
+    CubeMap,
+    Texture3D,
+    Texture2DArray,
+    Texture2DMultisample,
+    Texture2DMultisampleArray,
+}
+
+pub fn TextureTarget.raw(t: TextureTarget) -> u32 {
+    match t {
+        .Texture2D => GL_TEXTURE_2D,
+        .CubeMap => GL_TEXTURE_CUBE_MAP,
+        .Texture3D => GL_TEXTURE_3D,
+        .Texture2DArray => GL_TEXTURE_2D_ARRAY,
+        .Texture2DMultisample => GL_TEXTURE_2D_MULTISAMPLE,
+        .Texture2DMultisampleArray => GL_TEXTURE_2D_MULTISAMPLE_ARRAY,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum CubeFace {
+    PositiveX,
+    NegativeX,
+    PositiveY,
+    NegativeY,
+    PositiveZ,
+    NegativeZ,
+}
+
+pub fn CubeFace.target(f: CubeFace) -> u32 {
+    match f {
+        .PositiveX => GL_TEXTURE_CUBE_MAP_POSITIVE_X,
+        .NegativeX => GL_TEXTURE_CUBE_MAP_NEGATIVE_X,
+        .PositiveY => GL_TEXTURE_CUBE_MAP_POSITIVE_Y,
+        .NegativeY => GL_TEXTURE_CUBE_MAP_NEGATIVE_Y,
+        .PositiveZ => GL_TEXTURE_CUBE_MAP_POSITIVE_Z,
+        .NegativeZ => GL_TEXTURE_CUBE_MAP_NEGATIVE_Z,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum PixelFormat {
+    Red,
+    Rg,
+    Rgb,
+    Rgba,
+    RedInteger,
+    RgInteger,
+    RgbInteger,
+    RgbaInteger,
+    DepthComponent,
+    DepthStencil,
+}
+
+pub fn PixelFormat.raw(f: PixelFormat) -> u32 {
+    match f {
+        .Red => GL_RED,
+        .Rg => GL_RG,
+        .Rgb => GL_RGB,
+        .Rgba => GL_RGBA,
+        .RedInteger => GL_RED_INTEGER,
+        .RgInteger => GL_RG_INTEGER,
+        .RgbInteger => GL_RGB_INTEGER,
+        .RgbaInteger => GL_RGBA_INTEGER,
+        .DepthComponent => GL_DEPTH_COMPONENT,
+        .DepthStencil => GL_DEPTH_STENCIL,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum PixelType {
+    U8,
+    I8,
+    U16,
+    I16,
+    U32,
+    I32,
+    Float,
+    HalfFloat,
+    UInt24_8,
+    UInt2_10_10_10Rev,
+    UInt10F_11F_11FRev,
+}
+
+pub fn PixelType.raw(t: PixelType) -> u32 {
+    match t {
+        .U8 => GL_UNSIGNED_BYTE,
+        .I8 => GL_BYTE,
+        .U16 => GL_UNSIGNED_SHORT,
+        .I16 => GL_SHORT,
+        .U32 => GL_UNSIGNED_INT,
+        .I32 => GL_INT,
+        .Float => GL_FLOAT,
+        .HalfFloat => GL_HALF_FLOAT,
+        .UInt24_8 => GL_UNSIGNED_INT_24_8,
+        .UInt2_10_10_10Rev => GL_UNSIGNED_INT_2_10_10_10_REV,
+        .UInt10F_11F_11FRev => GL_UNSIGNED_INT_10F_11F_11F_REV,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum InternalFormat {
+    R8,
+    R8Snorm,
+    R8ui,
+    R8i,
+    Rg8,
+    Rg8Snorm,
+    Rg8ui,
+    Rg8i,
+    Rgb8,
+    Rgb8Snorm,
+    Rgb8ui,
+    Rgb8i,
+    Rgba8,
+    Rgba8Snorm,
+    Rgba8ui,
+    Rgba8i,
+    R16f,
+    R16ui,
+    R16i,
+    Rg16f,
+    Rg16ui,
+    Rg16i,
+    Rgb16f,
+    Rgb16ui,
+    Rgb16i,
+    Rgba16f,
+    Rgba16ui,
+    Rgba16i,
+    R32f,
+    R32ui,
+    R32i,
+    Rg32f,
+    Rg32ui,
+    Rg32i,
+    Rgb32f,
+    Rgb32ui,
+    Rgb32i,
+    Rgba32f,
+    Rgba32ui,
+    Rgba32i,
+    R11fG11fB10f,
+    Rgb9E5,
+    Rgb10A2,
+    Rgb10A2ui,
+    Rgba4,
+    Rgb5A1,
+    Rgb565,
+    Srgb8,
+    Srgb8Alpha8,
+    DepthComponent16,
+    DepthComponent24,
+    DepthComponent32f,
+    Depth24Stencil8,
+    Depth32fStencil8,
+    StencilIndex8,
+}
+
+pub fn InternalFormat.raw(f: InternalFormat) -> u32 {
+    match f {
+        .R8 => GL_R8,
+        .R8Snorm => GL_R8_SNORM,
+        .R8ui => GL_R8UI,
+        .R8i => GL_R8I,
+        .Rg8 => GL_RG8,
+        .Rg8Snorm => GL_RG8_SNORM,
+        .Rg8ui => GL_RG8UI,
+        .Rg8i => GL_RG8I,
+        .Rgb8 => GL_RGB8,
+        .Rgb8Snorm => GL_RGB8_SNORM,
+        .Rgb8ui => GL_RGB8UI,
+        .Rgb8i => GL_RGB8I,
+        .Rgba8 => GL_RGBA8,
+        .Rgba8Snorm => GL_RGBA8_SNORM,
+        .Rgba8ui => GL_RGBA8UI,
+        .Rgba8i => GL_RGBA8I,
+        .R16f => GL_R16F,
+        .R16ui => GL_R16UI,
+        .R16i => GL_R16I,
+        .Rg16f => GL_RG16F,
+        .Rg16ui => GL_RG16UI,
+        .Rg16i => GL_RG16I,
+        .Rgb16f => GL_RGB16F,
+        .Rgb16ui => GL_RGB16UI,
+        .Rgb16i => GL_RGB16I,
+        .Rgba16f => GL_RGBA16F,
+        .Rgba16ui => GL_RGBA16UI,
+        .Rgba16i => GL_RGBA16I,
+        .R32f => GL_R32F,
+        .R32ui => GL_R32UI,
+        .R32i => GL_R32I,
+        .Rg32f => GL_RG32F,
+        .Rg32ui => GL_RG32UI,
+        .Rg32i => GL_RG32I,
+        .Rgb32f => GL_RGB32F,
+        .Rgb32ui => GL_RGB32UI,
+        .Rgb32i => GL_RGB32I,
+        .Rgba32f => GL_RGBA32F,
+        .Rgba32ui => GL_RGBA32UI,
+        .Rgba32i => GL_RGBA32I,
+        .R11fG11fB10f => GL_R11F_G11F_B10F,
+        .Rgb9E5 => GL_RGB9_E5,
+        .Rgb10A2 => GL_RGB10_A2,
+        .Rgb10A2ui => GL_RGB10_A2UI,
+        .Rgba4 => GL_RGBA4,
+        .Rgb5A1 => GL_RGB5_A1,
+        .Rgb565 => GL_RGB565,
+        .Srgb8 => GL_SRGB8,
+        .Srgb8Alpha8 => GL_SRGB8_ALPHA8,
+        .DepthComponent16 => GL_DEPTH_COMPONENT16,
+        .DepthComponent24 => GL_DEPTH_COMPONENT24,
+        .DepthComponent32f => GL_DEPTH_COMPONENT32F,
+        .Depth24Stencil8 => GL_DEPTH24_STENCIL8,
+        .Depth32fStencil8 => GL_DEPTH32F_STENCIL8,
+        .StencilIndex8 => GL_STENCIL_INDEX8,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum SamplerFilter {
+    Nearest,
+    Linear,
+    NearestMipmapNearest,
+    LinearMipmapNearest,
+    NearestMipmapLinear,
+    LinearMipmapLinear,
+}
+
+pub fn SamplerFilter.raw(f: SamplerFilter) -> u32 {
+    match f {
+        .Nearest => GL_NEAREST,
+        .Linear => GL_LINEAR,
+        .NearestMipmapNearest => GL_NEAREST_MIPMAP_NEAREST,
+        .LinearMipmapNearest => GL_LINEAR_MIPMAP_NEAREST,
+        .NearestMipmapLinear => GL_NEAREST_MIPMAP_LINEAR,
+        .LinearMipmapLinear => GL_LINEAR_MIPMAP_LINEAR,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum SamplerWrap {
+    Repeat,
+    ClampToEdge,
+    MirroredRepeat,
+}
+
+pub fn SamplerWrap.raw(w: SamplerWrap) -> u32 {
+    match w {
+        .Repeat => GL_REPEAT,
+        .ClampToEdge => GL_CLAMP_TO_EDGE,
+        .MirroredRepeat => GL_MIRRORED_REPEAT,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum FramebufferTarget {
+    Both,
+    Draw,
+    Read,
+}
+
+pub fn FramebufferTarget.raw(t: FramebufferTarget) -> u32 {
+    match t {
+        .Both => GL_FRAMEBUFFER,
+        .Draw => GL_DRAW_FRAMEBUFFER,
+        .Read => GL_READ_FRAMEBUFFER,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Attachment {
+    Color(u32),
+    Depth,
+    Stencil,
+    DepthStencil,
+}
+
+pub fn Attachment.raw(a: Attachment) -> u32 {
+    match a {
+        .Color(i) => GL_COLOR_ATTACHMENT0 + i,
+        .Depth => GL_DEPTH_ATTACHMENT,
+        .Stencil => GL_STENCIL_ATTACHMENT,
+        .DepthStencil => GL_DEPTH_STENCIL_ATTACHMENT,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum FramebufferStatus {
+    Complete,
+    IncompleteAttachment,
+    IncompleteMissingAttachment,
+    Unsupported,
+    IncompleteMultisample,
+    IncompleteLayerTargets,
+    Unknown(u32),
+}
+
+pub fn FramebufferStatus.from_raw(code: u32) -> FramebufferStatus {
+    if (code == GL_FRAMEBUFFER_COMPLETE) {
+        return .Complete
+    }
+    if (code == GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT) {
+        return .IncompleteAttachment
+    }
+    if (code == GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT) {
+        return .IncompleteMissingAttachment
+    }
+    if (code == GL_FRAMEBUFFER_UNSUPPORTED) {
+        return .Unsupported
+    }
+    if (code == GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE) {
+        return .IncompleteMultisample
+    }
+    if (code == GL_FRAMEBUFFER_INCOMPLETE_LAYER_TARGETS) {
+        return .IncompleteLayerTargets
+    }
+    .Unknown(code)
+}
+
+pub fn FramebufferStatus.is_complete(s: FramebufferStatus) -> bool {
+    match s {
+        .Complete => true,
+        _ => false,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum QueryTarget {
+    AnySamplesPassed,
+    AnySamplesPassedConservative,
+    PrimitivesGenerated,
+    TransformFeedbackPrimitivesWritten,
+}
+
+pub fn QueryTarget.raw(t: QueryTarget) -> u32 {
+    match t {
+        .AnySamplesPassed => GL_ANY_SAMPLES_PASSED,
+        .AnySamplesPassedConservative => GL_ANY_SAMPLES_PASSED_CONSERVATIVE,
+        .PrimitivesGenerated => GL_PRIMITIVES_GENERATED,
+        .TransformFeedbackPrimitivesWritten => GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum FenceStatus {
+    AlreadySignaled,
+    ConditionSatisfied,
+    TimeoutExpired,
+    WaitFailed,
+}
+
+pub fn FenceStatus.from_raw(code: u32) -> FenceStatus {
+    if (code == GL_ALREADY_SIGNALED) {
+        return .AlreadySignaled
+    }
+    if (code == GL_CONDITION_SATISFIED) {
+        return .ConditionSatisfied
+    }
+    if (code == GL_TIMEOUT_EXPIRED) {
+        return .TimeoutExpired
+    }
+    .WaitFailed
+}
+
+pub fn FenceStatus.is_signaled(s: FenceStatus) -> bool {
+    match s {
+        .AlreadySignaled | .ConditionSatisfied => true,
+        _ => false,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum InfoString {
+    Vendor,
+    Renderer,
+    Version,
+    ShadingLanguageVersion,
+    Extensions,
+}
+
+pub fn InfoString.raw(s: InfoString) -> u32 {
+    match s {
+        .Vendor => GL_VENDOR,
+        .Renderer => GL_RENDERER,
+        .Version => GL_VERSION,
+        .ShadingLanguageVersion => GL_SHADING_LANGUAGE_VERSION,
+        .Extensions => GL_EXTENSIONS,
+    }
+}
+
+// --- Render state ----------------------------------------------------------
+
+pub fn viewport(x: i32, y: i32, width: i32, height: i32) needs { Gles } {
+    Gles.viewport(x, y, width, height)
+}
+
+pub fn scissor(x: i32, y: i32, width: i32, height: i32) needs { Gles } {
+    Gles.scissor(x, y, width, height)
+}
+
+pub fn clear_color(c: Color) needs { Gles } {
+    Gles.clear_color(c.r, c.g, c.b, c.a)
+}
+
+pub fn clear_depth(value: f32) needs { Gles } {
+    Gles.clear_depthf(value)
+}
+
+pub fn clear_stencil(value: i32) needs { Gles } {
+    Gles.clear_stencil(value)
+}
+
+pub fn clear(mask: u32) needs { Gles } {
+    Gles.clear(mask)
+}
+
+pub fn clear_color_buffer(c: Color) needs { Gles } {
+    clear_color(c)
+    Gles.clear(GL_COLOR_BUFFER_BIT)
+}
+
+pub fn enable(cap: Capability) needs { Gles } {
+    Gles.enable(cap.raw())
+}
+
+pub fn disable(cap: Capability) needs { Gles } {
+    Gles.disable(cap.raw())
+}
+
+pub fn is_enabled(cap: Capability) -> bool needs { Gles } {
+    Gles.is_enabled(cap.raw()) != 0u8
+}
+
+pub fn depth_test(enabled: bool) needs { Gles } {
+    if (enabled) {
+        Gles.enable(GL_DEPTH_TEST)
+    } else {
+        Gles.disable(GL_DEPTH_TEST)
+    }
+}
+
+pub fn depth_mask(write: bool) needs { Gles } {
+    let flag: u8 = if write { 1u8 } else { 0u8 }
+    Gles.depth_mask(flag)
+}
+
+pub fn depth_func(func: CompareFunc) needs { Gles } {
+    Gles.depth_func(func.raw())
+}
+
+pub fn depth_range(near: f32, far: f32) needs { Gles } {
+    Gles.depth_rangef(near, far)
+}
+
+pub fn cull_face(enabled: bool) needs { Gles } {
+    if (enabled) {
+        Gles.enable(GL_CULL_FACE)
+    } else {
+        Gles.disable(GL_CULL_FACE)
+    }
+}
+
+pub fn cull_face_mode(face: CullFace) needs { Gles } {
+    Gles.cull_face(face.raw())
+}
+
+pub fn front_face(winding: Winding) needs { Gles } {
+    Gles.front_face(winding.raw())
+}
+
+pub fn blend(enabled: bool) needs { Gles } {
+    if (enabled) {
+        Gles.enable(GL_BLEND)
+    } else {
+        Gles.disable(GL_BLEND)
+    }
+}
+
+pub fn blend_func(src: BlendFactor, dst: BlendFactor) needs { Gles } {
+    Gles.blend_func(src.raw(), dst.raw())
+}
+
+pub fn blend_func_separate(
+    src_rgb: BlendFactor,
+    dst_rgb: BlendFactor,
+    src_alpha: BlendFactor,
+    dst_alpha: BlendFactor,
+) needs { Gles } {
+    Gles.blend_func_separate(src_rgb.raw(), dst_rgb.raw(), src_alpha.raw(), dst_alpha.raw())
+}
+
+pub fn blend_equation(eq: BlendEquation) needs { Gles } {
+    Gles.blend_equation(eq.raw())
+}
+
+pub fn blend_equation_separate(rgb: BlendEquation, alpha: BlendEquation) needs { Gles } {
+    Gles.blend_equation_separate(rgb.raw(), alpha.raw())
+}
+
+@derive(Copy, Eq, Show)
+pub struct ColorMask {
+    pub r: bool
+    pub g: bool
+    pub b: bool
+    pub a: bool
+}
+
+pub fn ColorMask.rgb() -> ColorMask {
+    ColorMask { r: true, g: true, b: true, a: false }
+}
+
+pub fn ColorMask.flipped(m: ColorMask) -> ColorMask {
+    ColorMask { r: !m.r, g: !m.g, b: !m.b, a: !m.a }
+}
+
+pub fn color_mask(mask: ColorMask) needs { Gles } {
+    let rv: u8 = if mask.r { 1u8 } else { 0u8 }
+    let gv: u8 = if mask.g { 1u8 } else { 0u8 }
+    let bv: u8 = if mask.b { 1u8 } else { 0u8 }
+    let av: u8 = if mask.a { 1u8 } else { 0u8 }
+    Gles.color_mask(rv, gv, bv, av)
+}
+
+pub fn scissor_test(enabled: bool) needs { Gles } {
+    if (enabled) {
+        Gles.enable(GL_SCISSOR_TEST)
+    } else {
+        Gles.disable(GL_SCISSOR_TEST)
+    }
+}
+
+pub fn line_width(width: f32) needs { Gles } {
+    Gles.line_width(width)
+}
+
+pub fn finish() needs { Gles } {
+    Gles.finish()
+}
+
+pub fn flush() needs { Gles } {
+    Gles.flush()
+}
+
+// --- State queries / info --------------------------------------------------
+
+pub fn get_int(name: u32) -> i32 needs { Gles } {
+    let value: [i32; 1] = [0i32]
+    Gles.get_integerv(name, mut value)
+    value[0]
+}
+
+pub fn get_int64(name: u32) -> i64 needs { Gles } {
+    let value: [i64; 1] = [0i64]
+    Gles.get_integer64v(name, mut value)
+    value[0]
+}
+
+pub fn get_float(name: u32) -> f32 needs { Gles } {
+    let value: [f32; 1] = [0.0]
+    Gles.get_floatv(name, mut value)
+    value[0]
+}
+
+pub fn get_bool(name: u32) -> bool needs { Gles } {
+    let value: [u8; 1] = [0u8]
+    Gles.get_booleanv(name, mut value)
+    value[0] != 0u8
+}
+
+pub fn info_string(kind: InfoString) -> str needs { Shim } {
+    let buf: [u8; 1024] = [0u8; 1024]
+    let n = Shim.info_string(kind.raw(), mut buf, 1024u64)
+    std.text.from_utf8_slice(buf[0..n]) ?? ""
+}
+
+pub fn extension_count() -> u64 needs { Shim } {
+    Shim.extension_count()
+}
+
+pub fn extension_at(index: u64) -> Option<str> needs { Shim } {
+    if (index >= extension_count()) {
+        return .None
+    }
+    let buf: [u8; 256] = [0u8; 256]
+    let n = Shim.info_string_i(GL_EXTENSIONS, index.to_u32(), mut buf, 256u64)
+    .Some(std.text.from_utf8_slice(buf[0..n]) ?? "")
+}
+
+pub fn extensions() -> Vec<str> needs { Shim } {
+    let out = Vec.new()
+    let n = extension_count()
+    for i in 0..n {
+        out.push(extension_at(i) ?? "")
+    }
+    out
+}
+
+pub fn has_extension(name: str) -> bool needs { Shim } {
+    Shim.has_extension(name) != 0u32
+}
+
+// --- Pixel readback --------------------------------------------------------
+
+/// Reads pixels from the currently bound read framebuffer into a caller-owned
+/// buffer. `pixels.len()` must be at least `width * height * channels`.
+pub fn read_pixels(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+    mut pixels: [u8],
+) needs { Shim } {
+    Shim.read_pixels_u8(x, y, width, height, format.raw(), pixel_type.raw(), mut pixels)
+}
+
+/// Reads float pixels (`GL_FLOAT` type); `pixels` needs `width * height * channels` floats.
+pub fn read_pixels_f32(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    format: PixelFormat,
+    mut pixels: [f32],
+) needs { Shim } {
+    Shim.read_pixels_f32(x, y, width, height, format.raw(), mut pixels)
+}

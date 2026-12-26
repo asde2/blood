@@ -1,0 +1,201 @@
+/// Ready looks of a scene and ready materials: one click instead of ten numbers.
+namespace engine
+
+pub const LOOKS: [str; 8] = ["Ясный день", "Закат", "Ночь", "Туман", "Кино", "Мультик", "Ужасы", "Обычный"]
+
+/// Ready shadows: sharp, soft, as in life, as in a cartoon.
+pub fn Scene.shadow_kind(mut s: Scene, k: u64) {
+    s.shadow_soft = [0.1f32, 1.2, 1.0, 0.0][k % 4]
+    s.shadow_dark = [1.0f32, 0.9, 1.0, 1.0][k % 4]
+    s.shadow_live = k == 2
+    s.shadow_color = if k == 3 { vec3(0.32, 0.26, 0.55) } else { vec3(0.0, 0.0, 0.0) }
+}
+
+/// Sets light, sky and colors of a scene. Objects stay as they are, except the sun.
+pub fn Scene.wear(mut s: Scene, look: u64) {
+    let sun = vec3(-50.0, 40.0, 0.0)
+    let light = vec3(1.0, 0.96, 0.88)
+    let power: f32 = 1.0
+    s.fog = true
+    s.fog_own = false
+    s.fog_power = 1.0
+    s.shadow_soft = 1.0
+    s.shadow_dark = 1.0
+    s.corners = 0.6
+    s.rays = 0.0
+    s.film = 0.0
+    s.tint = vec3(1.0, 1.0, 1.0)
+    s.clouds = 0.0
+    s.stars = 0.0
+    s.ambient = 1.0
+    s.bloom = 0.35
+    s.exposure = 1.0
+    s.contrast = 1.0
+    s.saturation = 1.0
+    s.vignette = 0.0
+    s.sky = vec3(0.55, 0.70, 0.86)
+    match look {
+        0 => {
+            s.sky = vec3(0.52, 0.72, 0.94)
+            s.clouds = 0.5
+            s.fog_power = 0.25
+            s.rays = 0.4
+            s.film = 0.35
+            s.exposure = 1.12
+            s.saturation = 1.12
+            power = 1.2
+        }
+        1 => {
+            sun = vec3(-15.0, 35.0, 0.0)
+            light = vec3(1.0, 0.52, 0.22)
+            power = 1.7
+            s.sky = vec3(0.86, 0.52, 0.42)
+            s.clouds = 0.55
+            s.ambient = 0.62
+            s.fog_own = true
+            s.fog_color = vec3(0.90, 0.55, 0.38)
+            s.fog_power = 0.6
+            s.rays = 0.8
+            s.film = 0.6
+            s.exposure = 1.1
+            s.tint = vec3(1.05, 0.98, 0.94)
+            s.bloom = 0.6
+            s.shadow_soft = 1.6
+        }
+        2 => {
+            sun = vec3(-42.0, -30.0, 0.0)
+            light = vec3(0.45, 0.60, 1.0)
+            power = 0.45
+            s.sky = vec3(0.025, 0.035, 0.085)
+            s.stars = 1.0
+            s.ambient = 0.30
+            s.fog_power = 0.4
+            s.film = 0.3
+            s.exposure = 1.25
+            s.bloom = 0.8
+            s.vignette = 0.35
+            s.tint = vec3(0.92, 0.97, 1.08)
+        }
+        3 => {
+            light = vec3(0.90, 0.92, 0.95)
+            power = 0.45
+            s.sky = vec3(0.66, 0.70, 0.73)
+            s.fog_power = 9.0
+            s.ambient = 1.1
+            s.saturation = 0.75
+            s.shadow_soft = 4.0
+            s.shadow_dark = 0.7
+        }
+        4 => {
+            sun = vec3(-32.0, 50.0, 0.0)
+            light = vec3(1.0, 0.88, 0.70)
+            power = 1.4
+            s.sky = vec3(0.45, 0.60, 0.72)
+            s.clouds = 0.4
+            s.ambient = 0.7
+            s.fog_power = 0.5
+            s.film = 1.0
+            s.exposure = 1.35
+            s.contrast = 1.08
+            s.rays = 0.5
+            s.vignette = 0.45
+            s.tint = vec3(1.04, 1.0, 0.94)
+            s.corners = 1.0
+        }
+        5 => {
+            power = 0.95
+            s.sky = vec3(0.45, 0.78, 1.0)
+            s.clouds = 0.6
+            s.fog_power = 0.15
+            s.saturation = 1.35
+            s.contrast = 1.05
+            s.exposure = 1.08
+            s.shadow_soft = 0.2
+            s.shadow_dark = 0.75
+            s.corners = 0.3
+        }
+        6 => {
+            sun = vec3(-28.0, 20.0, 0.0)
+            light = vec3(0.55, 0.68, 0.62)
+            power = 0.5
+            s.sky = vec3(0.045, 0.060, 0.060)
+            s.fog_power = 4.0
+            s.ambient = 0.5
+            s.film = 0.7
+            s.exposure = 1.7
+            s.contrast = 1.06
+            s.saturation = 0.55
+            s.vignette = 0.85
+            s.tint = vec3(0.95, 1.05, 0.96)
+            s.corners = 1.3
+        }
+        _ => {}
+    }
+    if s.flat() {
+        s.fog = false
+        return
+    }
+    for i in 0..s.entities.len() {
+        if !(s.entities[i].shape is .Sun) { continue }
+        s.entities[i].rotation = sun
+        s.entities[i].color = light
+        s.entities[i].power = power
+        return
+    }
+    let e = Entity.fresh("Солнце", .Sun, vec3(4.0, 7.0, 4.0), false)
+    e.rotation = sun
+    e.color = light
+    e.power = power
+    s.entities.push(move e)
+}
+
+pub const MATERIALS: [str; 8] = ["Матовый", "Пластик", "Камень", "Металл", "Золото", "Зеркало", "Неон", "Мокрый"]
+
+/// Gives an object the numbers of a material. Its picture and shader stay.
+pub fn Entity.wear(mut e: Entity, material: u64) {
+    e.light = 0.0
+    e.metal = 0.0
+    e.bump = 0.0
+    match material {
+        0 => { e.shine = 0.0 }
+        1 => { e.shine = 0.75 }
+        2 => {
+            e.shine = 0.12
+            e.bump = 1.0
+        }
+        3 => {
+            e.shine = 0.72
+            e.metal = 1.0
+        }
+        4 => {
+            e.shine = 0.85
+            e.metal = 1.0
+            e.color = vec3(1.0, 0.76, 0.33)
+        }
+        5 => {
+            e.shine = 1.0
+            e.metal = 1.0
+            e.color = vec3(0.95, 0.95, 0.97)
+        }
+        6 => {
+            e.shine = 0.3
+            e.light = 3.0
+        }
+        _ => {
+            e.shine = 0.92
+            e.bump = 0.4
+        }
+    }
+}
+
+test "a look keeps the objects and turns the sun" {
+    let s = Scene.sample()
+    let count = s.entities.len()
+    for k in 0..8 { s.wear(k) }
+    assert s.entities.len() == count && s.bloom == 0.35 && s.fog_power == 1.0
+    s.wear(1)
+    assert s.entities[count - 1].shape is .Sun && s.entities[count - 1].power == 1.7
+    s.entities.truncate(count - 1)
+    s.wear(2)
+    assert s.entities.len() == count && s.stars == 1.0
+}

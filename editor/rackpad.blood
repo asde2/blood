@@ -1,0 +1,767 @@
+/// Playing by hand (MIDI keyboards and the keys of the computer), writing what is played, and plugins.
+namespace editor
+
+/// A plugin that is open now. `slot` says what it is for: a track and its place there, or the wave.
+priv struct Racked {
+    slot: u64
+    file: str
+    which: i32
+    state: str
+    h: i32
+    seen: bool = false
+}
+
+/// A key that sounds.
+priv struct Pressed {
+    key: i32
+    voice: i32
+    loud: f32
+    /// Let go, and how much of the sound is left.
+    free: bool = false
+    left: f32 = 1.0
+    /// Let go while the pedal is down.
+    waits: bool = false
+    /// Where it began in the music, when it is written down.
+    at: f32 = -1.0
+}
+
+pub struct Rack {
+    /// The folder of plugins beside the editor, as a full path.
+    pub home: str = ""
+    asked: bool = false
+    files: Vec<str> = []
+    inside: Vec<(str, Vec<rack.Kind>)> = []
+    open: Vec<Racked> = []
+    /// Choosing a plugin: for which slot, and the words to look for.
+    choosing: Option<u64> = .None
+    find: str = ""
+    scroll: u64 = 0
+    /// The file whose plugins are listed.
+    looks: str = ""
+    look_now: str = ""
+    /// Windows and knobs somebody has asked for.
+    show: Option<u64> = .None
+    knobs_of: Option<u64> = .None
+    knobs: Vec<(i32, rack.Knob)> = []
+    knobs_age: f32 = 0.0
+    knobs_from: u64 = 0
+    knobs_find: str = ""
+    turns: Vec<(i32, f32)> = []
+    settle: f32 = 0.0
+    /// The track to make with plugins now.
+    pub bake: Option<u64> = .None
+    /// The plugin of the wave editor, and what to do with it: 1 is to listen, 2 to change the sound.
+    wave: engine.Plug = engine.Plug {}
+    wave_act: u32 = 0
+    // --- Playing by hand
+    keys_on: bool = false
+    octave: i32 = 0
+    pub touches: Vec<rack.Touch> = []
+    down: Vec<i32> = []
+    pressed: Vec<Pressed> = []
+    pedal: bool = false
+    boards: u64 = 0
+    boards_age: f32 = 9.0
+    tones_of: engine.Tool = engine.Tool { octave: -99 }
+    last_key: i32 = 60
+    writing: bool = false
+    on_grid: bool = true
+    clicks: bool = true
+}
+
+const WAVE_SLOT: u64 = 99_999
+/// Seconds of a note that is held by hand.
+const LONG_TONE: f32 = 4.0
+/// What a player hears is a little behind what the mixer does.
+const LATE: f32 = 0.045
+
+priv fn slot_of(track: u64, place: u64) -> u64 { track * 100 + place }
+
+/// The plugin of a slot: 0 is the instrument of a track, then come its effects.
+priv fn Editor.plug_at(e: Editor, slot: u64) -> Option<engine.Plug> {
+    if slot == WAVE_SLOT { return .Some(e.studio.rack.wave.clone()) }
+    let k = slot / 100
+    let n = slot % 100
+    if k >= e.studio.music.song.tracks.len() { return .None }
+    if n == 0 { return if e.studio.music.song.tracks[k].tool.way is .Plugin { .Some(e.studio.music.song.tracks[k].tool.plug.clone()) } else { .None } }
+    if n - 1 < e.studio.music.song.tracks[k].plugs.len() { .Some(e.studio.music.song.tracks[k].plugs[n - 1].clone()) } else { .None }
+}
+
+priv fn Editor.put_plug(mut e: Editor, slot: u64, p: engine.Plug) {
+    if slot == WAVE_SLOT {
+        e.studio.rack.wave = p.clone()
+        return
+    }
+    let k = slot / 100
+    let n = slot % 100
+    if k >= e.studio.music.song.tracks.len() { return }
+    if n == 0 {
+        if !(e.studio.music.song.tracks[k].tool.way is .Plugin) { e.studio.music.song.tracks[k].tool = engine.Tool { way: .Plugin, release: 0.3 } }
+        e.studio.music.song.tracks[k].tool.plug = p.clone()
+    } else if n - 1 < e.studio.music.song.tracks[k].plugs.len() { e.studio.music.song.tracks[k].plugs[n - 1] = p.clone() } else { e.studio.music.song.tracks[k].plugs.push(p.clone()) }
+}
+
+priv fn packed_state(b: Vec<u8>) -> str {
+    let out: Vec<u8> = []
+    let n = std.enc.base64_encoded_len(b.len(), .Standard)
+    out.reserve(n)
+    for _k in 0..n { out.push(0u8) }
+    let _ = std.enc.base64_encode_into(b, .Standard, mut out)
+    std.text.from_utf8_slice(out) ?? ""
+}
+
+priv fn file_name(path: str) -> str {
+    let at: u64 = 0
+    for k in 0..path.len() { if path.byte(k) == '/' || path.byte(k) == '\\' { at = k + 1 } }
+    path[at..path.len()].clone()
+}
+
+priv fn plug_stem(path: str) -> str {
+    let n = file_name(path)
+    if n.ends_with(".vst3") || n.ends_with(".clap") { n[0..n.len() - 5].clone() } else { n }
+}
+
+/// Plugins in a folder and in the folders inside.
+priv fn plugs_under(dir: str, deep: u32, mut out: Vec<str>) needs { std.sys.Fs } {
+    for f in std.sys.Fs.list(dir) ?? [] {
+        let path = "$dir/${f.name}"
+        let low = engine.recased(f.name, false)
+        if low.ends_with(".vst3") || low.ends_with(".clap") { out.push(path) } else if f.kind is std.sys.FileKind.Dir && deep > 0 { plugs_under(path, deep - 1, mut out) }
+    }
+}
+
+priv fn Editor.find_plugins(mut e: Editor) needs { std.sys.Fs, rack.Plugins } {
+    let all: Vec<str> = []
+    if !e.studio.rack.home.is_empty() { plugs_under(e.studio.rack.home, 4, mut all) }
+    for p in rack.places() { plugs_under(p, 4, mut all) }
+    all.sort_by_key { x => engine.recased(file_name(x), false) }
+    e.studio.rack.files = move all
+    e.studio.rack.asked = true
+}
+
+/// Opens the plugin of a slot, or answers the one that is open; 0 when it cannot be.
+priv fn Editor.hold_plug(mut e: Editor, slot: u64) -> i32 needs { std.sys.Fs, rack.Plugins } {
+    let .Some(p) = e.plug_at(slot) else { return 0 }
+    if p.file.is_empty() { return 0 }
+    for i in 0..e.studio.rack.open.len() {
+        if e.studio.rack.open[i].slot != slot { continue }
+        if e.studio.rack.open[i].file == p.file && e.studio.rack.open[i].which == p.which {
+            // Another state: the music was changed back, or another one is open.
+            if e.studio.rack.open[i].state != p.state {
+                let bytes = std.enc.base64_decode_vec(std.bytes.of_str(p.state), .Standard) catch { _ => std.Vec.new<u8>() }
+                let _ = rack.Plugins.restore(e.studio.rack.open[i].h, bytes)
+                let _ = rack.Plugins.dirty(e.studio.rack.open[i].h)
+                e.studio.rack.open[i].state = p.state.clone()
+            }
+            return e.studio.rack.open[i].h
+        }
+        rack.Plugins.close(e.studio.rack.open[i].h)
+        let _ = try e.studio.rack.open.remove(i)
+        break
+    }
+    // A plugin can bring everything down, so what is made is written first.
+    e.keep_song()
+    let path = p.file.clone()
+    if !(std.sys.Fs.exists(path) ?? false) {
+        // On another computer it lies in another folder.
+        if !e.studio.rack.asked { e.find_plugins() }
+        for f in e.studio.rack.files { if engine.recased(file_name(f), false) == engine.recased(file_name(p.file), false) { path = f.clone() } }
+    }
+    let h = rack.Plugins.open(path, p.which)
+    if h == 0 {
+        e.say("${p.name}: ${rack.trouble()}")
+        return 0
+    }
+    if !p.state.is_empty() {
+        let bytes = std.enc.base64_decode_vec(std.bytes.of_str(p.state), .Standard) catch { _ => std.Vec.new<u8>() }
+        let _ = rack.Plugins.restore(h, bytes)
+    }
+    let _ = rack.Plugins.dirty(h)
+    e.studio.rack.open.push(Racked { slot, file: p.file.clone(), which: p.which, state: p.state.clone(), h })
+    h
+}
+
+/// The state of a plugin goes back into the song.
+priv fn Editor.take_state(mut e: Editor, i: u64) needs { rack.Plugins } {
+    let slot = e.studio.rack.open[i].slot
+    let .Some(p) = e.plug_at(slot) else { return }
+    if p.file != e.studio.rack.open[i].file || p.which != e.studio.rack.open[i].which { return }
+    let now = packed_state(rack.state_of(e.studio.rack.open[i].h))
+    if now == p.state { return }
+    e.studio.rack.open[i].state = now.clone()
+    p.state = now
+    e.put_plug(slot, p)
+}
+
+pub fn Editor.close_plugins(mut e: Editor) needs { rack.Plugins, rack.Keyboards } {
+    for o in e.studio.rack.open { rack.Plugins.close(o.h) }
+    e.studio.rack.open = []
+    rack.Plugins.home(0)
+    rack.Keyboards.close()
+    e.studio.rack.boards = 0
+}
+
+/// Sends a sound or notes through a plugin.
+priv fn through(h: i32, from: engine.Tape, notes: Vec<i32>, frames: u64, tempo: f32) -> Option<engine.Tape> needs { rack.Plugins } {
+    let given: Vec<f32> = Vec.with_capacity(from.len() * 2 + 1)
+    for i in 0..from.left.len() {
+        given.push(from.left[i])
+        given.push(if from.right.is_empty() { from.left[i] } else { from.right[i] })
+    }
+    let out: Vec<f32> = Vec.with_capacity(frames * 2 + 1)
+    for _i in 0..frames * 2 { out.push(0.0) }
+    if rack.Plugins.make(h, given, notes, mut out, tempo) == 0 { return .None }
+    let t = engine.Tape { left: Vec.with_capacity(frames), right: Vec.with_capacity(frames) }
+    for i in 0..frames {
+        t.left.push(out[i * 2])
+        t.right.push(out[i * 2 + 1])
+    }
+    .Some(t)
+}
+
+/// Silence after the last sound only costs time.
+priv fn no_tail(mut t: engine.Tape, least: u64) {
+    let n = t.left.len()
+    while n > least && std.f32.abs(t.left[n - 1]) < 0.0001 && (t.right.is_empty() || std.f32.abs(t.right[n - 1]) < 0.0001) { n -= 1 }
+    t.left.truncate(n)
+    if !t.right.is_empty() { t.right.truncate(n) }
+}
+
+/// Makes a track in which plugins play.
+priv fn Editor.bake_plugged(mut e: Editor, k: u64) needs { std.sys.Fs, rack.Plugins } {
+    if k >= e.studio.music.song.tracks.len() { return }
+    let s = e.studio.music.song.clone()
+    let whole = (s.seconds() * 44100.0).to_u64()
+    let tail = 4u64 * 44100
+    let t = if s.tracks[k].tool.way is .Plugin {
+        let h = e.hold_plug(slot_of(k, 0))
+        let made: Option<engine.Tape> = if h == 0 { .None } else { through(h, engine.Tape {}, s.presses(k), whole + tail, s.speed) }
+        if h != 0 && made is .None { e.say("${s.tracks[k].tool.plug.name}: ${rack.trouble()}") }
+        made ?? engine.Tape {}
+    } else {
+        let file: Option<engine.Tape> = if s.tracks[k].tool.way is .File { e.song_file(s.tracks[k].tool.file) } else { .None }
+        if !e.studio.music.asks.is_empty() { return }
+        s.track_dry(k, file)
+    }
+    for n in 0..s.tracks[k].plugs.len() {
+        let h = e.hold_plug(slot_of(k, n + 1))
+        if h == 0 || t.len() == 0 { continue }
+        if through(h, t, [], t.len() + tail, s.speed) is .Some(x) { t = move x } else { e.say("${s.tracks[k].plugs[n].name}: ${rack.trouble()}") }
+    }
+    no_tail(mut t, whole)
+    if t.len() == 0 { t.left.push(0.0) }
+    let done = s.track_done(k, move t)
+    let b = Baked { track: s.tracks[k].clone(), speed: s.speed, bars: s.bars, beats: s.beats, swing: s.swing, tape: move done }
+    if k < e.studio.music.baked.len() { e.studio.music.baked[k] = move b } else { e.studio.music.baked.push(move b) }
+}
+
+/// Whether a track needs somebody else's program.
+pub fn plugged(t: engine.Lane) -> bool { t.tool.way is .Plugin || !t.plugs.is_empty() }
+
+// --- Every frame, where plugins and keyboards can be reached -----------------------------------------
+
+pub fn Editor.rack_work(mut e: Editor, mut audio: engine.Audio, dt: f32) needs { rack.Plugins, rack.Keyboards, sound.Mixer, std.sys.Fs } {
+    if e.panel != .Studio {
+        // Windows of plugins close with the studio, and what was turned in them is kept.
+        for i in 0..e.studio.rack.open.len() {
+            if rack.Plugins.shown(e.studio.rack.open[i].h) == 0 { continue }
+            e.take_state(i)
+            rack.Plugins.hide(e.studio.rack.open[i].h)
+            if e.studio.rack.open[i].slot != WAVE_SLOT {
+                e.studio.music.unsaved = true
+                e.keep_song()
+            }
+        }
+        if !e.studio.rack.pressed.is_empty() {
+            for p in e.studio.rack.pressed { if p.voice >= 0 { sound.Mixer.stop(p.voice) } }
+            e.studio.rack.pressed = []
+        }
+        return
+    }
+    if (!(e.studio.rack.choosing is .None)) && !e.studio.rack.asked { e.find_plugins() }
+    if !e.studio.rack.look_now.is_empty() {
+        let path = std.mem.replace(mut e.studio.rack.look_now, "")
+        e.keep_song()
+        match move rack.inside(path) {
+            .These(all) => {
+                // One plugin in the file needs no second question.
+                if all.len() == 1 { e.choose_plug(path, 0, all[0].name.clone(), all[0].instrument) } else {
+                    e.studio.rack.looks = path.clone()
+                    e.studio.rack.scroll = 0
+                    e.studio.rack.find = ""
+                    e.studio.rack.inside = [(path, move all)]
+                }
+            }
+            .Broken(why) => e.say("${file_name(path)}: $why")
+        }
+    }
+    if e.studio.rack.show is .Some(slot) {
+        e.studio.rack.show = .None
+        let h = e.hold_plug(slot)
+        if h != 0 && rack.Plugins.show(h) == 0 {
+            e.say("У этого плагина нет своего окна, крути ручки здесь")
+            e.studio.rack.knobs_of = .Some(slot)
+            e.studio.rack.knobs_from = 0
+            e.studio.rack.knobs_age = 9.0
+        }
+    }
+    e.knob_work(dt)
+    // What was turned is kept a moment after the hand has stopped.
+    e.studio.rack.settle -= dt
+    for i in 0..e.studio.rack.open.len() {
+        if rack.Plugins.dirty(e.studio.rack.open[i].h) != 0 {
+            e.studio.rack.open[i].seen = true
+            e.studio.rack.settle = 0.4
+        }
+    }
+    if e.studio.rack.settle <= 0.0 {
+        for i in 0..e.studio.rack.open.len() {
+            if !e.studio.rack.open[i].seen { continue }
+            e.studio.rack.open[i].seen = false
+            e.take_state(i)
+        }
+    }
+    if e.studio.rack.bake is .Some(k) {
+        e.studio.rack.bake = .None
+        e.bake_plugged(k)
+    }
+    if e.studio.rack.wave_act > 0 { e.wave_through() }
+    e.hands(mut audio, dt)
+}
+
+/// The knobs of a plugin, some at a time.
+priv fn Editor.knob_work(mut e: Editor, dt: f32) needs { rack.Plugins, std.sys.Fs } {
+    let .Some(slot) = e.studio.rack.knobs_of else { return }
+    let h = e.hold_plug(slot)
+    if h == 0 {
+        e.studio.rack.knobs_of = .None
+        return
+    }
+    for t in std.mem.replace(mut e.studio.rack.turns, []) {
+        rack.Plugins.turn(h, t.0, t.1)
+        e.studio.rack.knobs_age = 9.0
+    }
+    e.studio.rack.knobs_age += dt
+    if e.studio.rack.knobs_age < 0.5 { return }
+    e.studio.rack.knobs_age = 0.0
+    let out: Vec<(i32, rack.Knob)> = []
+    let want = engine.recased(e.studio.rack.knobs_find, false)
+    let skip = e.studio.rack.knobs_from
+    for k in 0..std.num.min(rack.Plugins.knobs(h), 4000) {
+        if out.len() >= 12 { break }
+        let .Some(n) = rack.knob(h, k) else { continue }
+        if !want.is_empty() && !engine.recased(n.name, false).contains(want) { continue }
+        if skip > 0 {
+            skip -= 1
+            continue
+        }
+        out.push((k, n))
+    }
+    e.studio.rack.knobs = move out
+}
+
+/// The chosen part of the wave goes through the plugin.
+priv fn Editor.wave_through(mut e: Editor) needs { rack.Plugins, std.sys.Fs } {
+    let act = e.studio.rack.wave_act
+    e.studio.rack.wave_act = 0
+    let h = e.hold_plug(WAVE_SLOT)
+    if h == 0 || e.studio.tape.len() == 0 { return }
+    let (a, b) = e.studio.chosen()
+    let rate = e.studio.tape.rate
+    let p = e.studio.tape.part(a, b).resampled(44100)
+    let to_end = b == e.studio.tape.len()
+    let least = p.len()
+    let .Some(t) = through(h, p, [], p.len() + if to_end || act == 1 { 4 * 44100 } else { 0 }, 120.0) else {
+        e.say("${e.studio.rack.wave.name}: ${rack.trouble()}")
+        return
+    }
+    no_tail(mut t, least)
+    if act == 1 {
+        e.studio.play(t, a, false)
+        return
+    }
+    let done = t.resampled(rate)
+    // In the middle of a sound the length stays the same to the last point.
+    if !to_end { while done.len() < b - a {
+        done.left.push(0.0)
+        done.right.push(0.0)
+    } }
+    e.studio.remember()
+    let long = done.len()
+    e.studio.tape.to_stereo()
+    e.studio.tape.put_back(a, b, move done)
+    if e.studio.b > e.studio.a { e.studio.b = a + long } else { e.studio.see_all() }
+    let heard = e.studio.tape.part(a, a + long)
+    e.studio.play(heard, a, false)
+}
+
+/// Which key of a piano stands behind a key of the computer: two rows, two octaves.
+const PIANO_KEYS: [(i32, i32); 29] = [
+    (0x5A, 0), (0x53, 1), (0x58, 2), (0x44, 3), (0x43, 4), (0x56, 5), (0x47, 6), (0x42, 7), (0x48, 8), (0x4E, 9), (0x4A, 10), (0x4D, 11), (0xBC, 12)
+    (0x51, 12), (0x32, 13), (0x57, 14), (0x33, 15), (0x45, 16), (0x52, 17), (0x35, 18), (0x54, 19), (0x36, 20), (0x59, 21), (0x37, 22), (0x55, 23), (0x49, 24), (0x39, 25), (0x4F, 26), (0x30, 27)
+]
+
+/// Turns pressed keys of the computer into those of a piano.
+pub fn Editor.piano_keys(mut e: Editor, keys: engine.Keys) {
+    let now: Vec<i32> = []
+    if e.studio.rack.keys_on && !keys.held(gles.KEY_CONTROL) {
+        for p in PIANO_KEYS {
+            let n = 48 + p.1 + e.studio.rack.octave * 12
+            if keys.held(gles.key_of(p.0)) && !now.contains(n) { now.push(n) }
+        }
+    }
+    for n in now { if !e.studio.rack.down.contains(n) { e.studio.rack.touches.push(.Down { key: n, loud: 0.8 }) } }
+    for n in e.studio.rack.down { if !now.contains(n) { e.studio.rack.touches.push(.Up { key: n }) } }
+    e.studio.rack.down = move now
+}
+
+/// Where the music is now, in ticks, or below zero.
+priv fn Editor.tick_now(e: Editor) -> f32 {
+    if !e.studio.music.playing || e.studio.at < 0.0 { return -1.0 }
+    let t = ((e.studio.at / 44100.0).to_f32() - LATE) / e.studio.music.song.tick_seconds()
+    if t < 0.0 { if e.studio.music.song.loops { t + e.studio.music.song.ticks().to_f32() } else { 0.0 } } else { t }
+}
+
+/// Playing by hand.
+priv fn Editor.hands(mut e: Editor, mut audio: engine.Audio, dt: f32) needs { rack.Plugins, rack.Keyboards, sound.Mixer, std.sys.Fs } {
+    e.studio.rack.boards_age += dt
+    if e.studio.rack.boards_age > 2.0 {
+        e.studio.rack.boards_age = 0.0
+        let n = rack.Keyboards.look().to_u64()
+        if n > e.studio.rack.boards {
+            let all = rack.keyboards()
+            if !all.is_empty() { e.say("Подключена клавиатура ${all[all.len() - 1]}. Играй, звучит выбранная дорожка") }
+        }
+        e.studio.rack.boards = n
+    }
+    while rack.next_touch() is .Some(t) { e.studio.rack.touches.push(t) }
+    let k = e.studio.music.lane
+    if e.studio.mode != 2 || k >= e.studio.music.song.tracks.len() {
+        e.studio.rack.touches = []
+        return
+    }
+    let tool = e.studio.music.song.tracks[k].tool.clone()
+    if tool != e.studio.rack.tones_of {
+        audio.drop_tones()
+        e.studio.rack.tones_of = tool.clone()
+    }
+    let drums = tool.way is .Drums
+    let armed = e.studio.rack.keys_on || e.studio.rack.boards > 0
+    for t in std.mem.replace(mut e.studio.rack.touches, []) {
+        match t {
+            .Down { key, loud } => {
+                let n = if drums { 36 + key % 12 } else { std.num.max(12, std.num.min(key, 119)) }
+                e.studio.rack.last_key = n
+                if !audio.has_tone(n) { e.make_tone(mut audio, tool, n) }
+                let voice = audio.strike(n, 0.15 + loud * 0.75)
+                let at = if e.studio.rack.writing { e.tick_now() } else { -1.0 }
+                e.studio.rack.pressed.push(Pressed { key, voice, loud, at })
+            }
+            .Up { key } => {
+                for i in 0..e.studio.rack.pressed.len() {
+                    if e.studio.rack.pressed[i].key != key || e.studio.rack.pressed[i].free || e.studio.rack.pressed[i].waits { continue }
+                    if e.studio.rack.pedal { e.studio.rack.pressed[i].waits = true } else { e.let_go(i) }
+                }
+            }
+            .Pedal { down } => {
+                e.studio.rack.pedal = down
+                if !down { for i in 0..e.studio.rack.pressed.len() { if e.studio.rack.pressed[i].waits { e.let_go(i) } } }
+            }
+            .Wheel { .. } => {}
+        }
+    }
+    // Voices that were let go fade away; drums sound to their end.
+    let kept: Vec<Pressed> = []
+    let fade = std.f32.clamp(if tool.way is .Plugin { 0.35 } else { tool.release }, 0.03, 4.0)
+    for p in move std.mem.replace(mut e.studio.rack.pressed, []) {
+        if !p.free {
+            kept.push(move p)
+            continue
+        }
+        if drums { continue }
+        p.left -= dt / fade
+        if p.voice >= 0 {
+            if p.left <= 0.0 { sound.Mixer.stop(p.voice) } else { sound.Mixer.volume(p.voice, (0.15 + p.loud * 0.75) * p.left * p.left) }
+        }
+        if p.left > 0.0 { kept.push(move p) }
+    }
+    e.studio.rack.pressed = move kept
+    // Notes near the last one are made ready, one in a frame, so that none comes late.
+    if armed && e.studio.rack.bake is .None && !e.studio.music.wants {
+        for d in 0..26i32 {
+            let made = false
+            for n in [e.studio.rack.last_key + d, e.studio.rack.last_key - d] {
+                if made || (drums && (n < 36 || n > 47)) || n < 12 || n > 119 || audio.has_tone(n) { continue }
+                e.make_tone(mut audio, tool, n)
+                made = true
+            }
+            if made { break }
+        }
+    }
+    if e.studio.rack.writing && !e.studio.music.playing && !e.studio.music.wants { e.stop_writing() }
+}
+
+priv fn Editor.make_tone(mut e: Editor, mut audio: engine.Audio, tool: engine.Tool, n: i32) needs { rack.Plugins, sound.Mixer, std.sys.Fs } {
+    let t = engine.Tape {}
+    if tool.way is .Plugin {
+        let h = e.hold_plug(slot_of(e.studio.music.lane, 0))
+        let key = std.num.max(0, std.num.min(n + tool.octave * 12, 127))
+        let long = (LONG_TONE * 44100.0).to_i32()
+        if h != 0 { if through(h, t, [0, key, 1, 100, long - 4410, key, 0, 0], long.to_u64(), e.studio.music.song.speed) is .Some(x) { t = move x } }
+    } else {
+        let file: Option<engine.Tape> = if tool.way is .File { e.song_file(tool.file) } else { .None }
+        // It is read in this frame and used in the next one.
+        if !e.studio.music.asks.is_empty() { return }
+        t.left = tool.note(n.to_f32(), LONG_TONE, 0.8, file)
+    }
+    no_tail(mut t, 0)
+    let g = 1.0f32
+    let clip = if t.len() == 0 { sound.Clip { samples: [], channels: 1, rate: 44100 } } else {
+        t.scale(g)
+        t.to_clip()
+    }
+    audio.put_tone(n, clip)
+}
+
+/// A key goes up: its sound fades, and its note is written down when music is being written.
+priv fn Editor.let_go(mut e: Editor, i: u64) {
+    e.studio.rack.pressed[i].free = true
+    let at = e.studio.rack.pressed[i].at
+    e.studio.rack.pressed[i].at = -1.0
+    if at < 0.0 || !e.studio.rack.writing { return }
+    let end = e.tick_now()
+    let (key, loud) = (e.studio.rack.pressed[i].key, e.studio.rack.pressed[i].loud)
+    e.write_note(key, loud, at, end)
+}
+
+priv fn Editor.write_note(mut e: Editor, key: i32, loud: f32, at: f32, end: f32) {
+    let k = e.studio.music.lane
+    let all = e.studio.music.song.ticks()
+    if k >= e.studio.music.song.tracks.len() { return }
+    let long = end - at
+    // The music has begun again while the key was down.
+    if long < 0.0 { long += all.to_f32() }
+    let snap = SNAPS[e.studio.music.snap].0
+    let from = std.f32.round(at).to_i32()
+    let size = std.num.max(std.f32.round(long).to_i32(), 1)
+    if e.studio.rack.on_grid {
+        from = std.f32.round(at / snap.to_f32()).to_i32() * snap
+        size = std.num.max(std.f32.round(long / snap.to_f32()).to_i32() * snap, snap)
+    }
+    from = from % all
+    let drums = e.studio.music.song.tracks[k].tool.way is .Drums
+    let n = if drums { 36 + key % 12 } else { std.num.max(12, std.num.min(key, 119)) }
+    if drums { size = snap }
+    // The same note again in the next round takes the place of the old one.
+    let others: Vec<engine.Note> = []
+    for x in e.studio.music.song.tracks[k].notes { if x.key != n || x.at != from { others.push(x) } }
+    e.studio.music.song.tracks[k].notes = move others
+    e.studio.music.song.tracks[k].notes.push(engine.Note { at: from, long: std.num.min(size, all - from), key: n, loud: std.f32.round(loud * 100.0) / 100.0 })
+}
+
+pub fn Editor.start_writing(mut e: Editor) {
+    e.studio.rack.writing = true
+    if e.studio.rack.boards == 0 { e.studio.rack.keys_on = true }
+    e.studio.music.playing = false
+    e.studio.music.left = 0.0
+    e.studio.music.wants = true
+    e.say("Играй. Нажми «Стоп», когда хватит")
+}
+
+pub fn Editor.stop_writing(mut e: Editor) {
+    // Keys that are still down are written as they are.
+    for i in 0..e.studio.rack.pressed.len() { if !e.studio.rack.pressed[i].free { e.let_go(i) } }
+    e.studio.rack.writing = false
+    e.studio.music.playing = false
+    e.studio.music.wants = false
+    e.studio.wishes.push(.Stop)
+    e.show_notes()
+    e.say("Записано. Ctrl+Z уберёт")
+}
+
+/// Clicks of a metronome over the music, for the one who plays along.
+pub fn with_clicks(s: engine.Song, mix: engine.Tape) -> engine.Tape {
+    let t = mix.twin()
+    t.to_stereo()
+    let beat = s.tick_seconds() * engine.TICKS.to_f32() * 44100.0
+    for b in 0..s.bars * s.beats {
+        let from = (b.to_f32() * beat).to_u64()
+        let hz: f32 = if b % s.beats == 0 { 1760.0 } else { 1100.0 }
+        for i in 0..1800 {
+            if from + i >= t.left.len() { break }
+            let v = std.f32.sin(i.to_f32() * hz * std.f32.TAU / 44100.0) * 0.35 * (1.0 - i.to_f32() / 1800.0)
+            t.left[from + i] = std.f32.clamp(t.left[from + i] + v, -1.0, 1.0)
+            t.right[from + i] = std.f32.clamp(t.right[from + i] + v, -1.0, 1.0)
+        }
+    }
+    t
+}
+
+// --- Choosing and showing ----------------------------------------------------------------------------
+
+pub fn Editor.ask_plug(mut e: Editor, slot: u64) {
+    e.studio.rack.choosing = .Some(slot)
+    e.studio.rack.looks = ""
+    e.studio.rack.find = ""
+    e.studio.rack.scroll = 0
+    e.studio.rack.asked = false
+}
+
+priv fn Editor.choose_plug(mut e: Editor, file: str, which: i32, name: str, instrument: bool) {
+    let .Some(slot) = e.studio.rack.choosing else { return }
+    if slot != WAVE_SLOT && slot % 100 == 0 && !instrument {
+        e.say("$name: это эффект, а не инструмент. Добавь его дорожке ниже")
+        return
+    }
+    if (slot == WAVE_SLOT || slot % 100 > 0) && instrument {
+        e.say("$name: это инструмент, а не эффект")
+        return
+    }
+    e.put_plug(slot, engine.Plug { file: file.clone(), which, name: name.clone() })
+    if slot != WAVE_SLOT && slot % 100 == 0 { e.studio.music.song.tracks[slot / 100].name = name.clone() }
+    e.studio.rack.choosing = .None
+    e.studio.rack.show = .Some(slot)
+}
+
+/// The list of plugins over the middle of the studio. Answers whether it is there.
+pub fn Editor.plug_list(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32, h: f32, wheel: i32) -> bool {
+    if e.studio.rack.choosing is .None { return false }
+    u.rect(x, y, w, h, engine.gray(0.05))
+    u.text(x + 16.0, y + 12.0, if e.studio.rack.looks.is_empty() { "Плагины VST3 и CLAP" } else { "Что в файле ${file_name(e.studio.rack.looks)}" }, engine.TEXT)
+    if u.button(x + w - 96.0, y + 10.0, 84.0, "Закрыть", false) {
+        if e.studio.rack.looks.is_empty() { e.studio.rack.choosing = .None } else { e.studio.rack.looks = "" }
+        return true
+    }
+    e.studio.rack.find = u.long_field(5170, x + 16.0, y + 42.0, std.f32.min(w - 32.0, 420.0), e.studio.rack.find)
+    if e.studio.rack.find.is_empty() && u.typing != 5170 { u.text(x + 26.0, y + 45.0, "Найти", engine.DIM) }
+    let want = engine.recased(e.studio.rack.find, false)
+    // Lines: what is seen, what stands beside it, and which one it is.
+    let rows: Vec<(str, str, u64, bool)> = []
+    if e.studio.rack.looks.is_empty() {
+        for i in 0..e.studio.rack.files.len() {
+            let f = e.studio.rack.files[i]
+            if want.is_empty() || engine.recased(file_name(f), false).contains(want) { rows.push((plug_stem(f), if engine.recased(f, false).ends_with(".clap") { "CLAP" } else { "VST3" }, i, false)) }
+        }
+    } else {
+        for d in e.studio.rack.inside { for i in 0..d.1.len() {
+            if want.is_empty() || engine.recased(d.1[i].name, false).contains(want) { rows.push((d.1[i].name.clone(), if d.1[i].instrument { "инструмент" } else { "эффект" }, i, d.1[i].instrument)) }
+        } }
+    }
+    let top = y + 78.0
+    let fit = std.f32.max((h - 78.0 - 40.0) / 28.0, 1.0).to_u64()
+    if u.over(x, y, w, h) {
+        if wheel > 0 { e.studio.rack.scroll -= std.num.min(e.studio.rack.scroll, 3) }
+        if wheel < 0 { e.studio.rack.scroll += 3 }
+    }
+    e.studio.rack.scroll = std.num.min(e.studio.rack.scroll, if rows.len() > fit { rows.len() - fit } else { 0 })
+    if rows.is_empty() { u.text(x + 16.0, top, if e.studio.rack.files.is_empty() { "Плагинов не нашлось" } else { "Ничего похожего" }, engine.DIM) }
+    let chosen: Option<u64> = .None
+    for r in 0..std.num.min(fit, rows.len()) {
+        let row = rows[r + e.studio.rack.scroll]
+        let ry = top + r.to_f32() * 28.0
+        let hot = u.active == 0 && u.over(x + 8.0, ry, w - 16.0, 27.0)
+        if hot { u.box(x + 8.0, ry, w - 16.0, 27.0, 4.0, engine.HOVER, engine.HOVER) }
+        u.text(x + 16.0, ry + 2.0, engine.shortened(row.0, w - 160.0), engine.TEXT)
+        u.text(x + w - 120.0, ry + 2.0, row.1, engine.DIM)
+        if hot && u.pressed {
+            u.active = 1
+            chosen = .Some(row.2)
+        }
+    }
+    u.text(x + 16.0, y + h - 30.0, "Свои клади в папку plugins рядом с editor.exe, общие Windows находятся сами", engine.DIM)
+    if w > 760.0 && u.button(x + w - 146.0, y + h - 34.0, 134.0, "Открыть папку", false) { e.wants = .Some(Wanted { path: "$ENGINE_DIR/plugins", folder: true }) }
+    if chosen is .Some(i) {
+        if e.studio.rack.looks.is_empty() { e.studio.rack.look_now = e.studio.rack.files[i].clone() } else {
+            let file = e.studio.rack.looks.clone()
+            let name = e.studio.rack.inside[0].1[i].name.clone()
+            let kind = e.studio.rack.inside[0].1[i].instrument
+            e.choose_plug(file, i.to_i32(), name, kind)
+        }
+    }
+    true
+}
+
+/// The buttons of one plugin and, when they are asked for, its knobs.
+pub fn Editor.plug_rows(mut e: Editor, mut u: engine.Ui, slot: u64, x: f32, mut y: f32) {
+    let half = u.half()
+    if u.button(x, y, half, "Окно плагина", false) { e.studio.rack.show = .Some(slot) }
+    let on = e.studio.rack.knobs_of == .Some(slot)
+    if u.button(x + half + 4.0, y, half, "Ручки", on) {
+        e.studio.rack.knobs_of = if on { .None } else { .Some(slot) }
+        e.studio.rack.knobs = []
+        e.studio.rack.knobs_from = 0
+        e.studio.rack.knobs_find = ""
+        e.studio.rack.knobs_age = 9.0
+    }
+    y += 32.0
+    if !on { return }
+    let find = u.field(5171, x, y, u.wide - 68.0, e.studio.rack.knobs_find)
+    if find.is_empty() && u.typing != 5171 { u.text(x + 9.0, y + 2.0, "Найти ручку", engine.DIM) }
+    if find != e.studio.rack.knobs_find {
+        e.studio.rack.knobs_find = find
+        e.studio.rack.knobs_from = 0
+        e.studio.rack.knobs_age = 9.0
+    }
+    if u.button(x + u.wide - 62.0, y, 30.0, "<", false) && e.studio.rack.knobs_from > 0 {
+        e.studio.rack.knobs_from -= std.num.min(12, e.studio.rack.knobs_from)
+        e.studio.rack.knobs_age = 9.0
+    }
+    if u.button(x + u.wide - 30.0, y, 30.0, ">", false) && e.studio.rack.knobs.len() == 12 {
+        e.studio.rack.knobs_from += 12
+        e.studio.rack.knobs_age = 9.0
+    }
+    y += 32.0
+    for i in 0..e.studio.rack.knobs.len() {
+        let k = e.studio.rack.knobs[i].0
+        let n = e.studio.rack.knobs[i].1.clone()
+        let v = u.slide(5180 + i, x, y, u.wide, engine.shortened("${n.name}: ${n.words}", u.wide - 20.0), n.at)
+        if std.f32.abs(v - n.at) > 0.0005 {
+            e.studio.rack.knobs[i].1.at = v
+            e.studio.rack.turns.push((k, v))
+        }
+        y += 30.0
+    }
+}
+
+test "what is played by hand is written on the grid" {
+    provide { std.sys.MemFs } {
+        for g in GOODS { std.sys.Fs.make_dir_all(g.folder())? }
+        let e = Editor.new(engine.Scene.new_3d())
+        e.studio.music.song = engine.Song { bars: 2, tracks: [engine.Lane {}, engine.Lane { tool: engine.ready_tool(15) }] }
+        // A quarter of a beat is six ticks.
+        e.write_note(60, 0.777, 5.0, 17.0)
+        assert e.studio.music.song.tracks[0].notes == [engine.Note { at: 6, long: 12, key: 60, loud: 0.78 }]
+        // The same key at the same time takes its place, also when the music has come round.
+        e.write_note(60, 0.5, 190.0, 6.0)
+        e.write_note(60, 0.5, 7.0, 13.0)
+        assert e.studio.music.song.tracks[0].notes.len() == 2 && e.studio.music.song.tracks[0].notes[0].at == 0 && e.studio.music.song.tracks[0].notes[1].long == 6
+        e.studio.rack.on_grid = false
+        e.write_note(64, 0.5, 31.4, 40.0)
+        assert e.studio.music.song.tracks[0].notes[2].at == 31 && e.studio.music.song.tracks[0].notes[2].long == 9
+        e.studio.music.lane = 1
+        e.write_note(62, 0.5, 31.4, 40.0)
+        assert e.studio.music.song.tracks[1].notes[0].key == 38
+        // Notes go into a file and come back as another piece.
+        std.sys.Fs.write("notes.mid", engine.write_midi(e.studio.music.song))?
+        e.take_midi("notes.mid")
+        assert e.studio.music.name == "notes" && e.studio.music.song.tracks.len() == 2 && engine.song_names() == ["notes"]
+        e.take_midi("notes.mid")
+        assert e.studio.music.name == "notes 2"
+    }
+}
+
+test "plugins keep their places and their state" {
+    let e = Editor.new(engine.Scene.new_3d())
+    e.studio.music.song.tracks = [engine.Lane {}]
+    assert e.plug_at(slot_of(0, 0)) is .None && e.plug_at(slot_of(0, 1)) is .None
+    e.studio.rack.choosing = .Some(slot_of(0, 0))
+    e.choose_plug("a/b/Reverb.vst3", 0, "Reverb", false)
+    assert e.plug_at(slot_of(0, 0)) is .None
+    e.studio.rack.choosing = .Some(slot_of(0, 1))
+    e.choose_plug("a/b/Reverb.vst3", 3, "Reverb", false)
+    e.studio.rack.choosing = .Some(slot_of(0, 0))
+    e.choose_plug("a/Piano.clap", 0, "Piano", true)
+    assert e.studio.music.song.tracks[0].name == "Piano" && plugged(e.studio.music.song.tracks[0])
+    assert e.plug_at(slot_of(0, 1)) == .Some(engine.Plug { file: "a/b/Reverb.vst3", which: 3, name: "Reverb" })
+    assert plug_stem("a/b/Reverb.vst3") == "Reverb" && std.enc.base64_decode_vec(std.bytes.of_str(packed_state([1, 2, 250])), .Standard)? == [1, 2, 250]
+}

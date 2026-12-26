@@ -1,0 +1,80 @@
+{
+ "length": 6.0,
+ "bars": true,
+ "skip": true,
+ "holds": true,
+ "scene": "demo14",
+ "once": true,
+ "keys": [
+  {
+   "time": 0.0,
+   "kind": "Fade",
+   "number": 1.0,
+   "way": 0
+  },
+  {
+   "time": 1.2,
+   "kind": "Fade",
+   "number": 0.0,
+   "way": 0
+  },
+  {
+   "time": 0.0,
+   "kind": "Camera",
+   "place": {
+    "x": 16,
+    "y": 9,
+    "z": 18
+   },
+   "turn": {
+    "x": -22,
+    "y": 42,
+    "z": 0
+   },
+   "number": 55,
+   "object": "",
+   "way": 0
+  },
+  {
+   "time": 3.2,
+   "kind": "Camera",
+   "place": {
+    "x": 4,
+    "y": 5,
+    "z": 14
+   },
+   "turn": {
+    "x": -16,
+    "y": 12,
+    "z": 0
+   },
+   "number": 55,
+   "object": "",
+   "way": 0
+  },
+  {
+   "time": 6.0,
+   "kind": "Camera",
+   "place": {
+    "x": 0,
+    "y": 2.6,
+    "z": 13.6
+   },
+   "turn": {
+    "x": -8,
+    "y": 0,
+    "z": 0
+   },
+   "number": 63,
+   "object": "",
+   "way": 0
+  },
+  {
+   "time": 0.8,
+   "kind": "Words",
+   "word": "#c_start",
+   "who": "",
+   "long": 4.6
+  }
+ ]
+}

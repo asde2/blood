@@ -1,0 +1,281 @@
+/// Painting tile maps: the tileset in the panel, and the brushes in the scene.
+namespace editor
+
+@derive(Copy, Eq, Show)
+pub enum TileTool {
+    Paint
+    Erase
+    Fill
+    Frame
+}
+
+@derive(Copy)
+pub struct Sheet {
+    pub texture: gles.Texture
+    pub width: f32
+    pub height: f32
+}
+
+pub struct TilePad {
+    pub tool: TileTool = .Paint
+    /// The chosen part of the tileset: its first tile and how many there are.
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub wide: i32 = 1
+    pub tall: i32 = 1
+    /// Where choosing in the tileset or a frame in the scene began.
+    priv held: Option<(i32, i32)> = .None
+    priv frame: Option<(i32, i32)> = .None
+    priv last: Option<(i32, i32)> = .None
+    /// Cells are painted in steps of the chosen part, counted from here.
+    priv origin_x: i32 = 0
+    priv origin_y: i32 = 0
+    pub sheet: Option<Sheet> = .None
+}
+
+priv fn size_of(n: i32) -> i32 { if n < 0 { -n } else { n } }
+
+/// Division down, also for numbers below 0, and what is left.
+priv fn whole_part(a: i32, b: i32) -> i32 { if a >= 0 { a / b } else { -((-a + b - 1) / b) } }
+
+priv fn wrapped(a: i32, b: i32) -> i32 { a - whole_part(a, b) * b }
+
+/// Every cell between two, without gaps.
+priv fn cells_between(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let dx = b.0 - a.0
+    let dy = b.1 - a.1
+    let steps = std.num.max(std.num.max(size_of(dx), size_of(dy)), 1)
+    let out: Vec<(i32, i32)> = []
+    for k in 0i32..steps + 1 {
+        let t = k.to_f32() / steps.to_f32()
+        out.push((a.0 + std.f32.round(dx.to_f32() * t).to_i32(), a.1 + std.f32.round(dy.to_f32() * t).to_i32()))
+    }
+    out
+}
+
+/// The tile of the chosen part for a cell `i` to the right and `j` down from where it begins.
+priv fn TilePad.tile(t: TilePad, cols: i32, i: i32, j: i32) -> i32 { (t.y + wrapped(j, t.tall)) * cols + t.x + wrapped(i, t.wide) }
+
+/// Puts the chosen part, or nothing, with its lower left cell at a cell.
+pub fn Editor.stamp_tiles(mut e: Editor, i: u64, cols: i32, x: i32, y: i32, erase: bool) {
+    let wide = e.pad.wide
+    let tall = e.pad.tall
+    for b in 0i32..tall {
+        for a in 0i32..wide { let _ = e.scene.entities[i].tiles.set(x + a, y + b, if erase { -1 } else { e.pad.tile(cols, a, tall - 1 - b) }) }
+    }
+}
+
+/// Fills a frame of cells with the chosen part, repeated.
+pub fn Editor.frame_tiles(mut e: Editor, i: u64, cols: i32, a: (i32, i32), b: (i32, i32), erase: bool) {
+    let left = std.num.min(a.0, b.0)
+    let right = std.num.max(a.0, b.0)
+    let low = std.num.min(a.1, b.1)
+    let top = std.num.max(a.1, b.1)
+    if (right - left).to_i64() * (top - low).to_i64() > 250_000 { return }
+    for y in low..top + 1 {
+        for x in left..right + 1 { let _ = e.scene.entities[i].tiles.set(x, y, if erase { -1 } else { e.pad.tile(cols, x - left, top - y) }) }
+    }
+}
+
+/// The tileset and its tools in the panel of a map.
+pub fn Editor.tile_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    u.text(x, y + 3.0, "Тайлсет", engine.DIM)
+    let next = e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Pictures, e.scene.entities[i].texture)
+    y += 30.0
+    if next is .Some(name) {
+        e.scene.entities[i].texture = name
+        e.pad.sheet = .None
+        e.pad.x = 0
+        e.pad.y = 0
+    }
+    u.text(x, y + 2.0, "Плитка, пикселей", engine.DIM)
+    let size = u.whole(5201, x + u.wide - 84.0, y, 84.0, e.scene.entities[i].tiles.size, 1, 1024)
+    y += 28.0
+    u.text(x, y + 2.0, "Зазор, пикселей", engine.DIM)
+    let gap = u.whole(5202, x + u.wide - 84.0, y, 84.0, e.scene.entities[i].tiles.gap, 0, 64)
+    y += 32.0
+    if size != e.scene.entities[i].tiles.size || gap != e.scene.entities[i].tiles.gap {
+        e.scene.entities[i].tiles.size = size
+        e.scene.entities[i].tiles.gap = gap
+        e.pad.x = 0
+        e.pad.y = 0
+        e.pad.wide = 1
+        e.pad.tall = 1
+    }
+    let tools: [(TileTool, str); 4] = [(.Paint, "Кисть"), (.Erase, "Ластик"), (.Fill, "Заливка"), (.Frame, "Рамка")]
+    for k in 0..4 {
+        let (tool, title) = tools[k]
+        if u.button(x + (k % 2).to_f32() * (u.half() + 4.0), y + (k / 2).to_f32() * 30.0, u.half(), title, e.brush && e.pad.tool == tool) {
+            // The same button again ends painting.
+            e.brush = !(e.brush && e.pad.tool == tool)
+            e.pad.tool = tool
+            e.pad.frame = .None
+        }
+    }
+    y += 64.0
+    let .Some(sheet) = e.pad.sheet else {
+        u.text(x, y, "Выбери картинку тайлсета", engine.DIM)
+        y += 26.0
+        return
+    }
+    let map = e.scene.entities[i].tiles.clone()
+    let cols = map.count_in(sheet.width)
+    let rows = map.count_in(sheet.height)
+    let k = std.f32.min(u.wide / sheet.width, 4.0)
+    let w = sheet.width * k
+    let h = sheet.height * k
+    u.box(x - 1.0, y - 1.0, w + 2.0, h + 2.0, 0.0, engine.gray(0.02), engine.EDGE)
+    u.picture(sheet.texture, x, y, w, h, [0.0, 0.0, 1.0, 1.0], engine.gray(1.0))
+    let step = (map.size + map.gap).to_f32() * k
+    let side = map.size.to_f32() * k
+    if step >= 6.0 {
+        let c = engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.35 }
+        for q in 1i32..cols { u.rect(x + q.to_f32() * step - map.gap.to_f32() * k * 0.5, y, 1.0, h, c) }
+        for q in 1i32..rows { u.rect(x, y + q.to_f32() * step - map.gap.to_f32() * k * 0.5, w, 1.0, c) }
+    }
+    // Tiles one walks through have a ring.
+    for t in map.open {
+        let cx = x + (t % cols).to_f32() * step + side * 0.5
+        let cy = y + (t / cols).to_f32() * step + side * 0.5
+        u.box(cx - 4.0, cy - 4.0, 8.0, 8.0, 4.0, engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 }, engine.gray(0.95))
+    }
+    let over = u.over(x, y, w, h)
+    let cell = (std.f32.clamp(std.f32.floor((u.mouse_x - x) / step), 0.0, (cols - 1).to_f32()).to_i32(), std.f32.clamp(std.f32.floor((u.mouse_y - y) / step), 0.0, (rows - 1).to_f32()).to_i32())
+    if over && u.pressed && u.active == 0 {
+        u.active = 5200
+        e.pad.held = .Some(cell)
+        if !e.brush || e.pad.tool is .Erase {
+            e.brush = true
+            e.pad.tool = .Paint
+        }
+    }
+    if u.active == 5200 && u.down {
+        if e.pad.held is .Some(from) {
+            e.pad.x = std.num.min(from.0, cell.0)
+            e.pad.y = std.num.min(from.1, cell.1)
+            e.pad.wide = size_of(from.0 - cell.0) + 1
+            e.pad.tall = size_of(from.1 - cell.1) + 1
+        }
+    }
+    if over && e.right_pressed {
+        let before = e.scene.clone()
+        let tile = cell.1 * cols + cell.0
+        let open: Vec<i32> = []
+        for t in map.open { if t != tile { open.push(t) } }
+        if open.len() == map.open.len() { open.push(tile) }
+        e.scene.entities[i].tiles.open = move open
+        e.commit(move before)
+    }
+    let px = x + e.pad.x.to_f32() * step
+    let py = y + e.pad.y.to_f32() * step
+    let none = engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.10 }
+    u.box(px - 1.0, py - 1.0, e.pad.wide.to_f32() * step + 2.0, e.pad.tall.to_f32() * step + 2.0, 2.0, none, engine.gray(1.0))
+    y += h + 8.0
+    let shown = if over { cell.1 * cols + cell.0 } else { e.pad.y * cols + e.pad.x }
+    u.text(x, y, "Плитка $shown, всего ${cols * rows}", engine.DIM)
+    y += 20.0
+    for line in ["Веди, чтобы взять несколько сразу.", "Правая кнопка: через плитку можно", "пройти, на ней будет кружок."] {
+        u.text(x, y, line, engine.gray(0.40))
+        y += 18.0
+    }
+    y += 10.0
+}
+
+/// Painting in the scene. `erase` is Shift, `take` is Ctrl: it picks up the tile under the mouse.
+pub fn Editor.tile_work(mut e: Editor, mut u: engine.Ui, p: Projector, ray: engine.Ray, i: u64, free: bool, erase: bool, take: bool) {
+    let .Some(sheet) = e.pad.sheet else { return }
+    let cols = e.scene.entities[i].tiles.count_in(sheet.width)
+    let pose = e.scene.entities[i].pose()
+    let down = ray.dir.dot(pose.axes[2])
+    if std.f32.abs(down) < 0.0001 { return }
+    let t = pose.position.sub(ray.origin).dot(pose.axes[2]) / down
+    let cell = engine.tile_cell(pose, ray.at(t))
+    let wipe = erase || e.pad.tool is .Erase
+    let started = free && u.pressed && u.active == 0
+    let from = cell
+    let to = cell
+    if e.pad.frame is .Some(f) { from = f } else if !(e.pad.tool is .Fill | .Frame) && !take { to = (cell.0 + e.pad.wide - 1, cell.1 + e.pad.tall - 1) }
+    if t > 0.0 && (free || !(e.pad.frame is .None)) {
+        let a = (std.num.min(from.0, to.0), std.num.min(from.1, to.1))
+        let b = (std.num.max(from.0, to.0) + 1, std.num.max(from.1, to.1) + 1)
+        let c = if wipe { engine.RED } else { engine.gray(1.0) }
+        let q: [engine.Vec3; 4] = [
+            engine.cell_place(pose, a.0.to_f32(), a.1.to_f32()), engine.cell_place(pose, b.0.to_f32(), a.1.to_f32())
+            engine.cell_place(pose, b.0.to_f32(), b.1.to_f32()), engine.cell_place(pose, a.0.to_f32(), b.1.to_f32())
+        ]
+        // The tiles themselves, a little see-through, where the picture lies straight.
+        if e.camera.flat > 0.0 && !wipe && !take && e.pad.frame is .None && (e.pad.tool is .Paint) {
+            if p.point(q[3]) is .Some(corner) {
+                if p.point(q[1]) is .Some(other) {
+                    let map = e.scene.entities[i].tiles.clone()
+                    let first = map.part(e.pad.y * cols + e.pad.x, sheet.width, sheet.height)
+                    let step = (map.size + map.gap).to_f32()
+                    let wide = (e.pad.wide.to_f32() * step - map.gap.to_f32()) / sheet.width
+                    let tall = (e.pad.tall.to_f32() * step - map.gap.to_f32()) / sheet.height
+                    u.picture(sheet.texture, corner.x, corner.y, other.x - corner.x, other.y - corner.y, [first[0], first[1], wide, tall], engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.6 })
+                }
+            }
+        }
+        for k in 0..4 { world_line(mut u, p, q[k], q[(k + 1) % 4], 1.5, c) }
+    }
+    if !u.down {
+        if e.pad.frame is .Some(f) { e.frame_tiles(i, cols, f, cell, wipe) }
+        e.pad.frame = .None
+        e.pad.last = .None
+        return
+    }
+    if take {
+        if started {
+            let tile = e.scene.entities[i].tiles.get(cell.0, cell.1)
+            if tile >= 0 {
+                e.pad.x = tile % cols
+                e.pad.y = tile / cols
+                e.pad.wide = 1
+                e.pad.tall = 1
+                e.pad.tool = .Paint
+            }
+        }
+        return
+    }
+    if e.pad.tool is .Fill {
+        if started { e.scene.entities[i].tiles.fill(cell.0, cell.1, if wipe { -1 } else { e.pad.tile(cols, 0, 0) }) }
+        return
+    }
+    if e.pad.tool is .Frame {
+        if started { e.pad.frame = .Some(cell) }
+        return
+    }
+    if started {
+        e.pad.origin_x = cell.0
+        e.pad.origin_y = cell.1
+    }
+    if u.active != 0 || (!started && e.pad.last is .None) { return }
+    for (x, y) in cells_between(e.pad.last ?? cell, cell) {
+        // A part of several tiles is laid side by side, not over itself.
+        let sx = e.pad.origin_x + whole_part(x - e.pad.origin_x, e.pad.wide) * e.pad.wide
+        let sy = e.pad.origin_y + whole_part(y - e.pad.origin_y, e.pad.tall) * e.pad.tall
+        e.stamp_tiles(i, cols, sx, sy, wipe)
+    }
+    e.pad.last = .Some(cell)
+}
+
+test "parts of a tileset are stamped and framed" {
+    let e = Editor.new(engine.Scene.new())
+    e.scene.view = .Flat
+    e.add(.Tiles)
+    let i = e.selected ?? 0
+    assert e.brush && e.scene.entities[i].shape is .Tiles
+    e.pad.x = 1
+    e.pad.y = 0
+    e.pad.wide = 2
+    e.pad.tall = 2
+    e.stamp_tiles(i, 4, 10, 5, false)
+    // The upper row of the picture is up in the scene too.
+    assert e.scene.entities[i].tiles.get(10, 6) == 1 && e.scene.entities[i].tiles.get(11, 6) == 2
+    assert e.scene.entities[i].tiles.get(10, 5) == 5 && e.scene.entities[i].tiles.get(11, 5) == 6
+    e.frame_tiles(i, 4, (3, 3), (0, 0), false)
+    assert e.scene.entities[i].tiles.get(0, 3) == 1 && e.scene.entities[i].tiles.get(3, 0) == 6
+    e.frame_tiles(i, 4, (-100, -100), (100, 100), true)
+    assert e.scene.entities[i].tiles.blocks().is_empty()
+    assert cells_between((0, 0), (3, 1)).len() == 4
+}

@@ -1,0 +1,239 @@
+{
+ "wide": 1280,
+ "high": 720,
+ "scenes": "",
+ "mouse": true,
+ "dark": 0.5,
+ "enter": 2,
+ "seconds": 0.2,
+ "widgets": [
+  {
+   "id": 1,
+   "kind": "Panel",
+   "name": "окно",
+   "x": 0,
+   "y": 0,
+   "w": 620,
+   "h": 440,
+   "across": "Middle",
+   "along": "Middle",
+   "color": {
+    "x": 0.07,
+    "y": 0.07,
+    "z": 0.08
+   },
+   "round": 16,
+   "shade": 0.8,
+   "edge": 1,
+   "edge_color": {
+    "x": 0.32,
+    "y": 0.32,
+    "z": 0.34
+   },
+   "text": ""
+  },
+  {
+   "id": 2,
+   "parent": 1,
+   "kind": "Words",
+   "name": "заголовок",
+   "x": 0,
+   "y": 22,
+   "w": 500,
+   "h": 52,
+   "across": "Middle",
+   "size": 40,
+   "text": "#settings"
+  },
+  {
+   "id": 3,
+   "parent": 1,
+   "kind": "Words",
+   "name": "сsounds",
+   "x": 40,
+   "y": 100,
+   "w": 200,
+   "h": 36,
+   "align": 0,
+   "size": 24,
+   "text": "#sounds"
+  },
+  {
+   "id": 4,
+   "parent": 1,
+   "kind": "Slider",
+   "name": "sounds",
+   "x": 250,
+   "y": 110,
+   "w": 320,
+   "h": 16,
+   "round": 8,
+   "value": "Settings.effectsVolume",
+   "least": 0,
+   "most": 1,
+   "color": {
+    "x": 0.16,
+    "y": 0.16,
+    "z": 0.18
+   },
+   "hot": {
+    "x": 0.4,
+    "y": 0.62,
+    "z": 0.98
+   }
+  },
+  {
+   "id": 5,
+   "parent": 1,
+   "kind": "Words",
+   "name": "сmusic",
+   "x": 40,
+   "y": 152,
+   "w": 200,
+   "h": 36,
+   "align": 0,
+   "size": 24,
+   "text": "#music"
+  },
+  {
+   "id": 6,
+   "parent": 1,
+   "kind": "Slider",
+   "name": "music",
+   "x": 250,
+   "y": 162,
+   "w": 320,
+   "h": 16,
+   "round": 8,
+   "value": "Settings.musicVolume",
+   "least": 0,
+   "most": 1,
+   "color": {
+    "x": 0.16,
+    "y": 0.16,
+    "z": 0.18
+   },
+   "hot": {
+    "x": 0.4,
+    "y": 0.62,
+    "z": 0.98
+   }
+  },
+  {
+   "id": 7,
+   "parent": 1,
+   "kind": "Words",
+   "name": "сmouse",
+   "x": 40,
+   "y": 204,
+   "w": 200,
+   "h": 36,
+   "align": 0,
+   "size": 24,
+   "text": "#mouse"
+  },
+  {
+   "id": 8,
+   "parent": 1,
+   "kind": "Slider",
+   "name": "mouse",
+   "x": 250,
+   "y": 214,
+   "w": 320,
+   "h": 16,
+   "round": 8,
+   "value": "Settings.sensitivity",
+   "least": 0.1,
+   "most": 4,
+   "color": {
+    "x": 0.16,
+    "y": 0.16,
+    "z": 0.18
+   },
+   "hot": {
+    "x": 0.4,
+    "y": 0.62,
+    "z": 0.98
+   }
+  },
+  {
+   "id": 9,
+   "parent": 1,
+   "kind": "Words",
+   "name": "сquality",
+   "x": 40,
+   "y": 262,
+   "w": 200,
+   "h": 36,
+   "align": 0,
+   "size": 24,
+   "text": "#quality"
+  },
+  {
+   "id": 10,
+   "parent": 1,
+   "kind": "Choice",
+   "name": "quality",
+   "x": 250,
+   "y": 256,
+   "w": 320,
+   "h": 44,
+   "size": 22,
+   "value": "Settings.quality",
+   "options": "low=#low, medium=#medium, high=#high, ultra=#ultra"
+  },
+  {
+   "id": 11,
+   "parent": 1,
+   "kind": "Words",
+   "name": "сlanguage",
+   "x": 40,
+   "y": 316,
+   "w": 200,
+   "h": 36,
+   "align": 0,
+   "size": 24,
+   "text": "#language"
+  },
+  {
+   "id": 12,
+   "parent": 1,
+   "kind": "Choice",
+   "name": "language",
+   "x": 250,
+   "y": 310,
+   "w": 320,
+   "h": 44,
+   "size": 22,
+   "value": "Lang.current",
+   "options": ""
+  },
+  {
+   "id": 13,
+   "parent": 1,
+   "kind": "Button",
+   "name": "закрыть",
+   "w": 240,
+   "h": 48,
+   "size": 24,
+   "text": "#done",
+   "deed": "Close",
+   "deed_text": "",
+   "swell": 1.03,
+   "color": {
+    "x": 0.18,
+    "y": 0.18,
+    "z": 0.2
+   },
+   "hot": {
+    "x": 0.3,
+    "y": 0.3,
+    "z": 0.34
+   },
+   "x": 0,
+   "y": 24,
+   "across": "Middle",
+   "along": "High"
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+В этой программе есть NVIDIA DLSS и AMD FSR.
+
+NVIDIA DLSS: файл nvngx_dlss.dll.
+© 2026 NVIDIA Corporation. All rights reserved. NVIDIA, GeForce RTX и DLSS это товарные знаки
+NVIDIA Corporation. Правила: https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt
+Если продаёшь игру или выкладываешь её для всех, прочитай эти правила: NVIDIA просит указать
+себя в титрах и показать знак DLSS.
+
+AMD FidelityFX Super Resolution: файлы amd_fidelityfx_loader_dx12.dll и amd_fidelityfx_upscaler_dx12.dll.
+Copyright (C) 2026 Advanced Micro Devices, Inc. Лицензия MIT.
+https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+
+SMAA: Copyright (C) 2013 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro
+и Diego Gutierrez. https://github.com/iryoku/smaa
+
+Без этих файлов игра тоже работает: она сама увеличит картинку своим способом.

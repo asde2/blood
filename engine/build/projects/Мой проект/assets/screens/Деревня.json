@@ -1,0 +1,104 @@
+{
+ "wide": 1280,
+ "high": 720,
+ "scenes": "demo14",
+ "at_start": true,
+ "enter": 0,
+ "widgets": [
+  {
+   "id": 1,
+   "kind": "Panel",
+   "name": "монеты",
+   "x": 24,
+   "y": 60,
+   "w": 190,
+   "h": 54,
+   "round": 27,
+   "clear": 0.75,
+   "color": {
+    "x": 0.05,
+    "y": 0.05,
+    "z": 0.06
+   },
+   "edge": 1,
+   "edge_color": {
+    "x": 0.35,
+    "y": 0.33,
+    "z": 0.25
+   },
+   "text": ""
+  },
+  {
+   "id": 2,
+   "parent": 1,
+   "kind": "Panel",
+   "name": "кружок",
+   "x": 12,
+   "y": 11,
+   "w": 32,
+   "h": 32,
+   "round": 16,
+   "color": {
+    "x": 0.98,
+    "y": 0.78,
+    "z": 0.25
+   },
+   "text": ""
+  },
+  {
+   "id": 3,
+   "parent": 1,
+   "kind": "Words",
+   "name": "сколько",
+   "x": 58,
+   "y": 9,
+   "w": 120,
+   "h": 36,
+   "size": 26,
+   "align": 0,
+   "text": "{Игрок.coins} / 5"
+  },
+  {
+   "id": 4,
+   "kind": "Words",
+   "name": "цель",
+   "x": 24,
+   "y": 60,
+   "w": 460,
+   "h": 60,
+   "across": "High",
+   "align": 2,
+   "size": 22,
+   "text": "#goal_coins",
+   "when": "не ключ и Игрок.coins < 5"
+  },
+  {
+   "id": 5,
+   "kind": "Words",
+   "name": "цель 2",
+   "x": 24,
+   "y": 60,
+   "w": 460,
+   "h": 60,
+   "across": "High",
+   "align": 2,
+   "size": 22,
+   "text": "#goal_trader",
+   "when": "не ключ и Игрок.coins >= 5"
+  },
+  {
+   "id": 6,
+   "kind": "Words",
+   "name": "цель 3",
+   "x": 24,
+   "y": 60,
+   "w": 460,
+   "h": 60,
+   "across": "High",
+   "align": 2,
+   "size": 22,
+   "text": "#goal_gate",
+   "when": "ключ"
+  }
+ ]
+}

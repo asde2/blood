@@ -1,0 +1,9 @@
+/// `lsp`: helps editors like Zed with scripts of the engine, over the Language Server Protocol.
+Package {
+    name: "lsp"
+    version: "0.1.0"
+    entry: "lsp.main"
+    deps: [
+        Dep { name: "engine", source: .Path { path: "../engine" }, allow_ffi: true }
+    ]
+}

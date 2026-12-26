@@ -1,0 +1,358 @@
+/// Java and C++: their words are changed into those of C#, which `script.blood` reads.
+namespace engine
+
+pub fn read_typed(name: str, text: str, t: Tongue) -> Script fails { ScriptError } {
+    if t is .CSharp { return read_script(name, tokenize(text, 1, false)?, t)? }
+    let clean = text.clone()
+    if t is .Cpp | .C {
+        // `#include` and the like mean nothing here; lines keep their numbers.
+        let b = std.bytes.Bytes.new()
+        for line in text.lines() {
+            if !line.trim().starts_with("#") { b.push_str(line) }
+            b.push_str("\n")
+        }
+        clean = b.to_str() ?? ""
+    }
+    let all = tokenize(clean, 1, true)?
+    if t is .Cpp | .C { all = defined(text, all)? }
+    if t is .C { all = c_words(all)? }
+    read_script(name, sharpened(all, t), t)?
+}
+
+priv fn new_word(text: str, line: u64) -> Token { Token { mark: .Name, text: text.clone(), line } }
+
+priv fn new_sign(text: str, line: u64) -> Token { Token { mark: .Sign, text: text.clone(), line } }
+
+const OTHER_WORDS: [(str, str); 21] = [
+    ("String", "string"), ("boolean", "bool"), ("Integer", "int"), ("Float", "float"), ("Double", "float"), ("Boolean", "bool"), ("long", "int"), ("short", "int"), ("size_t", "int"),
+    ("char", "string"), ("auto", "var"), ("nullptr", "null"), ("NULL", "null"), ("ArrayList", "List"), ("vector", "List"), ("LinkedList", "List"), ("Object", "var"), ("double", "float"),
+    ("Runnable", "Action"), ("byte", "int"), ("function", "Action"),
+]
+
+const EMPTY_WORDS: [str; 14] = ["final", "const", "virtual", "inline", "unsigned", "override", "static", "constexpr", "abstract", "synchronized", "noexcept", "mutable", "explicit", "extern"]
+
+const FREE_MATH: [str; 15] = ["sin", "cos", "tan", "sqrt", "floor", "ceil", "round", "abs", "fabs", "pow", "max", "min", "atan2", "asin", "acos"]
+
+priv fn among(words: [str], w: str) -> bool {
+    for i in 0..words.len() { if words[i] == w { return true } }
+    false
+}
+
+priv fn mathf_name(name: str) -> str {
+    if name == "fabs" { return "Abs" }
+    let head = recased(name[0..1], true)
+    "$head${name[1..name.len()]}"
+}
+
+priv fn text_at(all: Vec<Token>, i: u64) -> str { if i < all.len() { if all[i].mark is .Text | .Woven { "\"" } else { all[i].text.clone() } } else { "" } }
+
+/// The place of the bracket that closes the one at `i`.
+priv fn closing(all: Vec<Token>, i: u64) -> u64 {
+    let depth: u64 = 0
+    let k = i
+    while k < all.len() {
+        let t = text_at(all, k)
+        if t == "(" || t == "[" || t == "{" { depth += 1 }
+        if t == ")" || t == "]" || t == "}" {
+            depth -= std.num.min(depth, 1)
+            if depth == 0 { return k }
+        }
+        k += 1
+    }
+    all.len() - 1
+}
+
+/// First pass: signs of two parts, words and lost pieces.
+priv fn plain_words(all: Vec<Token>, t: Tongue) -> Vec<Token> {
+    let cpp = t is .Cpp | .C
+    let out: Vec<Token> = []
+    let i: u64 = 0
+    let depth: u64 = 0
+    let classes: Vec<str> = []
+    for k in 1..all.len() { if (text_at(all, k - 1) == "class" || text_at(all, k - 1) == "struct") && all[k].mark is .Name { classes.push(all[k].text.clone()) } }
+    while i < all.len() {
+        let text = text_at(all, i)
+        let next = text_at(all, i + 1)
+        let line = all[i].line
+        let before = if out.is_empty() { "" } else { text_at(out, out.len() - 1) }
+        let begins = before.is_empty() || before == ";" || before == "{" || before == "}"
+        if all[i].mark is .Name {
+            if begins && (text == "import" || text == "package" || text == "using" || (text == "typedef")) {
+                while i < all.len() && text_at(all, i) != ";" && !(all[i].mark is .End) { i += 1 }
+                i += 1
+                continue
+            }
+            if cpp && text == "std" && next == ":" {
+                i += 3
+                continue
+            }
+            if among(EMPTY_WORDS, text) && !(text == "static" && depth < 2) {
+                i += 1
+                continue
+            }
+            if text == "Map" && next == "." && text_at(all, i + 2) == "Entry" {
+                i += 2
+                continue
+            }
+            if text == "enum" && next == "class" {
+                out.push(new_word("enum", line))
+                i += 2
+                continue
+            }
+            if !cpp && text == "System" && next == "." && text_at(all, i + 2) == "out" {
+                // System.out.println
+                out.push(new_word("print", line))
+                i += 5
+                continue
+            }
+            if !cpp && text == "Math" && next == "." {
+                let name = text_at(all, i + 2)
+                if name == "random" {
+                    for w in ["Random", ".", "value"] { out.push(if w == "." { new_sign(w, line) } else { new_word(w, line) }) }
+                    i += 5
+                    continue
+                }
+                out.push(new_word("Mathf", line))
+                out.push(new_sign(".", line))
+                out.push(new_word(if name == "PI" { "PI" } else { mathf_name(name) }, line))
+                i += 3
+                continue
+            }
+            if !cpp && (text == "Integer" || text == "Float" || text == "Double") && next == "." && text_at(all, i + 2).starts_with("parse") {
+                out.push(new_word(if text == "Integer" { "int" } else { "float" }, line))
+                out.push(new_sign(".", line))
+                out.push(new_word("Parse", line))
+                i += 3
+                continue
+            }
+            if !cpp && text == "String" && next == "." && text_at(all, i + 2) == "valueOf" {
+                out.push(new_word("to_string", line))
+                i += 3
+                continue
+            }
+            if cpp && next == "(" && before != "." && among(FREE_MATH, text) && !(!out.is_empty() && out[out.len() - 1].mark is .Name && before != "return") {
+                out.push(new_word("Mathf", line))
+                out.push(new_sign(".", line))
+                out.push(new_word(mathf_name(text), line))
+                i += 1
+                continue
+            }
+            if cpp && text == "M_PI" {
+                for w in ["Mathf", ".", "PI"] { out.push(if w == "." { new_sign(w, line) } else { new_word(w, line) }) }
+                i += 1
+                continue
+            }
+            if cpp && (text == "Vector3" || text == "Vector2" || text == "Color") && next == "(" && before != "new" { out.push(new_word("new", line)) }
+            let word = text.clone()
+            for (old, new) in OTHER_WORDS { if old == text { word = new.clone() } }
+            out.push(new_word(word, line))
+            i += 1
+            continue
+        }
+        if all[i].mark is .Sign {
+            if text == "{" { depth += 1 }
+            if text == "}" { depth -= std.num.min(depth, 1) }
+            if text == "-" && next == ">" {
+                // `p->x` in C++, `x -> y` in Java.
+                out.push(new_sign(if cpp { "." } else { "=>" }, line))
+                i += 2
+                continue
+            }
+            if text == ":" && next == ":" {
+                out.push(new_sign(".", line))
+                i += 2
+                continue
+            }
+            if text == "@" {
+                let show = next == "Export" || next == "SerializeField" || next == "Show"
+                i += 2
+                if text_at(all, i) == "(" { i = closing(all, i) + 1 }
+                if show { out.push(new_word("public", line)) }
+                continue
+            }
+            if cpp && text == "&" {
+                i += 1
+                continue
+            }
+            if cpp && text == "*" {
+                let value = !out.is_empty() && (out[out.len() - 1].mark is .Name | .Number || before == ")" || before == "]")
+                if !value || is_type_word(before) || classes.contains(before) || before == "void" || before == "return" {
+                    i += 1
+                    continue
+                }
+            }
+            if text == "<" && next == ">" && before == "List" {
+                // `new ArrayList<>()`
+                for w in ["<", "Any", ">"] { out.push(if w == "Any" { new_word(w, line) } else { new_sign(w, line) }) }
+                i += 2
+                continue
+            }
+        }
+        out.push(all[i].clone())
+        i += 1
+    }
+    out
+}
+
+/// Turns tokens of Java or C++ into those of C#.
+priv fn sharpened(raw: Vec<Token>, t: Tongue) -> Vec<Token> {
+    let cpp = t is .Cpp | .C
+    let all = plain_words(raw, t)
+    let out: Vec<Token> = []
+    let renamed: Vec<(str, str)> = []
+    let depth: u64 = 0
+    // Members stand inside the class, if there is one.
+    let level: u64 = 0
+    let shown = false
+    let i: u64 = 0
+    // Places where a function without a name gets its arrow.
+    let arrows: Vec<u64> = []
+    // The `:` of `for (x : list)`.
+    let ins: Vec<u64> = []
+    while i < all.len() {
+        let text = text_at(all, i)
+        let next = text_at(all, i + 1)
+        let line = all[i].line
+        let before = if out.is_empty() { "" } else { text_at(out, out.len() - 1) }
+        let begins = before.is_empty() || before == ";" || before == "}" || (before == "{" && depth == level && level > 0)
+        if all[i].mark is .Name {
+            if (text == "class" || text == "struct") && depth == 0 && begins || (text == "public" && next == "class") {
+                level = 1
+                shown = text == "struct"
+                if text == "public" { i += 1 }
+                out.push(new_word("class", line))
+                i += 1
+                while i < all.len() && text_at(all, i) != "{" && text_at(all, i) != ";" {
+                    out.push(all[i].clone())
+                    i += 1
+                }
+                continue
+            }
+            if depth == level && (text == "public" || text == "private" || text == "protected") && next == ":" {
+                shown = text == "public"
+                i += 2
+                continue
+            }
+            if cpp && depth == level && begins && shown && text != "public" && text != "private" { out.push(new_word("public", line)) }
+            if text == "for" && next == "(" {
+                let end = closing(all, i + 1)
+                let colon: Option<u64> = .None
+                let plain = true
+                for k in i + 2..end {
+                    if text_at(all, k) == ";" || text_at(all, k) == "?" { plain = false }
+                    if text_at(all, k) == ":" && colon is .None { colon = .Some(k) }
+                }
+                if colon is .Some(k) && plain {
+                    ins.push(k)
+                    out.push(new_word("foreach", line))
+                    i += 1
+                    continue
+                }
+            }
+            if cpp && text == "cout" {
+                // cout << a << b;
+                out.push(new_word("print", line))
+                out.push(new_sign("(", line))
+                out.push(Token { mark: .Text, text: "", line })
+                i += 1
+                while i + 1 < all.len() && text_at(all, i) == "<" && text_at(all, i + 1) == "<" {
+                    i += 2
+                    let from = i
+                    let round: u64 = 0
+                    while i < all.len() && !(all[i].mark is .End) {
+                        let x = text_at(all, i)
+                        if round == 0 && (x == ";" || (x == "<" && text_at(all, i + 1) == "<")) { break }
+                        if x == "(" || x == "[" { round += 1 }
+                        if x == ")" || x == "]" { round -= std.num.min(round, 1) }
+                        i += 1
+                    }
+                    if text_at(all, from) == "endl" { continue }
+                    out.push(new_sign("+", line))
+                    out.push(new_sign("(", line))
+                    for k in from..i { out.push(all[k].clone()) }
+                    out.push(new_sign(")", line))
+                }
+                out.push(new_sign(")", line))
+                continue
+            }
+            if depth == level && next == "(" && !out.is_empty() && (out[out.len() - 1].mark is .Name || before == ">" || before == "]") {
+                let name = event_name(text, t)
+                if name != text { renamed.push((text.clone(), name)) }
+            }
+        } else if all[i].mark is .Sign {
+            if ins.contains(i) {
+                out.push(new_word("in", line))
+                i += 1
+                continue
+            }
+            if cpp && text == "[" && !(!out.is_empty() && (out[out.len() - 1].mark is .Name && before != "return" || before == ")" || before == "]")) {
+                // `[&](float x) { }`
+                let end = closing(all, i)
+                if text_at(all, end + 1) == "(" {
+                    arrows.push(closing(all, end + 1))
+                    i = end + 1
+                    continue
+                }
+                if text_at(all, end + 1) == "{" {
+                    for w in ["(", ")", "=>"] { out.push(new_sign(w, line)) }
+                    i = end + 1
+                    continue
+                }
+            }
+            if text == "{" { depth += 1 }
+            if text == "}" {
+                depth -= std.num.min(depth, 1)
+                if depth == 0 {
+                    level = 0
+                    shown = false
+                }
+            }
+        }
+        out.push(all[i].clone())
+        if arrows.contains(i) { out.push(new_sign("=>", line)) }
+        i += 1
+    }
+    for (old, new) in renamed { for x in mut out { if x.mark is .Name && x.text == old { x.text = new.clone() } } }
+    out
+}
+
+/// Whether a function without a name begins here: `x => ...`, `(a, b) => ...`, `(float a) => ...`.
+pub fn Parser.is_typed_arrow(p: Parser) -> bool {
+    if p.tokens[p.at].mark is .Name { return p.peek(1).mark is .Sign && p.peek(1).text == "=>" }
+    if !p.is_sign("(") { return false }
+    let end = closing(p.tokens, p.at)
+    end + 1 < p.tokens.len() && p.tokens[end + 1].mark is .Sign && p.tokens[end + 1].text == "=>"
+}
+
+pub fn Parser.typed_arrow(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    let first = p.script.nodes.len()
+    let params: Vec<str> = []
+    let defaults: Vec<u64> = []
+    if p.take("(") {
+        while !p.is_sign(")") {
+            if p.is_declaration() { let _ = p.type_name()? }
+            params.push(p.name()?)
+            defaults.push(0)
+            if !p.take(",") { break }
+        }
+        p.need(")")?
+    } else {
+        params.push(p.name()?)
+        defaults.push(0)
+    }
+    p.need("=>")?
+    let body: u64 = 0
+    if p.is_sign("{") { body = p.block()? } else {
+        let a = p.expression()?
+        // `x => count = x` gives a value to a name.
+        if p.is_sign("=") || p.is_sign("+=") || p.is_sign("-=") {
+            let op: Op = if p.is_sign("=") { .Set } else if p.is_sign("+=") { .AddTo } else { .TakeFrom }
+            p.need_target(a, line)?
+            p.step()
+            let b = p.expression()?
+            body = p.make(op, a, b, line)
+        } else { body = p.make(.Return, a, 0, line) }
+    }
+    let at = p.close_function(first, params, defaults, false, body, true)
+    p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+}

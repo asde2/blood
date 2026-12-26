@@ -1,0 +1,47 @@
+namespace engine
+
+test "two players at one keyboard" {
+    let s = floor()
+    for k in 0..2 {
+        let e = thing(.Cube, vec3(k.to_f32() * 4.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Walker)
+        e.name = if k == 0 { "Первый" } else { "Второй" }
+        e.script = "a.js"
+        e.hand = if k == 0 { .Letters } else { .Arrows }
+        s.entities.push(move e)
+    }
+    for k in 0..2 {
+        let c = Entity.fresh("Камера $k", .Camera, vec3(0.0, 3.0, 9.0), false)
+        c.watch = .Behind
+        c.target = if k == 0 { "Первый" } else { "Второй" }
+        c.part = if k == 0 { .Left } else { .Right }
+        s.entities.push(move c)
+    }
+    let l = Library { scripts: [parse_script("a.js", "let eye = ''; let jumps = 0; function Update() { eye = Camera.main.name; Move(new Vector3(Input.GetAxis('Horizontal') * 3, 0, -Input.GetAxis('Vertical') * 3)); if (Input.GetKeyDown('space')) jumps += 1; UI.Text(20, 20, Input.device + Screen.width); }")] }
+    let g = start_game(move s, "a.json", [], l)
+    assert g.views().len() == 2 && g.steers()
+    let k = Keys.new()
+    for n in 0..50 {
+        k.raw_before = k.raw_now
+        // The first goes right with D, the second forward with the arrow; right Ctrl jumps.
+        k.raw_now[68] = true
+        k.raw_now[38] = true
+        k.raw_now[163] = n % 10 == 5
+        k.raw_now[17] = n % 10 == 5
+        g.share_keys(k, Input.none(), Controls {}, 1.0, 0.02)
+        g.update(Controls {}, 0.02)
+        g.think(l, Input.none(), 0.02)
+    }
+    let a = g.world.colliders[1].position
+    let b = g.world.colliders[2].position
+    assert a.x > 2.0 && std.f32.abs(a.z) < 0.1
+    assert std.f32.abs(b.x - 4.0) < 0.1 && b.z < -2.0
+    assert g.text_of(g.minds[0].slots[0].value) == "Камера 0" && g.text_of(g.minds[1].slots[0].value) == "Камера 1"
+    assert g.text_of(g.minds[0].slots[1].value) == "0" && g.text_of(g.minds[1].slots[1].value) == "5"
+    let all = Input.none()
+    all.width = 1000.0
+    all.height = 500.0
+    g.think(l, all, 0.02)
+    assert g.labels.len() == 2 && g.labels[0].text == "keyboard500" && g.labels[1].text == "arrows500"
+    assert g.labels[0].x == 20.0 && g.labels[1].x == 520.0
+    assert Pane.Right.area() == [0.5, 0.0, 0.5, 1.0]
+}

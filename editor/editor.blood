@@ -1,0 +1,960 @@
+/// The editor's state and the commands that change the scene.
+namespace editor
+
+
+pub struct Editor {
+    pub scene: engine.Scene
+    pub camera: engine.Camera
+    pub tool: Tool = .Move
+    pub selected: Option<u64> = .None
+    /// Others chosen together with it.
+    pub also: Vec<u64>
+    /// Copied objects.
+    pub pocket: Vec<engine.Entity>
+    pub desk: Desk
+    /// The scene as the open clip shows it; empty when none is open.
+    pub preview: Vec<engine.Scene>
+    /// Animations inside the model of the chosen object.
+    pub model_clips: Vec<str>
+    /// The right button went down in this frame.
+    pub right_pressed: bool = false
+    pub right_down: bool = false
+    pub lab_y: f32 = 0.0
+    pub menu_x: f32 = 0.0
+    pub menu_y: f32 = 0.0
+    /// Where a row of the list was taken.
+    pub row_y: f32 = 0.0
+    /// What was chosen before the press, and the object that is dragged out of the list.
+    pub row_was: Option<u64> = .None
+    pub row_also: Vec<u64> = []
+    pub tow: Option<u64> = .None
+    /// Pressed in the view: it can be dragged to a field on the right.
+    pub taken: Option<u64> = .None
+    /// The object whose name is being typed, and the name it had.
+    pub renamed: Option<(u64, str)> = .None
+    pub history: History
+    /// The scene as it was when the mouse button went down.
+    pub before: Option<engine.Scene> = .None
+    pub drag: Option<Drag> = .None
+    pub dirty: bool = false
+    pub message: str = ""
+    pub message_time: f32 = 0.0
+    pub list_scroll: u64 = 0
+    /// The level's file name in `levels/`.
+    pub file: str = "level1.json"
+    /// The level being tried out, if any; a list so it can be changed in place.
+    pub game: Vec<engine.Game>
+    /// Where the 3D camera was before the side view.
+    pub solid_camera: Option<engine.Camera> = .None
+    /// An object that must take the proportions of its new model.
+    pub fit: Option<u64> = .None
+    pub textures: Vec<str>
+    pub models: Vec<str>
+    pub script_files: Vec<str>
+    pub shader_files: Vec<str>
+    pub panel: Panel = .Closed
+    pub files: Files
+    pub prefs: Prefs
+    /// Programs for scripts found on this computer.
+    pub programs: Vec<Program>
+    /// Show the window that asks for a program.
+    pub asks_program: bool = false
+    /// The packed game waits for its icon.
+    pub packed: bool = false
+    /// What the renderer knows about shaders in use.
+    pub looks: Vec<Look>
+    /// The scripts of the level being tried out.
+    pub library: engine.Library
+    /// The script of the selected object, read again now and then.
+    pub script: Vec<engine.Script>
+    pub script_age: f32 = 0.0
+    /// The scene before the current typing.
+    pub before_typing: Option<engine.Scene> = .None
+    pub inspector_scroll: f32 = 0.0
+    /// A file or folder to open outside the editor.
+    pub wants: Option<Wanted> = .None
+    pub project: engine.Project
+    pub menu: Menu = .Closed
+    pub scenes: Vec<str>
+    /// The scene's name while it is being typed.
+    pub title: str = ""
+    /// Painting copies of the selected object over a grid.
+    pub brush: bool = false
+    pub pad: TilePad = TilePad {}
+    pub brush_from: Option<engine.Vec3> = .None
+    /// Particles seen while editing.
+    pub dust: engine.Dust
+    pub sound_names: Vec<str>
+    /// Seconds, for animated pictures.
+    pub clock: f32 = 0.0
+    /// Seconds left to press the button that deletes a scene again.
+    pub sure: f32 = 0.0
+    /// A camera that waits for a click on its target.
+    pub picking: Option<u64> = .None
+    /// The field of its script that waits instead.
+    pub picking_field: str = ""
+    /// Back to the list of projects.
+    pub leave: bool = false
+    pub show_fps: bool = false
+    /// The video settings must be given to the renderer.
+    pub quality_changed: bool = true
+    /// Start the game in a window of its own, to try the network on one computer.
+    pub second_game: bool = false
+    /// Folded parts of the panel on the right.
+    pub closed: Vec<bool> = []
+    /// The chosen layer of an effect, whether its file must be written, and its name while it is typed.
+    pub layer: u64 = 0
+    pub effect_dirty: bool = false
+    pub effect_title: str = ""
+    pub effect_naming: bool = false
+    /// The hitbox the handles move: 0 the body, then the zones.
+    pub box_pick: Option<u64> = .None
+    /// How many figures at most to make from the model of the chosen object.
+    pub wants_figures: Option<u64> = .None
+    /// Lines around all bodies while the level is tried.
+    pub show_hits: bool = false
+    /// More objects that wait for their proportions.
+    pub fits: Vec<u64> = []
+    pub copies: Copies = Copies {}
+    /// Words in the names of objects the list must show.
+    pub search: str = ""
+    /// The level being tried stands still; `one` lets a single frame pass.
+    pub paused: bool = false
+    pub wants_search: bool = false
+    pub one: bool = false
+    pub band: Option<Band> = .None
+    pub palette: Palette = Palette {}
+    pub stock: Stock = Stock {}
+    pub land_pad: LandPad = LandPad {}
+    pub lab: Lab
+    /// Prefabs of the project, and the object whose look is given to others.
+    pub prefabs: Vec<str> = []
+    pub dress: Vec<engine.Entity> = []
+    /// Remembered places of the camera.
+    pub spots: Vec<(u64, engine.Camera)> = []
+    /// Seconds since the last save of unsaved work.
+    pub save_age: f32 = 0.0
+    /// The clock now, for chance in games.
+    pub seed: u64 = 0
+    /// Texts of the scripts in play, to notice changes.
+    pub texts: Vec<(str, str)> = []
+    pub texts_age: f32 = 0.0
+    /// The panel with files, their small pictures, and the file that is dragged out of it.
+    pub browser: Browser = Browser {}
+    pub thumbs: Thumbs = Thumbs {}
+    pub carry: Option<(Goods, str)> = .None
+    pub studio: Studio = Studio {}
+    pub git: GitPad = GitPad {}
+    pub pad2: ScreenPad = ScreenPad {}
+    pub talks: TalkPad
+    pub reel: Reel = Reel {}
+    /// The language of the computer.
+    pub own_language: str = ""
+    pub speech: SpeechPad = SpeechPad {}
+    pub builds: BuildPad = BuildPad {}
+}
+
+/// A shader as the inspector needs it.
+pub struct Look {
+    pub name: str
+    pub knobs: Vec<engine.Knob>
+    pub error: str
+}
+
+pub struct Wanted {
+    pub path: str
+    pub folder: bool
+}
+
+const TEXTURE_KINDS: [str; 6] = [".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"]
+
+/// Looks for pictures and models again.
+pub fn Editor.refresh_files(mut e: Editor) needs { std.sys.Fs } {
+    e.textures = engine.files_in(engine.TEXTURE_DIR, TEXTURE_KINDS)
+    e.models = engine.files_in(engine.MODEL_DIR, [".glb", ".gltf", ".obj"])
+    e.script_files = engine.files_in(engine.SCRIPT_DIR, engine.SCRIPT_ENDINGS)
+    e.shader_files = engine.files_in(engine.SHADER_DIR, [".glsl"])
+    e.prefabs = engine.prefab_names()
+}
+
+/// Files and other things to choose from.
+pub enum Shelf { Pictures, Models, Scripts, Shaders, Sounds, Clips, Effects, Plants }
+
+/// A field that a file from the panel below can be dropped on; answers the name when it was.
+pub fn Editor.caught(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32, kinds: Vec<Goods>) -> Option<str> {
+    let .Some((g, name)) = e.carry.clone() else { return .None }
+    if !kinds.contains(g) { return .None }
+    let over = u.over(x, y, w, 26.0)
+    for k in 0..2 { u.rect(x, y + 25.0 * k.to_f32(), w, 1.5, if over { engine.TEXT } else { engine.BRIGHT_EDGE }) }
+    if !over || !u.released { return .None }
+    e.carry = .None
+    .Some(name)
+}
+
+/// A list of things in the project with "nothing" at the top; the new name when another one was chosen.
+pub fn Editor.take_from(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32, what: Shelf, now: str, none: str = "нет") -> Option<str> needs { std.sys.Fs } {
+    let go = u.list(x, y, w, if now.is_empty() { none } else { now })
+    let kinds: Vec<Goods> = match what {
+        .Pictures => [.Picture]
+        .Models => [.Model]
+        .Scripts => [.Script]
+        .Shaders => [.Shader]
+        .Sounds => [.Sound]
+        .Clips => [.Clip]
+        .Effects => [.Effect]
+        .Plants => [.Model, .Prefab]
+    }
+    if e.caught(mut u, x, y, w, kinds) is .Some(name) { return .Some(name) }
+    if go == 0 { return .None }
+    e.refresh_files()
+    let all: Vec<str> = match what {
+        .Pictures => e.textures.clone()
+        .Models => e.models.clone()
+        .Scripts => e.script_files.clone()
+        .Shaders => e.shader_files.clone()
+        .Sounds => e.sound_names.clone()
+        .Effects => e.effect_list()
+        .Clips => {
+            // Those inside the model come first.
+            let both = e.model_clips.clone()
+            e.desk.names = engine.clip_names()
+            for n in e.desk.names { both.push(n.clone()) }
+            both
+        }
+        .Plants => {
+            let both = e.models.clone()
+            for n in e.prefabs { both.push(n.clone()) }
+            both
+        }
+    }
+    if go != engine.LIST_ASKS { return .Some(cycle(all, now, go)) }
+    if all.is_empty() {
+        e.say(match what {
+            .Pictures => "Положи картинки PNG или JPG в папку assets/textures"
+            .Models => "Положи модели .glb или .obj в папку assets/models"
+            .Scripts => "Скриптов ещё нет. Нажми «Новый скрипт»"
+            .Shaders => "Шейдеров ещё нет: «Проект», «Шейдеры»"
+            .Sounds => "Положи звуки .wav в папку assets/sounds"
+            .Effects => "Эффектов ещё нет. Нажми «Новый»"
+            .Clips => "Анимаций ещё нет. Сделай её на панели «Анимация» или возьми модель .glb с анимацией"
+            .Plants => "Положи модели в папку assets/models или сделай заготовку"
+        })
+    }
+    let names: Vec<str> = [none.clone()]
+    let at: u64 = 0
+    for k in 0..all.len() {
+        names.push(all[k].clone())
+        if all[k] == now { at = k + 1 }
+    }
+    u.open_list(names, at)
+    .None
+}
+
+/// The neighbour of `now` in a list that starts with "nothing".
+pub fn cycle(list: Vec<str>, now: str, by: i32) -> str {
+    let at: i64 = 0
+    for i in 0..list.len() {
+        if list[i] == now { at = i.to_i64() + 1 }
+    }
+    let n = list.len().to_i64() + 1
+    let to = (at + by.to_i64() + n) % n
+    if to == 0 { "" } else { list[(to - 1).to_u64()].clone() }
+}
+
+pub fn Editor.new(move scene: engine.Scene) -> Editor {
+    Editor {
+        scene
+        camera: engine.Camera { position: engine.vec3(5.0, 4.5, 8.0), yaw: -0.56, pitch: -0.42 }
+        lab: Lab.new()
+        history: History.new()
+        also: [], pocket: [], desk: Desk.new(), preview: [], model_clips: []
+        game: []
+        textures: []
+        models: []
+        script_files: []
+        shader_files: []
+        files: Files.new()
+        prefs: Prefs {}
+        programs: []
+        looks: []
+        talks: TalkPad.new()
+        library: engine.Library { scripts: [] }
+        script: []
+        project: engine.Project {}
+        scenes: []
+        dust: engine.Dust.new()
+        sound_names: []
+    }
+}
+
+pub fn Editor.say(mut e: Editor, text: str) {
+    e.message = text.clone()
+    e.message_time = 4.0
+}
+
+/// Runs after any change made from the keyboard or by a finished mouse action.
+pub fn Editor.commit(mut e: Editor, move before: engine.Scene) {
+    if e.history.record(move before, e.scene) { e.dirty = true }
+}
+
+priv fn Editor.after_time_travel(mut e: Editor) {
+    e.before = .None
+    e.drag = .None
+    e.dirty = true
+    e.also = []
+    if e.selected is .Some(i) {
+        if i >= e.scene.entities.len() { e.selected = .None }
+    }
+}
+
+pub fn Editor.undo(mut e: Editor) {
+    if e.history.undo(mut e.scene) { e.after_time_travel() }
+}
+
+pub fn Editor.redo(mut e: Editor) {
+    if e.history.redo(mut e.scene) { e.after_time_travel() }
+}
+
+/// The smallest number not used at the end of a name yet.
+pub fn Editor.next_number(e: Editor) -> u64 {
+    let top: u64 = 0
+    for x in e.scene.entities {
+        for part in x.name.split(" ") {
+            let n = std.num.parse_u64(part) ?? 0
+            if n < 1_000_000_000 { top = std.num.max(top, n) }
+        }
+    }
+    top + 1
+}
+
+/// A place in front of the camera, on the ground if it is near.
+pub fn Editor.place(e: Editor) -> engine.Vec3 {
+    if e.camera.flat > 0.0 { return engine.vec3(std.f32.round(e.camera.position.x), std.f32.round(e.camera.position.y), 0.0) }
+    let ahead = engine.Ray { origin: e.camera.position, dir: e.camera.forward() }
+    if ahead.plane(engine.vec3(0.0, 0.0, 0.0), engine.vec3(0.0, 1.0, 0.0)) is .Some(hit) {
+        if hit.sub(ahead.origin).length() < 30.0 { return hit.add(engine.vec3(0.0, 0.5, 0.0)) }
+    }
+    ahead.at(8.0)
+}
+
+/// Puts a new object in front of the camera and selects it.
+pub fn Editor.add(mut e: Editor, shape: engine.Shape) {
+    let title = shape_title(shape, e.scene.flat())
+    let n = e.next_number()
+    let x = engine.Entity.fresh("$title $n", shape, e.place(), e.scene.flat())
+    if x.shape is .Camera { x.watch = .Fixed }
+    // Lights are easier to find above the things they light.
+    if !e.scene.flat() && shape is .Sun | .Lamp | .Spot { x.position.y += 2.5 }
+    if shape is .Lamp | .Spot { x.casts = .On }
+    if shape is .Speaker { x.sound = "music" }
+    if shape is .Particles && !(e.dust.find("Огонь") is .None) {
+        x.effect = "Огонь"
+        x.scale = engine.vec3(0.5, 0.5, 0.5)
+    }
+    if shape is .Model && !e.models.is_empty() { x.model = e.models[0].clone() }
+    if shape is .Land {
+        x.position = engine.vec3(0.0, 0.0, 0.0)
+        e.land_pad.tool = .Raise
+        e.say("Выбери справа форму или веди по земле левой кнопкой. Shift: опускать, B: закончить")
+    }
+    if shape is .Tiles {
+        // Cells begin at the middle of the scene, where the grid does.
+        x.position = engine.vec3(0.0, 0.0, 0.0)
+        x.scale = engine.vec3(1.0, 1.0, 1.0)
+        x.color = engine.vec3(1.0, 1.0, 1.0)
+        for t in e.textures { if engine.recased(t, false).contains("tile") && (x.texture.is_empty() || t == "tileset.png") { x.texture = t.clone() } }
+        if x.texture.is_empty() && !e.textures.is_empty() { x.texture = e.textures[0].clone() }
+        e.pad = TilePad {}
+        e.say("Выбери плитку справа и рисуй левой кнопкой. Shift: стереть, Ctrl: взять плитку из сцены, B: закончить")
+    }
+    e.scene.entities.push(move x)
+    e.selected = .Some(e.scene.entities.len() - 1)
+    e.brush = shape is .Tiles | .Land
+    if shape is .Model { e.fit = e.selected }
+}
+
+/// An invisible box that scripts notice when something enters it.
+pub fn Editor.add_zone(mut e: Editor) {
+    let n = e.next_number()
+    let x = engine.Entity.fresh("Зона $n", .Cube, e.place(), e.scene.flat())
+    x.scale = engine.vec3(2.0, 2.0, 2.0)
+    x.body = .Ghost
+    x.visible = false
+    x.color = engine.vec3(0.40, 0.95, 0.60)
+    e.scene.entities.push(move x)
+    e.selected = .Some(e.scene.entities.len() - 1)
+}
+
+/// In 2D the solid shapes are seen as flat ones.
+pub fn shape_title(s: engine.Shape, flat: bool) -> str {
+    if flat && s is .Cube { return "Квадрат" }
+    if flat && s is .Sphere { return "Круг" }
+    s.title()
+}
+
+/// Paints or erases copies of the selected object from the last point of the brush to `to`.
+pub fn Editor.paint(mut e: Editor, to: engine.Vec3, erase: bool) {
+    let .Some(first) = e.selected else { return }
+    let stamp = e.scene.entities[first].clone()
+    let size = stamp.scale
+    let from = e.brush_from ?? to
+    e.brush_from = .Some(to)
+    let way = to.sub(from)
+    let steps = std.num.max(std.f32.ceil(way.length() / (std.f32.min(size.x, size.y) * 0.4)).to_u64(), 1)
+    for k in 0..std.num.min(steps, 400) {
+        let at = e.brush_cell(from.add(way.scale((k + 1).to_f32() / steps.to_f32())))
+        let there: Option<u64> = .None
+        for i in 0..e.scene.entities.len() {
+            let x = e.scene.entities[i].position.sub(at)
+            if e.scene.entities[i].order != stamp.order || e.scene.entities[i].shape != stamp.shape { continue }
+            if std.f32.abs(x.x) < size.x * 0.5 - 0.001 && std.f32.abs(x.y) < size.y * 0.5 - 0.001 { there = .Some(i) }
+        }
+        let now = e.selected ?? 0
+        if there is .Some(i) {
+            if erase && i != now {
+                e.scene.take_out([i])
+                if i < now { e.selected = .Some(now - 1) }
+            }
+        } else if !erase {
+            let copy = stamp.clone()
+            copy.position = at
+                    e.scene.entities.push(move copy)
+        }
+    }
+}
+
+/// Selects an object, or makes it the target of the camera that waits for one.
+pub fn Editor.choose(mut e: Editor, hit: Option<u64>) {
+    let .Some(c) = e.picking else {
+        if e.selected != hit { e.box_pick = .None }
+        e.selected = hit
+        e.also = []
+        return
+    }
+    let .Some(i) = hit else { return }
+    e.picking = .None
+    let field = e.picking_field.clone()
+    e.picking_field = ""
+    if !field.is_empty() && c < e.scene.entities.len() {
+        e.point_field(c, field, i)
+        return
+    }
+    if i == c || c >= e.scene.entities.len() { return }
+    e.scene.entities[c].target = e.only_name(i)
+    if e.scene.entities[c].watch is .Fixed { e.scene.entities[c].watch = .Follow }
+}
+
+/// The name of an object; it gets a number when others are called the same, so that a script finds this one.
+pub fn Editor.only_name(mut e: Editor, i: u64) -> str {
+    let old = e.scene.entities[i].name.clone()
+    let same: u64 = 0
+    for x in e.scene.entities { if x.name == old { same += 1 } }
+    if same < 2 { return old }
+    let n: u64 = 2
+    while true {
+        let name = "$old $n"
+        let taken = false
+        for x in e.scene.entities { if x.name == name { taken = true } }
+        if !taken {
+            e.scene.entities[i].name = name.clone()
+            e.say("Объектов «$old» несколько, поэтому этот теперь «$name»")
+            return name
+        }
+        n += 1
+    }
+    old
+}
+
+/// Names with commas between them.
+pub fn joined(list: Vec<str>) -> str {
+    let out = ""
+    for x in list { out = if out.is_empty() { x.clone() } else { "$out, $x" } }
+    out
+}
+
+/// Puts an object into a field of a script. A field `a.` takes one more.
+/// `2#target` is a field of the second script after the first.
+pub fn Editor.point_field(mut e: Editor, c: u64, place: str, i: u64) {
+    let n: u64 = 0
+    let field = place.clone()
+    let two = place.split("#")
+    if two.len() == 2 {
+        n = (std.num.parse_f64(two[0]) ?? 0.0).to_u64()
+        field = two[1].clone()
+    }
+    e.scene.entities[c].swap_script(n)
+    e.point_first(c, field, i)
+    e.scene.entities[c].swap_script(n)
+}
+
+pub fn Editor.point_first(mut e: Editor, c: u64, field: str, i: u64) {
+    let name = e.only_name(i)
+    if field.ends_with("[]") {
+        let real = field[0..field.len() - 2].clone()
+        let now = ""
+        for x in e.scene.entities[c].settings { if x.name == real { now = x.value.clone() } }
+        set_setting(mut e.scene.entities[c], real, if now.is_empty() { name } else { "$now, $name" })
+        return
+    }
+    set_setting(mut e.scene.entities[c], field, name)
+}
+
+/// An object dragged from the list and let go over a field.
+pub fn Editor.towed(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32) -> Option<u64> {
+    let .Some(i) = e.tow else { return .None }
+    let over = u.over(x, y, w, 26.0)
+    for k in 0..2 { u.rect(x, y + 25.0 * k.to_f32(), w, 1.5, if over { engine.TEXT } else { engine.BRIGHT_EDGE }) }
+    if !over || !u.released { return .None }
+    e.tow = .None
+    .Some(i)
+}
+
+/// After a new name: fields and cameras that meant this object mean it still.
+pub fn Editor.follow_name(mut e: Editor, i: u64, old: str) needs { std.sys.Fs } {
+    let now = e.scene.entities[i].name.clone()
+    if old.is_empty() || old == now { return }
+    for x in e.scene.entities { if x.name == old { return } }
+    for k in 0..e.scene.entities.len() {
+        if e.scene.entities[k].target == old { e.scene.entities[k].target = now.clone() }
+        for n in 0..e.scene.entities[k].more.len() + 1 {
+            e.scene.entities[k].swap_script(n)
+            e.follow_in_script(k, old, now)
+            e.scene.entities[k].swap_script(n)
+        }
+    }
+}
+
+priv fn Editor.follow_in_script(mut e: Editor, k: u64, old: str, now: str) needs { std.sys.Fs } {
+    if e.scene.entities[k].script.is_empty() || e.scene.entities[k].settings.is_empty() { return }
+    let mentions = false
+    for s in e.scene.entities[k].settings { if s.value.contains(old) { mentions = true } }
+    if !mentions { return }
+    let script = engine.load_script(e.scene.entities[k].script)
+    for f in script.fields {
+        if f.kind == "GameObject[]" {
+            for s in mut e.scene.entities[k].settings {
+                if s.name != f.name { continue }
+                let out: Vec<str> = []
+                for part in s.value.split(",") { out.push(if part.trim() == old { now.clone() } else { part.trim().clone() }) }
+                s.value = joined(out)
+            }
+        } else if engine.is_thing_kind(f.kind) {
+            for s in mut e.scene.entities[k].settings { if s.name == f.name && s.value == old { s.value = now.clone() } }
+        }
+    }
+}
+
+/// The middle of the grid cell at a point; the grid is as large as the selected object.
+pub fn Editor.brush_cell(e: Editor, p: engine.Vec3) -> engine.Vec3 {
+    let .Some(i) = e.selected else { return p }
+    let base = e.scene.entities[i].position
+    let s = e.scene.entities[i].scale
+    engine.vec3(base.x + std.f32.round((p.x - base.x) / s.x) * s.x, base.y + std.f32.round((p.y - base.y) / s.y) * s.y, base.z)
+}
+
+/// Flies the camera to the selected object, keeping the direction of view.
+pub fn Editor.focus(mut e: Editor) {
+    let .Some(i) = e.selected else { return }
+    let size = e.scene.entities[i].scale.length()
+    let target = e.scene.entities[i].position
+    if e.scene.entities[i].shape is .Group {
+        if e.scene.bounds(i) is .Some((least, most)) {
+            size = most.sub(least).length()
+            target = least.add(most).scale(0.5)
+        }
+    }
+    if e.camera.flat > 0.0 {
+        e.camera.position = engine.vec3(target.x, target.y, 0.0)
+        return
+    }
+    e.camera.position = target.sub(e.camera.forward().scale(std.f32.clamp(size * 1.6, 3.0, 60.0)))
+}
+
+/// After a model file is chosen, its object gets the file's proportions.
+pub fn Editor.apply_fit(mut e: Editor, assets: engine.Assets) {
+    let many = std.mem.replace(mut e.fits, [])
+    for i in many {
+        e.fit = .Some(i)
+        e.fit_one(assets)
+    }
+    e.fit_one(assets)
+}
+
+priv fn Editor.fit_one(mut e: Editor, assets: engine.Assets) {
+    let .Some(i) = e.fit else { return }
+    e.fit = .None
+    if i >= e.scene.entities.len() { return }
+    let s = e.scene.entities[i].scale
+    if e.scene.entities[i].shape is .Sprite {
+        let .Some((w, h)) = assets.picture_size(e.scene.entities[i].texture) else { return }
+        let a = w / e.scene.entities[i].cols.to_f32()
+        let b = h / e.scene.entities[i].rows.to_f32()
+        let k = std.f32.max(s.x, s.y) / std.f32.max(a, b)
+        e.scene.entities[i].scale = engine.sane_scale(engine.vec3(a * k, b * k, s.z))
+        return
+    }
+    let size = std.f32.max(s.x, std.f32.max(s.y, s.z))
+    // Files with colors of their own are seen as they are.
+    if engine.is_glb(e.scene.entities[i].model) { e.scene.entities[i].color = engine.vec3(1.0, 1.0, 1.0) }
+    e.scene.entities[i].scale = engine.sane_scale(assets.model(e.scene.entities[i]).proportions.scale(size))
+}
+
+/// Switches between the 3D view and the flat view of 2D scenes.
+pub fn Editor.set_flat(mut e: Editor, on: bool) {
+    if on == (e.camera.flat > 0.0) { return }
+    if on {
+        e.solid_camera = .Some(e.camera)
+        e.camera = engine.Camera { position: engine.vec3(e.camera.position.x, std.f32.max(e.camera.position.y - 1.0, 2.0), 0.0), yaw: 0.0, pitch: 0.0, flat: 14.0 }
+    } else {
+        e.camera = e.solid_camera ?? engine.Camera { position: engine.vec3(5.0, 4.5, 8.0), yaw: -0.56, pitch: -0.42 }
+    }
+}
+
+/// Starts the level with fresh copies of its scripts.
+pub fn Editor.play(mut e: Editor) needs { std.sys.Fs } {
+    e.drag = .None
+    e.before = .None
+    // A script that never ends must not take the work with it.
+    e.autosave()
+    let scene = e.scene.clone()
+    scene.add_prefabs()
+    scene.dress(engine.load_materials())
+    e.library = engine.Library.load(scene)
+    e.library.own_language = e.own_language.clone()
+    e.game = [engine.start_game(move scene, e.file, engine.load_saved(), e.library, e.seed)]
+    e.game[0].saves.all = engine.saved_games()
+    e.game[0].options = e.project.options()
+    e.game[0].first_options = e.game[0].options
+    e.paused = false
+    e.watch_running(10.0)
+}
+
+/// Notices scripts that were changed while the level is tried.
+pub fn Editor.watch_running(mut e: Editor, dt: f32) needs { std.sys.Fs } {
+    e.texts_age += dt
+    if e.game.is_empty() || e.texts_age < 0.5 { return }
+    e.texts_age = 0.0
+    let names: Vec<str> = []
+    for s in e.library.scripts { if !names.contains(s.name) { names.push(s.name.clone()) } }
+    let dir = engine.SCRIPT_DIR
+    for name in names {
+        let text = std.sys.Fs.read_text("$dir/$name") ?? ""
+        // An empty file is one that is being written.
+        if text.is_empty() { continue }
+        let known = false
+        let changed = false
+        for t in mut e.texts {
+            if t.0 != name { continue }
+            known = true
+            changed = t.1 != text
+            if changed { t.1 = text.clone() }
+        }
+        if !known { e.texts.push((name.clone(), text.clone())) }
+        if changed && dt < 5.0 { e.game[0].reload_script(mut e.library, engine.parse_script(name, text)) }
+    }
+}
+
+/// Goes to another scene while trying the game. The scenes come from the disk as they were saved.
+pub fn Editor.play_scene(mut e: Editor, name: str) needs { std.sys.Fs } {
+    let .Some(file) = engine.find_level(engine.level_files(), name) else {
+        e.game[0].write_log("Нет сцены $name", true)
+        return
+    }
+    // The scene being edited is played as it is on the screen.
+    let scene = if file == e.file { e.scene.clone() } else {
+        engine.Scene.load(engine.level_path(file)) catch { _ => {
+            e.game[0].write_log("Не открывается сцена $name", true)
+            return
+        } }
+    }
+    scene.add_prefabs()
+    scene.dress(engine.load_materials())
+    let saved = e.game[0].saved.clone()
+    let options = e.game[0].options
+    e.library = engine.Library.load(scene)
+    e.library.own_language = e.own_language.clone()
+    let fresh = engine.start_game(move scene, file, saved, e.library, e.seed)
+    fresh.take_over(e.game[0])
+    e.game = [move fresh]
+    e.game[0].options = options
+    e.game[0].first_options = e.project.options()
+    e.watch_running(10.0)
+}
+
+/// Makes a new script for the selected object and opens it.
+pub fn Editor.new_script(mut e: Editor) needs { std.sys.Fs } {
+    let .Some(i) = e.selected else { return }
+    let name = engine.new_script_file(e.project.language) catch { std.sys.IoError { .. } => {
+        e.say("Не удалось создать файл скрипта")
+        return
+    } }
+    e.scene.entities[i].script = name.clone()
+    e.scene.entities[i].settings = []
+    e.refresh_files()
+    e.script_age = 100.0
+    e.open_script(name)
+}
+
+pub fn Editor.open_script(mut e: Editor, name: str) {
+    let dir = engine.SCRIPT_DIR
+    e.wants = .Some(Wanted { path: "$dir/$name", folder: false })
+}
+
+/// Keeps `script` equal to the files of the selected object.
+pub fn Editor.watch_script(mut e: Editor, dt: f32) needs { std.sys.Fs } {
+    e.script_age += dt
+    // The first script has the first place, even when there is none.
+    let names: Vec<str> = []
+    if e.selected is .Some(i) {
+        names.push(e.scene.entities[i].script.clone())
+        for m in e.scene.entities[i].more { names.push(m.script.clone()) }
+    }
+    let same = names.len() == e.script.len()
+    for k in 0..names.len() { if same { same = e.script[k].name == names[k] } }
+    if same && e.script_age < 1.0 { return }
+    e.script_age = 0.0
+    e.script = []
+    for name in names { e.script.push(if name.is_empty() { engine.blank_script("", .JavaScript) } else { engine.load_script(name) }) }
+}
+
+/// The value of a script field for an object: the editor's own, or the one in the script.
+pub fn setting_of(e: engine.Entity, s: engine.Script, field: u64) -> str {
+    for x in e.settings {
+        if x.name == s.fields[field].name { return x.value.clone() }
+    }
+    let at = s.fields[field].start
+    match s.nodes[at].op {
+        .Number => engine.number_text(s.nodes[at].number)
+        .Text => s.nodes[at].text.clone()
+        .True => "true"
+        .Minus => {
+            let n = engine.number_text(s.nodes[s.nodes[at].a].number)
+            "-$n"
+        }
+        .NewVector | .MakeList => {
+            // Plain numbers and texts are shown as they are written.
+            let out = ""
+            for k in s.nodes[at].list {
+                let one = match s.nodes[k].op {
+                    .Number => engine.number_text(s.nodes[k].number)
+                    .Text => s.nodes[k].text.clone()
+                    .True => "true"
+                    .False => "false"
+                    _ => "0"
+                }
+                out = if out.is_empty() { one } else if s.nodes[at].op is .NewVector { "$out $one" } else { "$out, $one" }
+            }
+            out
+        }
+        _ => if s.fields[field].kind == "bool" { "false" } else if s.fields[field].kind == "string" { "" } else { "0" }
+    }
+}
+
+pub fn set_setting(mut e: engine.Entity, name: str, value: str) {
+    for x in mut e.settings {
+        if x.name == name {
+            x.value = value.clone()
+            return
+        }
+    }
+    e.settings.push(engine.Setting { name: name.clone(), value: value.clone() })
+}
+
+priv fn Editor.path(e: Editor) -> str { engine.level_path(e.file) }
+
+priv fn Editor.autosave_path(e: Editor) -> str {
+    let path = e.path()
+    "$path.autosave"
+}
+
+pub fn Editor.save(mut e: Editor) needs { std.sys.Fs } {
+    let title = engine.level_title(e.file)
+    try {
+        std.sys.Fs.make_dir_all(engine.LEVEL_DIR)?
+        e.scene.save(e.path())?
+        e.dirty = false
+        e.browser.stale = true
+        e.say("Сохранено: $title")
+        if std.sys.Fs.exists(e.autosave_path())? { std.sys.Fs.remove(e.autosave_path())? }
+    } catch {
+        std.sys.IoError { .. } => e.say("Не удалось записать файл")
+        std.json.Bad { .. } => e.say("Не удалось сохранить: в сцене есть недопустимые числа")
+    }
+}
+
+/// Keeps unsaved work when the editor is closed.
+pub fn Editor.autosave(mut e: Editor) needs { std.sys.Fs } {
+    if !e.dirty { return }
+    try {
+        std.sys.Fs.make_dir_all(engine.LEVEL_DIR)?
+        e.scene.save(e.autosave_path())?
+    } catch {
+        std.sys.IoError { .. } => e.say("Не удалось записать файл")
+        std.json.Bad { .. } => e.say("Не удалось записать файл")
+    }
+}
+
+priv fn Editor.show(mut e: Editor, move scene: engine.Scene) {
+    e.scene = move scene
+    e.selected = .None
+    e.also = []
+    e.desk.owner = .None
+    e.preview = []
+    e.drag = .None
+    e.before = .None
+    e.fit = .None
+    e.list_scroll = 0
+    e.brush = false
+    e.picking = .None
+    e.band = .None
+    e.spots = []
+    e.dust.clear()
+    e.set_flat(e.scene.flat())
+}
+
+/// Reads the level again as it was last saved; this can be undone.
+pub fn Editor.reload(mut e: Editor) needs { std.sys.Fs } {
+    try {
+        let loaded = engine.Scene.load(e.path())?
+        let before = e.scene.clone()
+        e.show(move loaded)
+        let _ = e.history.record(move before, e.scene)
+        e.dirty = false
+        e.say("Открыто то, что было сохранено")
+    } catch {
+        std.sys.IoError { .. } => e.say("Эта сцена ещё не сохранялась")
+        std.Malformed { .. } => e.say("Файл сцены повреждён")
+        std.json.Bad { .. } => e.say("Файл сцены повреждён")
+    }
+}
+
+/// Opens a level, with the unsaved changes of last time if there are any.
+pub fn Editor.open(mut e: Editor, file: str) -> bool needs { std.sys.Fs } {
+    let title = engine.level_title(file)
+    try {
+        let loaded = engine.Scene.load(engine.level_path(file))?
+        e.read_materials()
+        loaded.dress(e.lab.all)
+        e.file = file.clone()
+        e.title = title.clone()
+        e.show(move loaded)
+        e.dirty = false
+        e.history = History.new()
+        e.say("Открыт: $title")
+        let kept = engine.Scene.load(e.autosave_path()) ?? e.scene.clone()
+        kept.dress(e.lab.all)
+        if kept != e.scene {
+            e.scene = move kept
+            e.dirty = true
+            e.say("Восстановлены несохранённые изменения")
+        }
+        e.look_at_scene()
+        true
+    } catch {
+        std.sys.IoError { .. } => { e.say("Не открывается: $title")
+            false }
+        std.Malformed { .. } => { e.say("Файл повреждён: $title")
+            false }
+        std.json.Bad { .. } => { e.say("Файл повреждён: $title")
+            false }
+    }
+}
+
+/// Shows the whole 2D scene, or stands where a 3D scene is well seen.
+priv fn Editor.look_at_scene(mut e: Editor) {
+    e.set_flat(e.scene.flat())
+    if !e.scene.flat() { return }
+    for x in e.scene.entities {
+        if x.shape is .Camera {
+            e.camera.position = engine.vec3(x.position.x, x.position.y, 0.0)
+            e.camera.flat = std.f32.clamp(x.zoom * 1.3, 3.0, 120.0)
+            return
+        }
+    }
+}
+
+/// Goes to another scene; unsaved changes of this one wait in its autosave.
+pub fn Editor.go(mut e: Editor, file: str) needs { std.sys.Fs } {
+    if file == e.file { return }
+    e.autosave()
+    let _ = e.open(file)
+}
+
+/// Starts a new scene with a camera, and a sun in 3D.
+pub fn Editor.new_scene(mut e: Editor, flat: bool) needs { std.sys.Fs } {
+    e.autosave()
+    e.file = engine.new_level_file()
+    e.title = engine.level_title(e.file)
+    e.show(if flat { engine.Scene.new_2d() } else { engine.Scene.new_3d() })
+    e.look_at_scene()
+    e.history = History.new()
+    e.dirty = true
+    let title = e.title.clone()
+    // It must be in the list at once.
+    e.save()
+    e.say("Новая сцена: $title. Имя можно поменять справа")
+}
+
+pub fn Editor.copy_scene(mut e: Editor) needs { std.sys.Fs } {
+    e.autosave()
+    e.file = engine.new_level_file()
+    e.title = engine.level_title(e.file)
+    e.dirty = true
+    e.save()
+    let title = e.title.clone()
+    e.say("Это копия: $title")
+}
+
+/// Gives the scene the typed name.
+pub fn Editor.rename_scene(mut e: Editor) needs { std.sys.Fs } {
+    let old = engine.level_title(e.file)
+    if e.title == old { return }
+    let name = e.title.clone()
+    e.title = old
+    if !engine.good_name(name) {
+        e.say("Такое имя не подходит")
+        return
+    }
+    let file = "$name.json"
+    if !(engine.find_level(engine.level_files(), name) is .None) {
+        e.say("Сцена с таким именем уже есть")
+        return
+    }
+    if engine.find_level(engine.level_files(), e.file) is .None { e.save() }
+    let was = e.path()
+    let was_auto = e.autosave_path()
+    try {
+        std.sys.Fs.write_atomic(engine.level_path(file), std.sys.Fs.read(was)?)?
+        std.sys.Fs.remove(was)?
+        if std.sys.Fs.exists(was_auto)? { std.sys.Fs.remove(was_auto)? }
+        if e.project.start == e.file {
+            e.project.start = file.clone()
+            e.project.save()?
+        }
+        e.file = file
+        e.title = name.clone()
+        e.say("Сцена теперь называется $name")
+    } catch { std.sys.IoError { .. } => e.say("Не удалось переименовать сцену") }
+}
+
+/// Deletes the file of the scene and opens another one.
+pub fn Editor.delete_scene(mut e: Editor) needs { std.sys.Fs } {
+    try {
+        for path in [e.path(), e.autosave_path()] {
+            if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        }
+    } catch { std.sys.IoError { .. } => {
+        e.say("Не удалось удалить сцену")
+        return
+    } }
+    e.dirty = false
+    let files = engine.level_files()
+    if files.is_empty() { e.new_scene(e.scene.flat()) } else { let _ = e.open(files[0]) }
+    e.say("Сцена удалена")
+}
+
+/// Makes this scene the one the game starts with.
+pub fn Editor.start_here(mut e: Editor) needs { std.sys.Fs } {
+    e.project.start = e.file.clone()
+    e.project.save() catch { std.sys.IoError { .. } => e.say("Не удалось записать project.json") }
+}

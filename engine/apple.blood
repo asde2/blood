@@ -1,0 +1,111 @@
+/// The game for a Mac, and a project for those who build applications for iPhone.
+namespace engine
+
+pub const MAC_DIR: str = "my_game_mac"
+pub const IPHONE_DIR: str = "my_game_iphone"
+
+const MAC_NOTE: str = """
+Игра для Mac (macOS 12 и новее, Intel и Apple Silicon)
+
+1. Перекинь на Mac файл «NAME Mac.zip» и открой его там. Появится программа «NAME».
+   На Windows архив не распаковывай: Windows не умеет хранить отметку, что файл можно запускать.
+2. Запусти её. Первый раз macOS откажется: игра подписана не через Apple, это стоит 99 долларов в год.
+   Открой «Системные настройки», «Конфиденциальность и безопасность» и внизу нажми «Всё равно открыть».
+3. Если пишет, что программа повреждена, открой «Терминал», набери  xattr -cr  и пробел, перетащи туда программу и нажми Enter.
+
+Игра идёт внутри WebKit, как в браузере. Игра по сети, DLSS и FSR 4 там не работают.
+Cmd+F: во весь экран, Cmd+Q: выйти.
+"""
+
+const IPHONE_NOTE: str = """
+Игра для iPhone и iPad
+
+Apple разрешает собирать приложения только на Mac, поэтому здесь два пути.
+
+Без Mac
+Собери игру для браузера и выложи её на свой сайт с https. На iPhone открой страницу в Safari, нажми «Поделиться» и «На экран Домой».
+Игра встанет рядом с другими приложениями, откроется на весь экран и работает без интернета.
+
+С Mac (своим или друга)
+1. Скопируй туда «NAME iPhone.zip», распакуй и открой Game.xcodeproj в Xcode (он бесплатный, нужен 15 или новее).
+2. Слева выбери Game, вкладку Signing & Capabilities и свою учётную запись Apple в поле Team.
+3. Подключи iPhone проводом, выбери его вверху и нажми кнопку запуска.
+С бесплатной учётной записью игра работает 7 дней, потом её надо поставить снова. Для App Store нужна платная.
+
+Стик и кнопки появляются на экране сами, геймпад тоже работает. Игра по сети на iPhone не работает.
+"""
+
+priv fn plist_text(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+/// A file .icns with one picture in it.
+priv fn icns(picture: Vec<u8>) -> Vec<u8> {
+    let out = text_bytes("icns")
+    for part in [picture.len() + 16, 0, picture.len() + 8] {
+        if part == 0 { for b in text_bytes("ic09") { out.push(b) } } else { for k in 0..4 { out.push(((part >> ((3 - k) * 8)) & 255).to_u8()) } }
+    }
+    for b in picture { out.push(b) }
+    out
+}
+
+priv fn apple_package(p: AppKey) -> str { p.package.replace("_", "-") }
+
+/// Puts the game for a Mac into one archive in `my_game_mac`, and answers its name.
+pub fn pack_mac(engine_dir: str, project: Project, minutes: u64) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let name = if good_name(project.name) { project.name.clone() } else { "game" }
+    let own = app_key(project.name)?
+    let about = """
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>launcher</string>
+    <key>CFBundleIconFile</key><string>icon</string>
+    <key>CFBundleIdentifier</key><string>PACKAGE</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>TITLE</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>VERSION</string>
+    <key>CFBundleVersion</key><string>BUILD</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>BloodWidth</key><integer>WIDE</integer>
+    <key>BloodHeight</key><integer>TALL</integer>
+</dict>
+</plist>
+""".trim().replace("PACKAGE", apple_package(own)).replace("VERSION", plist_text(project.version)).replace("BUILD", "$minutes").replace("WIDE", "${project.width}").replace("TALL", "${project.height}").replace("TITLE", plist_text(project.name))
+    let root = "$name.app/Contents"
+    let names: Vec<str> = ["$root/Info.plist", "$root/PkgInfo", "$root/MacOS/launcher", "$root/Resources/icon.icns"]
+    let data: Vec<Vec<u8>> = [text_bytes(about), text_bytes("APPL????"), std.sys.Fs.read("$engine_dir/web/mac/launcher")?, icns(app_picture(project.icon, 512, false))]
+    for f in web_files(engine_dir, project.name)? {
+        names.push("$root/Resources/game/${f.0}")
+        data.push(f.1.clone())
+    }
+    std.sys.Fs.make_dir_all(MAC_DIR)?
+    for f in std.sys.Fs.list(MAC_DIR)? { if f.name.ends_with(".zip") { std.sys.Fs.remove("$MAC_DIR/${f.name}")? } }
+    std.sys.Fs.write("$MAC_DIR/$name Mac.zip", zip_of(names, data, "$root/MacOS/launcher"))?
+    std.sys.write_text("$MAC_DIR/Как запустить.txt", MAC_NOTE.trim().replace("NAME", name))?
+    "$name Mac.zip"
+}
+
+/// Puts a project for Xcode into one archive in `my_game_iphone`, and answers its name.
+pub fn pack_iphone(engine_dir: str, project: Project, minutes: u64) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let name = if good_name(project.name) { project.name.clone() } else { "game" }
+    let own = app_key(project.name)?
+    let sides = if project.height > project.width { "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown" } else { "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight" }
+    let plan = read_lines("$engine_dir/web/iphone/project.pbxproj")?.replace("BLOOD_BUILD", "$minutes").replace("BLOOD_SIDES", sides).replace("BLOOD_PACKAGE", "\"${apple_package(own)}\"").replace("BLOOD_VERSION", std.json.encode(project.version)).replace("BLOOD_LABEL", std.json.encode(project.name))
+    let info = "{\"info\":{\"author\":\"xcode\",\"version\":1}}"
+    let icon = "{\"images\":[{\"filename\":\"icon.png\",\"idiom\":\"universal\",\"platform\":\"ios\",\"size\":\"1024x1024\"}],\"info\":{\"author\":\"xcode\",\"version\":1}}"
+    let root = "$name iPhone"
+    let names: Vec<str> = ["$root/Game.xcodeproj/project.pbxproj", "$root/Game.swift", "$root/Assets.xcassets/Contents.json", "$root/Assets.xcassets/AppIcon.appiconset/Contents.json", "$root/Assets.xcassets/AppIcon.appiconset/icon.png"]
+    let data: Vec<Vec<u8>> = [text_bytes(plan), std.sys.Fs.read("$engine_dir/web/iphone/Game.swift")?, text_bytes(info), text_bytes(icon), app_picture(project.icon, 1024, true)]
+    for f in web_files(engine_dir, project.name)? {
+        names.push("$root/game/${f.0}")
+        data.push(f.1.clone())
+    }
+    std.sys.Fs.make_dir_all(IPHONE_DIR)?
+    for f in std.sys.Fs.list(IPHONE_DIR)? { if f.name.ends_with(".zip") { std.sys.Fs.remove("$IPHONE_DIR/${f.name}")? } }
+    std.sys.Fs.write("$IPHONE_DIR/$name iPhone.zip", zip_of(names, data))?
+    std.sys.write_text("$IPHONE_DIR/Как поставить.txt", IPHONE_NOTE.trim().replace("NAME", name))?
+    "$name iPhone.zip"
+}

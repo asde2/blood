@@ -1,0 +1,415 @@
+/// Dialogues put together out of nodes in the editor: lines, answers to choose from, conditions and actions.
+/// A dialogue is a file in `assets/dialogs`.
+namespace engine
+
+pub const TALK_DIR: str = "assets/dialogs"
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum TalkKind {
+    /// Somebody says something; answers may follow.
+    Line
+    /// Goes one way or the other.
+    Test
+    Do
+    /// One of the ways by chance.
+    Chance
+    End
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Answer {
+    pub text: str = ""
+    /// Offered only while this holds.
+    pub when: str = ""
+    pub deed: str = ""
+    pub next: u32 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TalkNode {
+    pub id: u32
+    pub kind: TalkKind = .Line
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub who: str = ""
+    pub text: str = ""
+    pub picture: str = ""
+    pub sound: str = ""
+    /// Goes on by itself after so many seconds; 0 waits for the player.
+    pub wait: f32 = 0.0
+    /// The condition or the action.
+    pub sum: str = ""
+    pub next: u32 = 0
+    /// When the condition does not hold.
+    pub other: u32 = 0
+    /// Of a line, or ways of chance.
+    pub answers: Vec<Answer> = []
+}
+
+/// The window with words.
+@derive(Eq, Show, std.Json)
+pub struct TalkLook {
+    /// 0 below, 1 above, 2 in the middle.
+    pub place: i32 = 0
+    pub wide: f32 = 900.0
+    pub size: f32 = 26.0
+    pub font: str = ""
+    pub color: Vec3 = Vec3 { x: 0.05, y: 0.05, z: 0.06 }
+    pub clear: f32 = 0.92
+    pub ink: Vec3 = Vec3 { x: 0.95, y: 0.95, z: 0.95 }
+    pub name_ink: Vec3 = Vec3 { x: 1.0, y: 0.82, z: 0.40 }
+    pub round: f32 = 16.0
+    /// Letters in a second; 0 shows all at once.
+    pub speed: f32 = 45.0
+    /// Heard with the letters.
+    pub blip: str = ""
+    /// The hero stands still while they talk.
+    pub holds: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Talk {
+    pub start: u32 = 0
+    pub look: TalkLook = TalkLook {}
+    pub nodes: Vec<TalkNode> = []
+}
+
+pub struct NamedTalk {
+    pub name: str
+    pub talk: Talk
+}
+
+pub fn Answer.copied(a: Answer) -> Answer { Answer { text: a.text.clone(), when: a.when.clone(), deed: a.deed.clone(), next: a.next } }
+
+pub fn TalkNode.copied(n: TalkNode) -> TalkNode {
+    let out = TalkNode { id: n.id, kind: n.kind, x: n.x, y: n.y, who: n.who.clone(), text: n.text.clone(), picture: n.picture.clone(), sound: n.sound.clone(), wait: n.wait, sum: n.sum.clone(), next: n.next, other: n.other }
+    for a in n.answers { out.answers.push(a.copied()) }
+    out
+}
+
+pub fn TalkLook.copied(l: TalkLook) -> TalkLook {
+    TalkLook { place: l.place, wide: l.wide, size: l.size, font: l.font.clone(), color: l.color, clear: l.clear, ink: l.ink, name_ink: l.name_ink, round: l.round, speed: l.speed, blip: l.blip.clone(), holds: l.holds }
+}
+
+pub fn Talk.copied(t: Talk) -> Talk {
+    let out = Talk { start: t.start, look: t.look.copied() }
+    for n in t.nodes { out.nodes.push(n.copied()) }
+    out
+}
+
+pub fn Talk.at(t: Talk, id: u32) -> Option<u64> {
+    for i in 0..t.nodes.len() { if t.nodes[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn talk_names() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for f in files_in(TALK_DIR, [".json"]) { out.push(bare_name(f)) }
+    out
+}
+
+pub fn load_talk(name: str) -> Option<Talk> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$TALK_DIR/$name.json") ?? ""
+    if (try std.json.decode<Talk>(text)) is .Ok(t) { return .Some(t.copied()) }
+    .None
+}
+
+pub fn load_talks() -> Vec<NamedTalk> needs { std.sys.Fs } {
+    let out: Vec<NamedTalk> = []
+    for name in talk_names() { if load_talk(name) is .Some(talk) { out.push(NamedTalk { name: name.clone(), talk }) } }
+    out
+}
+
+pub fn Talk.save(t: Talk, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(TALK_DIR)?
+    std.sys.Fs.write_atomic("$TALK_DIR/$name.json", std.bytes.of_str(std.json.encode(t)))?
+}
+
+// --- A running dialogue ----------------------------------------------------------
+
+pub struct Talking {
+    pub on: bool = false
+    pub name: str = ""
+    talk: Talk = Talk {}
+    node: u32 = 0
+    pub who: str = ""
+    pub text: str = ""
+    pub picture: str = ""
+    /// Numbers of the answers that can be chosen, and their words.
+    offers: Vec<u64> = []
+    pub words: Vec<str> = []
+    /// How many letters are seen.
+    seen: f32 = 0.0
+    long: f32 = 0.0
+    age: f32 = 0.0
+    chosen: u64 = 0
+    /// Scripts draw it themselves.
+    pub own: bool = false
+    /// Where the answers were drawn: x, y, w, h.
+    rows: Vec<[f32; 4]> = []
+    /// Asked for from inside a script; begins with the next frame.
+    pub wish: str = ""
+}
+
+pub fn Game.start_talk(mut g: Game, l: Library, input: Input, name: str) -> bool {
+    for t in l.talks {
+        if t.name != name { continue }
+        if g.talk.on { g.end_talk(l, input) }
+        let own = g.talk.own
+        g.talk = Talking { on: true, name: name.clone(), talk: t.talk.copied(), own }
+        g.call_all(l, input, "OnDialogStart", [.Text(name.clone())])
+        g.go_to(l, input, t.talk.start)
+        return true
+    }
+    g.write_log("Нет диалога $name", true)
+    false
+}
+
+pub fn Game.end_talk(mut g: Game, l: Library, input: Input) {
+    if !g.talk.on { return }
+    let name = g.talk.name.clone()
+    let own = g.talk.own
+    g.talk = Talking { own }
+    g.call_all(l, input, "OnDialogEnd", [.Text(name)])
+}
+
+/// Walks from a node to the next line that somebody says.
+priv fn Game.go_to(mut g: Game, l: Library, input: Input, id: u32) {
+    let now = id
+    let me = g.talk.name.clone()
+    for _k in 0..500 {
+        if !g.talk.on || g.talk.name != me { return }
+        let .Some(i) = g.talk.talk.at(now) else {
+            g.end_talk(l, input)
+            return
+        }
+        let n = g.talk.talk.nodes[i].copied()
+        g.talk.node = now
+        match n.kind {
+            .End => {
+                g.end_talk(l, input)
+                return
+            }
+            .Test => { now = if g.holds(n.sum) { n.next } else { n.other } }
+            .Do => {
+                g.carry_out(l, input, n.sum)
+                now = n.next
+            }
+            .Chance => {
+                if n.answers.is_empty() { now = n.next } else {
+                    let k = std.num.min((g.dice() * n.answers.len().to_f32()).to_u64(), n.answers.len() - 1)
+                    now = n.answers[k].next
+                }
+            }
+            .Line => {
+                g.talk.who = g.spoken(n.who)
+                g.talk.text = g.spoken(n.text)
+                g.talk.picture = n.picture.clone()
+                if !n.picture.is_empty() && !g.handy.pictures.contains(n.picture) { g.handy.pictures.push(n.picture.clone()) }
+                if !n.sound.is_empty() { g.sounds.push(n.sound.clone()) }
+                g.talk.offers = []
+                g.talk.words = []
+                for k in 0..n.answers.len() {
+                    if !g.holds(n.answers[k].when) { continue }
+                    g.talk.offers.push(k)
+                    g.talk.words.push(g.spoken(n.answers[k].text))
+                }
+                g.talk.seen = 0.0
+                g.talk.age = 0.0
+                g.talk.chosen = 0
+                g.talk.long = text_length(g.talk.text).to_f32()
+                if g.talk.talk.look.speed <= 0.0 { g.talk.seen = g.talk.long }
+                g.call_all(l, input, "OnDialogLine", [.Text(g.talk.who.clone()), .Text(g.talk.text.clone())])
+                return
+            }
+        }
+    }
+    g.write_log("Диалог $me ходит по кругу и ничего не говорит", true)
+    g.end_talk(l, input)
+}
+
+/// Goes on: shows the rest of the letters, then the next line. With answers it takes the chosen one.
+pub fn Game.next_line(mut g: Game, l: Library, input: Input, answer: Option<u64>) {
+    if !g.talk.on { return }
+    if g.talk.seen < g.talk.long && answer is .None {
+        g.talk.seen = g.talk.long
+        return
+    }
+    let .Some(i) = g.talk.talk.at(g.talk.node) else {
+        g.end_talk(l, input)
+        return
+    }
+    if g.talk.offers.is_empty() {
+        g.go_to(l, input, g.talk.talk.nodes[i].next)
+        return
+    }
+    let k = answer ?? g.talk.chosen
+    if k >= g.talk.offers.len() { return }
+    let a = g.talk.talk.nodes[i].answers[g.talk.offers[k]].copied()
+    let me = g.talk.name.clone()
+    g.call_all(l, input, "OnDialogChoice", [.Number(k.to_f32()), .Text(g.talk.words[k].clone())])
+    g.carry_out(l, input, a.deed)
+    if g.talk.on && g.talk.name == me { g.go_to(l, input, a.next) }
+}
+
+/// Whether the hero must stand still.
+pub fn Game.talk_holds(g: Game) -> bool { g.talk.on && g.talk.talk.look.holds }
+
+/// One frame of the dialogue; answers what is left of the input for the scripts.
+pub fn Game.talk_step(mut g: Game, l: Library, move input: Input, dt: f32) -> Input {
+    if !g.talk.wish.is_empty() {
+        let name = std.mem.replace(mut g.talk.wish, "")
+        let _ = g.start_talk(l, input, name)
+        return input
+    }
+    if !g.talk.on { return input }
+    let before = std.f32.floor(g.talk.seen / 3.0)
+    let speed = g.talk.talk.look.speed
+    if g.talk.seen < g.talk.long { g.talk.seen = std.f32.min(g.talk.seen + speed * dt, g.talk.long) } else { g.talk.age += dt }
+    if std.f32.floor(g.talk.seen / 3.0) != before && !g.talk.talk.look.blip.is_empty() && g.sounds.len() < 8 { g.sounds.push(g.talk.talk.look.blip.clone()) }
+    let count = g.talk.offers.len()
+    let full = g.talk.seen >= g.talk.long
+    let pick: Option<u64> = .None
+    let go = false
+    if count > 0 && full && !g.talk.own {
+        if input.hit.contains("down") || input.hit.contains("s") { g.talk.chosen = (g.talk.chosen + 1) % count }
+        if input.hit.contains("up") || input.hit.contains("w") { g.talk.chosen = (g.talk.chosen + count - 1) % count }
+        for k in 0..std.num.min(count, 9) { if input.hit.contains("${k + 1}") { pick = .Some(k) } }
+        for k in 0..std.num.min(count, g.talk.rows.len()) {
+            let r = g.talk.rows[k]
+            if input.point_x < r[0] || input.point_x >= r[0] + r[2] || input.point_y < r[1] || input.point_y >= r[1] + r[3] { continue }
+            g.talk.chosen = k
+            if input.hit.contains("mouse 0") { pick = .Some(k) }
+        }
+        if input.hit.contains("return") || input.hit.contains("space") || input.hit.contains("e") { pick = .Some(g.talk.chosen) }
+    } else if !g.talk.own {
+        for key in ["mouse 0", "space", "return", "e"] { if input.hit.contains(key) { go = true } }
+    }
+    let wait = if g.talk.talk.at(g.talk.node) is .Some(i) { g.talk.talk.nodes[i].wait } else { 0.0 }
+    if wait > 0.0 && full && count == 0 && g.talk.age >= wait { go = true }
+    let still = g.talk_holds()
+    if pick is .Some(k) { g.next_line(l, input, .Some(k)) } else if go { g.next_line(l, input, .None) }
+    if !still { return input }
+    // Scripts of the hero see an empty keyboard.
+    Input { held: [], hit: [], point_x: input.point_x, point_y: input.point_y, width: input.width, height: input.height }
+}
+
+pub fn Game.draw_talk(mut g: Game, assets: Assets, mut u: Ui) {
+    g.talk.rows = []
+    if !g.talk.on || g.talk.own { return }
+    let look = g.talk.talk.look.copied()
+    let k = std.f32.min(u.width / 1280.0, u.height / 720.0)
+    let font = if look.font.is_empty() { g.handy.font.clone() } else { look.font.clone() }
+    let size = look.size * k
+    let line = size * 1.25
+    let w = std.f32.min(look.wide * k, u.width - 24.0 * k)
+    let x = (u.width - w) * 0.5
+    let pad = 24.0 * k
+    let picture = if g.talk.picture.is_empty() { 0.0 } else { 128.0 * k }
+    let room = w - pad * 2.0 - (if picture > 0.0 { picture + pad } else { 0.0 })
+    let lines = u.wrapped(font, g.talk.text, size, room)
+    let full = g.talk.seen >= g.talk.long
+    let named = !g.talk.who.is_empty()
+    let answers = g.talk.words.len().to_f32()
+    let row = line * 1.35
+    let words = (if named { line * 1.15 } else { 0.0 }) + lines.len().to_f32() * line
+    let h = std.f32.max(words, picture) + pad * 2.0 + (if answers > 0.0 { answers * row + pad * 0.5 } else { 0.0 })
+    let y = if look.place == 1 { 28.0 * k } else if look.place == 2 { (u.height - h) * 0.5 } else { u.height - h - 28.0 * k }
+    let body = tinted(look.color, look.clear)
+    u.box(x, y, w, h, look.round * k, body, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.14 * look.clear })
+    let tx = x + pad
+    if picture > 0.0 {
+        if assets.texture(g.talk.picture) is .Some(t) {
+            let (pw, ph) = assets.picture_size(g.talk.picture) ?? (1.0, 1.0)
+            let s = picture / std.f32.max(pw, ph)
+            u.picture(t, tx + (picture - pw * s) * 0.5, y + pad, pw * s, ph * s, [0.0, 0.0, 1.0, 1.0], gray(1.0))
+        }
+        tx += picture + pad
+    }
+    let ty = y + pad
+    if named {
+        u.words(font, tx, ty, g.talk.who, size * 1.02, tinted(look.name_ink, 1.0))
+        ty += line * 1.15
+    }
+    let left = g.talk.seen
+    for t in lines {
+        let long = text_length(t).to_f32()
+        if left <= 0.0 { break }
+        if left >= long { u.words(font, tx, ty, t, size, tinted(look.ink, 1.0)) } else {
+            let part = ""
+            for c in t.chars() {
+                if left < 1.0 { break }
+                part = typed_into(part, c, 100_000)
+                left -= 1.0
+            }
+            u.words(font, tx, ty, part, size, tinted(look.ink, 1.0))
+            left = 0.0
+        }
+        // The space between lines counts as a letter.
+        left -= long + 1.0
+        ty += line
+    }
+    if !full { return }
+    if g.talk.words.is_empty() {
+        // A small mark that says: press.
+        let m = 6.0 * k
+        let mx = x + w - pad
+        let my = y + h - pad * 0.7 + std.f32.sin(g.handy.real_time * 5.0) * 2.0 * k
+        u.line(Point { x: mx - m, y: my - m * 0.5 }, Point { x: mx, y: my + m * 0.5 }, 2.5 * k, tinted(look.ink, 0.8))
+        u.line(Point { x: mx, y: my + m * 0.5 }, Point { x: mx + m, y: my - m * 0.5 }, 2.5 * k, tinted(look.ink, 0.8))
+        return
+    }
+    let ry = y + pad * 1.5 + std.f32.max(words, picture)
+    for n in 0..g.talk.words.len() {
+        let on = n == g.talk.chosen
+        let r: [f32; 4] = [x + pad * 0.5, ry + n.to_f32() * row, w - pad, row * 0.94]
+        g.talk.rows.push(r)
+        if on { u.box(r[0], r[1], r[2], r[3], 8.0 * k, tinted(look.ink, 0.14), tinted(look.ink, 0.35)) }
+        let shown = u.shortened_words(font, "${n + 1}. ${g.talk.words[n]}", size * 0.94, r[2] - pad)
+        u.words(font, r[0] + pad * 0.5, r[1] + (r[3] - size) * 0.5, shown, size * 0.94, tinted(look.ink, if on { 1.0 } else { 0.72 }))
+    }
+}
+
+pub fn Game.call_dialog(mut g: Game, l: Library, input: Input, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    match name {
+        "Start" => {
+            need_count(args, 1, 1, f, name)?
+            let title = as_text(args[0], f)?
+            let all: Vec<str> = []
+            for t in l.talks { all.push(t.name.clone()) }
+            if !all.contains(title) { fail wrong(f, "нет диалога $title${hinted(title, all)}") }
+            // The key that started it must not skip the first line.
+            g.talk.wish = title
+        }
+        "Stop" => g.end_talk(l, input)
+        "Next" => g.next_line(l, input, .None)
+        "Choose" => {
+            need_count(args, 1, 1, f, name)?
+            g.next_line(l, input, .Some(std.f32.clamp(as_number(args[0], f)?, 0.0, 1000.0).to_u64()))
+        }
+        "DrawMyself" => {
+            need_count(args, 1, 1, f, name)?
+            g.talk.own = as_flag(args[0], f)?
+        }
+        _ => fail wrong(f, "у Dialog нет $name${hinted(name, names_of("Dialog"))}")
+    }
+    .Null
+}
+
+pub fn Game.read_dialog(mut g: Game, name: str) -> Option<Value> {
+    match name {
+        "isOpen" => .Some(.Flag(g.talk.on || !g.talk.wish.is_empty()))
+        "name" => .Some(.Text(g.talk.name.clone()))
+        "speaker" => .Some(.Text(g.talk.who.clone()))
+        "text" => .Some(.Text(g.talk.text.clone()))
+        "choices" => {
+            let items: Vec<Value> = []
+            for w in g.talk.words { items.push(.Text(w.clone())) }
+            .Some(g.loose_list(move items, false))
+        }
+        _ => .None
+    }
+}
+
+/// The node whose words are shown.
+pub fn Talking.node_now(t: Talking) -> u32 { t.node }

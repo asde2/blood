@@ -1,0 +1,1126 @@
+/// Reading scripts in JavaScript into the same tree as `script.blood`.
+/// Files that end with `.js` come here; old `.cs` ones are still read the old way.
+namespace engine
+
+const JS_SIGNS: [str; 25] = [
+    "===", "!==", "**=", "...", "??=", "&&=", "||=",
+    "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "++", "--", "=>", "**", "?.", "??", "//",
+]
+
+/// The place after the `}` that closes a `${` whose inside starts at `from`.
+priv fn js_inside_end(s: str, from: u64) -> u64 {
+    let depth: u64 = 1
+    let i = from
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '`' {
+            // A template inside a template.
+            i += 1
+            while i < s.len() && s.byte(i) != '`' {
+                if s.byte(i) == '$' && i + 1 < s.len() && s.byte(i + 1) == '{' { i = js_inside_end(s, i + 2) } else { i += 1 }
+            }
+        } else if c == '"' || c == '\'' {
+            i += 1
+            while i < s.len() && s.byte(i) != c && s.byte(i) != '\n' { i += if s.byte(i) == '\\' { 2 } else { 1 } }
+        } else if c == '{' { depth += 1 } else if c == '}' {
+            depth -= 1
+            if depth == 0 { return i + 1 }
+        }
+        i += 1
+    }
+    s.len() + 1
+}
+
+pub fn js_tokens(s: str, first_line: u64, t: Tongue) -> Vec<Token> fails { ScriptError } {
+    let out: Vec<Token> = []
+    let line = first_line
+    let i: u64 = 0
+    let n = s.len()
+    let rusty = t.rusty()
+    while i < n {
+        let c = s.byte(i)
+        let next: u8 = if i + 1 < n { s.byte(i + 1) } else { 0 }
+        if c == '\n' {
+            line += 1
+            i += 1
+        } else if c == ' ' || c == '\t' || c == '\r' {
+            i += 1
+        } else if c == 0xEF && i + 2 < n && next == 0xBB {
+            i += 3
+        } else if c == '/' && next == '/' {
+            while i < n && s.byte(i) != '\n' { i += 1 }
+        } else if c == '/' && next == '*' {
+            let from = line
+            i += 2
+            while i + 1 < n && !(s.byte(i) == '*' && s.byte(i + 1) == '/') {
+                if s.byte(i) == '\n' { line += 1 }
+                i += 1
+            }
+            if i + 1 >= n { fail ScriptError { line: from, text: "комментарий /* не закрыт" } }
+            i += 2
+        } else if is_letter(c) {
+            let from = i
+            while i < n && (is_letter(s.byte(i)) || is_digit(s.byte(i))) { i += 1 }
+            out.push(Token { mark: .Name, text: s[from..i].clone(), line })
+        } else if rusty && is_digit(c) {
+            let (token, end) = number_token(s, i, line)?
+            i = end
+            // `5f32` and `10u64` are numbers with a type.
+            if i < n && is_letter(s.byte(i)) {
+                if s.byte(i) == 'f' { token.whole = false }
+                while i < n && is_letter_or_digit(s.byte(i)) { i += 1 }
+            }
+            out.push(move token)
+        } else if t is .Blood && c == '"' {
+            let (from, to, end) = quoted_end(s, i)
+            if end > n { fail ScriptError { line, text: "текст в кавычках не закрыт" } }
+            let b = std.bytes.Bytes.new()
+            let k = from
+            while k < to {
+                if s.byte(k) == '$' && k + 1 < to && s.byte(k + 1) == '$' {
+                    b.push_str("\\$$")
+                    k += 2
+                } else if s.byte(k) == '$' && k + 1 < to && is_letter(s.byte(k + 1)) {
+                    b.push_str("$${")
+                    k += 1
+                    while k < to && is_letter_or_digit(s.byte(k)) {
+                        b.push_byte(s.byte(k))
+                        k += 1
+                    }
+                    b.push_str("}")
+                } else {
+                    b.push_byte(s.byte(k))
+                    k += 1
+                }
+            }
+            let text = b.to_str() ?? ""
+            let woven = !(spot(text, "$$") is .None)
+            out.push(Token { mark: if woven { .Woven } else { .Text }, text: if woven { text } else { unescaped(text) }, line })
+            for q in from..to { if s.byte(q) == '\n' { line += 1 } }
+            i = end
+        } else if is_digit(c) || (c == '.' && is_digit(next)) {
+            let from = i
+            while i < n && (is_digit(s.byte(i)) || s.byte(i) == '.' || s.byte(i) == '_' || (s.byte(i) == 'e' && i + 1 < n && (is_digit(s.byte(i + 1)) || s.byte(i + 1) == '-'))) {
+                if s.byte(i) == 'e' { i += 1 }
+                i += 1
+            }
+            let text = replaced(s[from..i].clone(), "_", "")
+            let v = std.num.parse_f64(text) catch { std.Malformed { .. } => fail ScriptError { line, text: "непонятное число $text" } }
+            if i < n && is_letter(s.byte(i)) {
+                let what = s[from..i + 1].clone()
+                fail ScriptError { line, text: "непонятное число $what: буква после числа не нужна" }
+            }
+            out.push(Token { mark: .Number, text: text.clone(), number: v.to_f32(), line, whole: spot(text, ".") is .None })
+        } else if c == '"' || c == '\'' {
+            i += 1
+            let b = std.bytes.Bytes.new()
+            while true {
+                if i >= n || s.byte(i) == '\n' { fail ScriptError { line, text: "текст в кавычках не закрыт" } }
+                let k = s.byte(i)
+                if k == c { break }
+                if k == '\\' && i + 1 < n {
+                    i += 1
+                    let e = s.byte(i)
+                    b.push_byte(if e == 'n' { '\n' } else if e == 't' { ' ' } else { e })
+                } else { b.push_byte(k) }
+                i += 1
+            }
+            i += 1
+            out.push(Token { mark: .Text, text: b.to_str() ?? "", line })
+        } else if c == '`' {
+            let from = line
+            let start = i + 1
+            i += 1
+            while i < n && s.byte(i) != '`' {
+                if s.byte(i) == '$' && i + 1 < n && s.byte(i + 1) == '{' {
+                    i = js_inside_end(s, i + 2)
+                } else { i += if s.byte(i) == '\\' { 2 } else { 1 } }
+            }
+            if i >= n { fail ScriptError { line: from, text: "текст в косых кавычках ` не закрыт" } }
+            for k in start..i { if s.byte(k) == '\n' { line += 1 } }
+            out.push(Token { mark: .Woven, text: s[start..i].clone(), line: from })
+            i += 1
+        } else {
+            let sign = ""
+            if rusty {
+                for two in ["..=", "..", "->", "::"] { if sign.is_empty() && s[i..n].starts_with(two) { sign = two.clone() } }
+                if sign == "::" {
+                    // A path is the same as a part.
+                    i += 2
+                    out.push(Token { mark: .Sign, text: ".", line })
+                    continue
+                }
+            }
+            for p in 0..25 {
+                let long = JS_SIGNS[p].len()
+                if sign.is_empty() && i + long <= n && c == JS_SIGNS[p].byte(0) {
+                    let same = true
+                    for k in 1..long { if s.byte(i + k) != JS_SIGNS[p].byte(k) { same = false } }
+                    // `a ?.5 : 1` is a choice.
+                    if same && JS_SIGNS[p] == "?." && i + 2 < n && is_digit(s.byte(i + 2)) { same = false }
+                    if same { sign = JS_SIGNS[p].clone() }
+                }
+            }
+            if sign.is_empty() {
+                let known = if t is .JavaScript { "(){}[];,.+-*/%<>=!?:#@" } else { "(){}[];,.+-*/%<>=!?:|&@#" }
+                let found = false
+                for k in 0..known.len() { if known.byte(k) == c { found = true } }
+                if !found { fail ScriptError { line, text: "лишний знак в тексте скрипта" } }
+                sign = s[i..i + 1].clone()
+            }
+            i += sign.len()
+            out.push(Token { mark: .Sign, text: sign, line })
+        }
+    }
+    out.push(Token { mark: .End, text: "конец файла", line })
+    out
+}
+
+pub fn read_js(name: str, text: str, t: Tongue) -> Script fails { ScriptError } {
+    let p = Parser { tokens: tokens_of(text, 1, t)?, script: blank_script(name, t), tongue: t }
+    let _ = p.make(.Empty, 0, 0, 0)
+    if t.rusty() { p.find_structs() }
+    while !(p.tokens[p.at].mark is .End) { p.js_member()? }
+    p.settle()?
+    p.finish([])
+    let done = blank_script(name, t)
+    std.mem.swap(mut done, mut p.script)
+    done
+}
+
+/// Whether the next thing stands on a new line.
+pub fn Parser.on_new_line(p: Parser) -> bool { !p.tongue.turned() && p.at > 0 && p.tokens[p.at].line > p.tokens[p.at - 1].line }
+
+/// `;` may be left out at the end of a line.
+pub fn Parser.js_end(mut p: Parser) fails { ScriptError } {
+    if p.take(";") || p.is_sign("}") || p.tokens[p.at].mark is .End || p.on_new_line() { return }
+    p.need(";")?
+}
+
+/// A field or a function of the script.
+pub fn Parser.js_member(mut p: Parser) fails { ScriptError } {
+    let line = p.line()
+    if p.take(";") { return }
+    let rusty = p.tongue.rusty()
+    if p.is_word("import") {
+        while !p.is_sign(";") && !(p.tokens[p.at].mark is .End) && p.line() == line { p.step() }
+        return
+    }
+    let shown = false
+    if p.is_word("export") {
+        shown = true
+        p.step()
+        if p.is_word("default") { p.step() }
+    }
+    if rusty && p.is_word("pub") {
+        shown = true
+        p.step()
+        if p.is_sign("(") { for _k in 0..3 { p.step() } }
+    }
+    if p.skip_shapes_line()? { return }
+    if p.is_word("async") { fail ScriptError { line, text: "async пока не поддерживается: для пауз есть setTimeout" } }
+    if p.is_word("abstract") && p.peek(1).text == "class" { p.step() }
+    if p.is_word("class") {
+        p.js_class()?
+        return
+    }
+    if p.is_word("function") {
+        p.step()
+        let name = p.name()?
+        if p.tongue.turned() {
+            let at = p.js_function(false)?
+            p.name_function(at, name, line)?
+            return
+        }
+        p.js_named(name, line)?
+        return
+    }
+    if p.tongue.turned() && p.is_word("get") && p.peek(1).mark is .Name {
+        // `get half() { }` of the script itself.
+        p.step()
+        let name = "get ${p.name()?}"
+        let at = p.js_function(false)?
+        p.js_no_twin(name, line)?
+        p.script.methods[at].name = name
+        return
+    }
+    if p.is_word("·method") { return p.far_method()? }
+    if rusty && p.is_word("struct") { return p.rust_struct()? }
+    if rusty && (p.is_word("impl") || p.is_word("trait")) { return p.rust_impl()? }
+    if rusty && p.is_word("fn") {
+        p.step()
+        let name = p.name()?
+        if p.take(".") { return p.blood_method(name, line)? }
+        let at = p.js_function(false)?
+        p.name_function(at, name, line)?
+        return
+    }
+    if p.is_word("let") || p.is_word("const") || p.is_word("var") || (rusty && p.is_word("static")) {
+        let fixed = p.is_word("const")
+        p.step()
+        if rusty && p.is_word("mut") { p.step() }
+        while true {
+            if p.is_sign("{") || p.is_sign("[") {
+                let held = p.secret()
+                let parts = p.js_pattern(held)?
+                p.maybe_shape()
+                p.need("=")?
+                let whole = p.js_expression()?
+                p.field(held, whole, false, false)
+                for x in parts {
+                    if p.has_field(x.0) { fail ScriptError { line, text: "переменная ${x.0} уже есть" } }
+                    p.script.fields.push(Field { name: x.0.clone(), kind: "", shown: false, start: x.1, loose: true, fixed })
+                }
+                if !p.take(",") { break }
+                continue
+            }
+            let name = p.js_new_name()?
+            p.maybe_shape()
+            let start: u64 = 0
+            if p.take("=") { start = p.js_expression()? } else if fixed { fail ScriptError { line, text: "у const $name сразу нужно значение: const $name = 1" } }
+            for f in p.script.fields { if f.name == name { fail ScriptError { line, text: "переменная $name уже есть" } } }
+            if start != 0 && p.script.nodes[start].op is .Function {
+                // `const Update = () => { }` is a function like the others.
+                let at = p.script.nodes[start].number.to_u64()
+                p.js_no_twin(name, line)?
+                p.script.methods[at].name = name
+            } else {
+                let kind = p.js_kind(start)
+                p.script.fields.push(Field { name, kind, shown, start, loose: true, fixed })
+            }
+            if !p.take(",") { break }
+        }
+        p.js_end()?
+        return
+    }
+    let got = p.tokens[p.at].text.clone()
+    if is_type_word(got) || got == "void" || got == "public" || got == "private" || got == "using" { fail ScriptError { line, text: "это C#, а здесь JavaScript: пиши let x = 5 и function Update() { }" } }
+    if rusty { fail ScriptError { line, text: "здесь может быть только let, const или fn, а стоит: $got. Команды пиши внутри fn start() { }" } }
+    fail ScriptError { line, text: "здесь может быть только let, const или function, а стоит: $got. Команды пиши внутри function Start() { }" }
+}
+
+pub fn Parser.js_no_twin(p: Parser, name: str, line: u64) fails { ScriptError } {
+    for m in p.script.methods { if m.name == name { fail ScriptError { line, text: "функция $name уже есть" } } }
+}
+
+/// The name of a new variable.
+pub fn Parser.js_new_name(mut p: Parser) -> str fails { ScriptError } {
+    p.name()?
+}
+
+/// `(a, b) { }` after `function name`.
+pub fn Parser.js_named(mut p: Parser, name: str, line: u64) fails { ScriptError } {
+    p.js_no_twin(name, line)?
+    let at = p.js_function(false)?
+    p.script.methods[at].name = name.clone()
+}
+
+/// The type the editor shows for a start value.
+pub fn Parser.js_kind(p: Parser, at: u64) -> str {
+    if at == 0 { return "GameObject" }
+    match p.script.nodes[at].op {
+        .Number => "float"
+        .Minus => p.js_kind(p.script.nodes[at].a)
+        .Text | .Woven => "string"
+        .True | .False => "bool"
+        .Null => "GameObject"
+        .NewVector => if p.script.nodes[at].text == "Vector2" { "Vector3" } else { p.script.nodes[at].text.clone() }
+        .Member => {
+            let owner = p.script.nodes[p.script.nodes[at].a].text.clone()
+            if owner == "Vector3" || owner == "Color" { owner } else if owner == "Vector2" { "Vector3" } else { "" }
+        }
+        .MakeList => {
+            if p.script.nodes[at].list.is_empty() { return "string[]" }
+            let of = p.js_kind(p.script.nodes[at].list[0])
+            if is_plain_kind(of) || of == "GameObject" { "$of[]" } else { "" }
+        }
+        _ => ""
+    }
+}
+
+/// Parameters and the body; answers the place in `methods`. The function has no name yet.
+pub fn Parser.js_function(mut p: Parser, arrow: bool) -> u64 fails { ScriptError } {
+    let line = p.line()
+    let first = p.script.nodes.len()
+    let params: Vec<str> = []
+    let defaults: Vec<u64> = []
+    let rest = false
+    let gives = p.tongue is .Ruby
+    let apart: Vec<u64> = []
+    if p.is_sign("<") && !(p.tongue is .JavaScript) {
+        while !p.is_sign("(") && !(p.tokens[p.at].mark is .End) { p.step() }
+    }
+    if arrow && p.tokens[p.at].mark is .Name {
+        params.push(p.name()?)
+        defaults.push(0)
+    } else {
+        p.need("(")?
+        while !p.is_sign(")") {
+            if p.take("...") { rest = true }
+            if p.tongue.rusty() { while p.is_word("mut") || p.is_word("move") || p.is_sign("&") { p.step() } }
+            while p.tongue is .TypeScript && (p.is_word("public") || p.is_word("private") || p.is_word("protected") || p.is_word("readonly")) && p.peek(1).mark is .Name {
+                p.step()
+                if p.peek(1).mark is .Sign { p.kept.push(p.tokens[p.at].text.clone()) }
+            }
+            if p.is_sign("{") || p.is_sign("[") {
+                let held = p.secret()
+                let parts = p.js_pattern(held)?
+                p.maybe_shape()
+                for x in p.declares(parts, 0, line) { apart.push(x) }
+                params.push(held)
+                defaults.push(if p.take("=") { p.js_expression()? } else { 0 })
+                if !p.take(",") { break }
+                continue
+            }
+            let name = p.js_new_name()?
+            p.maybe_shape()
+            let start = if p.take("=") { p.js_expression()? } else { 0 }
+            // `this: Type` and `self` only say whose function it is.
+            if !((name == "this" && p.tongue is .TypeScript) || (name == "self" && p.tongue.rusty())) {
+                params.push(name)
+                defaults.push(start)
+            }
+            if rest || !p.take(",") { break }
+        }
+        p.need(")")?
+        if p.tongue is .TypeScript && p.take(":") { p.skip_shape() }
+        if p.tongue.rusty() && p.take("->") {
+            p.skip_shape()
+            gives = true
+        }
+        if p.is_word("·gives") {
+            p.step()
+            gives = true
+        }
+        while p.tongue is .Blood && (p.is_word("needs") || p.is_word("fails")) {
+            p.step()
+            p.skip_shape()
+        }
+    }
+    if arrow { p.need("=>")? }
+    let body: u64 = 0
+    // Functions without a name give back their last value.
+    if arrow && p.tongue is .Kotlin | .Swift { gives = true }
+    if arrow && !p.is_sign("{") {
+        let a = p.js_expression()?
+        body = p.make(.Return, a, 0, line)
+    } else { body = p.js_block()? }
+    if gives { body = p.give_back(body) }
+    for k in 0..p.kept.len() {
+        let name = p.kept[k].clone()
+        if arrow || !params.contains(name) { continue }
+        let own = p.word("this", line)
+        let to = p.add(Node { op: .Member, text: name.clone(), a: own, line, list: [] })
+        let v = p.word(name, line)
+        apart.push(p.make(.Set, to, v, line))
+    }
+    if !apart.is_empty() {
+        apart.push(body)
+        body = p.add(Node { op: .Block, list: apart, line })
+    }
+    let uses: Vec<str> = []
+    for k in first..p.script.nodes.len() {
+        if p.script.nodes[k].op is .Name && !uses.contains(p.script.nodes[k].text) { uses.push(p.script.nodes[k].text.clone()) }
+    }
+    p.script.methods.push(Method { name: "", params, body, defaults, rest, uses, js: true, arrow })
+    p.script.methods.len() - 1
+}
+
+pub fn Parser.js_block(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    p.need("{")?
+    let list: Vec<u64> = []
+    // Functions can be used above the place they stand.
+    let functions: Vec<u64> = []
+    while !p.is_sign("}") {
+        if p.tokens[p.at].mark is .End { fail ScriptError { line, text: "скобка { не закрыта" } }
+        let named = p.is_word("function") || (p.tongue.rusty() && p.is_word("fn"))
+        let one = p.js_statement()?
+        if named && !p.tongue.turned() { functions.push(one) } else { list.push(one) }
+    }
+    p.need("}")?
+    for x in list { functions.push(x) }
+    // Names exist from the beginning of the block, so functions can use those that come later.
+    for x in functions {
+        if p.tongue.turned() {
+            // There a name begins where it stands; only functions may call themselves.
+            if p.script.nodes[x].op is .Declare && p.script.nodes[p.script.nodes[x].a].op is .Function { p.script.nodes[x].c += 2 }
+            continue
+        }
+        if p.script.nodes[x].op is .Declare { p.script.nodes[x].c += 2 }
+        if p.script.nodes[x].op is .Many {
+            for k in 0..p.script.nodes[x].list.len() {
+                let y = p.script.nodes[x].list[k]
+                if p.script.nodes[y].op is .Declare { p.script.nodes[y].c += 2 }
+            }
+        }
+    }
+    p.add(Node { op: .Block, list: move functions, line })
+}
+
+pub fn Parser.js_statement(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    p.depth += 1
+    if p.depth > 60 { fail ScriptError { line, text: "слишком много вложенных скобок" } }
+    let out = p.js_statement_inside(line)?
+    p.depth -= 1
+    out
+}
+
+pub fn Parser.js_condition(mut p: Parser) -> u64 fails { ScriptError } {
+    if p.tongue.rusty() {
+        if p.is_word("let") { fail ScriptError { line: p.line(), text: "if let и while let пока не поддерживаются: пиши if x != None" } }
+        return p.js_expression()?
+    }
+    p.need("(")?
+    let a = p.js_expression()?
+    p.need(")")?
+    a
+}
+
+pub fn Parser.js_statement_inside(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    if p.is_sign("{") { return p.js_block()? }
+    if p.take(";") { return p.make(.Block, 0, 0, line) }
+    let word = if p.tokens[p.at].mark is .Name { p.tokens[p.at].text.clone() } else { "" }
+    if word == "if" {
+        p.step()
+        let a = p.js_condition()?
+        let b = p.js_statement()?
+        let c: u64 = 0
+        if p.is_word("else") {
+            p.step()
+            c = p.js_statement()?
+        }
+        return p.add(Node { op: .If, a, b, c, line, list: [] })
+    }
+    if word == "while" {
+        p.step()
+        let a = p.js_condition()?
+        let b = p.js_statement()?
+        return p.make(.While, a, b, line)
+    }
+    if word == "do" {
+        p.step()
+        let b = p.js_statement()?
+        if !p.is_word("while") { fail ScriptError { line, text: "после do { } нужно while (условие)" } }
+        p.step()
+        let a = p.js_condition()?
+        let _ = p.take(";")
+        return p.make(.DoWhile, a, b, line)
+    }
+    if p.tongue.rusty() {
+        if word == "for" { return p.rust_for(line)? }
+        if word == "loop" {
+            p.step()
+            let yes = p.make(.True, 0, 0, line)
+            let b = p.js_block()?
+            return p.make(.While, yes, b, line)
+        }
+        if word == "match" {
+            p.step()
+            return p.rust_match(line, false)?
+        }
+        if word == "fn" {
+            p.step()
+            let text = p.name()?
+            let at = p.js_function(false)?
+            let a = p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+            return p.add(Node { op: .Declare, text, a, line, list: [] })
+        }
+    }
+    if p.tongue is .TypeScript && p.skip_shapes_line()? { return p.make(.Block, 0, 0, line) }
+    if word == "for" { return p.js_for(line)? }
+    if word == "switch" { return p.js_switch(line)? }
+    if word == "function" {
+        p.step()
+        let text = p.name()?
+        let at = p.js_function(false)?
+        let a = p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+        return p.add(Node { op: .Declare, text, a, line, list: [] })
+    }
+    if word == "return" {
+        p.step()
+        let a: u64 = 0
+        if !p.is_sign(";") && !p.is_sign("}") && !p.on_new_line() { a = p.js_expression()? }
+        p.js_end()?
+        return p.make(.Return, a, 0, line)
+    }
+    if word == "throw" {
+        p.step()
+        let a = p.js_expression()?
+        p.js_end()?
+        return p.make(.Throw, a, 0, line)
+    }
+    if word == "break" || word == "continue" {
+        p.step()
+        p.js_end()?
+        return p.make(if word == "break" { .Break } else { .Continue }, 0, 0, line)
+    }
+    if word == "try" {
+        p.step()
+        return p.js_try(line)?
+    }
+    if word == "class" { fail ScriptError { line, text: "class пиши снаружи функций, прямо в файле" } }
+    if word == "async" || word == "await" { fail ScriptError { line, text: "$word пока не поддерживается" } }
+    if word == "foreach" { fail ScriptError { line, text: "в JavaScript пишут: for (const x of список)" } }
+    let s = p.js_simple()?
+    p.js_end()?
+    s
+}
+
+pub fn Parser.js_for(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    p.step()
+    p.need("(")?
+    let declares = p.is_word("let") || p.is_word("const") || p.is_word("var")
+    if declares && (p.peek(2).text == "of" || p.peek(2).text == "in") && p.peek(1).mark is .Name && p.peek(2).mark is .Name {
+        p.step()
+        let text = p.name()?
+        let keys = p.is_word("in")
+        p.step()
+        let a = p.js_expression()?
+        p.need(")")?
+        let b = p.js_statement()?
+        return p.add(Node { op: .Each, text, a, b, line, list: [], number: if keys { 1.0 } else { 0.0 } })
+    }
+    if declares && p.peek(1).mark is .Sign && (p.peek(1).text == "[" || p.peek(1).text == "{") && p.tokens[std.num.min(closing(p.tokens, p.at + 1) + 1, p.tokens.len() - 1)].text == "of" {
+        p.step()
+        let held = p.secret()
+        let parts = p.js_pattern(held)?
+        p.step()
+        let a = p.js_expression()?
+        p.need(")")?
+        let list = p.declares(parts, 0, line)
+        list.push(p.js_statement()?)
+        let b = p.add(Node { op: .Block, list, line })
+        return p.add(Node { op: .Each, text: held, a, b, line, list: [] })
+    }
+    let first: u64 = 0
+    if !p.is_sign(";") { first = p.js_several()? }
+    p.need(";")?
+    let a: u64 = 0
+    if !p.is_sign(";") { a = p.js_expression()? }
+    p.need(";")?
+    let b: u64 = 0
+    if !p.is_sign(")") { b = p.js_several()? }
+    p.need(")")?
+    let c = p.js_statement()?
+    p.add(Node { op: .For, a, b, c, line, list: [first] })
+}
+
+/// `i++, j--`
+pub fn Parser.js_several(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    let list: Vec<u64> = [p.js_simple()?]
+    while p.take(",") { list.push(p.js_simple()?) }
+    if list.len() == 1 { return list[0] }
+    p.add(Node { op: .Many, list, line })
+}
+
+pub fn Parser.js_switch(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    p.step()
+    let a = p.js_condition()?
+    p.need("{")?
+    let cases: Vec<u64> = []
+    let list: Vec<u64> = []
+    while !p.is_sign("}") {
+        let at = p.line()
+        if p.is_word("case") || p.is_word("default") {
+            let other = p.is_word("default")
+            p.step()
+            let value: u64 = 0
+            if !other { value = p.js_expression()? }
+            p.need(":")?
+            cases.push(p.make(.Case, value, list.len(), at))
+            continue
+        }
+        if p.tokens[p.at].mark is .End { fail ScriptError { line, text: "скобка { у switch не закрыта" } }
+        if cases.is_empty() { fail ScriptError { line: at, text: "внутри switch сначала должно идти case значение:" } }
+        list.push(p.js_statement()?)
+    }
+    p.need("}")?
+    let b = p.add(Node { op: .Block, list, line })
+    p.add(Node { op: .Switch, a, b, line, list: cases })
+}
+
+/// A declaration, an assignment or a call.
+pub fn Parser.js_simple(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    if p.is_word("let") || p.is_word("const") || p.is_word("var") {
+        let fixed: u64 = if p.is_word("const") { 1 } else { 0 }
+        p.step()
+        if p.tongue.rusty() && p.is_word("mut") { p.step() }
+        let list: Vec<u64> = []
+        while true {
+            if p.is_sign("{") || p.is_sign("[") {
+                let held = p.secret()
+                let parts = p.js_pattern(held)?
+                p.maybe_shape()
+                p.need("=")?
+                let whole = p.js_expression()?
+                list.push(p.add(Node { op: .Declare, text: held, a: whole, line, list: [] }))
+                for x in p.declares(parts, fixed, line) { list.push(x) }
+                if !p.take(",") { break }
+                continue
+            }
+            let text = p.js_new_name()?
+            p.maybe_shape()
+            let a: u64 = 0
+            if p.take("=") { a = p.js_expression()? } else if fixed == 1 { fail ScriptError { line, text: "у const $text сразу нужно значение: const $text = 1" } }
+            list.push(p.add(Node { op: .Declare, text, a, c: fixed, line, list: [] }))
+            if !p.take(",") { break }
+        }
+        if list.len() == 1 { return list[0] }
+        return p.add(Node { op: .Many, list, line })
+    }
+    if p.tokens[p.at].mark is .Name && p.peek(1).mark is .Name && p.peek(1).line == line && is_type_word(p.tokens[p.at].text) {
+        let name = p.peek(1).text.clone()
+        fail ScriptError { line, text: "в JavaScript тип не пишут: let $name = ..." }
+    }
+    if p.is_swap() { return p.js_swap()? }
+    let a = p.js_expression()?
+    if p.tongue.loose_lines() { return a }
+    if p.tongue.rusty() && (p.is_sign("}") || p.script.nodes[a].op is .Helper | .Throw) { return a }
+    if !(p.script.nodes[a].op is .Build | .Super | .Helper | .Function | .Call | .Bump | .Set | .AddTo | .TakeFrom | .TimesTo | .DivideTo | .RestTo | .Keep | .Delete | .And | .Or | .Choose) { fail ScriptError { line, text: "эта строка ничего не делает: нужно присваивание = или вызов ()" } }
+    a
+}
+
+/// `·method Class own name(params) { }`: a function of a class that stands outside it, as in Go and Pascal.
+priv fn Parser.far_method(mut p: Parser) fails { ScriptError } {
+    let line = p.line()
+    p.step()
+    let class = p.name()?
+    let own = p.name()?
+    let name = p.name()?
+    let outer = std.mem.replace(mut p.inside, class.clone())
+    let first = p.script.nodes.len()
+    let from = p.script.methods.len()
+    let at = p.js_function(false)?
+    p.inside = move outer
+    let full = "$class.$name"
+    p.js_no_twin(full, line)?
+    p.script.methods[at].name = full
+    let to = p.script.nodes.len()
+    for k in first..to { if p.script.nodes[k].op is .Name && p.script.nodes[k].text == own { p.script.nodes[k].text = "this" } }
+    for m in from..p.script.methods.len() { for u in mut p.script.methods[m].uses { if u == own { u = "this" } } }
+    p.far.push((class, (first, to, from, p.script.methods.len())))
+}
+
+/// Whether `(` begins the parameters of `( ) =>`.
+pub fn Parser.js_is_arrow(p: Parser) -> bool {
+    if p.tokens[p.at].mark is .Name { return p.peek(1).mark is .Sign && p.peek(1).text == "=>" }
+    if !p.is_sign("(") { return false }
+    let depth: u64 = 0
+    let i = p.at
+    while i < p.tokens.len() {
+        if p.tokens[i].mark is .Sign {
+            if p.tokens[i].text == "(" { depth += 1 } else if p.tokens[i].text == ")" {
+                depth -= 1
+                if depth == 0 && p.tongue is .TypeScript && i + 2 < p.tokens.len() && p.tokens[i + 1].text == ":" {
+                    // `(a): Type =>`
+                    let k = i + 2
+                    while k < p.tokens.len() && (p.tokens[k].mark is .Name || p.tokens[k].text == "[" || p.tokens[k].text == "]" || p.tokens[k].text == "|" || p.tokens[k].text == "." || p.tokens[k].text == "<" || p.tokens[k].text == ">") { k += 1 }
+                    return k < p.tokens.len() && p.tokens[k].text == "=>"
+                }
+                if depth == 0 { return i + 1 < p.tokens.len() && p.tokens[i + 1].mark is .Sign && p.tokens[i + 1].text == "=>" }
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn js_setting(sign: str) -> Option<Op> {
+    if sign == "=" { .Some(.Set) } else if sign == "+=" { .Some(.AddTo) } else if sign == "-=" { .Some(.TakeFrom) } else if sign == "*=" { .Some(.TimesTo) } else if sign == "/=" { .Some(.DivideTo) } else if sign == "%=" { .Some(.RestTo) } else if sign == "??=" { .Some(.Keep) } else { .None }
+}
+
+pub fn Parser.js_expression(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    p.depth += 1
+    if p.depth > 60 { fail ScriptError { line, text: "слишком много вложенных скобок" } }
+    if p.js_is_arrow() {
+        let at = p.js_function(true)?
+        p.depth -= 1
+        return p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+    }
+    let a = p.js_binary(0)?
+    if !p.tongue.rusty() && p.take("?") {
+        let b = p.js_expression()?
+        p.need(":")?
+        let c = p.js_expression()?
+        a = p.add(Node { op: .Choose, a, b, c, line, list: [] })
+    } else if p.tokens[p.at].mark is .Sign {
+        if js_setting(p.tokens[p.at].text) is .Some(which) {
+            if p.script.nodes[a].op is .Member && p.script.nodes[a].whole { fail ScriptError { line, text: "слева от = нельзя писать ?." } }
+            p.need_target(a, line)?
+            p.step()
+            let b = p.js_expression()?
+            a = p.make(which, a, b, line)
+        }
+    }
+    p.depth -= 1
+    a
+}
+
+priv fn js_binding(sign: str) -> (u64, Op) {
+    if sign == "===" { return (4, .Equal) }
+    if sign == "!==" { return (4, .NotEqual) }
+    if sign == "??" { return (1, .Coalesce) }
+    if sign == "**" { return (8, .Power) }
+    if sign == "in" { return (5, .In) }
+    let (k, op) = binding(sign)
+    (if k == 0 { 0 } else { k + 1 }, op)
+}
+
+pub fn Parser.js_binary(mut p: Parser, least: u64) -> u64 fails { ScriptError } {
+    let left = p.js_unary()?
+    while true {
+        let sign = p.tokens[p.at].text.clone()
+        if p.tokens[p.at].mark is .Name && sign == "instanceof" {
+            let line = p.line()
+            p.step()
+            let text = p.name()?
+            while p.take(".") { text = p.name()? }
+            left = p.add(Node { op: .Is, text, a: left, line, list: [] })
+            continue
+        }
+        if p.tokens[p.at].mark is .Name && sign == "is" && p.tongue is .Blood {
+            let line = p.line()
+            p.step()
+            let right = p.js_unary()?
+            left = p.make(.Equal, left, right, line)
+            continue
+        }
+        if sign.starts_with("·") {
+            // Operators that other languages have.
+            let how: Option<Help> = if sign == "·." { .Some(.Glue) } else if sign == "·%" { .Some(.Modulo) } else if sign == "·*" { .Some(.Times) } else if sign == "·/" { .Some(.Divide) } else if sign == "·<>" { .Some(.Compare) } else if sign == "·<<" { .Some(.Shove) } else if sign == "·in" || sign == "·notin" { .Some(.Contains) } else { .None }
+            let power: u64 = if sign == "·." { 6 } else if sign == "·in" || sign == "·notin" || sign == "·isnt" || sign == "·<>" || sign == "·<<" { 5 } else { 7 }
+            if (how is .None && sign != "·isnt") || power <= least { break }
+            let line = p.line()
+            p.step()
+            if how is .Some(h) {
+                let right = p.js_binary(power)?
+                left = p.help(h, [left, right], line)
+            } else {
+                let text = p.name()?
+                left = p.add(Node { op: .Is, text, a: left, line, list: [] })
+            }
+            if sign == "·notin" || sign == "·isnt" { left = p.make(.Not, left, 0, line) }
+            continue
+        }
+        // `"key" in object`; in `for (x in y)` the name is read elsewhere.
+        let (strength, op) = js_binding(if p.tokens[p.at].mark is .Sign || (p.tokens[p.at].mark is .Name && sign == "in") { sign } else { "" })
+        if strength == 0 || strength <= least { break }
+        let line = p.line()
+        p.step()
+        // `2 ** 3 ** 2` goes from the right.
+        let right = p.js_binary(if strength == 8 { 7 } else { strength })?
+        // In these languages `"2" == 2` is true and only `===` looks at the kind.
+        let loose = (sign == "==" || sign == "!=") && p.tongue is .JavaScript | .TypeScript | .Php
+        left = p.add(Node { op, a: left, b: right, whole: loose, line, list: [] })
+    }
+    left
+}
+
+pub fn Parser.js_unary(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    p.depth += 1
+    if p.depth > 60 { fail ScriptError { line, text: "слишком много вложенных скобок" } }
+    let out: u64 = 0
+    if p.is_sign("++") || p.is_sign("--") {
+        let by: f32 = if p.is_sign("++") { 1.0 } else { -1.0 }
+        p.step()
+        let a = p.js_postfix()?
+        p.need_target(a, line)?
+        out = p.add(Node { op: .Bump, a, number: by, whole: true, line, list: [] })
+    } else if p.take("!") {
+        out = p.js_unary()?
+        out = p.make(.Not, out, 0, line)
+    } else if p.take("-") {
+        out = p.js_unary()?
+        out = p.make(.Minus, out, 0, line)
+    } else if p.take("+") {
+        // `+text` makes a number.
+        out = p.js_unary()?
+        out = p.make(.Plus, out, 0, line)
+    } else if p.tongue is .Php && (p.is_word("·int") || p.is_word("·float") || p.is_word("·str") || p.is_word("·bool")) {
+        // `(int)$$x`
+        let way = p.tokens[p.at].text.clone()
+        p.step()
+        out = p.js_unary()?
+        out = p.help(if way == "·int" { .WholeNumber } else if way == "·float" { .Number } else if way == "·str" { .Words } else { .Truth }, [out], line)
+    } else if p.is_word("typeof") {
+        p.step()
+        out = p.js_unary()?
+        out = p.make(.TypeOf, out, 0, line)
+    } else if p.is_word("delete") {
+        p.step()
+        out = p.js_postfix()?
+        p.need_target(out, line)?
+        out = p.make(.Delete, out, 0, line)
+    } else if p.tongue.rusty() && (p.is_sign("&") || p.is_sign("*") || p.is_word("mut") || p.is_word("move")) {
+        // References are the values themselves.
+        p.step()
+        out = p.js_unary()?
+    } else {
+        out = p.js_postfix()?
+    }
+    while p.is_word("as") && !(p.tongue is .JavaScript) {
+        p.step()
+        let kind = p.tokens[p.at].text.clone()
+        p.skip_shape()
+        if p.tongue.rusty() && (kind.starts_with("i") || kind.starts_with("u")) { out = p.make(.Whole, out, 0, line) }
+    }
+    p.depth -= 1
+    out
+}
+
+pub fn Parser.js_arguments(mut p: Parser) -> Vec<u64> fails { ScriptError } {
+    p.need("(")?
+    let list = p.js_items(")")?
+    p.need(")")?
+    list
+}
+
+/// Values with commas between them, some with `...` before them.
+pub fn Parser.js_items(mut p: Parser, end: str) -> Vec<u64> fails { ScriptError } {
+    let list: Vec<u64> = []
+    while !p.is_sign(end) {
+        let line = p.line()
+        if p.take("...") {
+            let a = p.js_expression()?
+            list.push(p.make(.Spread, a, 0, line))
+        } else { list.push(p.js_expression()?) }
+        if !p.take(",") { break }
+    }
+    list
+}
+
+pub fn Parser.js_postfix(mut p: Parser) -> u64 fails { ScriptError } {
+    let e = p.js_primary()?
+    // After `?.` the rest of the chain is skipped too when there is nothing before it.
+    let maybe = false
+    while true {
+        let line = p.line()
+        if p.is_sign("?.") {
+            maybe = true
+            p.step()
+            if !p.is_sign("(") && !p.is_sign("[") {
+                let text = p.name()?
+                e = p.add(Node { op: .Member, text, a: e, whole: true, line, list: [] })
+            }
+        } else if p.take(".") {
+            let text = p.name()?
+            if p.is_sign("<") && text == "GetComponent" && p.peek(2).text == ">" { fail ScriptError { line, text: "в JavaScript пишут просто GetComponent() без < >" } }
+            e = p.add(Node { op: .Member, text, a: e, whole: maybe, line, list: [] })
+        } else if p.is_sign("(") {
+            let list = p.js_arguments()?
+            if p.tongue.turned() && p.script.nodes[e].op is .Name {
+                let kind = p.script.nodes[e].text.clone()
+                if help_named(kind) is .Some(h) {
+                    e = p.help(h, list, line)
+                    continue
+                }
+                if kind == "Vector3" || kind == "Vector2" || kind == "Color" {
+                    e = p.add(Node { op: .NewVector, text: kind, line, list })
+                    continue
+                }
+            }
+            if p.tongue.rusty() {
+                // `Vector3::new(1, 2, 3)`, `Vector3(1, 2, 3)` and `Vec::new()`
+                let of = if p.script.nodes[e].op is .Member && p.script.nodes[e].text == "new" { p.script.nodes[e].a } else { e }
+                let kind = if p.script.nodes[of].op is .Name { p.script.nodes[of].text.clone() } else { "" }
+                if kind == "Vector3" || kind == "Vector2" || kind == "Color" {
+                    e = p.add(Node { op: .NewVector, text: kind, line, list })
+                    continue
+                }
+                if of != e && (kind == "Vec" || kind == "String" || kind == "HashMap" || kind == "Map") {
+                    e = if kind == "Vec" { p.add(Node { op: .MakeList, list: [], line, number: 1.0 }) } else if kind == "String" { p.words("", line) } else { p.add(Node { op: .MakeObject, list: [], line }) }
+                    continue
+                }
+                if (kind == "Some" || kind == "Ok") && list.len() == 1 {
+                    e = list[0]
+                    continue
+                }
+                if kind == "print" || kind == "dbg" {
+                    e = p.help(.Print, list, line)
+                    continue
+                }
+            }
+            e = p.add(Node { op: .Call, a: e, whole: maybe, line, list })
+        } else if p.take("[") {
+            let at = p.js_expression()?
+            p.need("]")?
+            e = p.add(Node { op: .Index, a: e, whole: maybe, line, list: [at] })
+        } else if p.is_sign("?") && p.tongue.rusty() { p.step() } else if p.is_sign("!") && p.tongue is .TypeScript && !p.on_new_line() { p.step() } else if (p.is_sign("++") || p.is_sign("--")) && !p.on_new_line() {
+            p.need_target(e, line)?
+            let by: f32 = if p.is_sign("++") { 1.0 } else { -1.0 }
+            p.step()
+            return p.add(Node { op: .Bump, a: e, number: by, line, list: [] })
+        } else { break }
+    }
+    e
+}
+
+pub fn Parser.js_primary(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    let text = p.tokens[p.at].text.clone()
+    match p.tokens[p.at].mark {
+        .Number => {
+            let number = p.tokens[p.at].number
+            let whole = p.tokens[p.at].whole
+            p.step()
+            p.add(Node { op: .Number, number, whole, line, list: [] })
+        }
+        .Text => {
+            p.step()
+            p.add(Node { op: .Text, text, line, list: [] })
+        }
+        .Woven => {
+            p.step()
+            p.js_woven(text, line)?
+        }
+        .Name => {
+            p.step()
+            if text == "true" { return p.make(.True, 0, 0, line) }
+            if text == "false" { return p.make(.False, 0, 0, line) }
+            if p.tongue.rusty() {
+                if text == "if" { return p.rust_if(line)? }
+                if text == "match" { return p.rust_match(line, true)? }
+                if text == "None" { return p.make(.Null, 0, 0, line) }
+                if text == "self" && !p.inside.is_empty() { return p.word("this", line) }
+                if text == "Self" && !p.inside.is_empty() { text = p.inside.clone() }
+                if p.is_sign("{") && p.is_struct(text) { return p.rust_thing(text, line)? }
+                if p.is_sign("!") && p.tongue is .Rust && (p.peek(1).text == "(" || p.peek(1).text == "[") { return p.rust_macro(text, line)? }
+            }
+            if text == "null" || text == "undefined" { return p.make(.Null, 0, 0, line) }
+            if text == "function" {
+                if p.tokens[p.at].mark is .Name { p.step() }
+                let at = p.js_function(false)?
+                return p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+            }
+            if text == "·named" {
+                let e = p.js_object()?
+                p.script.nodes[e].whole = true
+                return e
+            }
+            if text == "·do" {
+                let a = p.js_block()?
+                a = p.give_back(a)
+                return p.make(.Do, a, 0, line)
+            }
+            if text == "new" { return p.js_new(line)? }
+            if text == "super" && !p.inside.is_empty() {
+                let name = "constructor"
+                if p.take(".") { name = p.name()? }
+                let list = p.js_arguments()?
+                if p.inside == "·own" { return p.make(.Null, 0, 0, line) }
+                let a = p.words(p.inside.clone(), line)
+                return p.add(Node { op: .Super, text: name, a, line, list })
+            }
+            if text == "await" || text == "async" || text == "class" { fail ScriptError { line, text: "$text пока не поддерживается" } }
+            p.add(Node { op: .Name, text, line, list: [] })
+        }
+        _ => {
+            if p.is_blood_closure() || (p.tongue is .Rust && (p.is_sign("|") || p.is_sign("||"))) { return p.closure(line)? }
+            if p.tongue.rusty() && p.take(".") { return p.dot_name(line)? }
+            if p.take("(") {
+                let e = p.js_expression()?
+                p.need(")")?
+                return e
+            }
+            if p.take("[") {
+                let list = p.js_items("]")?
+                p.need("]")?
+                return p.add(Node { op: .MakeList, list, line, number: 1.0 })
+            }
+            if p.is_sign("{") { return p.js_object()? }
+            fail ScriptError { line, text: "здесь нужно значение, а стоит: $text" }
+        }
+    }
+}
+
+pub fn Parser.js_new(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    let kind = p.name()?
+    while p.take(".") { kind = p.name()? }
+    if !(p.tongue is .JavaScript) { p.skip_angles() }
+    let list: Vec<u64> = []
+    if p.is_sign("(") { list = p.js_arguments()? }
+    if kind == "Vector3" || kind == "Vector2" || kind == "Color" { return p.add(Node { op: .NewVector, text: kind, line, list }) }
+    if kind == "GameObject" { return p.new_thing(line, move list) }
+    if kind == "Array" { return p.add(Node { op: .Call, a: p.add(Node { op: .Name, text: "Array", line, list: [] }), line, list }) }
+    if kind == "Object" { return p.add(Node { op: .MakeObject, line, list: [] }) }
+    p.add(Node { op: .Build, text: kind, line, list })
+}
+
+/// `{ name: value, other, Do() { } }`
+pub fn Parser.js_object(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    p.need("{")?
+    let list: Vec<u64> = []
+    while !p.is_sign("}") {
+        let at = p.line()
+        if p.take("...") {
+            let a = p.js_expression()?
+            list.push(p.make(.Spread, a, 0, at))
+        } else if p.take("[") {
+            // `[key]: value`
+            let key = p.js_expression()?
+            p.need("]")?
+            p.need(":")?
+            let a = p.js_expression()?
+            list.push(p.add(Node { op: .Pair, a, b: key, line: at, list: [] }))
+        } else {
+            let text = p.tokens[p.at].text.clone()
+            let plain = p.tokens[p.at].mark is .Name
+            if !(p.tokens[p.at].mark is .Name | .Text | .Number) { fail ScriptError { line: at, text: "в объекте нужно имя: { hp: 3 }, а стоит: $text" } }
+            p.step()
+            let a: u64 = 0
+            if p.is_sign("(") {
+                let k = p.js_function(false)?
+                a = p.add(Node { op: .Function, number: k.to_f32(), line: at, list: [] })
+            } else if p.take(":") { a = p.js_expression()? } else if plain {
+                a = p.add(Node { op: .Name, text: text.clone(), line: at, list: [] })
+            } else { p.need(":")? }
+            list.push(p.add(Node { op: .Pair, text, a, line: at, list: [] }))
+        }
+        if !p.take(",") { break }
+    }
+    p.need("}")?
+    p.add(Node { op: .MakeObject, line, list })
+}
+
+/// `` `text ${value} text` `` becomes a sum of texts.
+pub fn Parser.js_woven(mut p: Parser, s: str, line: u64) -> u64 fails { ScriptError } {
+    let sum = p.add(Node { op: .Text, line, list: [] })
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let now = line
+    while i <= s.len() {
+        if i < s.len() && !(s.byte(i) == '$' && i + 1 < s.len() && s.byte(i + 1) == '{') {
+            if s.byte(i) == '\n' { now += 1 }
+            if s.byte(i) == '\\' && i + 1 < s.len() {
+                i += 1
+                b.push_byte(if s.byte(i) == 'n' { '\n' } else { s.byte(i) })
+            } else { b.push_byte(s.byte(i)) }
+            i += 1
+            continue
+        }
+        let piece = p.add(Node { op: .Text, text: b.to_str() ?? "", line: now, list: [] })
+        b = std.bytes.Bytes.new()
+        sum = p.make(.Add, sum, piece, now)
+        if i == s.len() { break }
+        let end = js_inside_end(s, i + 2)
+        if end > s.len() { fail ScriptError { line: now, text: "скобка { в тексте не закрыта" } }
+        // Read the inside with the same parser, then come back.
+        let rest = std.mem.replace(mut p.tokens, inner_tokens(s[i + 2..end - 1], now, p.tongue)?)
+        let at = p.at
+        p.at = 0
+        let e = p.js_expression()?
+        if !(p.tokens[p.at].mark is .End) { fail ScriptError { line: now, text: "непонятно, что внутри $${ } в тексте" } }
+        p.tokens = move rest
+        p.at = at
+        sum = p.make(.Add, sum, e, now)
+        i = end
+    }
+    sum
+}

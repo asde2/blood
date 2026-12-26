@@ -1,0 +1,511 @@
+/// Quick work with many objects: arranging, small steps, a frame around several, a change for all chosen ones,
+/// views of the camera, and prefabs of the project.
+namespace editor
+
+/// A frame drawn with the mouse; `more` keeps what was chosen.
+@derive(Copy)
+pub struct Band {
+    pub from: engine.Point
+    pub more: bool
+}
+
+pub const STEPS: [f32; 7] = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0]
+pub const TURNS: [f32; 5] = [5.0, 15.0, 30.0, 45.0, 90.0]
+
+/// The next value of a row, and the first after the last.
+priv fn later_of(row: [f32], now: f32) -> f32 {
+    for v in row { if v > now + 0.0001 { return v } }
+    row[0]
+}
+
+pub fn Editor.next_step(mut e: Editor) { e.prefs.layout.step = later_of(STEPS, e.prefs.layout.step) }
+
+pub fn Editor.next_turn(mut e: Editor) { e.prefs.layout.turn = later_of(TURNS, e.prefs.layout.turn) }
+
+// --- Hidden and locked in the editor ------------------------------------------
+
+/// Switches the lock of an object, and of all chosen ones if it is among them.
+pub fn Editor.toggle_lock(mut e: Editor, i: u64) {
+    let on = !e.scene.entities[i].locked
+    let all = e.chosen()
+    if !all.contains(i) { all = [i] }
+    for k in all { e.scene.entities[k].locked = on }
+}
+
+pub fn Editor.toggle_unseen(mut e: Editor, i: u64) {
+    let on = !e.scene.entities[i].unseen
+    let all = e.chosen()
+    if !all.contains(i) { all = [i] }
+    for k in all { e.scene.entities[k].unseen = on }
+}
+
+pub fn Editor.free_all(mut e: Editor) {
+    let n: u64 = 0
+    for x in mut e.scene.entities {
+        if x.locked || x.unseen { n += 1 }
+        x.locked = false
+        x.unseen = false
+    }
+    e.say(if n == 0 { "Спрятанных и запертых объектов нет" } else { "Показано и отперто объектов: $n" })
+}
+
+// --- Arranging ------------------------------------------------------------------
+
+/// Gives the chosen objects the same place along an axis as the main one.
+pub fn Editor.align(mut e: Editor, axis: u64) {
+    let roots = e.chosen_roots()
+    if roots.len() < 2 {
+        e.say("Выбери несколько объектов: Ctrl+щелчок или рамка")
+        return
+    }
+    let to = component(e.scene.entities[roots[0]].position, axis)
+    for i in roots {
+        let by = to - component(e.scene.entities[i].position, axis)
+        e.shift_family(i, along(axis, by))
+    }
+}
+
+priv fn along(axis: u64, by: f32) -> engine.Vec3 { engine.vec3(if axis == 0 { by } else { 0.0 }, if axis == 1 { by } else { 0.0 }, if axis == 2 { by } else { 0.0 }) }
+
+/// Equal distances between neighbours; the first and the last stay where they are.
+pub fn Editor.space_out(mut e: Editor) {
+    let roots = e.chosen_roots()
+    if roots.len() < 3 {
+        e.say("Выбери хотя бы три объекта")
+        return
+    }
+    let axis: u64 = 0
+    let widest: f32 = -1.0
+    for a in 0..3 {
+        let least = std.f32.INFINITY
+        let most = -std.f32.INFINITY
+        for i in roots {
+            let v = component(e.scene.entities[i].position, a)
+            least = std.f32.min(least, v)
+            most = std.f32.max(most, v)
+        }
+        if most - least > widest {
+            widest = most - least
+            axis = a
+        }
+    }
+    // Sorted along the axis.
+    let order: Vec<u64> = []
+    for i in roots {
+        let at = order.len()
+        while at > 0 && component(e.scene.entities[order[at - 1]].position, axis) > component(e.scene.entities[i].position, axis) { at -= 1 }
+        let _ = try order.insert(at, i)
+    }
+    let from = component(e.scene.entities[order[0]].position, axis)
+    let to = component(e.scene.entities[order[order.len() - 1]].position, axis)
+    for n in 0..order.len() {
+        let want = from + (to - from) * n.to_f32() / (order.len() - 1).to_f32()
+        e.shift_family(order[n], along(axis, want - component(e.scene.entities[order[n]].position, axis)))
+    }
+}
+
+/// Changes the turn of every chosen object by itself, together with what it holds.
+priv fn Editor.turn_each(mut e: Editor, straight: bool) {
+    let roots = e.chosen_roots()
+    let flat = e.scene.flat()
+    let (main, others) = (e.selected, e.also.clone())
+    for i in roots {
+        let was = e.scene.entities[i].pose()
+        let a = e.copies.dice() * 360.0 - 180.0
+        e.scene.entities[i].rotation = if straight { engine.vec3(0.0, 0.0, 0.0) } else if flat { engine.vec3(0.0, 0.0, a) } else { engine.vec3(e.scene.entities[i].rotation.x, a, e.scene.entities[i].rotation.z) }
+        e.selected = .Some(i)
+        e.also = []
+        // Counted from now and not from the moment the button went down.
+        let kept = std.mem.replace(mut e.before, .None)
+        e.spread(i, was)
+        e.before = move kept
+    }
+    e.selected = main
+    e.also = move others
+}
+
+pub fn Editor.turn_at_random(mut e: Editor) { e.turn_each(false) }
+
+pub fn Editor.straighten(mut e: Editor) { e.turn_each(true) }
+
+/// Moves the chosen objects by steps of the grid: `right` and `ahead` as the camera sees them.
+pub fn Editor.nudge(mut e: Editor, right: f32, ahead: f32, up: f32) {
+    let k = e.prefs.layout.step
+    let step = engine.vec3(right * k, (ahead + up) * k, 0.0)
+    if !e.scene.flat() {
+        let f = e.camera.forward()
+        // The nearest of the four directions of the grid.
+        let x = engine.vec3(0.0, 0.0, 0.0)
+        let z = x
+        if std.f32.abs(f.x) > std.f32.abs(f.z) {
+            z = engine.vec3(if f.x > 0.0 { 1.0 } else { -1.0 }, 0.0, 0.0)
+        } else { z = engine.vec3(0.0, 0.0, if f.z > 0.0 { 1.0 } else { -1.0 }) }
+        x = z.cross(engine.vec3(0.0, 1.0, 0.0))
+        step = x.scale(right * k).add(z.scale(ahead * k)).add(engine.vec3(0.0, up * k, 0.0))
+    }
+    for i in e.chosen_roots() { e.shift_family(i, step) }
+}
+
+// --- A frame around several objects ----------------------------------------------
+
+/// The frame while the button is down, and choosing when it is let go.
+pub fn Editor.band_work(mut e: Editor, mut u: engine.Ui, p: Projector) {
+    let .Some(b) = e.band else { return }
+    let x = std.f32.min(b.from.x, u.mouse_x)
+    let y = std.f32.min(b.from.y, u.mouse_y)
+    let w = std.f32.abs(u.mouse_x - b.from.x)
+    let h = std.f32.abs(u.mouse_y - b.from.y)
+    if std.f32.max(w, h) > 6.0 {
+        if u.down {
+            u.box(x, y, w, h, 2.0, engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.07 }, engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.65 })
+        } else {
+            let found = e.inside(p, x, y, w, h)
+            let all: Vec<u64> = if b.more { e.chosen() } else { [] }
+            for i in found { if !all.contains(i) { all.push(i) } }
+            if all.is_empty() { e.choose_none() } else {
+                e.selected = .Some(all[0])
+                e.also = move all
+            }
+        }
+    }
+    if !u.down { e.band = .None }
+}
+
+/// Objects seen inside a frame; members of groups stand for their outer group.
+pub fn Editor.inside(e: Editor, p: Projector, x: f32, y: f32, w: f32, h: f32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..e.scene.entities.len() {
+        if e.scene.entities[i].shape is .Group || e.scene.kept_back(i) { continue }
+        let .Some(at) = p.point(e.scene.entities[i].position) else { continue }
+        if at.x < x || at.x > x + w || at.y < y || at.y > y + h { continue }
+        if !e.scene.entities[i].shape.is_device() {
+            // A floor whose middle is inside is not meant.
+            let m = e.scene.entities[i].model()
+            let seen: u64 = 0
+            for k in 0..8 {
+                let c = engine.vec3((k % 2).to_f32() - 0.5, (k / 2 % 2).to_f32() - 0.5, (k / 4).to_f32() - 0.5)
+                if p.point(m.point(c)) is .Some(q) { if q.x >= x && q.x <= x + w && q.y >= y && q.y <= y + h { seen += 1 } }
+            }
+            if seen < 4 { continue }
+        }
+        let top = i
+        let up = e.scene.entities[i].parent
+        while up >= 0 {
+            if e.scene.entities[up.to_u64()].shape is .Group { top = up.to_u64() }
+            up = e.scene.entities[up.to_u64()].parent
+        }
+        if !out.contains(top) { out.push(top) }
+    }
+    out
+}
+
+// --- One change for all chosen ones ------------------------------------------------
+
+/// What was changed in the main object on the panel is changed in the others too.
+pub fn Editor.change_all(mut e: Editor, was: engine.Entity) {
+    let .Some(i) = e.selected else { return }
+    let all = e.chosen()
+    if all.len() < 2 { return }
+    let now = e.scene.entities[i].clone()
+    if now == was { return }
+    for k in all {
+        if k == i { continue }
+        give_changes(was, now, mut e.scene.entities[k])
+    }
+}
+
+priv fn give_changes(was: engine.Entity, now: engine.Entity, mut x: engine.Entity) {
+    // A material brings all of its look at once.
+    if now.material != was.material && !now.material.is_empty() { x.dress(now.look()) }
+    if now.material != was.material { x.material = now.material.clone() }
+    if now.alpha != was.alpha { x.alpha = now.alpha }
+    if now.flow_x != was.flow_x { x.flow_x = now.flow_x }
+    if now.flow_y != was.flow_y { x.flow_y = now.flow_y }
+    if now.color != was.color { x.color = now.color }
+    if now.body != was.body { x.body = now.body }
+    if now.speed != was.speed { x.speed = now.speed }
+    if now.texture != was.texture { x.texture = now.texture.clone() }
+    if now.tile != was.tile { x.tile = now.tile }
+    if now.model != was.model { x.model = now.model.clone() }
+    if now.tag != was.tag { x.tag = now.tag.clone() }
+    if now.visible != was.visible { x.visible = now.visible }
+    if now.power != was.power { x.power = now.power }
+    if now.range != was.range { x.range = now.range }
+    if now.angle != was.angle { x.angle = now.angle }
+    if now.watch != was.watch { x.watch = now.watch }
+    if now.zoom != was.zoom { x.zoom = now.zoom }
+    if now.order != was.order { x.order = now.order }
+    if now.round != was.round { x.round = now.round }
+    if now.cols != was.cols { x.cols = now.cols }
+    if now.rows != was.rows { x.rows = now.rows }
+    if now.fps != was.fps { x.fps = now.fps }
+    if now.frames != was.frames { x.frames = now.frames }
+    if now.flip != was.flip { x.flip = now.flip }
+    if now.text != was.text { x.text = now.text.clone() }
+    if now.sound != was.sound { x.sound = now.sound.clone() }
+    if now.loops != was.loops { x.loops = now.loops }
+    if now.weight != was.weight { x.weight = now.weight }
+    if now.glow != was.glow { x.glow = now.glow }
+    if now.effect != was.effect { x.effect = now.effect.clone() }
+    if now.trail != was.trail { x.trail = now.trail }
+    if now.trail_width != was.trail_width { x.trail_width = now.trail_width }
+    if now.trail_color != was.trail_color { x.trail_color = now.trail_color }
+    if now.trail_glow != was.trail_glow { x.trail_glow = now.trail_glow }
+    if now.shine != was.shine { x.shine = now.shine }
+    if now.metal != was.metal { x.metal = now.metal }
+    if now.bump != was.bump { x.bump = now.bump }
+    if now.light != was.light { x.light = now.light }
+    if now.shader != was.shader { x.shader = now.shader.clone() }
+    if now.clip != was.clip { x.clip = now.clip.clone() }
+    if now.script != was.script {
+        x.script = now.script.clone()
+        x.settings = []
+    } else if x.script == now.script && now.settings != was.settings {
+        for s in now.settings {
+            let same = false
+            for o in was.settings { if o == s { same = true } }
+            if !same { set_setting(mut x, s.name, s.value) }
+        }
+    }
+    if now.more != was.more { x.more = now.clone().more }
+    if now.shader == was.shader && x.shader == now.shader && now.knobs != was.knobs { x.knobs = now.knobs.clone() }
+}
+
+// --- The look of an object, copied to others --------------------------------------
+
+pub fn Editor.take_look(mut e: Editor) {
+    let .Some(i) = e.selected else { return }
+    e.dress = [e.scene.entities[i].clone()]
+    e.say("Вид скопирован. Выбери другие объекты и нажми Ctrl+Shift+V")
+}
+
+pub fn Editor.put_look(mut e: Editor) {
+    if e.dress.is_empty() {
+        e.say("Сначала скопируй вид: Ctrl+Shift+C")
+        return
+    }
+    let d = e.dress[0].clone()
+    for i in e.chosen() {
+        e.scene.entities[i].material = d.material.clone()
+        e.scene.entities[i].alpha = d.alpha
+        e.scene.entities[i].flow_x = d.flow_x
+        e.scene.entities[i].flow_y = d.flow_y
+        e.scene.entities[i].color = d.color
+        e.scene.entities[i].texture = d.texture.clone()
+        e.scene.entities[i].tile = d.tile
+        e.scene.entities[i].shine = d.shine
+        e.scene.entities[i].metal = d.metal
+        e.scene.entities[i].bump = d.bump
+        e.scene.entities[i].light = d.light
+        e.scene.entities[i].shader = d.shader.clone()
+        e.scene.entities[i].knobs = d.knobs.clone()
+        e.scene.entities[i].trail = d.trail
+        e.scene.entities[i].trail_width = d.trail_width
+        e.scene.entities[i].trail_color = d.trail_color
+        e.scene.entities[i].trail_glow = d.trail_glow
+    }
+}
+
+// --- Views -------------------------------------------------------------------------
+
+/// Looks at the chosen object, or at what is in the middle, from a side.
+pub fn Editor.look_from(mut e: Editor, yaw: f32, pitch: f32) {
+    if e.camera.flat > 0.0 {
+        e.say("В 2D вид всегда один")
+        return
+    }
+    let far: f32 = 12.0
+    let target = e.camera.position.add(e.camera.forward().scale(far))
+    let ray = engine.Ray { origin: e.camera.position, dir: e.camera.forward() }
+    if e.selected is .Some(i) {
+        target = e.scene.entities[i].position
+        far = std.f32.clamp(target.sub(e.camera.position).length(), 4.0, 80.0)
+    } else if ray.plane(engine.vec3(0.0, 0.0, 0.0), engine.vec3(0.0, 1.0, 0.0)) is .Some(hit) {
+        let d = hit.sub(e.camera.position).length()
+        if d < 80.0 {
+            target = hit
+            far = std.f32.max(d, 4.0)
+        }
+    }
+    e.camera.yaw = yaw
+    e.camera.pitch = pitch
+    e.camera.position = target.sub(e.camera.forward().scale(far))
+}
+
+/// Remembers where the camera is, under a number from 0 to 4.
+pub fn Editor.keep_spot(mut e: Editor, n: u64) {
+    e.spots.retain { s => s.0 != n }
+    e.spots.push((n, e.camera))
+    let shown = n + 1
+    e.say("Место камеры $shown запомнено. Вернуться: клавиша $shown")
+}
+
+pub fn Editor.go_spot(mut e: Editor, n: u64) {
+    for s in e.spots {
+        if s.0 == n {
+            e.camera = s.1
+            return
+        }
+    }
+    let shown = n + 1
+    e.say("Места $shown ещё нет. Запомнить: Shift+$shown")
+}
+
+// --- Prefabs ----------------------------------------------------------------------
+
+/// Writes the chosen object with everything in it to a file that all scenes and scripts can use.
+pub fn Editor.keep_prefab(mut e: Editor) needs { std.sys.Fs } {
+    let .Some(i) = e.selected else { return }
+    let name = e.scene.entities[i].name.clone()
+    if !engine.good_name(name) {
+        e.say("Имя объекта не подходит для файла, поменяй его")
+        return
+    }
+    let others = std.mem.replace(mut e.also, [])
+    let family = e.taken()
+    e.also = move others
+    let dir = engine.PREFAB_DIR
+    let there = std.sys.Fs.exists("$dir/$name.json") ?? false
+    if there && e.sure <= 0.0 {
+        e.sure = 4.0
+        e.say("Заготовка $name уже есть. Сделай то же ещё раз, чтобы заменить её")
+        return
+    }
+    e.sure = 0.0
+    family[0].prefab = false
+    family[0].locked = false
+    family[0].unseen = false
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        let text = std.json.format_pretty(std.json.encode(engine.Prefab { entities: move family }))?
+        std.sys.Fs.write_atomic("$dir/$name.json", std.bytes.of_str(text))?
+        e.say("Заготовка $name сохранена. Она в «+ Добавить», а в скрипте: Instantiate(\"$name\", место)")
+    } catch {
+        std.sys.IoError { .. } => e.say("Не удалось записать файл")
+        std.json.Bad { .. } => e.say("Не удалось сохранить: в объекте есть недопустимые числа")
+    }
+    e.prefabs = engine.prefab_names()
+}
+
+/// Puts a copy of a prefab in front of the camera.
+pub fn Editor.add_prefab(mut e: Editor, name: str) needs { std.sys.Fs } {
+    let .Some(p) = engine.load_prefab(name) else {
+        e.say("Заготовка $name не читается")
+        return
+    }
+    let step = e.place().sub(p.entities[0].position)
+    e.put_family(p.entities, step, [])
+    if e.selected is .Some(i) {
+        let k = e.next_number()
+        e.scene.entities[i].name = "$name $k"
+        if !e.scene.flat() {
+            // It stands on the ground with its lowest point.
+            let (least, _) = e.reach(i)
+            if least.y < 0.0 { e.shift_family(i, engine.vec3(0.0, -least.y, 0.0)) }
+        }
+    }
+}
+
+/// Whom the script of a camera follows.
+priv fn camera_goal(e: engine.Entity) -> str {
+    for s in e.settings { if s.name == "target" { return s.value.clone() } }
+    ""
+}
+
+/// A camera that the mouse turned by itself gets a script that does the same and can be changed.
+pub fn Editor.camera_to_script(mut e: Editor, i: u64) needs { std.sys.Fs } {
+    if !e.scene.entities[i].script.is_empty() {
+        e.say("У камеры уже есть скрипт. Убери его или сделай повороты в нём")
+        return
+    }
+    let file = if e.scene.entities[i].watch is .Eyes { "CameraEyes.js" } else { "CameraBehind.js" }
+    if !(std.sys.Fs.exists("${engine.SCRIPT_DIR}/$file") ?? false) { borrow_file(engine.SCRIPT_DIR, file) }
+    e.scene.entities[i].script = file.clone()
+    e.scene.entities[i].settings = []
+    let goal = e.scene.entities[i].target.clone()
+    set_setting(mut e.scene.entities[i], "target", goal)
+    if e.scene.entities[i].watch is .Behind { set_setting(mut e.scene.entities[i], "distance", engine.number_text(e.scene.entities[i].zoom)) }
+    e.scene.entities[i].watch = .Fixed
+    e.scene.entities[i].target = ""
+    e.refresh_files()
+    e.say("Теперь камерой управляет скрипт $file, его можно править")
+}
+
+/// Makes a second player for the same computer out of the chosen one: a copy with keys of its own,
+/// and a camera that fills the other half of the window.
+pub fn Editor.second_player(mut e: Editor) {
+    let .Some(i) = e.selected else { return }
+    let name = e.scene.entities[i].name.clone()
+    let eye: Option<u64> = .None
+    for k in 0..e.scene.entities.len() { if e.scene.entities[k].shape is .Camera && (e.scene.entities[k].target == name || camera_goal(e.scene.entities[k]) == name) { eye = .Some(k) } }
+    let .Some(c) = eye else {
+        e.say("Сначала сделай камеру, которая смотрит за этим объектом")
+        return
+    }
+    let count: u64 = 1
+    for k in e.scene.entities { if k.shape is .Camera && !(k.part is .Whole) { count += 1 } }
+    if count > 4 {
+        e.say("На одном экране не больше четырёх игроков")
+        return
+    }
+    if count == 1 {
+        count = 2
+        e.scene.entities[c].part = .Left
+        if e.scene.entities[i].hand is .All { e.scene.entities[i].hand = .Letters }
+        e.scene.entities[c].hand = e.scene.entities[i].hand
+    }
+    let first = e.scene.entities.len()
+    let offset = engine.vec3(1.5, 0.0, 0.0)
+    let twin = e.scene.entities[i].clone()
+    let number: u64 = 2
+    while true {
+        let taken = false
+        for k in e.scene.entities { if k.name == "$name $number" { taken = true } }
+        if !taken { break }
+        number += 1
+    }
+    twin.name = "$name $number"
+    twin.position = twin.position.add(offset)
+    // The second takes the arrows, the others gamepads.
+    twin.hand = if number == 2 { .Arrows } else { engine.Hand.of(std.num.min(number, 6)) }
+    e.scene.entities.push(move twin)
+    for k in e.scene.offspring(i) {
+        let part = e.scene.entities[k].clone()
+        part.position = part.position.add(offset)
+        if e.scene.entities[k].parent == i.to_i32() { part.parent = first.to_i32() } else { continue }
+        e.scene.entities.push(move part)
+    }
+    let view = e.scene.entities[c].clone()
+    view.name = "Камера $number"
+    if view.target.is_empty() { set_setting(mut view, "target", "$name $number") } else { view.target = "$name $number" }
+    view.hand = e.scene.entities[first].hand
+    view.position = view.position.add(offset)
+    e.scene.entities.push(move view)
+    // Two halves, or four quarters.
+    let places: [engine.Pane; 4] = if count == 2 { [.Left, .Right, .Whole, .Whole] } else { [.TopLeft, .TopRight, .BottomLeft, .BottomRight] }
+    let n: u64 = 0
+    for k in 0..e.scene.entities.len() {
+        if !(e.scene.entities[k].shape is .Camera) || (e.scene.entities[k].part is .Whole && k + 1 != e.scene.entities.len()) || n > 3 { continue }
+        e.scene.entities[k].part = places[n]
+        n += 1
+    }
+    e.selected = .Some(first)
+    e.say("Готово: $name $number, клавиши: ${engine.HAND_TITLES[e.scene.entities[first].hand.number()]}. Другие клавиши задаёт скрипт: Input.device = \"gamepad1\"")
+}
+
+test "a second player gets keys and half of the window" {
+    let e = Editor.new(engine.Scene.new_3d())
+    e.add(.Cube)
+    let i = e.selected ?? 0
+    e.scene.entities[i].name = "Герой"
+    e.scene.entities[0].target = "Герой"
+    e.scene.entities[0].watch = .Behind
+    e.second_player()
+    assert e.scene.entities.len() == 5
+    assert e.scene.entities[0].part is .Left && e.scene.entities[4].part is .Right && e.scene.entities[4].target == "Герой 2"
+    assert e.scene.entities[i].hand is .Letters && e.scene.entities[3].hand is .Arrows
+    e.selected = .Some(i)
+    e.second_player()
+    assert e.scene.entities[0].part is .TopLeft && e.scene.entities[4].part is .TopRight && e.scene.entities[6].part is .BottomLeft
+    assert e.scene.entities[5].hand is .Pad1
+}

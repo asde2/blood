@@ -1,0 +1,416 @@
+/// Cutscenes: a line of time with keys for the camera, for objects, sounds, words and everything else.
+/// A cutscene is a file in `assets/cutscenes`.
+namespace engine
+
+pub const FILM_DIR: str = "assets/cutscenes"
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum FilmKind {
+    Camera
+    /// Place and turn of an object.
+    Move
+    Clip
+    Sound
+    /// Words at the bottom of the picture.
+    Words
+    /// Darkness over the picture, from 0 to 1.
+    Fade
+    /// Shows an object or takes it away.
+    Show
+    Effect
+    Shake
+    Do
+    Talk
+}
+
+pub const FILM_KINDS: [FilmKind; 11] = [.Camera, .Move, .Clip, .Sound, .Words, .Fade, .Show, .Effect, .Shake, .Do, .Talk]
+pub const FILM_TITLES: [str; 11] = ["Камера", "Движение", "Анимация", "Звук", "Субтитры", "Затемнение", "Показать или убрать", "Эффект", "Тряска", "Действие", "Диалог"]
+
+pub fn FilmKind.number(k: FilmKind) -> u64 {
+    for i in 0..11 { if FILM_KINDS[i] == k { return i } }
+    0
+}
+
+/// Whether keys of this kind belong to an object.
+pub fn FilmKind.of_object(k: FilmKind) -> bool { k is .Move | .Clip | .Show | .Effect }
+
+/// Whether the value goes smoothly from key to key.
+pub fn FilmKind.flows(k: FilmKind) -> bool { k is .Camera | .Move | .Fade }
+
+@derive(Eq, Show, std.Json)
+pub struct FilmKey {
+    pub time: f32 = 0.0
+    pub kind: FilmKind = .Camera
+    /// The object it is about; for a camera the one it looks at.
+    pub object: str = ""
+    pub place: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Degrees.
+    pub turn: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// The angle of the camera, loudness, darkness, size of an effect, power of shaking, or 1 for shown.
+    pub number: f32 = 1.0
+    /// The name of a sound, of an animation, of an effect, of a dialogue; words or an action.
+    pub word: str = ""
+    pub who: str = ""
+    /// How long words are seen and shaking lasts.
+    pub long: f32 = 3.0
+    /// The way to the next key: 0 smooth, 1 even, 2 stays and jumps.
+    pub way: i32 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Film {
+    pub length: f32 = 10.0
+    /// Black stripes above and below.
+    pub bars: bool = true
+    pub skip: bool = true
+    /// The hero stands still.
+    pub holds: bool = true
+    /// Plays by itself when this scene begins, once in a game when `once` is on.
+    pub scene: str = ""
+    pub once: bool = true
+    pub keys: Vec<FilmKey> = []
+}
+
+pub struct NamedFilm {
+    pub name: str
+    pub film: Film
+}
+
+pub fn FilmKey.copied(k: FilmKey) -> FilmKey { FilmKey { time: k.time, kind: k.kind, object: k.object.clone(), place: k.place, turn: k.turn, number: k.number, word: k.word.clone(), who: k.who.clone(), long: k.long, way: k.way } }
+
+pub fn Film.copied(f: Film) -> Film {
+    let out = Film { length: f.length, bars: f.bars, skip: f.skip, holds: f.holds, scene: f.scene.clone(), once: f.once }
+    for k in f.keys { out.keys.push(k.copied()) }
+    out
+}
+
+pub fn FilmKind.title(k: FilmKind) -> str { FILM_TITLES[k.number()].clone() }
+
+/// Puts an object to a place with everything that lies in it.
+pub fn Scene.put_family(mut s: Scene, i: u64, place: Vec3, turn: Vec3) {
+    let was = s.entities[i].pose()
+    s.entities[i].position = place
+    s.entities[i].rotation = turn
+    let now = s.entities[i].pose()
+    for k in s.offspring(i) {
+        let p = s.entities[k].pose()
+        let next = p.carried(was, now)
+        s.entities[k].take_pose(p, next)
+    }
+}
+
+/// Keys stand by their time; of the same time the first made is first.
+pub fn Film.in_order(mut f: Film) {
+    for i in 1..f.keys.len() {
+        let k = i
+        while k > 0 && f.keys[k].time < f.keys[k - 1].time {
+            let a = f.keys[k].copied()
+            let b = f.keys[k - 1].copied()
+            f.keys[k] = move b
+            f.keys[k - 1] = move a
+            k -= 1
+        }
+    }
+}
+
+pub fn film_names() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for f in files_in(FILM_DIR, [".json"]) { out.push(bare_name(f)) }
+    out
+}
+
+pub fn load_film(name: str) -> Option<Film> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$FILM_DIR/$name.json") ?? ""
+    if (try std.json.decode<Film>(text)) is .Ok(f) {
+        let out = f.copied()
+        out.in_order()
+        return .Some(move out)
+    }
+    .None
+}
+
+pub fn load_films() -> Vec<NamedFilm> needs { std.sys.Fs } {
+    let out: Vec<NamedFilm> = []
+    for name in film_names() { if load_film(name) is .Some(film) { out.push(NamedFilm { name: name.clone(), film }) } }
+    out
+}
+
+pub fn Film.save(f: Film, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(FILM_DIR)?
+    std.sys.Fs.write_atomic("$FILM_DIR/$name.json", std.bytes.of_str(std.json.encode(f)))?
+}
+
+// --- Between the keys -------------------------------------------------------------
+
+/// Keys of one line: the camera, or one object.
+pub fn Film.line_of(f: Film, kind: FilmKind, object: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..f.keys.len() { if f.keys[i].kind == kind && (!kind.of_object() || f.keys[i].object == object) { out.push(i) } }
+    out
+}
+
+/// Names of objects with keys of a kind.
+pub fn Film.objects(f: Film, kind: FilmKind) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in f.keys { if k.kind == kind && !out.contains(k.object) { out.push(k.object.clone()) } }
+    out
+}
+
+/// The place, the turn and the number of a line at a moment; `None` when it has no keys.
+pub fn Film.state(f: Film, line: Vec<u64>, time: f32) -> Option<(Vec3, Vec3, f32)> {
+    if line.is_empty() { return .None }
+    let n = line.len()
+    let at: u64 = 0
+    for i in 0..n { if f.keys[line[i]].time <= time { at = i } }
+    let a = f.keys[line[at]].copied()
+    if at + 1 >= n || time <= a.time || a.way == 2 { return .Some((a.place, a.turn, a.number)) }
+    let b = f.keys[line[at + 1]].copied()
+    let span = b.time - a.time
+    let t = if span > 0.0001 { std.f32.clamp((time - a.time) / span, 0.0, 1.0) } else { 1.0 }
+    let turn = vec3(near_angle(b.turn.x, a.turn.x), near_angle(b.turn.y, a.turn.y), near_angle(b.turn.z, a.turn.z))
+    if a.way == 1 { return .Some((a.place.add(b.place.sub(a.place).scale(t)), a.turn.add(turn.sub(a.turn).scale(t)), a.number + (b.number - a.number) * t)) }
+    // A smooth way slows down at the ends and only there.
+    let first = at == 0 || f.keys[line[at - 1]].way == 2
+    let last = at + 2 >= n || b.way == 2
+    let s = if first && last { t * t * (3.0 - 2.0 * t) } else if first { t * t * (2.0 - t) } else if last { t + t * t - t * t * t } else { t }
+    // Through the keys goes a curve, not a broken line.
+    let p0 = if first { a.place } else { f.keys[line[at - 1]].place }
+    let p3 = if last { b.place } else { f.keys[line[at + 2]].place }
+    let s0 = if first { 0.0 } else { span / std.f32.max(b.time - f.keys[line[at - 1]].time, 0.001) }
+    let s1 = if last { 0.0 } else { span / std.f32.max(f.keys[line[at + 2]].time - a.time, 0.001) }
+    let m0 = if first { b.place.sub(a.place) } else { b.place.sub(p0).scale(s0) }
+    let m1 = if last { b.place.sub(a.place) } else { p3.sub(a.place).scale(s1) }
+    let s2 = s * s
+    let s3 = s2 * s
+    let place = a.place.scale(2.0 * s3 - 3.0 * s2 + 1.0).add(m0.scale(s3 - 2.0 * s2 + s)).add(b.place.scale(-2.0 * s3 + 3.0 * s2)).add(m1.scale(s3 - s2))
+    .Some((place, a.turn.add(turn.sub(a.turn).scale(s)), a.number + (b.number - a.number) * s))
+}
+
+/// The camera of the cutscene. `look` is the place of the object it looks at, if it does.
+pub fn film_camera(p: Vec3, turn: Vec3, angle: f32, look: Option<Vec3>, flat: bool) -> Camera {
+    // In 2D the number is how high the picture is.
+    if flat { return Camera { position: vec3(p.x, p.y, 0.0), yaw: 0.0, pitch: 0.0, flat: std.f32.clamp(angle, 0.5, 1000.0) } }
+    let c = Camera { position: p, yaw: -radians(turn.y), pitch: radians(turn.x), fov: std.f32.clamp(angle, 5.0, 150.0) }
+    if look is .Some(to) {
+        let d = to.sub(p)
+        if d.length() > 0.001 {
+            let n = d.normalized()
+            c.yaw = std.f32.atan2(n.x, -n.z)
+            c.pitch = std.f32.clamp(std.f32.asin(std.f32.clamp(n.y, -1.0, 1.0)), -1.5, 1.5)
+        }
+    }
+    c
+}
+
+/// At which object the camera looks now.
+pub fn Film.looks_at(f: Film, time: f32) -> str {
+    let out = ""
+    for k in f.keys { if k.kind is .Camera && k.time <= time { out = k.object.clone() } }
+    out
+}
+
+// --- A running cutscene -----------------------------------------------------------
+
+pub struct Filming {
+    pub on: bool = false
+    pub name: str = ""
+    pub film: Film = Film {}
+    pub time: f32 = 0.0
+    /// Keys before this one have had their turn.
+    done: u64 = 0
+    pub camera: Option<Camera> = .None
+    dark: f32 = 0.0
+    /// How far the black stripes have come.
+    stripes: f32 = 0.0
+    held: f32 = 0.0
+    pub wish: str = ""
+}
+
+pub fn Game.start_film(mut g: Game, l: Library, input: Input, name: str) -> bool {
+    for f in l.films {
+        if f.name != name { continue }
+        if g.film.on { g.end_film(l, input) }
+        g.film = Filming { on: true, name: name.clone(), film: f.film.copied(), stripes: g.film.stripes }
+        g.call_all(l, input, "OnCutsceneStart", [.Text(name.clone())])
+        g.show_film()
+        return true
+    }
+    g.write_log("Нет катсцены $name", true)
+    false
+}
+
+/// The rest happens at once: whoever skips it finds everything as after the end.
+pub fn Game.end_film(mut g: Game, l: Library, input: Input) {
+    if !g.film.on { return }
+    g.film.time = g.film.film.length
+    g.show_film()
+    for i in g.film.done..g.film.film.keys.len() {
+        if g.film.film.keys[i].time > g.film.film.length || !(g.film.film.keys[i].kind is .Do | .Show | .Clip) { continue }
+        let k = g.film.film.keys[i].copied()
+        g.film_key(l, input, k)
+    }
+    let name = g.film.name.clone()
+    g.film = Filming { stripes: g.film.stripes }
+    // The view of the game begins where its camera stands now.
+    g.move_cameras(0.0)
+    g.call_all(l, input, "OnCutsceneEnd", [.Text(name)])
+}
+
+/// Puts the camera and the objects where they are at this moment.
+priv fn Game.show_film(mut g: Game) {
+    let t = g.film.time
+    for name in g.film.film.objects(.Move) {
+        let line = g.film.film.line_of(.Move, name)
+        if g.film.film.keys[line[0]].time > t { continue }
+        let .Some(i) = g.find_named(name) else { continue }
+        if g.film.film.state(line, t) is .Some((place, turn, _)) {
+            g.place(i, place)
+            g.set_turn(i, turn)
+            g.drift[i] = vec3(0.0, 0.0, 0.0)
+        }
+    }
+    g.film.camera = .None
+    let line = g.film.film.line_of(.Camera, "")
+    if !line.is_empty() && g.film.film.keys[line[0]].time <= t {
+        if g.film.film.state(line, t) is .Some((place, turn, angle)) {
+            let at = g.film.film.looks_at(t)
+            let look: Option<Vec3> = if at.is_empty() { .None } else if g.find_named(at) is .Some(i) { .Some(g.world.colliders[i].position) } else { .None }
+            g.film.camera = .Some(g.shaken(film_camera(place, turn, angle, look, g.world.flat)))
+        }
+    }
+    let fades = g.film.film.line_of(.Fade, "")
+    g.film.dark = 0.0
+    if !fades.is_empty() && g.film.film.keys[fades[0]].time <= t { if g.film.film.state(fades, t) is .Some((_, _, d)) { g.film.dark = std.f32.clamp(d, 0.0, 1.0) } }
+}
+
+/// A key whose moment has come.
+priv fn Game.film_key(mut g: Game, l: Library, input: Input, k: FilmKey) {
+    match k.kind {
+        .Clip => {
+            let .Some(i) = g.find_named(k.object) else { return }
+            if !g.play_clip(l, i, k.word, 0.2, k.way == 1) { g.write_log("Катсцена: у «${k.object}» нет анимации ${k.word}", true) }
+        }
+        .Sound => { if g.shouts.len() < 16 { g.shouts.push(Shout { sound: k.word.clone(), place: vec3(0.0, 0.0, 0.0), range: 0.0, power: std.f32.clamp(k.number, 0.0, 1.0) }) } }
+        .Show => { if g.find_named(k.object) is .Some(i) { g.set_active(i, k.number > 0.5) } else {
+            // An object that is not in the game is looked for among those switched off.
+            for i in 0..g.scene.entities.len() { if g.scene.entities[i].name == k.object && k.number > 0.5 && !g.scene.is_template(i) {
+                g.set_active(i, true)
+                return
+            } }
+        } }
+        .Effect => {
+            let f = Frame { locals: [], answer: .Null }
+            let at: Value = if g.find_named(k.object) is .Some(i) { Value.Object(i) } else { Value.Vector(k.place) }
+            try { let _ = g.call_effects("Play", [.Text(k.word.clone()), at, .Number(std.f32.max(k.number, 0.01))], f)? } catch { ScriptError { line: _, text } => g.write_log("Катсцена: $text", true) }
+        }
+        .Shake => g.shake(k.number, k.long)
+        .Do => g.carry_out(l, input, k.word)
+        .Talk => { let _ = g.start_talk(l, input, k.word) }
+        _ => {}
+    }
+}
+
+/// One frame of the cutscene; answers what is left of the input for the scripts.
+pub fn Game.film_step(mut g: Game, l: Library, move input: Input, dt: f32) -> Input {
+    if !g.film.wish.is_empty() {
+        let name = std.mem.replace(mut g.film.wish, "")
+        let _ = g.start_film(l, input, name)
+    }
+    let to: f32 = if g.film.on && g.film.film.bars { 1.0 } else { 0.0 }
+    g.film.stripes += std.f32.clamp(to - g.film.stripes, -dt * 3.0, dt * 3.0)
+    if !g.film.on { return input }
+    // A dialogue stops the time of the cutscene until it is over.
+    if g.talk.on { return input }
+    g.film.time += dt * (if g.speed <= 0.0 { 0.0 } else { g.speed })
+    while g.film.on && g.film.done < g.film.film.keys.len() {
+        if g.film.film.keys[g.film.done].time > g.film.time { break }
+        let k = g.film.film.keys[g.film.done].copied()
+        g.film.done += 1
+        let me = g.film.name.clone()
+        g.film_key(l, input, k)
+        if g.film.name != me { return input }
+    }
+    if !g.film.on { return input }
+    g.show_film()
+    if g.film.film.skip {
+        // Held for half a second, so nobody skips by chance.
+        let held = false
+        for key in ["space", "return", "escape"] { if input.held.contains(key) { held = true } }
+        g.film.held = if held { g.film.held + dt } else { 0.0 }
+        if g.film.held > 0.6 { g.end_film(l, input) }
+    }
+    if g.film.on && g.film.time >= g.film.film.length { g.end_film(l, input) }
+    if g.film.on && g.film.film.holds { return Input { held: [], hit: [], point_x: input.point_x, point_y: input.point_y, width: input.width, height: input.height } }
+    input
+}
+
+pub fn Game.draw_film(g: Game, mut u: Ui) {
+    if g.film.stripes > 0.001 {
+        let h = u.height * 0.11 * g.film.stripes
+        u.rect(0.0, 0.0, u.width, h, gray(0.0))
+        u.rect(0.0, u.height - h, u.width, h, gray(0.0))
+    }
+    if !g.film.on { return }
+    if g.film.dark > 0.0 { u.rect(0.0, 0.0, u.width, u.height, Rgba { r: 0.0, g: 0.0, b: 0.0, a: g.film.dark }) }
+    let k = std.f32.min(u.width / 1280.0, u.height / 720.0)
+    for x in g.film.film.keys {
+        if !(x.kind is .Words) || x.time > g.film.time || x.time + x.long < g.film.time { continue }
+        let said = g.said(x.word)
+        let text = if x.who.is_empty() { said } else { "${g.said(x.who)}: $said" }
+        show_subtitle(mut u, g.handy.font, text, 28.0 * k, u.height - 34.0 * k)
+    }
+    if g.film.film.skip && g.film.held > 0.02 { u.box(u.width - 160.0 * k, 24.0 * k, 130.0 * k * std.f32.min(g.film.held / 0.6, 1.0), 6.0 * k, 3.0 * k, gray(0.9), gray(0.9)) }
+}
+
+pub fn show_subtitle(mut u: Ui, font: str, text: str, size: f32, low: f32) {
+    let lines = u.wrapped(font, text, size, u.width * 0.72)
+    let y = low - lines.len().to_f32() * size * 1.2
+    for t in lines {
+        let w = u.words_width(font, t, size)
+        let x = (u.width - w) * 0.5
+        u.words(font, x + 1.5, y + 1.5, t, size, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.8 })
+        u.words(font, x, y, t, size, gray(0.97))
+        y += size * 1.2
+    }
+}
+
+/// Cutscenes that begin with the scene.
+pub fn Game.first_film(mut g: Game, l: Library) {
+    for f in l.films {
+        if f.film.scene != g.name || f.film.scene.is_empty() { continue }
+        let mark = "катсцена ${f.name}"
+        if f.film.once {
+            let seen = false
+            for x in g.saves.bag { if x.name == mark { seen = true } }
+            if seen { continue }
+            g.set_fact(mark, .Flag(true))
+        }
+        g.film.wish = f.name.clone()
+        return
+    }
+}
+
+pub fn Game.call_cutscene(mut g: Game, l: Library, input: Input, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    match name {
+        "Play" => {
+            need_count(args, 1, 1, f, name)?
+            let title = as_text(args[0], f)?
+            let all: Vec<str> = []
+            for x in l.films { all.push(x.name.clone()) }
+            if !all.contains(title) { fail wrong(f, "нет катсцены $title${hinted(title, all)}") }
+            g.film.wish = title
+        }
+        "Skip" | "Stop" => g.end_film(l, input)
+        _ => fail wrong(f, "у Cutscene нет $name${hinted(name, names_of("Cutscene"))}")
+    }
+    .Null
+}
+
+pub fn Game.read_cutscene(g: Game, name: str) -> Option<Value> {
+    match name {
+        "isPlaying" => .Some(.Flag(g.film.on || !g.film.wish.is_empty()))
+        "name" => .Some(.Text(g.film.name.clone()))
+        "time" => .Some(.Number(g.film.time))
+        _ => .None
+    }
+}

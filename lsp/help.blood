@@ -1,0 +1,629 @@
+/// Answers to an editor: what a word means, what can be written here, and what is wrong.
+namespace lsp
+
+/// Another script of the project.
+pub struct Neighbour {
+    pub file: str
+    pub outline: Outline
+}
+
+/// What the project has, for hints inside quotes.
+pub struct Project {
+    pub scripts: Vec<Neighbour>
+    pub objects: Vec<str>
+    pub tags: Vec<str>
+    pub clips: Vec<str>
+    pub sounds: Vec<str>
+    pub scenes: Vec<str>
+    pub textures: Vec<str>
+    pub shaders: Vec<str>
+    pub knobs: Vec<str>
+}
+
+pub fn Project.empty() -> Project { Project { scripts: [], objects: [], tags: [], clips: [], sounds: [], scenes: [], textures: [], shaders: [], knobs: [] } }
+
+/// Bytes from the start for a line and a place in it, counted as editors do.
+pub fn offset_at(s: str, line: u64, column: u64) -> u64 {
+    let at: u64 = 0
+    let left = line
+    while left > 0 && at < s.len() {
+        if s.byte(at) == '\n' { left -= 1 }
+        at += 1
+    }
+    let units: u64 = 0
+    while at < s.len() && units < column && s.byte(at) != '\n' {
+        let c = s.byte(at)
+        units += if c >= 0xF0 { 2 } else { 1 }
+        at += 1
+        while at < s.len() && !s.is_char_boundary(at) { at += 1 }
+    }
+    at
+}
+
+pub fn place_of(s: str, offset: u64) -> (u64, u64) {
+    let line: u64 = 0
+    let units: u64 = 0
+    let end = std.num.min(offset, s.len())
+    let i: u64 = 0
+    while i < end {
+        let c = s.byte(i)
+        if c == '\n' {
+            line += 1
+            units = 0
+        } else if c < 128 || c >= 0xC0 { units += if c >= 0xF0 { 2 } else { 1 } }
+        i += 1
+    }
+    (line, units)
+}
+
+/// The word at a place, or the one that ends there.
+priv fn Outline.word_at(o: Outline, at: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..o.words.len() {
+        if o.words[i].at <= at && at < o.words[i].end { return .Some(i) }
+        if o.words[i].end == at && o.words[i].kind is .Name { best = .Some(i) }
+    }
+    best
+}
+
+priv fn Entry.title(e: Entry) -> str {
+    let alone = e.owner == "hit" || e.owner == "ray" || e.owner == "free" || e.owner == "event" || e.owner == "word" || e.owner == "object" || e.owner == "vector" || e.owner == "list" || e.owner == "text"
+    if alone { return e.signature.clone() }
+    "${e.owner}.${e.signature}"
+}
+
+priv fn Entry.page(e: Entry) -> str {
+    if e.owner == "word" { return e.doc.clone() }
+    let title = e.title()
+    let doc = e.doc.clone()
+    let out = "```javascript\n$title\n```\n$doc"
+    let listed = false
+    for p in e.params {
+        if p.doc.is_empty() { continue }
+        if !listed { out = "$out\n\n**Что принимает**" }
+        listed = true
+        out = "$out\n- `${p.text}`: ${p.doc}"
+    }
+    if e.gives == "void" { out = "$out\n\nНичего не отвечает." }
+    if e.owner == "event" { out = "$out\n\nЭту функцию вызывает сам движок." }
+    if e.changes { out = "$out\n\nМожно читать и менять." } else if !e.call && e.owner != "event" { out = "$out\n\nМожно только читать." }
+    out
+}
+
+priv fn joined(list: Vec<str>, by: str) -> str {
+    let out = ""
+    for i in 0..list.len() { out = if i == 0 { list[i].clone() } else { "$out$by${list[i]}" } }
+    out
+}
+
+priv fn Decl.title(d: Decl) -> str {
+    let name = d.name.clone()
+    if d.call { "function $name(${joined(d.params, ", ")})" } else { "let $name" }
+}
+
+priv fn Decl.page(d: Decl, file: str, kind: str) -> str {
+    let title = if !d.call && !kind.is_empty() { "${d.title()}: ${type_word(kind)}" } else { d.title() }
+    let out = "```javascript\n$title\n```"
+    if !d.note.is_empty() { out = "$out\n${d.note}" }
+    let what = if d.call { "Функция" } else if d.depth > 0 { "Переменная внутри функции" } else if d.shown { "Переменная, её видно в редакторе справа" } else { "Переменная скрипта" }
+    if file.is_empty() { "$out\n\n$what." } else { "$out\n\n$what из `$file`." }
+}
+
+/// Text for the word under the mouse, and which word it is.
+pub fn Helper.hover(h: Helper, o: Outline, p: Project, at: u64) -> Option<(str, u64)> {
+    let .Some(i) = o.word_at(at) else { return .None }
+    if !(o.words[i].kind is .Name) { return .None }
+    let name = o.words[i].text.clone()
+    if i > 0 && o.words[i - 1].text == "." {
+        let kind = h.type_before(o, i - 1, 0)
+        if kind.starts_with("#") {
+            let list = kind[1..kind.len()].clone()
+            for e in o.enums { if e.name == list { return .Some(("```javascript\n$list.$name\n```\nОдно из имён: ${joined(e.items, ", ")}.", i)) } }
+        }
+        if kind == "=KeyCode" { return .Some(("Клавиша. Пиши внутри `Input.GetKey(...)` или `Input.GetKeyDown(...)`.", i)) }
+        let owner = owner_of(kind)
+        if h.entry(owner, name) is .Some(e) { return .Some((h.api[e].page(), i)) }
+        if owner == "object" || owner.is_empty() {
+            for n in p.scripts {
+                if n.outline.find_own(name) is .Some(d) { return .Some((n.outline.decls[d].page(n.file, ""), i)) }
+            }
+        }
+        return .None
+    }
+    if o.find(name, o.words[i].at) is .Some(d) {
+        // An event has a page of its own.
+        if o.decls[d].call { if h.entry("event", name) is .Some(e) { return .Some((h.api[e].page(), i)) } }
+        return .Some((o.decls[d].page("", h.type_before(o, i + 1, 0)), i))
+    }
+    for e in o.enums { if e.name == name { return .Some(("```javascript\nconst $name = { ${joined(e.items, ", ")} }\n```\nОбъект с этими именами.", i)) } }
+    for owner in ["free", "event", "word"] { if h.entry(owner, name) is .Some(e) { return .Some((h.api[e].page(), i)) } }
+    if h.is_owner(name) { return .Some((h.owner_page(name), i)) }
+    .None
+}
+
+/// All an owner like `Input` can do.
+priv fn Helper.owner_page(h: Helper, name: str) -> str {
+    let out = "**$name**\n"
+    let same = if name == "Vector2" { "Vector3" } else { name }
+    for e in h.api { if e.owner == same { out = "$out\n- `${e.name}`: ${e.doc}" } }
+    out
+}
+
+/// A field or a function of the script itself, not one inside a function.
+pub fn Outline.find_own(o: Outline, name: str) -> Option<u64> {
+    for i in 0..o.decls.len() { if o.decls[i].depth == 0 && o.decls[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// Kinds as the protocol numbers them.
+const AS_METHOD: u64 = 2
+const AS_FUNCTION: u64 = 3
+const AS_FIELD: u64 = 5
+const AS_VARIABLE: u64 = 6
+const AS_CLASS: u64 = 7
+const AS_PROPERTY: u64 = 10
+const AS_VALUE: u64 = 12
+const AS_WORD: u64 = 14
+const AS_SNIPPET: u64 = 15
+const AS_FILE: u64 = 17
+const AS_CHOICE: u64 = 20
+
+pub struct Offer {
+    pub label: str
+    pub kind: u64
+    pub detail: str = ""
+    pub doc: str = ""
+    /// With `$0` for the cursor; empty is the label itself.
+    pub insert: str = ""
+}
+
+priv fn Entry.offer(e: Entry) -> Offer {
+    let kind = if e.owner == "word" { AS_WORD } else if e.owner == "event" { AS_SNIPPET } else if e.call { AS_METHOD } else { AS_PROPERTY }
+    let name = e.name.clone()
+    let insert = ""
+    if e.owner == "event" { insert = "function $name(${if e.params.is_empty() { "" } else { "other" }}) {\n    $$0\n}" } else if e.call { insert = if e.params.is_empty() { "$name()" } else { "$name($$0)" } }
+    Offer { label: name, kind, detail: e.title(), doc: e.page(), insert }
+}
+
+priv fn Decl.offer(d: Decl, file: str) -> Offer {
+    let name = d.name.clone()
+    Offer {
+        label: name.clone(), kind: if d.call { AS_FUNCTION } else if d.depth > 0 { AS_VARIABLE } else { AS_FIELD }
+        detail: if file.is_empty() { d.title() } else { "${d.title()}  ($file)" }, doc: d.page(file, "")
+        insert: if !d.call { "" } else if d.params.is_empty() { "$name()" } else { "$name($$0)" }
+    }
+}
+
+priv fn plain(label: str, kind: u64) -> Offer { Offer { label: label.clone(), kind } }
+
+/// The call around a place: the word with its name, and which value the place is in.
+priv fn Outline.call_around(o: Outline, at: u64) -> Option<(u64, u64)> {
+    let i = o.words.len()
+    while i > 0 && o.words[i - 1].at >= at { i -= 1 }
+    let depth: u64 = 0
+    let commas: u64 = 0
+    while i > 0 {
+        i -= 1
+        if !(o.words[i].kind is .Sign) { continue }
+        let t = o.words[i].text.clone()
+        if t == ")" || t == "]" || t == "}" { depth += 1 } else if t == "(" || t == "[" || t == "{" {
+            if depth > 0 {
+                depth -= 1
+                continue
+            }
+            if t != "(" || i == 0 { return .None }
+            let name = i - 1
+            if o.words[name].text == ">" { while name > 0 && o.words[name].text != "<" { name -= 1 }
+                if name > 0 { name -= 1 } }
+            if !(o.words[name].kind is .Name) { return .None }
+            return .Some((name, commas))
+        } else if t == ";" { return .None } else if t == "," && depth == 0 { commas += 1 }
+    }
+    .None
+}
+
+/// What fits between the quotes at a place.
+priv fn Helper.inside_quotes(h: Helper, o: Outline, p: Project, word: u64) -> Vec<Offer> {
+    let out: Vec<Offer> = []
+    let from: Vec<str> = []
+    let kind = AS_VALUE
+    let before = if word > 0 { o.words[word - 1].text.clone() } else { "" }
+    if o.call_around(o.words[word].at) is .Some((i, n)) {
+        let name = o.words[i].text.clone()
+        let owner = if i > 1 && o.words[i - 1].text == "." { o.words[i - 2].text.clone() } else { "" }
+        if name == "GetComponent" || name == "AddComponent" || name == "FindObjectOfType" || name == "FindObjectsOfType" { for n in p.scripts { from.push(engine.script_stem(n.file)) } } else if owner == "Pool" { from = p.objects.clone() } else if owner == "GameObject" && name == "Create" && n == 0 { for k in ["Cube", "Sphere", "Cylinder", "Cone", "Plane", "Model", "Sprite", "Text", "Light", "Spot", "Particles", "Sound", "Group", "Empty"] { from.push(k.clone()) } } else if owner == "Sound" { from = p.sounds.clone() } else if n == 0 && (name == "Play" || name == "PlayOnce" || name == "CrossFade") { from = p.clips.clone() } else if n == 0 && (name == "Find" || name == "Instantiate") { from = p.objects.clone() } else if name == "FindWithTag" || name == "CompareTag" || name == "FindGameObjectsWithTag" { from = p.tags.clone() } else if owner == "Input" && name.starts_with("GetAxis") { from = ["Horizontal", "Vertical", "Mouse X", "Mouse Y"] } else if owner == "Input" { for k in KEY_TEXTS.split(",") { from.push(k.clone()) } } else if name == "LoadScene" { from = p.scenes.clone() } else if name == "SetTexture" && n == 1 { from = p.textures.clone() } else if n == 0 && (name == "SetFloat" || name == "SetColor" || name == "SetTexture") { from = p.knobs.clone() } else if n == 0 && (name == "Invoke" || name == "InvokeRepeating") {
+            for d in o.decls { if d.call && h.entry("event", d.name) is .None { from.push(d.name.clone()) } }
+        }
+    } else if before == "=" && word > 1 {
+        let name = o.words[word - 2].text.clone()
+        kind = AS_FILE
+        if name == "sprite" { from = p.textures.clone() } else if name == "shader" || name == "screen" { from = p.shaders.clone() } else if name == "tag" { from = p.tags.clone() }
+    }
+    for f in from { out.push(plain(f, kind)) }
+    out
+}
+
+/// Everything that can be written at a place.
+pub fn Helper.complete(h: Helper, o: Outline, p: Project, at: u64) -> Vec<Offer> {
+    let out: Vec<Offer> = []
+    for i in 0..o.words.len() { if o.words[i].kind is .Text && o.words[i].at < at && at <= o.words[i].end && !(at == o.words[i].end && o.words[i].end > o.words[i].at + 1 && o.words[i].end - o.words[i].at >= o.words[i].text.len() + 2) { return h.inside_quotes(o, p, i) } }
+    // The word being typed does not count.
+    let i = o.words.len()
+    while i > 0 && o.words[i - 1].at >= at { i -= 1 }
+    if i > 0 && o.words[i - 1].kind is .Name && o.words[i - 1].end >= at { i -= 1 }
+    if i > 0 && o.words[i - 1].kind is .Number && o.words[i - 1].end >= at { return out }
+    if i > 0 && o.words[i - 1].text == "." {
+        let kind = h.type_before(o, i - 1, 0)
+        if kind.starts_with("#") {
+            for e in o.enums { if "#${e.name}" == kind { for x in e.items { out.push(plain(x, AS_CHOICE)) } } }
+            return out
+        }
+        if kind == "=KeyCode" {
+            for k in KEY_WORDS.split(" ") { out.push(plain(k, AS_CHOICE)) }
+            return out
+        }
+        let owner = owner_of(kind)
+        if owner == "Vector2" { owner = "Vector3" }
+        // Names of the person's own scripts win over settings of the engine.
+        let theirs: Vec<str> = []
+        // `ShoulderCam.`: first what this script has, then what every object has.
+        let from = if i > 1 { o.words[i - 2].text.clone() } else { "" }
+        if i > 4 && from == ")" && o.words[i - 5].text == "GetComponent" { from = o.words[i - 3].text.clone() }
+        for n in p.scripts {
+            if engine.script_stem(n.file) != from || !(o.find(from, at) is .None) { continue }
+            for d in n.outline.decls {
+                if d.depth > 0 || theirs.contains(d.name) || !(h.entry("event", d.name) is .None) { continue }
+                theirs.push(d.name.clone())
+                out.push(d.offer(n.file))
+            }
+            if theirs.is_empty() { continue }
+            for e in h.api { if e.owner == "object" && !theirs.contains(e.name) { out.push(e.offer()) } }
+            return out
+        }
+        if owner == "object" { for n in p.scripts { for d in n.outline.decls { if d.depth == 0 && (d.shown || d.call) { theirs.push(d.name.clone()) } } } }
+        for e in h.api {
+            if e.owner != owner || theirs.contains(e.name) { continue }
+            out.push(e.offer())
+        }
+        if owner == "object" || owner.is_empty() {
+            let seen: Vec<str> = []
+            for n in p.scripts { for d in n.outline.decls {
+                if d.depth > 0 || seen.contains(d.name) || !(h.entry("event", d.name) is .None) || !(d.shown || d.call) { continue }
+                seen.push(d.name.clone())
+                out.push(d.offer(n.file))
+            } }
+        }
+        return out
+    }
+    if o.other {
+        // Commands are the same in every language, ready pieces are not.
+        let seen: Vec<str> = []
+        for d in o.decls {
+            if seen.contains(d.name) { continue }
+            seen.push(d.name.clone())
+            out.push(d.offer(""))
+        }
+        for e in h.api { if e.owner == "free" { out.push(e.offer()) } }
+        let owners: Vec<str> = ["KeyCode"]
+        for e in h.api { if !owners.contains(e.owner) && h.is_owner(e.owner) { owners.push(e.owner.clone()) } }
+        for w in owners { out.push(Offer { label: w.clone(), kind: AS_CLASS, doc: if w == "KeyCode" { "Клавиши." } else { h.owner_page(w) } }) }
+        for e in h.api { if e.owner == "event" && o.find_own(e.name) is .None { out.push(e.offer()) } }
+        return out
+    }
+    let after_new = i > 0 && o.words[i - 1].text == "new"
+    let depth: u64 = 0
+    let wrapped = false
+    for k in 0..i {
+        if o.words[k].text == "class" { wrapped = true }
+        if o.words[k].text == "{" { depth += 1 } else if o.words[k].text == "}" && depth > 0 { depth -= 1 }
+    }
+    let inside = depth > if wrapped { 1 } else { 0 }
+    if after_new {
+        for t in ["Vector3", "Vector2", "Color", "Array", "GameObject"] { out.push(plain(t, AS_CLASS)) }
+        return out
+    }
+    if !inside {
+        for e in h.api { if e.owner == "event" && o.find_own(e.name) is .None { out.push(e.offer()) } }
+        out.push(Offer { label: "export let", kind: AS_SNIPPET, detail: "переменная, видная в редакторе", insert: "export let $${1:speed} = $${2:5}" })
+        out.push(Offer { label: "State", kind: AS_SNIPPET, detail: "свои состояния", insert: "const State = { $${1:Idle: 'idle', Run: 'run'} }\nlet state = State.$${2:Idle}" })
+    }
+    if inside {
+        let seen: Vec<str> = []
+        for k in 0..o.decls.len() {
+            let name = o.decls[k].name.clone()
+            if seen.contains(name) || o.find(name, at) != .Some(k) { continue }
+            seen.push(name)
+            out.push(o.decls[k].offer(""))
+        }
+        for e in h.api { if e.owner == "free" { out.push(e.offer()) } }
+        let owners: Vec<str> = ["KeyCode"]
+        for e in h.api { if !owners.contains(e.owner) && h.is_owner(e.owner) && true { owners.push(e.owner.clone()) } }
+        for w in owners { out.push(Offer { label: w.clone(), kind: AS_CLASS, doc: if w == "KeyCode" { "Клавиши." } else { h.owner_page(w) } }) }
+        for n in p.scripts { if o.find(engine.script_stem(n.file), at) is .None { out.push(Offer { label: engine.script_stem(n.file), kind: AS_CLASS, doc: "Объект, на котором висит скрипт ${n.file}. Через точку видны его переменные и функции." }) } }
+        out.push(Offer { label: "for", kind: AS_SNIPPET, detail: "повторить несколько раз", insert: "for (let i = 0; i < $${1:10}; i++) {\n    $$0\n}" })
+        out.push(Offer { label: "for of", kind: AS_SNIPPET, detail: "для каждого элемента", insert: "for (const $${1:x} of $${2:list}) {\n    $$0\n}" })
+        out.push(Offer { label: "if", kind: AS_SNIPPET, detail: "если", insert: "if ($${1:условие}) {\n    $$0\n}" })
+        out.push(Offer { label: "switch", kind: AS_SNIPPET, detail: "выбор по значению", insert: "switch ($${1:state}) {\n    case $${2:1}:\n        $$0\n        break\n    default:\n        break\n}" })
+    }
+    for e in h.api {
+        if e.owner != "word" || (inside && (e.name == "for" || e.name == "if" || e.name == "switch" || e.name == "export")) { continue }
+        if !(o.find(e.name, at) is .None) { continue }
+        let offer = e.offer()
+        if h.is_owner(e.name) && inside { continue }
+        out.push(move offer)
+    }
+    out
+}
+
+pub struct Hint {
+    pub label: str
+    pub doc: str
+    pub params: Vec<Param>
+    pub active: u64
+}
+
+/// The function whose brackets the cursor is in.
+pub fn Helper.signature(h: Helper, o: Outline, p: Project, at: u64) -> Option<Hint> {
+    let .Some((i, n)) = o.call_around(at) else { return .None }
+    let name = o.words[i].text.clone()
+    if i > 0 && o.words[i - 1].text == "new" {
+        if name != "Vector3" && name != "Vector2" && name != "Color" { return .None }
+        let color = name == "Color"
+        let params: Vec<Param> = if color { [Param { text: "r: number", doc: "красный, от 0 до 1" }, Param { text: "g: number", doc: "зелёный" }, Param { text: "b: number", doc: "синий" }] } else { [Param { text: "x: number", doc: "вправо" }, Param { text: "y: number", doc: "вверх" }, Param { text: "z: number", doc: "назад, вперёд это минус" }] }
+        return .Some(Hint { label: if color { "Color(r: number, g: number, b: number)" } else { "$name(x: number, y: number, z: number)" }, doc: "", params, active: n })
+    }
+    let found: Option<u64> = .None
+    if i > 0 && o.words[i - 1].text == "." {
+        let owner = owner_of(h.type_before(o, i - 1, 0))
+        found = h.entry(owner, name)
+        if found is .None {
+            for s in p.scripts { if s.outline.find_own(name) is .Some(d) { if s.outline.decls[d].call { return .Some(own_hint(s.outline.decls[d], n)) } } }
+        }
+    } else {
+        if o.find_own(name) is .Some(d) { if o.decls[d].call { return .Some(own_hint(o.decls[d], n)) } }
+        found = h.entry("free", name)
+    }
+    let .Some(e) = found else { return .None }
+    let params: Vec<Param> = []
+    for x in h.api[e].params { params.push(Param { text: x.text.clone(), doc: x.doc.clone() }) }
+    .Some(Hint { label: h.api[e].title(), doc: h.api[e].doc.clone(), params, active: n })
+}
+
+priv fn own_hint(d: Decl, n: u64) -> Hint {
+    let params: Vec<Param> = []
+    for x in d.params { params.push(Param { text: x.clone(), doc: "" }) }
+    Hint { label: d.title(), doc: d.note.clone(), params, active: n }
+}
+
+/// Where a name is declared: the file (empty for this one) and the place in it.
+pub fn Helper.definition(h: Helper, o: Outline, p: Project, at: u64) -> Option<(str, u64)> {
+    let .Some(i) = o.word_at(at) else { return .None }
+    let name = o.words[i].text.clone()
+    // `Invoke("Name")` points to the function.
+    if o.words[i].kind is .Text { return if o.find_own(name) is .Some(d) { .Some(("", o.decls[d].at)) } else { .None } }
+    if i > 0 && o.words[i - 1].text == "." {
+        if h.entry(owner_of(h.type_before(o, i - 1, 0)), name) is .Some(_) { return .None }
+        for n in p.scripts { if n.outline.find_own(name) is .Some(d) { return .Some((n.file.clone(), n.outline.decls[d].at)) } }
+        return .None
+    }
+    if o.find(name, o.words[i].at) is .Some(d) { return .Some(("", o.decls[d].at)) }
+    for e in o.enums { if e.name == name { return .Some(("", e.at)) } }
+    .None
+}
+
+pub struct Problem {
+    pub from: u64
+    pub to: u64
+    pub text: str
+    /// 1 is a mistake, 2 is only a doubt.
+    pub weight: u64
+}
+
+/// The nearest name to a wrong one, for "maybe you meant".
+priv fn Helper.like(h: Helper, owner: str, name: str) -> str {
+    let best = ""
+    let least: u64 = 3
+    for e in h.api {
+        if e.owner != owner { continue }
+        let d = steps_between(engine.recased(e.name, false), engine.recased(name, false))
+        if d < least {
+            least = d
+            best = e.name.clone()
+        }
+    }
+    best
+}
+
+/// How many letters must change to make one word from another.
+priv fn steps_between(a: str, b: str) -> u64 {
+    if a.len() > 40 || b.len() > 40 { return 99 }
+    let row: Vec<u64> = []
+    for j in 0..b.len() + 1 { row.push(j) }
+    for i in 0..a.len() {
+        let before = row[0]
+        row[0] = i + 1
+        for j in 0..b.len() {
+            let cost: u64 = if a.byte(i) == b.byte(j) { 0 } else { 1 }
+            let next = std.num.min(std.num.min(row[j + 1] + 1, row[j] + 1), before + cost)
+            before = row[j + 1]
+            row[j + 1] = next
+        }
+    }
+    row[b.len()]
+}
+
+/// Mistakes of a script: those that stop it, and names that do not exist.
+pub fn Helper.problems(h: Helper, o: Outline, p: Project, text: str, known: bool, file: str = "this.js") -> Vec<Problem> {
+    let out: Vec<Problem> = []
+    let s = engine.parse_script(file, text)
+    if s.error is .Some(e) {
+        let from = offset_at(text, if e.line > 0 { e.line - 1 } else { 0 }, 0)
+        let to = from
+        while to < text.len() && text.byte(to) != '\n' && text.byte(to) != '\r' { to += 1 }
+        while from < to && (text.byte(from) == ' ' || text.byte(from) == '\t') { from += 1 }
+        out.push(Problem { from, to, text: e.text.clone(), weight: 1 })
+        return out
+    }
+    // Names are checked only where all ways to make one are known.
+    if !(engine.tongue_of(file) is .JavaScript) { return out }
+    for i in 0..o.words.len() {
+        if !(o.words[i].kind is .Name) { continue }
+        let name = o.words[i].text.clone()
+        let call = i + 1 < o.words.len() && o.words[i + 1].text == "("
+        let from = o.words[i].at
+        let to = o.words[i].end
+        if i > 0 && o.words[i - 1].text == "." {
+            let kind = h.type_before(o, i - 1, 0)
+            let owner = owner_of(kind)
+            if kind.is_empty() || kind.starts_with("#") || kind == "=KeyCode" || owner.is_empty() || !(h.entry(owner, name) is .None) { continue }
+            if owner == "object" {
+                let theirs = !(o.find_own(name) is .None)
+                for n in p.scripts { if !(n.outline.find_own(name) is .None) { theirs = true } }
+                if theirs || !known { continue }
+            }
+            let like = h.like(owner, name)
+            let who = if owner == "object" { "у объекта" } else if owner == "vector" { "у Vector3" } else if owner == "list" { "у списка" } else if owner == "text" { "у текста" } else if owner == "hit" { "у попадания луча" } else if owner == "ray" { "у луча" } else { "у $owner" }
+            let line = if owner == "object" { "$who нет $name, и ни в одном скрипте проекта тоже" } else { "$who нет $name" }
+            if !like.is_empty() { line = "$line. Может, $like?" }
+            out.push(Problem { from, to, text: line, weight: if owner == "object" { 2 } else { 1 } })
+            continue
+        }
+        if !call || !(o.find(name, from) is .None) || !(h.entry("free", name) is .None) || !(h.entry("event", name) is .None) { continue }
+        if i > 0 && (o.words[i - 1].text == "new" || o.words[i - 1].kind is .Name && o.words[i - 1].text != "return" && o.words[i - 1].text != "else" && o.words[i - 1].text != "do" && o.words[i - 1].text != "of" && o.words[i - 1].text != "in") { continue }
+        if !(h.entry("word", name) is .None) || h.is_owner(name) { continue }
+        let like = h.like("free", name)
+        let line = "нет функции $name"
+        if !like.is_empty() { line = "$line. Может, $like?" }
+        out.push(Problem { from, to, text: line, weight: 1 })
+    }
+    // Functions named in quotes.
+    for i in 2..o.words.len() {
+        if !(o.words[i].kind is .Text) || o.words[i - 1].text != "(" || (o.words[i - 2].text != "Invoke" && o.words[i - 2].text != "InvokeRepeating") { continue }
+        let name = o.words[i].text.clone()
+        if o.find_own(name) is .None { out.push(Problem { from: o.words[i].at, to: o.words[i].end, text: "в скрипте нет функции $name", weight: 1 }) }
+    }
+    out
+}
+
+const SAMPLE: str = """
+// Быстрота.
+export let speed = 3
+export let coins = 0
+const points = []
+const State = { Idle: "idle", Run: "run" }
+let now = State.Idle
+
+function Update() {
+    if (Input.GetKeyDown(KeyCode.Space)) Jump(1.5)
+    transform.Translate(speed, 0, 0)
+    Invoke("Later", 2)
+    const other = GameObject.Find("Кот")
+    points.push(other.position)
+    const hit = Physics.Raycast(transform.position, Vector3.down, 2)
+    if (hit) console.log(hit.distance, points.map(p => p.x))
+    setTimeout(() => { now = State.Run }, 500)
+}
+
+function Later() { now = State.Run }
+"""
+
+priv fn at_mark(text: str) -> (str, u64) {
+    let .Some(k) = engine.spot(text, "@") else { return (text.clone(), 0) }
+    ("${text[0..k]}${text[k + 1..text.len()]}", k)
+}
+
+priv fn labels(list: Vec<Offer>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in list { out.push(x.label.clone()) }
+    out
+}
+
+/// Scripts by the names other scripts know them by.
+pub fn Project.script_names(p: Project) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in p.scripts { out.push(engine.script_stem(n.file)) }
+    out
+}
+
+test "other scripts are offered by name" {
+    let h = Helper.new()
+    let p = Project.empty()
+    p.scripts = [Neighbour { file: "Cat.js", outline: outline("export let lives = 9; let hungry = 1; function Meow() { let hidden = 1; }") }]
+    h.scripts = p.script_names()
+    for text in ["function A() { Cat.", "function A() { GameObject.Find('x').GetComponent('Cat')."] {
+        let all = labels(h.complete(outline(text), p, text.len()))
+        assert all.contains("lives") && all.contains("hungry") && all.contains("Meow") && !all.contains("hidden") && all.contains("position")
+    }
+    let inside = "function A() { GetComponent('"
+    assert labels(h.complete(outline("$inside')"), p, inside.len())).contains("Cat")
+    let bad = "function A() { Cat.lives = 3; Cat.positon = 1; Pool.Gett('x') }"
+    let list = h.problems(outline(bad), p, bad, true)
+    assert list.len() == 2 && list[1].text == "у Pool нет Gett. Может, Get?"
+}
+
+test "pages for words" {
+    let h = Helper.new()
+    let p = Project.empty()
+    let o = outline(SAMPLE)
+    let .Some(k) = engine.spot(SAMPLE, "GetKeyDown") else { return }
+    let .Some((text, _)) = h.hover(o, p, k + 2) else { return }
+    assert text.contains("Input.GetKeyDown(key: string): boolean") && text.contains("KeyCode.Space")
+    let .Some(s) = engine.spot(SAMPLE, "speed, 0") else { return }
+    let .Some((own, _)) = h.hover(o, p, s) else { return }
+    assert own.contains("speed: number") && own.contains("Быстрота.")
+    let .Some(c) = engine.spot(SAMPLE, "other.position") else { return }
+    let .Some((var, _)) = h.hover(o, p, c + 1) else { return }
+    assert var.contains("other: GameObject")
+    assert h.problems(o, p, SAMPLE, true).is_empty()
+}
+
+test "offers" {
+    let h = Helper.new()
+    let p = Project.empty()
+    p.clips = ["Бег"]
+    p.scripts = [Neighbour { file: "Cat.js", outline: outline("export let lives = 9; function Meow() { let hidden = 1; }") }]
+    let ask = [
+        ("function A() { Input.Get@ }", "GetKeyDown", "Log"), ("function A() { transform.@ }", "position", "push"), ("function A() { transform.@ }", "lives", "hidden")
+        ("let l = []; function A() { l.@ }", "push", "position"), ("const S = { Big: 1, Small: 2 }; function A() { let x = S.@; }", "Small", "push"), ("function A() { Play(\"@\"); }", "Бег", "push")
+        ("function A() { Input.GetKey(KeyCode.@) }", "LeftShift", "push"), ("function A(size) { s@ }", "size", "Start"), ("@", "Update", "size"), ("function A() { const h = Physics.Raycast(a, b); h.@ }", "normal", "Play")
+    ]
+    for i in 0..10 {
+        let (marked, has, not) = ask[i]
+        let (text, at) = at_mark(marked)
+        let got = labels(h.complete(outline(text), p, at))
+        assert got.contains(has)
+        assert !got.contains(not)
+    }
+}
+
+test "values in brackets" {
+    let h = Helper.new()
+    let (text, at) = at_mark("function A() { x = Mathf.Clamp(Math.abs(3), 0, @")
+    let .Some(s) = h.signature(outline(text), Project.empty(), at) else { return }
+    assert s.active == 2 && s.params[2].text == "max: number" && s.label == "Mathf.Clamp(value: number, min: number, max: number): number"
+}
+
+test "names that do not exist" {
+    let h = Helper.new()
+    let p = Project.empty()
+    let cases: [(str, str); 7] = [
+        ("function A() { if (Input.GetKyeDown('w')) return }", "у Input нет GetKyeDown. Может, GetKeyDown?")
+        ("function A() { Jmp(2) }", "нет функции Jmp. Может, Jump?"), ("function A() { transform.positon = Vector3.up }", "у объекта нет positon, и ни в одном скрипте проекта тоже. Может, position?")
+        ("function A() { Invoke('B', 1) }", "в скрипте нет функции B"), ("function A() { let x = = 1 }", "здесь нужно значение, а стоит: =")
+        ("let l = []; function A() { l.psh(1) }", "у списка нет psh. Может, push?"), ("function A() { console.log('a') ; Test(); [1].forEach(x => Test(x)) } const Test = x => x", "")
+    ]
+    for i in 0..7 {
+        let (text, want) = cases[i]
+        let got = h.problems(outline(text), p, text, true)
+        if want.is_empty() { assert got.is_empty() } else {
+            assert got.len() == 1
+            assert got[0].text == want
+        }
+    }
+}
+
+test "places are counted as editors do" {
+    let s = "аб\nx = \"ё\";\n"
+    assert offset_at(s, 1, 5) == 10
+    assert place_of(s, 12) == (1, 6)
+}

@@ -1,0 +1,17 @@
+/// `net`: messages between computers over TCP, and finding games in the local network.
+Package {
+    name: "net"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["bnet_*"]
+        windows: Link {
+            c_sources: ["wire.c"]
+            c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN"]
+            libs: ["ws2_32", "iphlpapi"]
+        }
+        linux: Link {
+            c_sources: ["wire.c"]
+            c_flags: ["-std=gnu11"]
+        }
+    }
+}

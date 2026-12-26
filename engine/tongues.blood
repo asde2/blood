@@ -1,0 +1,1576 @@
+/// The languages a script can be written in. Every one is read into the same tree (`script.blood`),
+/// so all commands of the engine work in each of them.
+namespace engine
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Tongue {
+    JavaScript
+    TypeScript
+    Python
+    Lua
+    GDScript
+    CSharp
+    Java
+    Cpp
+    Blood
+    Rust
+    C
+    Kotlin
+    Swift
+    Go
+    Dart
+    Php
+    Ruby
+    Haxe
+    Pascal
+    Basic
+    OneC
+}
+
+pub const TONGUE_COUNT: u64 = 21
+pub const TONGUES: [Tongue; 21] = [
+    .JavaScript, .TypeScript, .Python, .Lua, .GDScript, .CSharp, .Java, .Cpp, .Blood, .Rust,
+    .C, .Kotlin, .Swift, .Go, .Dart, .Php, .Ruby, .Haxe, .Pascal, .Basic, .OneC,
+]
+pub const SCRIPT_ENDINGS: [str; 21] = [
+    ".js", ".ts", ".py", ".lua", ".gd", ".cs", ".java", ".cpp", ".blood", ".rs",
+    ".c", ".kt", ".swift", ".go", ".dart", ".php", ".rb", ".hx", ".pas", ".vb", ".bsl",
+]
+const TONGUE_TITLES: [str; 21] = [
+    "JavaScript", "TypeScript", "Python", "Lua", "GDScript", "C#", "Java", "C++", "Blood", "Rust",
+    "C", "Kotlin", "Swift", "Go", "Dart", "PHP", "Ruby", "Haxe", "Pascal", "Visual Basic", "1С",
+]
+
+pub fn Tongue.index(t: Tongue) -> u64 {
+    for i in 0..TONGUE_COUNT { if TONGUES[i] == t { return i } }
+    0
+}
+
+pub fn Tongue.title(t: Tongue) -> str { TONGUE_TITLES[t.index()].clone() }
+
+pub fn Tongue.ending(t: Tongue) -> str { SCRIPT_ENDINGS[t.index()].clone() }
+
+/// By the end of a file name; anything unknown is C#, as it always was.
+pub fn tongue_of(name: str) -> Tongue {
+    for i in 0..TONGUE_COUNT { if name.ends_with(SCRIPT_ENDINGS[i]) { return TONGUES[i] } }
+    .CSharp
+}
+
+pub fn is_script(name: str) -> bool {
+    for i in 0..TONGUE_COUNT { if name.ends_with(SCRIPT_ENDINGS[i]) { return true } }
+    false
+}
+
+/// Every language but C# and its relatives has values without types.
+pub fn Tongue.typed(t: Tongue) -> bool { t is .CSharp | .Java | .Cpp | .C }
+
+/// Languages whose words are turned into those of JavaScript before reading.
+pub fn Tongue.turned(t: Tongue) -> bool { t is .Kotlin | .Swift | .Go | .Dart | .Php | .Ruby | .Haxe | .Pascal | .Basic | .OneC }
+
+/// A line may be just a value there.
+pub fn Tongue.loose_lines(t: Tongue) -> bool { t.turned() }
+
+/// A function is called there without brackets too.
+pub fn Tongue.calls_bare(t: Tongue) -> bool { t is .Ruby | .Pascal | .Basic }
+
+/// What a new script starts with: the same in every language.
+pub fn script_template(t: Tongue) -> str {
+    match t {
+        .JavaScript => SCRIPT_TEMPLATE.clone()
+        .TypeScript => TS_TEMPLATE.clone()
+        .Python => PYTHON_TEMPLATE.clone()
+        .Lua => LUA_TEMPLATE.clone()
+        .GDScript => GD_TEMPLATE.clone()
+        .CSharp => CS_TEMPLATE.clone()
+        .Java => JAVA_TEMPLATE.clone()
+        .Cpp => CPP_TEMPLATE.clone()
+        .Blood => BLOOD_TEMPLATE.clone()
+        .Rust => RUST_TEMPLATE.clone()
+        .C => C_TEMPLATE.clone()
+        .Kotlin => KOTLIN_TEMPLATE.clone()
+        .Swift => SWIFT_TEMPLATE.clone()
+        .Go => GO_TEMPLATE.clone()
+        .Dart => DART_TEMPLATE.clone()
+        .Php => PHP_TEMPLATE.clone()
+        .Ruby => RUBY_TEMPLATE.clone()
+        .Haxe => HAXE_TEMPLATE.clone()
+        .Pascal => PASCAL_TEMPLATE.clone()
+        .Basic => BASIC_TEMPLATE.clone()
+        .OneC => ONE_C_TEMPLATE.clone()
+    }
+}
+
+const TS_TEMPLATE: str = """
+// Это скрипт объекта на TypeScript. Сохрани файл и нажми F5 в редакторе.
+
+export let speed: number = 90;   // export: это число можно менять в редакторе
+
+function Start(): void {
+    console.log("Привет! Я " + name);
+}
+
+function Update(): void {
+    transform.Rotate(0, speed * Time.deltaTime, 0);
+}
+
+function OnTriggerEnter(other: GameObject): void {
+    console.log("Меня коснулся " + other.name);
+}
+"""
+
+const PYTHON_TEMPLATE: str = """
+# Это скрипт объекта на Python. Сохрани файл и нажми F5 в редакторе.
+
+speed = 90   # это число можно менять в редакторе; _speed было бы скрыто
+
+
+def start():
+    print("Привет! Я", name)
+
+
+def update():
+    transform.Rotate(0, speed * Time.deltaTime, 0)
+
+
+def on_trigger_enter(other):
+    print("Меня коснулся", other.name)
+"""
+
+const LUA_TEMPLATE: str = """
+-- Это скрипт объекта на Lua. Сохрани файл и нажми F5 в редакторе.
+
+speed = 90   -- это число можно менять в редакторе; local speed было бы скрыто
+
+function start()
+    print("Привет! Я " .. name)
+end
+
+function update()
+    transform.Rotate(0, speed * Time.deltaTime, 0)
+end
+
+function on_trigger_enter(other)
+    print("Меня коснулся " .. other.name)
+end
+"""
+
+const GD_TEMPLATE: str = """
+# Это скрипт объекта на GDScript. Сохрани файл и нажми F5 в редакторе.
+
+@export var speed := 90.0   # @export: это число можно менять в редакторе
+
+
+func _ready():
+    print("Привет! Я ", name)
+
+
+func _process(delta):
+    transform.Rotate(0, speed * delta, 0)
+
+
+func on_trigger_enter(other):
+    print("Меня коснулся ", other.name)
+"""
+
+const CS_TEMPLATE: str = """
+// Это скрипт объекта на C#. Сохрани файл и нажми F5 в редакторе.
+
+public class NewScript : MonoBehaviour
+{
+    public float speed = 90f;   // public: это число можно менять в редакторе
+
+    void Start()
+    {
+        Debug.Log("Привет! Я " + name);
+    }
+
+    void Update()
+    {
+        transform.Rotate(0, speed * Time.deltaTime, 0);
+    }
+
+    void OnTriggerEnter(Collider other)
+    {
+        Debug.Log("Меня коснулся " + other.name);
+    }
+}
+"""
+
+const JAVA_TEMPLATE: str = """
+// Это скрипт объекта на Java. Сохрани файл и нажми F5 в редакторе.
+
+public class NewScript extends Script {
+    public float speed = 90f;   // public: это число можно менять в редакторе
+
+    void start() {
+        System.out.println("Привет! Я " + name);
+    }
+
+    void update() {
+        transform.Rotate(0, speed * Time.deltaTime, 0);
+    }
+
+    void onTriggerEnter(GameObject other) {
+        System.out.println("Меня коснулся " + other.name);
+    }
+}
+"""
+
+const CPP_TEMPLATE: str = """
+// Это скрипт объекта на C++. Сохрани файл и нажми F5 в редакторе.
+
+class NewScript : public Script {
+public:
+    float speed = 90;   // после public: число можно менять в редакторе
+
+    void start() {
+        cout << "Привет! Я " << name << endl;
+    }
+
+    void update() {
+        transform->Rotate(0, speed * Time::deltaTime, 0);
+    }
+
+    void onTriggerEnter(GameObject* other) {
+        cout << "Меня коснулся " << other->name << endl;
+    }
+};
+"""
+
+const BLOOD_TEMPLATE: str = """
+// Это скрипт объекта на Blood. Сохрани файл и нажми F5 в редакторе.
+
+pub let speed: f32 = 90.0   // pub: это число можно менять в редакторе
+
+fn start() {
+    print("Привет! Я $$name")
+}
+
+fn update() {
+    transform.Rotate(0, speed * Time.deltaTime, 0)
+}
+
+fn on_trigger_enter(other: GameObject) {
+    print("Меня коснулся $${other.name}")
+}
+"""
+
+const RUST_TEMPLATE: str = """
+// Это скрипт объекта на Rust. Сохрани файл и нажми F5 в редакторе.
+
+pub let speed: f32 = 90.0;   // pub: это число можно менять в редакторе
+
+fn start() {
+    println!("Привет! Я {}", name);
+}
+
+fn update() {
+    transform.Rotate(0.0, speed * Time::deltaTime, 0.0);
+}
+
+fn on_trigger_enter(other: GameObject) {
+    println!("Меня коснулся {}", other.name);
+}
+"""
+
+// --- Reading ----------------------------------------------------------------------
+
+/// Runs before everything else: what stands outside functions.
+pub const TOP_NAME: str = "(начало файла)"
+
+const EVENT_NAMES: [str; 22] = [
+    "Start", "Awake", "Update", "FixedUpdate", "LateUpdate", "OnTriggerEnter", "OnTriggerStay", "OnTriggerExit",
+    "OnCollisionEnter", "OnCollisionStay", "OnCollisionExit", "OnMouseDown", "OnHitboxEnter", "OnHitboxExit", "OnMouseDown",
+    "OnConnected", "OnDisconnected", "OnPlayerJoined", "OnPlayerLeft", "OnPlayerReady", "OnMessage", "OnHostScene",
+]
+
+/// `on_trigger_enter` and `onTriggerEnter` are both `OnTriggerEnter`; other names stay.
+pub fn event_name(name: str, t: Tongue) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == '_' { continue }
+        b.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    let low = b.to_str() ?? ""
+    if t is .GDScript {
+        if name == "_ready" { return "Start" }
+        if name == "_process" || name == "_physics_process" { return "Update" }
+        if name == "_on_body_entered" || name == "_on_area_entered" { return "OnTriggerEnter" }
+        if name == "_on_body_exited" || name == "_on_area_exited" { return "OnTriggerExit" }
+    }
+    if name == "__init__" { return "Awake" }
+    if name == "main" && t is .C | .Cpp { return "Start" }
+    for e in EVENT_NAMES { if recased(e, false) == low { return e.clone() } }
+    name.clone()
+}
+
+/// Ends a function that began at node `first`.
+pub fn Parser.close_function(mut p: Parser, first: u64, move params: Vec<str>, move defaults: Vec<u64>, rest: bool, body: u64, arrow: bool) -> u64 {
+    let uses: Vec<str> = []
+    for k in first..p.script.nodes.len() {
+        if p.script.nodes[k].op is .Name && !uses.contains(p.script.nodes[k].text) { uses.push(p.script.nodes[k].text.clone()) }
+    }
+    p.script.methods.push(Method { name: "", params, body, defaults, rest, uses, js: true, arrow })
+    p.script.methods.len() - 1
+}
+
+/// Names a function of the script. Events get the name the engine calls.
+pub fn Parser.name_function(mut p: Parser, at: u64, typed: str, line: u64) fails { ScriptError } {
+    let name = event_name(typed, p.tongue)
+    p.js_no_twin(name, line)?
+    if name != typed { p.renamed.push((typed.clone(), name.clone())) }
+    if (name == "Update" || name == "FixedUpdate" || name == "LateUpdate") && p.script.methods[at].params.len() == 1 && p.script.methods[at].defaults[0] == 0 {
+        // The seconds of the frame, as other engines give them.
+        let time = p.word("Time", line)
+        let delta = p.add(Node { op: .Member, text: "deltaTime", a: time, line, list: [] })
+        p.script.methods[at].defaults[0] = delta
+    }
+    p.script.methods[at].name = name
+}
+
+/// Puts what stood outside functions into a function of its own, and gives renamed functions their names everywhere.
+pub fn Parser.finish(mut p: Parser, move top: Vec<u64>) {
+    if !top.is_empty() {
+        let line = p.script.nodes[top[0]].line
+        let body = p.add(Node { op: .Block, list: move top, line })
+        let at = p.close_function(p.script.nodes.len() - 1, [], [], false, body, false)
+        p.script.methods[at].name = TOP_NAME.clone()
+    }
+    for (old, new) in p.renamed {
+        for k in 0..p.script.nodes.len() {
+            if p.script.nodes[k].op is .Name && p.script.nodes[k].text == old { p.script.nodes[k].text = new.clone() }
+        }
+        for m in mut p.script.methods { for u in mut m.uses { if u == old { u = new.clone() } } }
+    }
+}
+
+pub fn Parser.word(mut p: Parser, text: str, line: u64) -> u64 { p.add(Node { op: .Name, text: text.clone(), line, list: [] }) }
+
+pub fn Parser.words(mut p: Parser, text: str, line: u64) -> u64 { p.add(Node { op: .Text, text: text.clone(), line, list: [] }) }
+
+pub fn Parser.count_node(mut p: Parser, n: f32, line: u64) -> u64 { p.add(Node { op: .Number, number: n, whole: true, line, list: [] }) }
+
+/// A call of something the languages have of their own.
+pub fn Parser.help(mut p: Parser, h: Help, move list: Vec<u64>, line: u64) -> u64 { p.add(Node { op: .Helper, number: h.code(), line, list: move list }) }
+
+/// A name nobody can write.
+pub fn Parser.secret(mut p: Parser) -> str {
+    p.temp += 1
+    let n = p.temp
+    "·$n"
+}
+
+pub fn Parser.has_field(p: Parser, name: str) -> bool {
+    for f in p.script.fields { if f.name == name { return true } }
+    false
+}
+
+/// Adds a variable of the whole script.
+pub fn Parser.field(mut p: Parser, name: str, start: u64, shown: bool, fixed: bool) {
+    let kind = if start == 0 && !shown { "" } else { p.js_kind(start) }
+    let seen = shown && !kind.is_empty()
+    p.script.fields.push(Field { name: name.clone(), kind, shown: seen, start, loose: true, fixed })
+}
+
+pub fn blank_script(name: str, t: Tongue) -> Script { Script { name: name.clone(), nodes: [], fields: [], methods: [], js: true, tongue: t } }
+
+// --- Running ----------------------------------------------------------------------
+
+/// What the languages have besides the commands of the engine.
+@derive(Copy, Eq, Show)
+pub enum Help {
+    Truth
+    Item
+    PutItem
+    Slice
+    Length
+    Contains
+    Modulo
+    Floor
+    Times
+    Range
+    Print
+    Words
+    Number
+    WholeNumber
+    Sum
+    Least
+    Most
+    Round
+    Sorted
+    Reversed
+    Numbered
+    Zip
+    Any
+    All
+    List
+    Dict
+    Pairs
+    Format
+    Kind
+    Remove
+    Shuffle
+    Unpack
+    Choice
+    Between
+    BetweenWhole
+    Unique
+    Spread
+    Glue
+    PowerOf
+    Character
+    Code
+    Each
+    Couples
+    Span
+    Append
+    Echo
+    Indexes
+    Divide
+    Compare
+    Values
+    Shove
+    Hash
+    Resize
+    Last
+    Fill
+}
+
+const HELPS: [Help; 55] = [
+    .Truth, .Item, .PutItem, .Slice, .Length, .Contains, .Modulo, .Floor, .Times, .Range, .Print, .Words, .Number, .WholeNumber, .Sum, .Least, .Most, .Round, .Sorted, .Reversed,
+    .Numbered, .Zip, .Any, .All, .List, .Dict, .Pairs, .Format, .Kind, .Remove, .Shuffle, .Unpack, .Choice, .Between, .BetweenWhole, .Unique, .Spread, .Glue, .PowerOf, .Character, .Code,
+    .Each, .Couples, .Span, .Append, .Echo, .Indexes, .Divide, .Compare, .Values, .Shove, .Hash, .Resize, .Last, .Fill,
+]
+
+/// The same by name, for `·Range(...)` that other readers put into a script.
+const HELP_NAMES: [str; 55] = [
+    "·Truth", "·Item", "·PutItem", "·Slice", "·Length", "·Contains", "·Modulo", "·Floor", "·Times", "·Range", "·Print", "·Words", "·Number", "·WholeNumber", "·Sum", "·Least",
+    "·Most", "·Round", "·Sorted", "·Reversed", "·Numbered", "·Zip", "·Any", "·All", "·List", "·Dict", "·Pairs", "·Format", "·Kind", "·Remove", "·Shuffle", "·Unpack",
+    "·Choice", "·Between", "·BetweenWhole", "·Unique", "·Spread", "·Glue", "·PowerOf", "·Character", "·Code", "·Each", "·Couples", "·Span", "·Append", "·Echo", "·Indexes", "·Divide", "·Compare", "·Values", "·Shove", "·Hash", "·Resize", "·Last", "·Fill",
+]
+
+pub fn help_named(name: str) -> Option<Help> {
+    for i in 0..55 { if HELP_NAMES[i] == name { return .Some(HELPS[i]) } }
+    .None
+}
+
+pub fn Help.code(h: Help) -> f32 {
+    for i in 0..55 { if HELPS[i] == h { return i.to_f32() } }
+    0.0
+}
+
+/// What counts as "yes" in a language.
+pub fn Game.truth(g: Game, t: Tongue, v: Value) -> bool {
+    match v {
+        .Flag(b) => b
+        .Null => false
+        .Number(n) => t is .Lua | .Ruby || n != 0.0
+        .Text(s) => t is .Lua | .Ruby || (!s.is_empty() && !(t is .Php && s == "0"))
+        .List(i) => !(t is .Python | .GDScript | .Php | .OneC) || !g.piles[i].items.is_empty() || !g.piles[i].class.is_empty()
+        .Object(i) => !g.fates[i].dead
+        _ => true
+    }
+}
+
+/// A value as the language prints it.
+pub fn Game.say(g: Game, t: Tongue, v: Value) -> str {
+    match v {
+        .Flag(b) => if t is .Php { if b { "1" } else { "" } } else if t is .OneC { if b { "Да" } else { "Нет" } } else if t is .Pascal { if b { "TRUE" } else { "FALSE" } } else if t is .Python | .Basic { if b { "True" } else { "False" } } else { if b { "true" } else { "false" } }
+        .Null => if t is .Python { "None" } else if t is .Lua { "nil" } else if t is .GDScript { "<null>" } else if t is .Swift { "nil" } else if t is .Go { "<nil>" } else if t is .Ruby | .Php | .Basic | .Pascal | .OneC { "" } else { "null" }
+        .List(i) if !g.piles[i].class.is_empty() && !(t is .JavaScript | .TypeScript) && !(g.map_value(i, "message") is .None) && !(g.map_value(i, "name") is .None) => g.error_text(v)
+        _ => g.text_of(v)
+    }
+}
+
+/// `.2f`, `03d`, `>8`: how a value is written.
+priv fn Game.shaped(g: Game, t: Tongue, v: Value, shape: str) -> str {
+    let out = ""
+    let digits: Option<u64> = .None
+    let wide: u64 = 0
+    let zeros = false
+    let left = false
+    let k: u64 = 0
+    while k < shape.len() && !is_digit(shape.byte(k)) && shape.byte(k) != '.' && !is_letter(shape.byte(k)) {
+        if shape.byte(k) == '<' || shape.byte(k) == '-' { left = true }
+        k += 1
+    }
+    if k < shape.len() && shape.byte(k) == '0' { zeros = true }
+    while k < shape.len() && is_digit(shape.byte(k)) {
+        wide = std.num.min(wide * 10 + (shape.byte(k) - '0').to_u64(), 200)
+        k += 1
+    }
+    if k < shape.len() && shape.byte(k) == '.' {
+        k += 1
+        let n: u64 = 0
+        while k < shape.len() && is_digit(shape.byte(k)) {
+            n = std.num.min(n * 10 + (shape.byte(k) - '0').to_u64(), 10)
+            k += 1
+        }
+        digits = .Some(n)
+    }
+    let kind: u8 = if k < shape.len() { shape.byte(k) } else { ' ' }
+    match v {
+        .Number(n) => {
+            if kind == 'd' || kind == 'i' { out = std.text.fmt_f32_fixed(std.f32.trunc(n), 0) } else if kind == '%' {
+                let part = std.text.fmt_f32_fixed(n * 100.0, digits ?? 6)
+                out = "$part%"
+            } else if digits is .Some(d) { out = std.text.fmt_f32_fixed(n, d) } else if kind == 'f' { out = std.text.fmt_f32_fixed(n, 6) } else { out = number_text(n) }
+            if !zeros && wide > 0 && !left { while text_length(out) < wide { out = " $out" } }
+        }
+        .Flag(b) if t is .C | .Cpp && (kind == 'd' || kind == 'i') => { out = if b { "1" } else { "0" } }
+        _ => { out = g.say(t, v) }
+    }
+    if zeros {
+        let minus = out.starts_with("-")
+        if minus { out = out[1..out.len()].clone() }
+        while text_length(out) + (if minus { 1 } else { 0 }) < wide { out = "0$out" }
+        if minus { out = "-$out" }
+    }
+    while text_length(out) < wide { out = if v is .Text(_) && shape.starts_with(">") { " $out" } else { "$out " } }
+    out
+}
+
+/// `"%d из %s" % ...` and `string.format`.
+pub fn Game.percent(g: Game, t: Tongue, s: str, args: Vec<Value>, f: Frame) -> str fails { ScriptError } {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let next: u64 = 0
+    while i < s.len() {
+        if s.byte(i) != '%' {
+            b.push_byte(s.byte(i))
+            i += 1
+            continue
+        }
+        if i + 1 < s.len() && s.byte(i + 1) == '%' {
+            b.push_byte('%')
+            i += 2
+            continue
+        }
+        let from = i + 1
+        i += 1
+        while i < s.len() && !is_letter(s.byte(i)) { i += 1 }
+        if i >= s.len() { fail wrong(f, "после % нужна буква: %d, %s или %.2f") }
+        i += 1
+        if next >= args.len() { fail wrong(f, "для % не хватает значений") }
+        b.push_str(g.shaped(t, args[next], s[from..i]))
+        next += 1
+    }
+    b.to_str() ?? ""
+}
+
+/// `"{} и {1:.2f}"` with values.
+priv fn Game.braces(g: Game, t: Tongue, s: str, args: Vec<Value>, f: Frame) -> str fails { ScriptError } {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let next: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if (c == '{' || c == '}') && i + 1 < s.len() && s.byte(i + 1) == c {
+            b.push_byte(c)
+            i += 2
+            continue
+        }
+        if c != '{' {
+            b.push_byte(c)
+            i += 1
+            continue
+        }
+        let from = i + 1
+        while i < s.len() && s.byte(i) != '}' { i += 1 }
+        let inside = s[from..std.num.min(i, s.len())].clone()
+        i += 1
+        let (name, shape) = if spot(inside, ":") is .Some(at) { (inside[0..at].clone(), inside[at + 1..inside.len()].clone()) } else { (inside.clone(), "") }
+        let k = next
+        let v: Option<Value> = .None
+        if name.is_empty() { next += 1 } else if is_digit(name.byte(0)) { k = (std.num.parse_f64(name) ?? 0.0).to_u64() } else {
+            if !args.is_empty() { if args[args.len() - 1] is .List(q) { if g.piles[q].named { v = g.map_value(q, name) } } }
+            if v is .None { fail wrong(f, "в format нет значения $name") }
+        }
+        if v is .None && k < args.len() { v = .Some(args[k].clone()) }
+        let .Some(real) = v else { fail wrong(f, "для { } не хватает значений") }
+        b.push_str(g.shaped(t, real, shape))
+    }
+    b.to_str() ?? ""
+}
+
+/// Everything a value consists of; keys of an object.
+pub fn Game.all_of(g: Game, v: Value, f: Frame) -> Vec<Value> fails { ScriptError } {
+    if v is .List(i) { if g.piles[i].map { return g.keys_of(v, f)? } }
+    g.each_of(v, f)?
+}
+
+/// Lua counts from one, and its tables become objects when they get names.
+priv fn Game.lua_key(g: Game, v: Value) -> str { g.text_of(v) }
+
+pub fn Game.to_map(mut g: Game, i: u64) {
+    if g.piles[i].map { return }
+    g.piles[i].map = true
+    g.piles[i].keys = []
+    for k in 0..g.piles[i].items.len() { g.piles[i].keys.push(number_text((k + 1).to_f32())) }
+}
+
+priv fn Game.lua_length(g: Game, i: u64) -> u64 {
+    if !g.piles[i].map { return g.piles[i].items.len() }
+    let n: u64 = 0
+    while !(g.map_value(i, number_text((n + 1).to_f32())) is .None) { n += 1 }
+    n
+}
+
+priv fn Game.lua_put(mut g: Game, i: u64, key: Value, move v: Value, f: Frame) fails { ScriptError } {
+    if !g.piles[i].map {
+        if key is .Number(n) {
+            let count = g.piles[i].items.len()
+            if n >= 1.0 && n <= count.to_f32() + 1.0 && n == std.f32.floor(n) {
+                let k = n.to_u64() - 1
+                if k == count {
+                    if v is .Null { return }
+                    g.grow_check(i, 1, f)?
+                    g.piles[i].items.push(move v)
+                } else if v is .Null && k + 1 == count { let _ = try g.piles[i].items.remove(k) } else {
+                    let fits = g.item_for(i, move v, f)?
+                    g.piles[i].items[k] = move fits
+                }
+                return
+            }
+        }
+        if v is .Null { return }
+        g.to_map(i)
+    }
+    let name = g.lua_key(key)
+    if v is .Null {
+        for k in 0..g.piles[i].keys.len() {
+            if g.piles[i].keys[k] == name {
+                let _ = try g.piles[i].keys.remove(k)
+                let _ = try g.piles[i].items.remove(k)
+                return
+            }
+        }
+        return
+    }
+    g.set_map(i, name, move v, f)?
+}
+
+/// `t.name = v` in Lua.
+pub fn Game.lua_name(mut g: Game, i: u64, name: str, move v: Value, f: Frame) fails { ScriptError } { g.lua_put(i, .Text(name.clone()), move v, f)? }
+
+/// Before `a` when sorted; texts go by letters.
+pub fn Game.ordered(mut g: Game, l: Library, mut f: Frame, input: Input, move items: Vec<Value>, key: Option<u64>, back: bool, less: Option<u64>) -> Vec<Value> fails { ScriptError } {
+    let marks: Vec<(Value, Value)> = []
+    for v in move items {
+        let k = if key is .Some(q) { g.call_function(l, mut f, input, q, [v.clone()], .None)? } else { v.clone() }
+        marks.push((k, v))
+    }
+    let count = marks.len()
+    let run: u64 = 1
+    while run < count {
+        let next: Vec<(Value, Value)> = []
+        let from: u64 = 0
+        while from < count {
+            let middle = std.num.min(from + run, count)
+            let end = std.num.min(from + run * 2, count)
+            let a = from
+            let b = middle
+            while a < middle || b < end {
+                let second = a >= middle
+                if !second && b < end {
+                    second = if less is .Some(q) { g.truth(.Lua, g.call_function(l, mut f, input, q, [marks[b].0.clone(), marks[a].0.clone()], .None)?) } else if back { g.before(marks[a].0, marks[b].0, f)? } else { g.before(marks[b].0, marks[a].0, f)? }
+                }
+                if second {
+                    next.push(marks[b].clone())
+                    b += 1
+                } else {
+                    next.push(marks[a].clone())
+                    a += 1
+                }
+            }
+            from = end
+        }
+        marks = move next
+        run *= 2
+    }
+    let out: Vec<Value> = []
+    for (_k, v) in move marks { out.push(v) }
+    out
+}
+
+/// Takes `key=...` values away from the others.
+priv fn Game.take_named(g: Game, mut args: Vec<Value>) -> Option<u64> {
+    if args.is_empty() { return .None }
+    let last = args.len() - 1
+    if args[last] is .List(i) {
+        if g.piles[i].named {
+            let k = i
+            args.truncate(last)
+            return .Some(k)
+        }
+    }
+    .None
+}
+
+priv fn Game.named_function(g: Game, i: Option<u64>, name: str) -> Option<u64> {
+    let .Some(k) = i else { return .None }
+    if g.map_value(k, name) is .Some(v) { if v is .Func(q) { return .Some(q) } }
+    .None
+}
+
+priv fn Game.named_flag(g: Game, i: Option<u64>, name: str) -> bool {
+    let .Some(k) = i else { return false }
+    if g.map_value(k, name) is .Some(v) { return g.truth(.Python, v) }
+    false
+}
+
+/// A value of `for k, v in pairs(t)` or `.items()`: lists of two.
+pub fn Game.pairs_of(mut g: Game, v: Value, first: f32, ordered: bool, f: Frame) -> Value fails { ScriptError } {
+    let out: Vec<Value> = []
+    if v is .List(i) {
+        if g.piles[i].map {
+            if ordered {
+                for k in 0..g.lua_length(i) {
+                    let n = (k + 1).to_f32()
+                    out.push(g.loose_list([.Number(n), g.map_value(i, number_text(n)) ?? .Null], false))
+                }
+                return g.loose_list(move out, false)
+            }
+            for k in 0..g.piles[i].keys.len() {
+                let name = g.piles[i].keys[k].clone()
+                let key: Value = .Text(name.clone())
+                // Numbers were kept as words.
+                if first == 1.0 && !name.is_empty() && is_digit(name.byte(0)) { if (try std.num.parse_f64(name)) is .Ok(n) { key = .Number(n.to_f32()) } }
+                out.push(g.loose_list([key, g.piles[i].items[k].clone()], false))
+            }
+            return g.loose_list(move out, false)
+        }
+    }
+    let k = first
+    for x in g.each_of(v, f)? {
+        if ordered && x is .Null { break }
+        out.push(g.loose_list([.Number(k), x.clone()], false))
+        k += 1.0
+    }
+    g.loose_list(move out, false)
+}
+
+priv fn Game.has_spans(g: Game, i: u64) -> bool {
+    for v in g.piles[i].items { if v is .List(q) { if g.piles[q].class == "Span" { return true } } }
+    false
+}
+
+/// 0, 1, 2 up to a number.
+priv fn Game.each_number(mut g: Game, v: Value, f: Frame) -> Value fails { ScriptError } {
+    let n = std.f32.clamp(as_number(v, f)?, 0.0, MOST_ITEMS.to_f32()).to_u64()
+    let out: Vec<Value> = []
+    for k in 0..n { out.push(.Number(k.to_f32())) }
+    g.loose_list(move out, false)
+}
+
+/// Does what a `Helper` of the tree asks for.
+pub fn Game.helper(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, at: u64) -> Value fails { ScriptError } {
+    let s = g.minds[m].script
+    let t = l.scripts[s].tongue
+    let h = HELPS[l.scripts[s].nodes[at].number.to_u64()]
+    let args = g.values(l, m, mut f, input, at)?
+    f.line = l.scripts[s].nodes[at].line
+    let n = args.len()
+    match h {
+        .Truth => .Flag(n > 0 && g.truth(t, args[0]))
+        .Item => {
+            if args[0] is .Null { fail wrong(f, "списка нет: там пусто") }
+            if args[0] is .List(i) {
+                if g.piles[i].map {
+                    if g.map_value(i, g.text_of(args[1])) is .Some(v) { return v }
+                    if t is .Lua { return .Null }
+                    let key = g.text_of(args[1])
+                    fail wrong(f, "нет ключа $key")
+                }
+                let count = g.piles[i].items.len()
+                if !(args[1] is .Number(_)) && t is .Lua { return .Null }
+                let k = std.f32.trunc(as_number(args[1], f)?)
+                if t is .Lua { return if k < 1.0 || k > count.to_f32() { .Null } else { g.piles[i].items[k.to_u64() - 1].clone() } }
+                let place = if k < 0.0 { k + count.to_f32() } else { k }
+                if place < 0.0 || place >= count.to_f32() {
+                    let shown = number_text(k)
+                    fail wrong(f, "в списке нет места $shown, в нём элементов: $count")
+                }
+                return g.piles[i].items[place.to_u64()].clone()
+            }
+            if args[0] is .Text(x) {
+                let all = letters(x)
+                let k = std.f32.trunc(as_number(args[1], f)?)
+                if k < 0.0 { k += all.len().to_f32() }
+                if k < 0.0 || k >= all.len().to_f32() { fail wrong(f, "в тексте нет буквы с таким номером") }
+                return all[k.to_u64()].clone()
+            }
+            if args[0] is .Vector(p) {
+                let k = as_number(args[1], f)?
+                return .Number(if k == 0.0 { p.x } else if k == 1.0 { p.y } else { p.z })
+            }
+            fail wrong(f, "[ ] работает только у списков, словарей и текста")
+        }
+        .PutItem => {
+            // container, key, value
+            let .List(i) = args[0] else { fail wrong(f, "[ ] работает только у списков и словарей") }
+            if t is .Lua { g.lua_put(i, args[1], args[2].clone(), f)? } else if g.piles[i].map { g.set_map(i, g.text_of(args[1]), args[2].clone(), f)? } else {
+                let count = g.piles[i].items.len().to_f32()
+                let k = std.f32.trunc(as_number(args[1], f)?)
+                if k < 0.0 { k += count }
+                if k < 0.0 || k >= count { fail wrong(f, "в списке нет такого места: добавляют через append") }
+                let fits = g.item_for(i, args[2].clone(), f)?
+                g.piles[i].items[k.to_u64()] = move fits
+            }
+            .Null
+        }
+        .Slice => {
+            // what, from, to, step
+            let text = args[0] is .Text(_)
+            let all = g.each_of(args[0], f)?
+            let count = all.len().to_f32()
+            let step = if args[3] is .Null { 1.0 } else { std.f32.trunc(as_number(args[3], f)?) }
+            if step == 0.0 { fail wrong(f, "шаг не может быть нулём") }
+            let a = if args[1] is .Null { if step > 0.0 { 0.0 } else { count - 1.0 } } else { std.f32.trunc(as_number(args[1], f)?) }
+            let b = if args[2] is .Null { if step > 0.0 { count } else { -1.0 - count } } else { std.f32.trunc(as_number(args[2], f)?) }
+            if a < 0.0 { a += count }
+            if b < 0.0 { b += count }
+            a = std.f32.clamp(a, if step > 0.0 { 0.0 } else { -1.0 }, count)
+            b = std.f32.clamp(b, -1.0, count)
+            let out: Vec<Value> = []
+            let k = a
+            while if step > 0.0 { k < b } else { k > b } {
+                if k >= 0.0 && k < count { out.push(all[k.to_u64()].clone()) }
+                k += step
+            }
+            if !text { return g.loose_list(move out, false) }
+            let w = std.bytes.Bytes.new()
+            for v in out { w.push_str(g.text_of(v)) }
+            .Text(w.to_str() ?? "")
+        }
+        .Length => {
+            match args[0] {
+                .List(i) => .Number((if t is .Lua { g.lua_length(i) } else { g.piles[i].items.len() }).to_f32())
+                .Text(x) => .Number(text_length(x).to_f32())
+                .Object(i) => .Number(g.children(i).len().to_f32())
+                _ => fail wrong(f, "длина есть только у списков, словарей и текста")
+            }
+        }
+        .Contains => {
+            if args[1] is .List(i) {
+                if g.piles[i].class == "Span" {
+                    let x = as_number(args[0], f)?
+                    let low = as_number(g.piles[i].items[0], f)?
+                    let high = as_number(g.piles[i].items[1], f)?
+                    return .Flag(x >= low && (if g.piles[i].items[2] is .Flag(b) && b { x <= high } else { x < high }))
+                }
+            }
+            match args[1] {
+                .List(i) if !g.piles[i].map && g.has_spans(i) => {
+                    // `x in [1, 3..5]` of Pascal
+                    for v in g.piles[i].items.clone() {
+                        if v is .List(q) { if g.piles[q].class == "Span" {
+                            let low = g.piles[q].items[0].clone()
+                            let high = g.piles[q].items[1].clone()
+                            if !g.before(args[0], low, f)? && !g.before(high, args[0], f)? { return .Flag(true) }
+                        } } else if g.same(v, args[0]) { return .Flag(true) }
+                    }
+                    .Flag(false)
+                }
+                .List(i) => .Flag(if g.piles[i].map { !(g.map_value(i, g.text_of(args[0])) is .None) } else { g.index_of(i, args[0]) >= 0 })
+                .Text(x) => .Flag(!(spot(x, as_text(args[0], f)?) is .None))
+                _ => fail wrong(f, "после in нужен список, словарь или текст")
+            }
+        }
+        .Modulo => {
+            if args[0] is .Text(x) {
+                let rest: Vec<Value> = []
+                if args[1] is .List(i) && !g.piles[i].map { rest = g.piles[i].items.clone() } else { rest = [args[1].clone()] }
+                return .Text(g.percent(t, x, rest, f)?)
+            }
+            let x = as_number(args[0], f)?
+            let y = as_number(args[1], f)?
+            if y == 0.0 { fail wrong(f, "деление на ноль") }
+            .Number(x - std.f32.floor(x / y) * y)
+        }
+        .Floor => {
+            let y = as_number(args[1], f)?
+            if y == 0.0 { fail wrong(f, "деление на ноль") }
+            .Number(std.f32.floor(as_number(args[0], f)? / y))
+        }
+        .Times => {
+            let a = args[0].clone()
+            let b = args[1].clone()
+            if b is .Text(_) | .List(_) {
+                a = args[1].clone()
+                b = args[0].clone()
+            }
+            if a is .Text(x) {
+                let k = std.f32.clamp(as_number(b, f)?, 0.0, 10_000.0).to_u64()
+                if x.len() * k > 10_000 { fail wrong(f, "слишком длинный текст") }
+                let w = std.bytes.Bytes.new()
+                for _i in 0..k { w.push_str(x) }
+                return .Text(w.to_str() ?? "")
+            }
+            if a is .List(i) {
+                let k = std.f32.clamp(as_number(b, f)?, 0.0, 1_000_000.0).to_u64()
+                if g.piles[i].items.len() * k > MOST_ITEMS { fail wrong(f, "список слишком длинный") }
+                let out: Vec<Value> = []
+                for _q in 0..k { for v in g.piles[i].items { out.push(v.clone()) } }
+                f.steps += out.len() / 10
+                return g.loose_list(move out, false)
+            }
+            g.combine(.Multiply, move a, move b, f)?
+        }
+        .Range => {
+            // `for x in 5` and `for x in list` look the same in GDScript.
+            if n == 1 && !(args[0] is .Number(_)) { return g.loose_list(g.all_of(args[0], f)?, false) }
+            let from = if n > 1 { as_number(args[0], f)? } else { 0.0 }
+            let to = as_number(args[if n > 1 { 1 } else { 0 }], f)?
+            let step = if n > 2 { as_number(args[2], f)? } else { 1.0 }
+            if step == 0.0 { fail wrong(f, "шаг не может быть нулём") }
+            if std.f32.abs((to - from) / step) > MOST_ITEMS.to_f32() { fail wrong(f, "список слишком длинный") }
+            let out: Vec<Value> = []
+            let k = from
+            while if step > 0.0 { k < to } else { k > to } {
+                out.push(.Number(k))
+                k += step
+            }
+            g.loose_list(move out, false)
+        }
+        .Print => {
+            let rest = args.clone()
+            let kw = g.take_named(mut rest)
+            let between = if t is .Lua { "\t" } else if t is .GDScript { "" } else { " " }
+            if kw is .Some(k) { if g.map_value(k, "sep") is .Some(v) { between = g.text_of(v) } }
+            let w = std.bytes.Bytes.new()
+            for k in 0..rest.len() {
+                if k > 0 { w.push_str(if between == "\t" { "  " } else { between }) }
+                w.push_str(g.say(t, rest[k]))
+            }
+            g.write_log(w.to_str() ?? "", false)
+            .Null
+        }
+        .Words => .Text(if n == 0 { "" } else { g.say(t, args[0]) })
+        .Number | .WholeNumber => {
+            if n == 0 { return .Number(0.0) }
+            if args[0] is .Text(x) && t is .Lua { if (try std.num.parse_f64(x.trim())) is .Err(_) { return .Null } }
+            if args[0] is .Null && t is .Lua { return .Null }
+            if args[0] is .Text(x) && t is .Php | .Haxe | .Dart {
+                let v = number_at_start(x) ?? 0.0
+                return .Number(if h is .WholeNumber { std.f32.trunc(v) } else { v })
+            }
+            let v = number_from(args[0], f)?
+            .Number(if h is .WholeNumber { std.f32.trunc(v) } else { v })
+        }
+        .Sum => {
+            let sum: Value = if n > 1 { args[1].clone() } else { .Number(0.0) }
+            for v in g.all_of(args[0], f)? { sum = if sum is .Number(z) && z == 0.0 && v is .Vector(_) { v.clone() } else { g.combine(.Add, move sum, v.clone(), f)? } }
+            sum
+        }
+        .Least | .Most => {
+            let rest = args.clone()
+            let kw = g.take_named(mut rest)
+            let all = if rest.len() == 1 && rest[0] is .List(_) { g.all_of(rest[0], f)? } else { rest.clone() }
+            if all.is_empty() {
+                if kw is .Some(k) { if g.map_value(k, "default") is .Some(v) { return v } }
+                fail wrong(f, "в пустом списке нет самого большого и самого маленького")
+            }
+            let sorted = g.ordered(l, mut f, input, move all, g.named_function(kw, "key"), h is .Most, .None)?
+            sorted[0].clone()
+        }
+        .Round => {
+            let v = as_number(args[0], f)?
+            let k: f32 = 1.0
+            if n > 1 { k = std.f32.pow(10.0, as_number(args[1], f)?) }
+            .Number(std.f32.floor(v * k + 0.5) / k)
+        }
+        .Sorted => {
+            let rest = args.clone()
+            let kw = g.take_named(mut rest)
+            let out = g.ordered(l, mut f, input, g.all_of(rest[0], f)?, g.named_function(kw, "key"), g.named_flag(kw, "reverse"), .None)?
+            g.loose_list(move out, false)
+        }
+        .Reversed => {
+            let all = g.all_of(args[0], f)?
+            let out: Vec<Value> = []
+            for k in 0..all.len() { out.push(all[all.len() - 1 - k].clone()) }
+            g.loose_list(move out, false)
+        }
+        .Numbered => {
+            let from = if n > 1 { if args[1] is .List(k) { as_number(g.map_value(k, "start") ?? .Number(0.0), f)? } else { as_number(args[1], f)? } } else { 0.0 }
+            let out: Vec<Value> = []
+            let k = from
+            for v in g.all_of(args[0], f)? {
+                out.push(g.loose_list([.Number(k), v.clone()], false))
+                k += 1.0
+            }
+            g.loose_list(move out, false)
+        }
+        .Zip => {
+            let all: Vec<Vec<Value>> = []
+            let count: u64 = MOST_ITEMS
+            for v in args {
+                all.push(g.all_of(v, f)?)
+                count = std.num.min(count, all[all.len() - 1].len())
+            }
+            let out: Vec<Value> = []
+            if !all.is_empty() {
+                for k in 0..count {
+                    let row: Vec<Value> = []
+                    for a in all { row.push(a[k].clone()) }
+                    out.push(g.loose_list(move row, false))
+                }
+            }
+            g.loose_list(move out, false)
+        }
+        .Any | .All => {
+            for v in g.all_of(args[0], f)? { if g.truth(t, v) == (h is .Any) { return .Flag(h is .Any) } }
+            .Flag(h is .All)
+        }
+        .List => if n == 0 { g.loose_list([], false) } else { g.loose_list(g.all_of(args[0], f)?, false) }
+        .Dict => {
+            let made = g.map_of([])
+            let .List(i) = made else { return .Null }
+            for v in args {
+                let .List(k) = v else { continue }
+                if g.piles[k].map { for q in 0..g.piles[k].keys.len() { g.set_map(i, g.piles[k].keys[q].clone(), g.piles[k].items[q].clone(), f)? } } else {
+                    for x in g.piles[k].items.clone() { if x is .List(q) && g.piles[q].items.len() == 2 { g.set_map(i, g.text_of(g.piles[q].items[0]), g.piles[q].items[1].clone(), f)? } }
+                }
+            }
+            made
+        }
+        .Pairs => g.pairs_of(args[0], if t is .Lua { 1.0 } else { 0.0 }, n > 1, f)?
+        .Format => {
+            // The first says how: "%", "{}" or a shape for one value.
+            let way = as_text(args[0], f)?
+            if way == "%" { return .Text(g.percent(t, as_text(args[1], f)?, args[2..n].to_vec(), f)?) }
+            if way == "{}" { return .Text(g.braces(t, as_text(args[1], f)?, args[2..n].to_vec(), f)?) }
+            .Text(g.shaped(t, args[1], way))
+        }
+        .Kind => .Text(match args[0] {
+            .Number(_) => if t is .Python { "float" } else { "number" }
+            .Text(_) => if t is .Python { "str" } else { "string" }
+            .Flag(_) => if t is .Python { "bool" } else { "boolean" }
+            .Func(_) => "function"
+            .Null => if t is .Python { "None" } else { "nil" }
+            .List(i) => if t is .Lua { "table" } else if g.piles[i].map { "dict" } else { "list" }
+            _ => "userdata"
+        })
+        .Remove => {
+            let .List(i) = args[0] else { fail wrong(f, "убирать можно только из списка или словаря") }
+            if g.piles[i].map {
+                let key = g.text_of(args[1])
+                for k in 0..g.piles[i].keys.len() {
+                    if g.piles[i].keys[k] == key {
+                        let _ = try g.piles[i].keys.remove(k)
+                        let v = g.piles[i].items[k].clone()
+                        let _ = try g.piles[i].items.remove(k)
+                        return v
+                    }
+                }
+                return .Null
+            }
+            g.grow_check(i, 0, f)?
+            let count = g.piles[i].items.len().to_f32()
+            let k = std.f32.trunc(as_number(args[1], f)?)
+            if t is .Lua { k -= 1.0 } else if k < 0.0 { k += count }
+            if k < 0.0 || k >= count { return .Null }
+            let v = g.piles[i].items[k.to_u64()].clone()
+            let _ = try g.piles[i].items.remove(k.to_u64())
+            v
+        }
+        .Shuffle => {
+            let .List(i) = args[0] else { fail wrong(f, "перемешать можно только список") }
+            let k = g.piles[i].items.len()
+            while k > 1 {
+                k -= 1
+                let q = std.num.min((g.dice() * (k + 1).to_f32()).to_u64(), k)
+                let a = g.piles[i].items[k].clone()
+                g.piles[i].items[k] = g.piles[i].items[q].clone()
+                g.piles[i].items[q] = move a
+            }
+            .Null
+        }
+        .Unpack => {
+            // value, how many names wait for it
+            let count = as_number(args[1], f)?
+            if args[0] is .Vector(p) { return g.loose_list([.Number(p.x), .Number(p.y), .Number(p.z)], false) }
+            if t is .Lua {
+                if args[0] is .List(i) { if g.piles[i].named { return args[0].clone() } }
+                return g.loose_list([args[0].clone()], false)
+            }
+            let all = g.all_of(args[0], f)?
+            let had = all.len()
+            if had.to_f32() != count {
+                let need = number_text(count)
+                fail wrong(f, "слева имён: $need, а значений: $had")
+            }
+            g.loose_list(move all, false)
+        }
+        .Choice => {
+            let all = g.all_of(args[0], f)?
+            if all.is_empty() { return .Null }
+            all[std.num.min((g.dice() * all.len().to_f32()).to_u64(), all.len() - 1)].clone()
+        }
+        .Between => {
+            let a = if n > 0 { as_number(args[0], f)? } else { 0.0 }
+            let b = if n > 1 { as_number(args[1], f)? } else { 1.0 }
+            .Number(a + (b - a) * g.dice())
+        }
+        .BetweenWhole => {
+            // Both ends can fall out. Lua: random(6) is from 1 to 6, random() is from 0 to 1.
+            if n == 0 { return .Number(g.dice()) }
+            let a = if n > 1 { std.f32.trunc(as_number(args[0], f)?) } else { 1.0 }
+            let b = std.f32.trunc(as_number(args[n - 1], f)?)
+            .Number(std.f32.min(a + std.f32.floor(g.dice() * (b - a + 1.0)), std.f32.max(a, b)))
+        }
+        .Unique => {
+            let out: Vec<Value> = []
+            if n > 0 {
+                for v in g.all_of(args[0], f)? {
+                    let known = false
+                    for x in out { if g.same(x, v) { known = true } }
+                    if !known { out.push(v.clone()) }
+                }
+            }
+            g.loose_list(move out, false)
+        }
+        .Spread => {
+            // Several values given back at once.
+            let made = g.loose_list(args.clone(), false)
+            if made is .List(i) { g.piles[i].named = true }
+            made
+        }
+        .Glue => {
+            let a = g.say(t, args[0])
+            let b = g.say(t, args[1])
+            if a.len() + b.len() > 10_000 { fail wrong(f, "слишком длинный текст") }
+            .Text("$a$b")
+        }
+        .PowerOf => .Number(std.f32.pow(as_number(args[0], f)?, as_number(args[1], f)?))
+        .Character => .Text(engine_letter(as_number(args[0], f)?))
+        .Code => .Number(first_code(as_text(args[0], f)?).to_f32())
+        .Each => {
+            // What a loop goes over; a dictionary gives pairs.
+            if args[0] is .List(i) {
+                if g.piles[i].map {
+                    let out: Vec<Value> = []
+                    for k in 0..g.piles[i].keys.len() { out.push(g.loose_list([.Text(g.piles[i].keys[k].clone()), g.piles[i].items[k].clone()], false)) }
+                    return g.loose_list(move out, false)
+                }
+                return args[0].clone()
+            }
+            if args[0] is .Number(_) { return g.each_number(args[0], f)? }
+            args[0].clone()
+        }
+        .Couples => {
+            // Two names of a loop: the key and the value; a list has pairs already, or its places are the keys.
+            if args[0] is .List(i) {
+                if !g.piles[i].map {
+                    let ready = !g.piles[i].items.is_empty() && !(t is .Php | .Go)
+                    for x in g.piles[i].items { if x is .List(q) { if g.piles[q].items.len() != 2 || g.piles[q].map { ready = false } } else { ready = false } }
+                    if ready || (t is .Kotlin | .Swift | .Dart | .Ruby) { return args[0].clone() }
+                }
+            }
+            g.pairs_of(args[0], 0.0, false, f)?
+        }
+        .Span => {
+            let v = g.loose_list([args[0].clone(), args[1].clone(), args[2].clone()], false)
+            if v is .List(i) { g.piles[i].class = "Span" }
+            v
+        }
+        .Append => {
+            // `append(list, a, b)` of Go gives the list back.
+            let v = if args[0] is .Null { g.loose_list([], false) } else { args[0].clone() }
+            let .List(i) = v else { fail wrong(f, "append работает со списком") }
+            g.grow_check(i, n - 1, f)?
+            for k in 1..n { g.piles[i].items.push(args[k].clone()) }
+            v
+        }
+        .Echo => {
+            // Prints without spaces; the end of a line is there anyway.
+            let w = std.bytes.Bytes.new()
+            for v in args { w.push_str(g.say(t, v)) }
+            let said = w.to_str() ?? ""
+            while said.ends_with("\n") { said = said[0..said.len() - 1].clone() }
+            g.write_log(said, false)
+            .Null
+        }
+        .Indexes => {
+            if args[0] is .Number(_) { return g.each_number(args[0], f)? }
+            if args[0] is .List(i) { if g.piles[i].map { return g.loose_list(g.keys_of(args[0], f)?, false) } }
+            let count = g.each_of(args[0], f)?.len()
+            g.each_number(.Number(count.to_f32()), f)?
+        }
+        .Shove => {
+            // `list << x` and `text << "x"` of Ruby.
+            if args[0] is .List(i) {
+                g.grow_check(i, 1, f)?
+                g.piles[i].items.push(args[1].clone())
+                return args[0].clone()
+            }
+            g.combine(.Add, args[0].clone(), .Text(g.say(t, args[1])), f)?
+        }
+        .Hash => {
+            // A dictionary with an answer for names it does not have.
+            let made = if n > 1 { args[1].clone() } else { g.map_of([]) }
+            if made is .List(i) && n > 0 { g.piles[i].other = [args[0].clone()] }
+            made
+        }
+        .Resize => {
+            // A list of another length; new places are like the old ones, but empty.
+            let v = if args[0] is .Null { g.loose_list([], false) } else { args[0].clone() }
+            let .List(i) = v else { fail wrong(f, "менять длину можно только у списка") }
+            let count = std.f32.clamp(as_number(args[1], f)?, 0.0, MOST_ITEMS.to_f32()).to_u64()
+            let empty: Value = .Number(0.0)
+            if !g.piles[i].items.is_empty() { empty = match g.piles[i].items[0] { .Number(_) => .Number(0.0), .Text(_) => .Text(""), .Flag(_) => .Flag(false), _ => .Null } }
+            g.piles[i].items.truncate(count)
+            while g.piles[i].items.len() < count { g.piles[i].items.push(empty.clone()) }
+            v
+        }
+        .Last => {
+            let count = g.each_of(args[0], f)?.len()
+            .Number(count.to_f32() - 1.0)
+        }
+        .Fill => {
+            // `new Item { hp = 3 }`
+            if args[0] is .List(i) { if args[1] is .List(q) { for k in 0..g.piles[q].keys.len() { g.set_map(i, g.piles[q].keys[k].clone(), g.piles[q].items[k].clone(), f)? } } }
+            args[0].clone()
+        }
+        .Values => {
+            // A dictionary gives its values.
+            if args[0] is .List(i) { if g.piles[i].map { return g.loose_list(g.piles[i].items.clone(), false) } }
+            args[0].clone()
+        }
+        .Compare => .Number(if g.same(args[0], args[1]) { 0.0 } else if g.before(args[0], args[1], f)? { -1.0 } else { 1.0 })
+        .Divide => {
+            let y = as_number(args[1], f)?
+            if y == 0.0 { fail wrong(f, "деление на ноль") }
+            .Number(std.f32.trunc(as_number(args[0], f)? / y))
+        }
+    }
+}
+
+priv fn engine_letter(n: f32) -> str {
+    let b = std.bytes.Bytes.new()
+    let c = std.f32.clamp(n, 0.0, 65_000.0).to_u32()
+    if c < 0x80 { b.push_byte(c.to_u8()) } else if c < 0x800 {
+        b.push_byte((0xC0 | (c >> 6)).to_u8())
+        b.push_byte((0x80 | (c & 0x3F)).to_u8())
+    } else {
+        b.push_byte((0xE0 | (c >> 12)).to_u8())
+        b.push_byte((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        b.push_byte((0x80 | (c & 0x3F)).to_u8())
+    }
+    b.to_str() ?? "?"
+}
+
+priv fn first_code(s: str) -> u32 {
+    for c in s.chars() { return c }
+    0
+}
+
+/// The same for Java and C++, whose names differ.
+pub fn Game.typed_call(mut g: Game, l: Library, t: Tongue, mut f: Frame, input: Input, of: Value, name: str, args: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    let n = args.len()
+    if name == "equals" && n == 1 { return .Some(.Flag(g.same(of, args[0]))) }
+    if of is .List(i) {
+        if name == "add" && n == 1 {
+            g.grow_check(i, 1, f)?
+            let fits = g.item_for(i, args[0].clone(), f)?
+            g.piles[i].items.push(move fits)
+            return .Some(.Null)
+        }
+        if (name == "get" || name == "at") && n == 1 { return .Some(g.read_index(of, [as_number(args[0], f)?], f)?) }
+        if name == "set" && n == 2 {
+            let k = g.spot_in(i, [as_number(args[0], f)?], f)?
+            let fits = g.item_for(i, args[1].clone(), f)?
+            g.piles[i].items[k] = move fits
+            return .Some(.Null)
+        }
+        if name == "remove" && n == 1 && args[0] is .Number(_) { return g.own_call(l, .Rust, mut f, input, of, name, args)? }
+        if name == "isEmpty" { return .Some(.Flag(g.piles[i].items.is_empty())) }
+        if name == "indexOf" && n == 1 { return .Some(.Number(g.index_of(i, args[0]).to_f32())) }
+        return g.own_call(l, t, mut f, input, of, name, args)?
+    }
+    if of is .Text(s) {
+        if name == "isEmpty" || name == "empty" { return .Some(.Flag(s.is_empty())) }
+        if name == "size" { return .Some(.Number(text_length(s).to_f32())) }
+        if name == "substr" && n == 2 { return g.text_js(s, "slice", [args[0].clone(), .Number(as_number(args[0], f)? + as_number(args[1], f)?)], f)? }
+        if name == "contains" || name == "length" { return g.own_call(l, t, mut f, input, of, name, args)? }
+        return g.text_js(s, if name == "toUpperCase" || name == "toLowerCase" || name == "startsWith" || name == "endsWith" || name == "indexOf" || name == "substring" || name == "charAt" || name == "split" || name == "replace" || name == "trim" || name == "repeat" { name } else { "" }, args, f)?
+    }
+    .None
+}
+
+/// Calls of lists, dictionaries and texts by the names of a language. `None` when it has no such one.
+pub fn Game.own_call(mut g: Game, l: Library, t: Tongue, mut f: Frame, input: Input, of: Value, name: str, given: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    let args = given.clone()
+    let kw = g.take_named(mut args)
+    let n = args.len()
+    if of is .List(i) {
+        let count = g.piles[i].items.len()
+        let map = g.piles[i].map
+        if name == "clear" {
+            g.piles[i].items.clear()
+            g.piles[i].keys.clear()
+            return .Some(.Null)
+        }
+        if name == "copy" || name == "duplicate" || (name == "clone" && t is .Blood | .Rust) || name == "iter" || name == "iter_mut" || name == "into_iter" || name == "to_vec" || name == "collect" {
+            if !map { return .Some(g.loose_list(g.piles[i].items.clone(), false)) }
+            let pairs: Vec<(str, Value)> = []
+            for k in 0..count { pairs.push((g.piles[i].keys[k].clone(), g.piles[i].items[k].clone())) }
+            return .Some(g.map_of(move pairs))
+        }
+        if name == "len" || name == "size" { return .Some(.Number(count.to_f32())) }
+        if name == "is_empty" || name == "empty" { return .Some(.Flag(count == 0)) }
+        if map {
+            if name == "get" && n > 0 { return .Some(g.map_value(i, g.text_of(args[0])) ?? (if n > 1 { args[1].clone() } else { .Null })) }
+            if name == "has" || name == "contains_key" || name == "contains" { if n == 1 { return .Some(.Flag(!(g.map_value(i, g.text_of(args[0])) is .None))) } }
+            if name == "keys" { return .Some(g.loose_list(g.keys_of(of, f)?, false)) }
+            if name == "values" { return .Some(g.loose_list(g.piles[i].items.clone(), false)) }
+            if name == "items" { return .Some(g.pairs_of(of, 0.0, false, f)?) }
+            if name == "insert" && n == 2 {
+                g.set_map(i, g.text_of(args[0]), args[1].clone(), f)?
+                return .Some(.Null)
+            }
+            if name == "update" || name == "merge" {
+                if n > 0 { if args[0] is .List(k) { for q in 0..g.piles[k].keys.len() { g.set_map(i, g.piles[k].keys[q].clone(), g.piles[k].items[q].clone(), f)? } } }
+                return .Some(.Null)
+            }
+            if name == "setdefault" && n == 2 {
+                let key = g.text_of(args[0])
+                if g.map_value(i, key) is .Some(v) { return .Some(v) }
+                g.set_map(i, key, args[1].clone(), f)?
+                return .Some(args[1].clone())
+            }
+            if (name == "pop" || name == "erase" || name == "remove") && n > 0 {
+                let key = g.text_of(args[0])
+                for k in 0..count {
+                    if g.piles[i].keys[k] != key { continue }
+                    let v = g.piles[i].items[k].clone()
+                    let _ = try g.piles[i].keys.remove(k)
+                    let _ = try g.piles[i].items.remove(k)
+                    return .Some(if name == "erase" { .Flag(true) } else { v })
+                }
+                return .Some(if name == "erase" { .Flag(false) } else if n > 1 { args[1].clone() } else { .Null })
+            }
+            return .None
+        }
+        if (name == "append" || name == "push_back" || (name == "push" && n == 1)) && n == 1 {
+            g.grow_check(i, 1, f)?
+            let fits = g.item_for(i, args[0].clone(), f)?
+            g.piles[i].items.push(move fits)
+            return .Some(.Null)
+        }
+        if (name == "extend" || name == "append_array") && n == 1 {
+            let more = g.all_of(args[0], f)?
+            g.grow_check(i, more.len(), f)?
+            for v in more { g.piles[i].items.push(v.clone()) }
+            return .Some(.Null)
+        }
+        if (name == "insert" && n == 2) || (name == "push_front" && n == 1) {
+            g.grow_check(i, 1, f)?
+            let k = if n == 1 { 0.0 } else { std.f32.trunc(as_number(args[0], f)?) }
+            if k < 0.0 { k += count.to_f32() }
+            let place = std.f32.clamp(k, 0.0, count.to_f32()).to_u64()
+            let next: Vec<Value> = []
+            for q in 0..count + 1 {
+                if q == place { next.push(args[n - 1].clone()) }
+                if q < count { next.push(g.piles[i].items[q].clone()) }
+            }
+            g.piles[i].items = move next
+            return .Some(.Null)
+        }
+        if name == "pop" || name == "pop_back" || name == "pop_front" || name == "pop_at" || name == "remove_at" || (name == "remove" && t is .Blood | .Rust) {
+            if count == 0 {
+                if t is .Python { fail wrong(f, "список уже пуст") }
+                return .Some(.Null)
+            }
+            let k = if name == "pop_front" { 0.0 } else if n > 0 { std.f32.trunc(as_number(args[0], f)?) } else { count.to_f32() - 1.0 }
+            if k < 0.0 { k += count.to_f32() }
+            if k < 0.0 || k >= count.to_f32() { fail wrong(f, "в списке нет такого места") }
+            g.grow_check(i, 0, f)?
+            let v = g.piles[i].items[k.to_u64()].clone()
+            let _ = try g.piles[i].items.remove(k.to_u64())
+            return .Some(v)
+        }
+        if (name == "remove" || name == "erase") && n == 1 {
+            let k = g.index_of(i, args[0])
+            if k < 0 {
+                if t is .Python { fail wrong(f, "такого значения в списке нет") }
+                return .Some(.Null)
+            }
+            g.grow_check(i, 0, f)?
+            let _ = try g.piles[i].items.remove(k.to_u64())
+            return .Some(.Null)
+        }
+        if (name == "index" || name == "find") && n == 1 && !(args[0] is .Func(_)) {
+            let k = g.index_of(i, args[0])
+            if k < 0 && name == "index" { fail wrong(f, "такого значения в списке нет") }
+            return .Some(.Number(k.to_f32()))
+        }
+        if (name == "has" || name == "contains") && n == 1 { return .Some(.Flag(g.index_of(i, args[0]) >= 0)) }
+        if name == "count" && n == 1 {
+            let c: f32 = 0.0
+            for v in g.piles[i].items { if g.same(v, args[0]) { c += 1.0 } }
+            return .Some(.Number(c))
+        }
+        if name == "front" || name == "first" { return .Some(if count == 0 { .Null } else { g.piles[i].items[0].clone() }) }
+        if name == "back" || name == "last" { return .Some(if count == 0 { .Null } else { g.piles[i].items[count - 1].clone() }) }
+        if name == "pick_random" { return .Some(if count == 0 { .Null } else { g.piles[i].items[std.num.min((g.dice() * count.to_f32()).to_u64(), count - 1)].clone() }) }
+        if name == "sort" || name == "sort_custom" {
+            let less: Option<u64> = .None
+            if n > 0 { if args[0] is .Func(q) { less = .Some(q) } }
+            if t is .JavaScript | .TypeScript { return .None }
+            g.piles[i].items = g.ordered(l, mut f, input, g.piles[i].items.clone(), g.named_function(kw, "key"), g.named_flag(kw, "reverse"), less)?
+            return .Some(.Null)
+        }
+        if name == "reverse" {
+            g.piles[i].items.reverse()
+            return .Some(.Null)
+        }
+        if name == "join" && n < 2 {
+            let b = std.bytes.Bytes.new()
+            for k in 0..count {
+                if k > 0 && n == 1 { b.push_str(g.text_of(args[0])) }
+                b.push_str(g.say(t, g.piles[i].items[k]))
+            }
+            return .Some(.Text(b.to_str() ?? ""))
+        }
+        if name == "sum" && n == 0 {
+            let sum: Value = .Number(0.0)
+            for v in g.piles[i].items { sum = g.combine(.Add, move sum, v.clone(), f)? }
+            return .Some(sum)
+        }
+        if (name == "max" || name == "min") && n == 0 {
+            if count == 0 { return .Some(.Null) }
+            let sorted = g.ordered(l, mut f, input, g.piles[i].items.clone(), .None, name == "max", .None)?
+            return .Some(sorted[0].clone())
+        }
+        if (name == "any" || name == "all") && n == 1 { return g.list_js(l, mut f, input, i, if name == "any" { "some" } else { "every" }, args)? }
+        if (name == "take" || name == "skip") && n == 1 {
+            let k = std.f32.clamp(as_number(args[0], f)?, 0.0, count.to_f32()).to_u64()
+            let out: Vec<Value> = []
+            for q in (if name == "take" { 0 } else { k })..(if name == "take" { k } else { count }) { out.push(g.piles[i].items[q].clone()) }
+            return .Some(g.loose_list(move out, false))
+        }
+        if name == "enumerate" { return .Some(g.pairs_of(of, 0.0, false, f)?) }
+        if name == "rev" {
+            let out: Vec<Value> = []
+            for k in 0..count { out.push(g.piles[i].items[count - 1 - k].clone()) }
+            return .Some(g.loose_list(move out, false))
+        }
+        if name == "shuffle" {
+            let k = count
+            while k > 1 {
+                k -= 1
+                let q = std.num.min((g.dice() * (k + 1).to_f32()).to_u64(), k)
+                g.piles[i].items.swap(k, q)
+            }
+            return .Some(.Null)
+        }
+        return .None
+    }
+    if of is .Text(s) {
+        let old = if name == "upper" || name == "to_upper" || name == "to_uppercase" { "ToUpper" } else if name == "lower" || name == "to_lower" || name == "to_lowercase" { "ToLower" } else if name == "strip" || name == "strip_edges" || name == "trim" { "Trim" } else if name == "startswith" || name == "begins_with" || name == "starts_with" { "StartsWith" } else if name == "endswith" || name == "ends_with" { "EndsWith" } else if name == "replace" { "Replace" } else if name == "contains" { "Contains" } else if name == "find" && !(t is .Lua) { "IndexOf" } else { "" }
+        if !old.is_empty() { return .Some(g.call_text(s, old, args, f)?) }
+        if name == "len" || name == "length" { return .Some(.Number(text_length(s).to_f32())) }
+        if name == "is_empty" { return .Some(.Flag(s.is_empty())) }
+        if name == "to_string" || name == "clone" { return .Some(.Text(s.clone())) }
+        if name == "format" {
+            if t is .Lua { return .Some(.Text(g.percent(t, s, args, f)?)) }
+            return .Some(.Text(g.braces(t, s, given, f)?))
+        }
+        if name == "join" && n == 1 {
+            let b = std.bytes.Bytes.new()
+            let first = true
+            for v in g.all_of(args[0], f)? {
+                if !first { b.push_str(s) }
+                first = false
+                b.push_str(g.say(t, v))
+            }
+            return .Some(.Text(b.to_str() ?? ""))
+        }
+        if name == "split" {
+            let items: Vec<Value> = []
+            if n == 0 { for part in s.split(" ") { if !part.trim().is_empty() { items.push(.Text(part.trim().clone())) } } } else {
+                let by = as_text(args[0], f)?
+                if by.is_empty() { fail wrong(f, "делить надо по чему-то: split(\",\")") }
+                for part in s.split(by) { items.push(.Text(part.clone())) }
+            }
+            return .Some(g.loose_list(move items, false))
+        }
+        if name == "isdigit" || name == "is_valid_int" {
+            let yes = !s.is_empty()
+            for k in 0..s.len() { if !is_digit(s.byte(k)) { yes = false } }
+            return .Some(.Flag(yes))
+        }
+        if name == "capitalize" || name == "title" {
+            let all = letters(s)
+            if all.is_empty() { return .Some(.Text("")) }
+            let head = recased(g.text_of(all[0]), true)
+            let b = std.bytes.Bytes.new()
+            for k in 1..all.len() { b.push_str(g.text_of(all[k])) }
+            let tail = recased(b.to_str() ?? "", false)
+            return .Some(.Text("$head$tail"))
+        }
+        if name == "zfill" && n == 1 {
+            let out = s.clone()
+            while text_length(out).to_f32() < std.f32.min(as_number(args[0], f)?, 100.0) { out = "0$out" }
+            return .Some(.Text(out))
+        }
+        if name == "count" && n == 1 {
+            let what = as_text(args[0], f)?
+            if what.is_empty() { return .Some(.Number(0.0)) }
+            let c: f32 = -1.0
+            for _p in s.split(what) { c += 1.0 }
+            return .Some(.Number(c))
+        }
+        if name == "rep" && n == 1 {
+            let b = std.bytes.Bytes.new()
+            for _k in 0..std.f32.clamp(as_number(args[0], f)?, 0.0, 1000.0).to_u64() { if b.len() < 10_000 { b.push_str(s) } }
+            return .Some(.Text(b.to_str() ?? ""))
+        }
+        if t is .Lua && (name == "sub" || name == "find" || name == "gsub" || name == "byte") {
+            let all = letters(s)
+            let count = all.len().to_f32()
+            if name == "byte" { return .Some(.Number(first_code(s).to_f32())) }
+            if name == "sub" {
+                let a = if n > 0 { std.f32.trunc(as_number(args[0], f)?) } else { 1.0 }
+                let b = if n > 1 { std.f32.trunc(as_number(args[1], f)?) } else { -1.0 }
+                if a < 0.0 { a = std.f32.max(count + a + 1.0, 1.0) }
+                if b < 0.0 { b = count + b + 1.0 }
+                let w = std.bytes.Bytes.new()
+                for k in 0..all.len() { if (k + 1).to_f32() >= a && (k + 1).to_f32() <= b { w.push_str(g.text_of(all[k])) } }
+                return .Some(.Text(w.to_str() ?? ""))
+            }
+            // Words are looked for as they are, without patterns.
+            if name == "gsub" { return .Some(g.call_text(s, "Replace", args, f)?) }
+            let place = g.call_text(s, "IndexOf", [args[0].clone()], f)?
+            return .Some(if place is .Number(k) && k >= 0.0 { .Number(k + 1.0) } else { .Null })
+        }
+        return .None
+    }
+    if name == "to_string" || (name == "clone" && t is .Blood | .Rust) { return .Some(if name == "clone" { of.clone() } else { .Text(g.say(t, of)) }) }
+    if of is .Number(x) {
+        if name == "abs" { return .Some(.Number(std.f32.abs(x))) }
+        if name == "sqrt" { return .Some(.Number(std.f32.sqrt(std.f32.max(x, 0.0)))) }
+        if name == "sin" { return .Some(.Number(std.f32.sin(x))) }
+        if name == "cos" { return .Some(.Number(std.f32.cos(x))) }
+        if name == "floor" { return .Some(.Number(std.f32.floor(x))) }
+        if name == "round" { return .Some(.Number(std.f32.floor(x + 0.5))) }
+        if name == "ceil" { return .Some(.Number(std.f32.ceil(x))) }
+        if (name == "min" || name == "max" || name == "powi" || name == "powf") && n == 1 {
+            let y = as_number(args[0], f)?
+            return .Some(.Number(if name == "min" { std.f32.min(x, y) } else if name == "max" { std.f32.max(x, y) } else { std.f32.pow(x, y) }))
+        }
+        if name == "clamp" && n == 2 { return .Some(.Number(std.f32.clamp(x, as_number(args[0], f)?, as_number(args[1], f)?))) }
+        if name.starts_with("to_") { return .Some(.Number(if name.starts_with("to_f") { x } else { std.f32.trunc(x) })) }
+    }
+    if of is .Vector(p) {
+        if name == "length" { return .Some(.Number(p.length())) }
+        if name == "normalized" { return .Some(.Vector(p.normalized())) }
+        if name == "distance_to" && n == 1 { return .Some(.Number(p.sub(as_vector(args[0], f)?).length())) }
+        if name == "direction_to" && n == 1 { return .Some(.Vector(as_vector(args[0], f)?.sub(p).normalized())) }
+        if name == "lerp" && n == 2 { return .Some(.Vector(p.add(as_vector(args[0], f)?.sub(p).scale(as_number(args[1], f)?)))) }
+    }
+    .None
+}

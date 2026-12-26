@@ -1,0 +1,954 @@
+/// Pascal: its words are turned into those of JavaScript. Big and small letters are the same there.
+namespace engine
+
+const PASCAL_WORDS: str = "program unit uses interface implementation initialization finalization const var type procedure function constructor destructor begin end if then else for to downto do while repeat until case of otherwise record class array set in and or not xor div mod nil true false try except finally raise on with exit break continue inherited override virtual overload forward abstract dynamic reintroduce static public private protected published strict property read write as is self result"
+
+/// Gives known words small letters and every name of the script the spelling it was declared with.
+pub fn Turn.one_spelling(mut w: Turn, words: str) {
+    let declared: Vec<(str, str)> = []
+    // Those that stand after a dot.
+    let members: Vec<(str, str)> = []
+    let basic = w.t is .Basic
+    for k in 0..w.all.len() {
+        if !(w.all[k].mark is .Name) { continue }
+        let low = recased(w.at(k), false)
+        if is_one_of(words, low) && !(k > 0 && w.at(k - 1) == "." && !is_one_of("new create", low)) {
+            w.all[k].text = low
+            continue
+        }
+        let last = if k > 0 { recased(w.at(k - 1), false) } else { "" }
+        let next = recased(w.at(k + 1), false)
+        let made = if basic { next == "as" || is_one_of("dim sub function class structure enum const public private property each for", last) } else { next == ":" || is_one_of("procedure function for", last) || (next == "," && is_one_of("var ; ( , private public published const", last)) || (next == "=" && is_one_of("const type ;", last)) }
+        if made && last != "." {
+            if !basic || is_one_of("sub function public private protected friend shared readonly property overrides overridable", last) { members.push((low.clone(), w.at(k))) }
+            declared.push((low, w.at(k)))
+        }
+    }
+    for k in 0..w.all.len() {
+        if !(w.all[k].mark is .Name) { continue }
+        let low = recased(w.at(k), false)
+        let member = k > 0 && w.at(k - 1) == "."
+        // `transform.Rotate` stays when the script has `rotate` of its own.
+        if member && COMMANDS.contains("|${w.at(k)}") { continue }
+        let found: Option<str> = .None
+        for d in (if member { members } else { declared }) {
+            if d.0 != low { continue }
+            if d.1 == w.at(k) {
+                // `unit` and `Unit` are two things when both are declared.
+                found = .None
+                break
+            }
+            if found is .None { found = .Some(d.1.clone()) }
+        }
+        if found is .Some(x) { w.all[k].text = x }
+    }
+}
+
+pub fn Turn.turn_pascal(mut w: Turn) fails { ScriptError } {
+    w.one_spelling(PASCAL_WORDS)
+    w.pascal_ends()?
+    w.pascal_known()
+    let shown = false
+    while !w.is_end(w.i) {
+        let x = w.here()
+        if x == ";" || x == "." || is_one_of("interface implementation initialization finalization strict", x) {
+            w.i += 1
+            continue
+        }
+        if is_one_of("program unit uses", x) {
+            w.i = w.find(w.i, w.all.len(), [";"]) + 1
+            continue
+        }
+        if is_one_of("public published private protected", x) {
+            shown = x == "public" || x == "published"
+            w.i += 1
+            continue
+        }
+        if x == "end" { break }
+        if x == "const" || x == "var" {
+            w.i += 1
+            w.pascal_variables(x == "const", shown)?
+            continue
+        }
+        if x == "type" {
+            w.i += 1
+            while w.here() == ";" || (w.is_name(w.i) && w.after(1) == "=") { if !w.skip(";") { w.pascal_type()? } }
+            continue
+        }
+        if x == "class" && w.is_name(w.i + 1) {
+            w.i += 1
+            continue
+        }
+        if is_one_of("procedure function constructor destructor", x) {
+            w.pascal_function()?
+            continue
+        }
+        if x == "begin" {
+            // The program itself.
+            w.put("function Awake ( )")
+            w.pascal_block()?
+            continue
+        }
+        fail w.wrong("здесь может быть только var, const, type, procedure или function, а стоит: $x. Команды пиши внутри begin ... end")
+    }
+    let rest = std.mem.replace(mut w.out, std.mem.replace(mut w.heads, []))
+    w.add_all(rest)
+}
+
+pub fn Turn.pascal_ends(mut w: Turn) fails { ScriptError } {
+    w.ends = []
+    for _k in 0..w.all.len() { w.ends.push(0) }
+    let open: Vec<u64> = []
+    for k in 0..w.all.len() {
+        if !(w.all[k].mark is .Name) { continue }
+        let x = w.at(k)
+        let last = if k > 0 { w.at(k - 1) } else { "" }
+        if last == "." { continue }
+        let whole = x == "class" && last == "=" && w.at(k + 1) != ";" && w.at(k + 1) != "of" && !(w.at(k + 1) == "(" && w.at(w.close(k + 1) + 1) == ";")
+        if is_one_of("begin case try repeat record", x) || whole { open.push(k) }
+        if x == "end" || x == "until" {
+            // `end.` closes the whole file.
+            if open.is_empty() && x == "end" && w.at(k + 1) == "." { break }
+            if open.is_empty() { fail ScriptError { line: w.all[k].line, text: "лишнее $x" } }
+            let from = open[open.len() - 1]
+            if (w.at(from) == "repeat") != (x == "until") { fail ScriptError { line: w.all[k].line, text: if x == "until" { "until стоит, а до него не закрыт ${w.at(from)}: нужно end" } else { "repeat не закрыт: нужно until" } } }
+            w.ends[from] = k
+            open.truncate(open.len() - 1)
+        }
+    }
+    if !open.is_empty() {
+        let k = open[open.len() - 1]
+        fail ScriptError { line: w.all[k].line, text: "${w.at(k)} не закрыт: нужно ${if w.at(k) == "repeat" { "until" } else { "end" }}" }
+    }
+}
+
+/// Values of enums, records and functions of the file.
+priv fn Turn.pascal_known(mut w: Turn) {
+    for k in 0..w.all.len() {
+        if !w.is_name(k) || w.at(k + 1) != "=" { continue }
+        if w.at(k + 2) == "(" && w.is_name(k + 3) && (w.at(k + 4) == "," || w.at(k + 4) == ")") && w.at(w.close(k + 2) + 1) == ";" {
+            for (a, _b) in w.pieces(k + 3, w.close(k + 2)) {
+                w.items.push(w.at(a))
+                w.parts.push((w.at(k), w.at(a)))
+            }
+        }
+        if w.at(k + 2) == "record" { w.records.push(w.at(k)) }
+        if w.at(k + 2) == "class" || w.at(k + 2) == "record" { w.classes.push(w.at(k)) }
+        if w.at(k + 2) == "class" && w.at(k + 3) == "(" && (is_script_parent(w.at(k + 4)) || w.at(k + 4) == "TScript") { w.owner = w.at(k) }
+    }
+}
+
+/// What a variable of the type at `k` has at first.
+priv fn Turn.pascal_zero(mut w: Turn, k: u64) fails { ScriptError } {
+    let x = w.at(k)
+    let low = recased(x, false)
+    if low == "array" {
+        if w.at(k + 1) == "[" {
+            let end = w.close(k + 1)
+            for (a, b) in w.pieces(k + 2, end) {
+                let _ = (a, b)
+                w.put("·Times ( [")
+            }
+            w.pascal_zero(end + 2)?
+            for (a, b) in w.pieces(k + 2, end) {
+                let mid = w.find(a, b, [".."])
+                w.put("] , (")
+                w.expr_to(if mid < b { mid + 1 } else { a }, b)?
+                w.put(") + 1 )")
+            }
+        } else { w.put("[ ]") }
+        return
+    }
+    if is_one_of("integer longint int64 word byte cardinal smallint shortint nativeint single double real extended currency", low) { w.put_number(0.0) } else if is_one_of("string char ansistring widestring shortstring", low) { w.put_text("") } else if low == "boolean" { w.put("false") } else if low == "set" { w.put("[ ]") } else {
+        for p in w.parts.clone() { if p.0 == x {
+            w.put_text(p.1)
+            return
+        } }
+        if w.records.contains(x) {
+            w.put("new")
+            w.put_name(x)
+            w.put("( )")
+        } else { w.put("null") }
+    }
+}
+
+/// After the type that begins at `k`.
+priv fn Turn.pascal_type_end(w: Turn, from: u64) -> u64 {
+    let k = from
+    while w.at(k) == "^" { k += 1 }
+    if w.at(k) == "array" {
+        k += 1
+        if w.at(k) == "[" { k = w.close(k) + 1 }
+        return w.pascal_type_end(k + 1)
+    }
+    if w.at(k) == "set" && w.at(k + 1) == "of" { return w.pascal_type_end(k + 2) }
+    if w.at(k) == "record" { return w.ends[k] + 1 }
+    k += 1
+    while w.at(k) == "." { k += 2 }
+    if w.at(k) == "<" { k = w.angles(k) }
+    if w.at(k) == "[" { k = w.close(k) + 1 }
+    k
+}
+
+/// `a, b: Integer = 5;` up to the next part of the script.
+priv fn Turn.pascal_variables(mut w: Turn, fixed: bool, shown: bool) fails { ScriptError } {
+    while w.is_name(w.i) && (w.after(1) == ":" || w.after(1) == "," || w.after(1) == "=") {
+        let names: Vec<str> = [w.take_name()?]
+        while w.skip(",") { names.push(w.take_name()?) }
+        let kind = w.i + 1
+        let typed = w.here() == ":"
+        if typed { w.i = w.pascal_type_end(kind) }
+        let end = w.find(w.i, w.all.len(), [";"])
+        let from = if w.here() == "=" { w.i + 1 } else { end }
+        for x in names {
+            if shown && !fixed { w.put("export") }
+            w.put(if fixed { "const" } else { "let" })
+            w.put_name(x)
+            w.put("=")
+            if from < end { if typed && w.at(from) == "(" && w.at(kind) == "array" {
+                w.put("[")
+                w.expr_to(from + 1, w.close(from))?
+                w.put("]")
+            } else { w.expr_to(from, end)? } } else { w.pascal_zero(kind)? }
+            w.put(";")
+        }
+        w.i = end + 1
+    }
+}
+
+priv fn Turn.pascal_type(mut w: Turn) fails { ScriptError } {
+    let name = w.take_name()?
+    w.i += 1
+    let x = w.here()
+    if x == "(" {
+        let end = w.close(w.i)
+        let was = std.mem.replace(mut w.out, [])
+        w.put("enum")
+        w.put_name(name)
+        w.put("{")
+        let first = true
+        for (a, _b) in w.pieces(w.i + 1, end) {
+            if !first { w.put(",") }
+            first = false
+            w.put_name(w.at(a))
+        }
+        w.put("}")
+        let made = std.mem.replace(mut w.out, move was)
+        for y in made { w.heads.push(y.clone()) }
+        w.i = end + 2
+        return
+    }
+    if x != "class" && x != "record" || w.ends[w.i] == 0 {
+        w.i = w.find(w.i, w.all.len(), [";"]) + 1
+        return
+    }
+    let end = w.ends[w.i]
+    w.i += 1
+    let parent = ""
+    if w.here() == "(" {
+        parent = w.after(1)
+        w.i = w.close(w.i) + 1
+        if parent == "TObject" || parent == "TInterfacedObject" { parent = "" }
+    }
+    let own = name == w.owner
+    if !own {
+        w.put("class")
+        w.put_name(name)
+        if !parent.is_empty() {
+            w.put("extends")
+            w.put_name(parent)
+        }
+        w.put("{")
+    }
+    let shown = false
+    while w.i < end {
+        let y = w.here()
+        if y == ";" || y == "strict" || y == "var" {
+            w.i += 1
+            continue
+        }
+        if is_one_of("public published private protected", y) {
+            shown = y == "public" || y == "published"
+            w.i += 1
+            continue
+        }
+        let still = y == "class"
+        if still {
+            w.i += 1
+            let _ = w.skip("var")
+        }
+        if is_one_of("procedure function constructor destructor", w.here()) {
+            // Only announced here.
+            w.i = w.find(w.i, end, [";"]) + 1
+            while is_one_of("override virtual overload abstract dynamic reintroduce static", w.here()) && w.after(1) == ";" { w.i += 2 }
+            continue
+        }
+        if w.here() == "property" {
+            w.i += 1
+            let prop = w.take_name()?
+            let stop = w.find(w.i, end, [";"])
+            let reads = w.find(w.i, stop, ["read"])
+            let writes = w.find(w.i, stop, ["write"])
+            if own { fail w.wrong("property у класса-скрипта пока не поддерживается: сделай переменную") }
+            if reads < stop {
+                w.put("get")
+                w.put_name(prop)
+                w.put("( ) { return")
+                w.put_name(w.at(reads + 1))
+                w.put("; }")
+            }
+            if writes < stop {
+                w.put("set")
+                w.put_name(prop)
+                w.put("( ·value ) {")
+                w.put_name(w.at(writes + 1))
+                // A function or a variable takes the value.
+                w.put(if w.owns.contains(w.at(writes + 1)) || w.at(writes + 1).starts_with("Set") { "( ·value ) ; }" } else { "= ·value ; }" })
+            }
+            w.i = stop + 1
+            continue
+        }
+        let names: Vec<str> = [w.take_name()?]
+        while w.skip(",") { names.push(w.take_name()?) }
+        if w.here() != ":" { fail w.wrong("здесь нужно двоеточие и тип: hp: Integer;") }
+        let of = w.i + 1
+        for z in names {
+            if own {
+                if shown { w.put("export") }
+                w.put("let")
+            } else if still { w.put("static") }
+            w.put_name(z)
+            w.put("=")
+            w.pascal_zero(of)?
+            w.put(";")
+        }
+        w.i = w.pascal_type_end(of)
+        if w.skip("=") { w.i = w.find(w.i, end, [";"]) }
+    }
+    w.i = end + 1
+    if !own { w.put("}") }
+}
+
+/// `(const a: Integer; var b, c: string = 'x')`
+priv fn Turn.pascal_params(mut w: Turn) -> Vec<str> fails { ScriptError } {
+    let names: Vec<str> = []
+    w.put("(")
+    if w.here() == "(" {
+        let end = w.close(w.i)
+        w.i += 1
+        while w.i < end {
+            if w.skip(";") { continue }
+            while is_one_of("const var out", w.here()) { w.i += 1 }
+            let row: Vec<str> = [w.take_name()?]
+            while w.skip(",") { row.push(w.take_name()?) }
+            let stop = w.find(w.i, end, [";"])
+            let eq = w.find(w.i, stop, ["="])
+            for x in row {
+                if !names.is_empty() { w.put(",") }
+                names.push(x.clone())
+                w.put_name(x)
+                if eq < stop {
+                    w.put("=")
+                    w.expr_to(eq + 1, stop)?
+                }
+            }
+            w.i = stop
+        }
+        w.i = end + 1
+    }
+    w.put(")")
+    names
+}
+
+priv fn Turn.pascal_function(mut w: Turn) fails { ScriptError } {
+    let kind = w.take_name()?
+    let name = w.take_name()?
+    let class = ""
+    if w.skip(".") {
+        class = name
+        name = w.take_name()?
+    }
+    // Only a promise.
+    let head = w.find(w.i, w.all.len(), [";"])
+    if w.at(head + 1) == "forward" || kind == "destructor" {
+        w.i = head + 1
+        if w.skip("forward") { return }
+        w.i = w.ends[w.find_begin(w.i)] + 1
+        return
+    }
+    let maker = kind == "constructor"
+    if !class.is_empty() && class != w.owner {
+        w.put("·method")
+        w.put_name(class)
+        w.put("·self")
+        w.put_name(if maker { "constructor" } else { name })
+    } else {
+        w.put("function")
+        w.put_name(if maker { "Awake" } else { name })
+    }
+    let params = w.pascal_params()?
+    let gives = kind == "function"
+    let kind_at = w.i + 1
+    w.i = w.find(w.i, w.all.len(), [";"]) + 1
+    while is_one_of("override virtual overload dynamic reintroduce static", w.here()) && w.after(1) == ";" { w.i += 2 }
+    let old = (std.mem.replace(mut w.result, if gives { name.clone() } else { "" }), std.mem.replace(mut w.maker, if maker { "constructor" } else { name.clone() }), std.mem.replace(mut w.locals, params))
+    w.put("{")
+    if gives {
+        w.put("let result =")
+        w.pascal_zero(kind_at)?
+        w.put(";")
+    }
+    while w.here() != "begin" {
+        if w.is_end(w.i) { fail w.wrong("у $name нет begin ... end") }
+        if w.here() == ";" {
+            w.i += 1
+            continue
+        }
+        if w.here() == "var" || w.here() == "const" {
+            let fixed = w.here() == "const"
+            w.i += 1
+            w.pascal_variables(fixed, false)?
+            continue
+        }
+        if w.here() == "procedure" || w.here() == "function" {
+            w.pascal_function()?
+            continue
+        }
+        fail w.wrong("здесь нужно begin, а стоит: ${w.here()}")
+    }
+    let end = w.ends[w.i]
+    w.i += 1
+    w.pascal_lines(end)?
+    if gives { w.put("return result ;") }
+    w.put("}")
+    w.result = old.0
+    w.maker = old.1
+    w.locals = old.2
+    w.i = end + 1
+}
+
+priv fn Turn.find_begin(w: Turn, from: u64) -> u64 {
+    let k = from
+    while !w.is_end(k) && w.at(k) != "begin" { k += 1 }
+    k
+}
+
+/// `begin ... end`
+priv fn Turn.pascal_block(mut w: Turn) fails { ScriptError } {
+    let end = w.ends[w.i]
+    w.i += 1
+    w.put("{")
+    w.pascal_lines(end)?
+    w.put("}")
+    w.i = end + 1
+}
+
+priv fn Turn.pascal_lines(mut w: Turn, end: u64) fails { ScriptError } {
+    let was = std.mem.replace(mut w.limit, end)
+    while w.i < end { if !w.skip(";") { w.pascal_statement()? } }
+    w.limit = was
+}
+
+/// One command between the brackets of JavaScript.
+priv fn Turn.pascal_body(mut w: Turn) fails { ScriptError } {
+    if w.here() == "begin" { return w.pascal_block()? }
+    w.put("{")
+    if w.here() != ";" { w.pascal_statement()? }
+    w.put("}")
+}
+
+priv fn Turn.pascal_line(w: Turn) -> u64 { std.num.min(w.find(w.i, w.all.len(), [";", "end", "else", "until", "except", "finally", "otherwise"]), if w.limit > w.i { w.limit } else { w.all.len() - 1 }) }
+
+priv fn Turn.pascal_statement(mut w: Turn) fails { ScriptError } {
+    let line = w.line()
+    w.depth += 1
+    if w.depth > 60 { fail ScriptError { line, text: "слишком много вложенных begin" } }
+    w.pascal_command()?
+    w.depth -= 1
+}
+
+priv fn Turn.pascal_command(mut w: Turn) fails { ScriptError } {
+    let x = w.here()
+    if x == "begin" { return w.pascal_block()? }
+    if x == "if" {
+        let then = w.find(w.i, w.all.len(), ["then"])
+        w.put("if (")
+        w.expr_to(w.i + 1, then)?
+        w.put(")")
+        w.i = then + 1
+        w.pascal_body()?
+        if w.here() == ";" && w.after(1) == "else" {
+            w.i += 1
+            fail w.wrong("перед else в Pascal точка с запятой не ставится")
+        }
+        if w.skip("else") {
+            w.put("else")
+            w.pascal_body()?
+        }
+        return
+    }
+    if x == "while" {
+        let head = w.find(w.i, w.all.len(), ["do"])
+        w.put("while (")
+        w.expr_to(w.i + 1, head)?
+        w.put(")")
+        w.i = head + 1
+        return w.pascal_body()?
+    }
+    if x == "repeat" {
+        let end = w.ends[w.i]
+        w.i += 1
+        w.put("do {")
+        w.pascal_lines(end)?
+        w.i = end + 1
+        let stop = w.pascal_line()
+        w.put("} while ( ! (")
+        w.expr(stop)?
+        w.put(") ) ;")
+        return
+    }
+    if x == "for" {
+        w.i += 1
+        let _ = w.skip("var")
+        let name = w.take_name()?
+        if w.skip(":") { w.i = w.pascal_type_end(w.i) }
+        let head = w.find(w.i, w.all.len(), ["do"])
+        if w.skip("in") {
+            w.put("for ( const")
+            w.put_name(name)
+            w.put("of")
+            w.around_each(w.i, head)?
+            w.put(")")
+        } else {
+            w.need(":=")?
+            let mid = w.find(w.i, head, ["to", "downto"])
+            let down = w.at(mid) == "downto"
+            w.put("for ( let")
+            w.put_name(name)
+            w.put("=")
+            w.expr_to(w.i, mid)?
+            w.put(";")
+            w.put_name(name)
+            w.put(if down { ">= (" } else { "<= (" })
+            w.expr_to(mid + 1, head)?
+            w.put(") ;")
+            w.put_name(name)
+            w.put(if down { "-- )" } else { "++ )" })
+        }
+        w.i = head + 1
+        return w.pascal_body()?
+    }
+    if x == "case" { return w.pascal_case()? }
+    if x == "try" { return w.pascal_try()? }
+    if x == "with" { fail w.wrong("with пока не поддерживается: пиши имя перед точкой") }
+    if x == "exit" {
+        w.i += 1
+        w.put("return")
+        if w.here() == "(" {
+            w.expr_to(w.i + 1, w.close(w.i))?
+            w.i = w.close(w.i) + 1
+        } else if !w.result.is_empty() { w.put("result") }
+        w.put(";")
+        return
+    }
+    if x == "break" || x == "continue" {
+        w.i += 1
+        w.put(x)
+        w.put(";")
+        return
+    }
+    let end = w.pascal_line()
+    if x == "raise" {
+        w.i += 1
+        w.put("throw")
+        if end > w.i { w.expr(end)? } else { w.put("·error") }
+        w.put(";")
+        return
+    }
+    if x == "inherited" {
+        w.i += 1
+        let name = if w.is_name(w.i) && w.i < end { w.take_name()? } else { "" }
+        w.put("super")
+        if w.maker != "constructor" {
+            w.put(".")
+            w.put_name(if name.is_empty() { w.maker } else { name })
+        }
+        w.put("(")
+        if w.here() == "(" && w.i < end {
+            w.expr_to(w.i + 1, w.close(w.i))?
+            w.i = w.close(w.i) + 1
+        }
+        w.put(") ;")
+        return
+    }
+    let low = recased(x, false)
+    if (low == "inc" || low == "dec" || low == "setlength" || low == "freeandnil") && w.after(1) == "(" && !w.owns.contains(x) {
+        let parts = w.pieces(w.i + 2, w.close(w.i + 1))
+        w.expr_to(parts[0].0, parts[0].1)?
+        if low == "freeandnil" { w.put("= null") } else if low == "setlength" {
+            w.put("= ·Resize (")
+            w.expr_to(w.i + 2, w.close(w.i + 1))?
+            w.put(")")
+        } else {
+            w.put(if low == "inc" { "+= (" } else { "-= (" })
+            if parts.len() > 1 { w.expr_to(parts[1].0, parts[1].1)? } else { w.put("1") }
+            w.put(")")
+        }
+        w.put(";")
+        w.i = end
+        return
+    }
+    let op = w.find(w.i, end, [":=", "+=", "-=", "*=", "/=", "="])
+    if op < end {
+        if w.at(op) == "=" { fail w.wrong("значение кладут через := , а = это сравнение") }
+        if op == w.i + 1 && x == w.result { w.put("result") } else { w.expr_to(w.i, op)? }
+        w.put(if w.at(op) == ":=" { "=" } else { w.at(op) })
+        w.expr_to(op + 1, end)?
+        w.put(";")
+        w.i = end
+        return
+    }
+    if end > w.i + 1 && recased(w.at(end - 1), false) == "free" && w.at(end - 2) == "." || low == "randomize" {
+        w.i = end
+        return
+    }
+    let bare = w.is_name(end - 1)
+    let show = is_one_of("writeln write", low)
+    if show && w.after(1) != "(" { w.put("·Print ( )") } else {
+        w.expr(end)?
+        // `Jump;` is a call.
+        if bare { w.put("( )") }
+    }
+    w.put(";")
+    w.i = end
+}
+
+/// `case x of 1, 2: ...; 3..5: ...; else ... end`
+priv fn Turn.pascal_case(mut w: Turn) fails { ScriptError } {
+    let end = w.ends[w.i]
+    let head = w.find(w.i + 1, end, ["of"])
+    let held = w.secret()
+    w.put("{ let")
+    w.put_name(held)
+    w.put("=")
+    w.expr_to(w.i + 1, head)?
+    w.put(";")
+    w.i = head + 1
+    let first = true
+    while w.i < end {
+        if w.skip(";") { continue }
+        if w.here() == "else" || w.here() == "otherwise" {
+            w.i += 1
+            w.put(if first { "{" } else { "else {" })
+            w.pascal_lines(end)?
+            w.put("}")
+            break
+        }
+        let colon = w.find(w.i, end, [":"])
+        w.put(if first { "if (" } else { "else if (" })
+        first = false
+        let one = true
+        for (a, b) in w.pieces(w.i, colon) {
+            if !one { w.put("||") }
+            one = false
+            w.case_of(held, a, b)?
+        }
+        w.put(")")
+        w.i = colon + 1
+        w.pascal_body()?
+        if w.here() == ";" && w.after(1) == "else" { w.i += 1 }
+    }
+    w.i = end + 1
+    w.put("}")
+}
+
+/// `try ... except on E: Exception do ... end`
+priv fn Turn.pascal_try(mut w: Turn) fails { ScriptError } {
+    let end = w.ends[w.i]
+    w.i += 1
+    let mid = w.find(w.i, end, ["except", "finally"])
+    w.put("try {")
+    w.pascal_lines(mid)?
+    w.put("}")
+    w.i = mid + 1
+    if w.at(mid) == "finally" { w.put("finally {") } else {
+        w.put("catch ( ·error ) {")
+        let _ = w.skip(";")
+        if w.here() == "on" {
+            let head = w.find(w.i, end, ["do"])
+            if w.after(2) == ":" {
+                w.put("let")
+                w.put_name(w.after(1))
+                w.put("= ·error ;")
+            }
+            w.i = head + 1
+            w.pascal_statement()?
+            let _ = w.skip(";")
+            if w.here() == "on" { fail w.wrong("второй on пока не поддерживается: проверь вид ошибки внутри одного") }
+        }
+    }
+    w.pascal_lines(end)?
+    w.put("}")
+    w.i = end + 1
+}
+
+pub fn Turn.pascal_expr(mut w: Turn, end: u64) fails { ScriptError } {
+    let from = w.i
+    if w.find(from, end, [","]) < end {
+        let first = true
+        for (a, b) in w.pieces(from, end) {
+            if !first { w.put(",") }
+            first = false
+            w.expr_to(a, b)?
+        }
+        w.i = end
+        return
+    }
+    if w.range(end)? { return }
+    while w.i < end {
+        let x = w.here()
+        let next = w.after(1)
+        let last = w.before()
+        let member = last == "." || last == "?."
+        if w.is_name(w.i) {
+            if !member { if w.pascal_word(x, next, end)? { continue } }
+            if member && recased(x, false) == "items" && next == "[" {
+                w.out.truncate(w.out.len() - 1)
+                w.i += 1
+                continue
+            }
+            w.i += 1
+            w.put_name(x)
+            if w.here() == "(" {
+                let stop = w.close(w.i)
+                w.put("(")
+                w.expr_to(w.i + 1, stop)?
+                w.put(")")
+                w.i = stop + 1
+            }
+            continue
+        }
+        if w.all[w.i].mark is .Sign {
+            if x == "(" || x == "[" {
+                let stop = w.close(w.i)
+                if x == "[" && w.wants() {
+                    // A set or a list: `[1, 3..5]`
+                    w.put("[")
+                    let first = true
+                    for (a, b) in w.pieces(w.i + 1, stop) {
+                        if !first { w.put(",") }
+                        first = false
+                        if w.range_at(a, b) < b { w.span(a, b)? } else { w.expr_to(a, b)? }
+                    }
+                    w.put("]")
+                    w.i = stop + 1
+                    continue
+                }
+                if x == "[" {
+                    // `grid[1, 2]` is `grid[1][2]`.
+                    for (a, b) in w.pieces(w.i + 1, stop) {
+                        w.put("[")
+                        w.expr_to(a, b)?
+                        w.put("]")
+                    }
+                } else {
+                    w.put("(")
+                    w.expr_to(w.i + 1, stop)?
+                    w.put(")")
+                }
+                w.i = stop + 1
+                continue
+            }
+            if x == "^" {
+                w.i += 1
+                continue
+            }
+            if x == "@" {
+                w.i += 2
+                w.put("·&$next")
+                continue
+            }
+            if x == "=" || x == "<>" {
+                w.i += 1
+                w.put(if x == "=" { "===" } else { "!==" })
+                continue
+            }
+            if x == ":=" { fail w.wrong("здесь := не к месту: сравнивают через =") }
+        }
+        w.pass()
+    }
+}
+
+/// Functions of Pascal that are the same under another name here.
+const PASCAL_CALLS: [(str, str); 28] = [
+    ("length", "·Length"), ("inttostr", "·Words"), ("floattostr", "·Words"), ("booltostr", "·Words"), ("strtoint", "·WholeNumber"), ("strtofloat", "·Number"), ("round", "·Round"), ("trunc", "·WholeNumber"), ("int", "·WholeNumber"), ("chr", "·Character"),
+    ("ord", "·Code"), ("sqrt", "Math . sqrt"), ("sin", "Math . sin"), ("cos", "Math . cos"), ("tan", "Math . tan"), ("arctan", "Math . atan"), ("arctan2", "Math . atan2"), ("abs", "Math . abs"), ("exp", "Math . exp"), ("ln", "Math . log"),
+    ("power", "Math . pow"), ("floor", "Math . floor"), ("ceil", "Math . ceil"), ("min", "Math . min"), ("max", "Math . max"), ("write", "·Echo"), ("vartostr", "·Words"), ("high", "·Last"),
+]
+
+priv fn Turn.pascal_word(mut w: Turn, x: str, next: str, end: u64) -> bool fails { ScriptError } {
+    let way = if x == "nil" { "null" } else if x == "and" { "&&" } else if x == "or" { "||" } else if x == "not" { "!" } else if x == "xor" { "!==" } else if x == "div" { "·/" } else if x == "mod" { "%" } else if x == "in" { "·in" } else if x == "self" { "this" } else { "" }
+    if !way.is_empty() {
+        w.i += 1
+        w.put(way)
+        return true
+    }
+    if x == "is" {
+        w.i += 1
+        w.put("instanceof")
+        w.pass()
+        return true
+    }
+    if x == "as" {
+        w.i = w.pascal_type_end(w.i + 1)
+        return true
+    }
+    if x == "inherited" {
+        w.i += 1
+        w.put("super .")
+        w.put_name(w.take_name()?)
+        w.put("(")
+        if w.here() == "(" && w.i < end {
+            w.expr_to(w.i + 1, w.close(w.i))?
+            w.i = w.close(w.i) + 1
+        }
+        w.put(")")
+        return true
+    }
+    if next == "." && w.items.contains(w.after(2)) && !w.items.contains(x) {
+        // `TState.Idle`
+        w.put_text(w.after(2))
+        w.i += 3
+        return true
+    }
+    for y in w.items { if y == x && next != "." && !w.locals.contains(x) {
+        w.i += 1
+        w.put_text(x)
+        return true
+    } }
+    // `TUnit.Create('Кот')`, `TList<Integer>.Create`
+    let dot = if next == "<" { w.angles(w.i + 1) } else { w.i + 1 }
+    if w.at(dot) == "." && recased(w.at(dot + 1), false) == "create" {
+        w.i = dot + 2
+        let low = recased(x, false)
+        let open = w.here() == "(" && w.i < end
+        let stop = if open { w.close(w.i) } else { w.i }
+        if low.contains("dictionary") { w.put("·Dict ( )") } else if (low.contains("list") || low == "tqueue" || low == "tstack") && !w.classes.contains(x) { w.put("[ ]") } else {
+            if !(x == "Vector3" || x == "Vector2" || x == "Color") { w.put("new") }
+            w.put_name(if !w.classes.contains(x) && low.starts_with("e") && !is_error_name(x) { "Exception" } else { x })
+            w.put("(")
+            if open { w.expr_to(w.i + 1, stop)? }
+            w.put(")")
+        }
+        if open { w.i = stop + 1 }
+        return true
+    }
+    let low = recased(x, false)
+    if w.owns.contains(x) { return false }
+    if low == "random" && next != "." {
+        if next == "(" {
+            let stop = w.close(w.i + 1)
+            w.put("·BetweenWhole ( 0 , (")
+            w.expr_to(w.i + 2, stop)?
+            w.put(") - 1 )")
+            w.i = stop + 1
+        } else {
+            w.i += 1
+            w.put("Random . value")
+        }
+        return true
+    }
+    if low == "pi" && next != ":=" {
+        w.i += 1
+        w.put("Math . PI")
+        return true
+    }
+    if next != "(" { return false }
+    let open = w.i + 1
+    let stop = w.close(open)
+    let parts = w.pieces(open + 1, stop)
+    if low == "writeln" || low == "write" {
+        w.put("·Echo (")
+        for k in 0..parts.len() {
+            if k > 0 { w.put(",") }
+            let (a, b) = parts[k]
+            let c = w.find(a, b, [":"])
+            if c < b {
+                // `x:8:2` says how wide it is and how many digits it has.
+                let d = w.find(c + 1, b, [":"])
+                w.put("(")
+                w.expr_to(a, c)?
+                w.put(")")
+                if d < b {
+                    w.put(". toFixed (")
+                    w.expr_to(d + 1, b)?
+                    w.put(")")
+                }
+            } else { w.expr_to(a, b)? }
+        }
+        w.put(")")
+        w.i = stop + 1
+        return true
+    }
+    if low == "format" && parts.len() == 2 && w.at(parts[1].0) == "[" {
+        w.put("·Format (")
+        w.put_text("%")
+        w.put(",")
+        w.expr_to(parts[0].0, parts[0].1)?
+        let inner = parts[1].0
+        if w.close(inner) > inner + 1 {
+            w.put(",")
+            w.expr_to(inner + 1, w.close(inner))?
+        }
+        w.put(")")
+        w.i = stop + 1
+        return true
+    }
+    if low == "low" {
+        w.put_number(0.0)
+        w.i = stop + 1
+        return true
+    }
+    if low == "sqr" {
+        w.put("( (")
+        w.expr_to(open + 1, stop)?
+        w.put(") ** 2 )")
+        w.i = stop + 1
+        return true
+    }
+    if low == "assigned" {
+        w.put("( (")
+        w.expr_to(open + 1, stop)?
+        w.put(") != null )")
+        w.i = stop + 1
+        return true
+    }
+    if is_one_of("uppercase lowercase trim", low) {
+        w.as_method(low, open)?
+        return true
+    }
+    if (low == "copy" && parts.len() == 3) || (low == "pos" && parts.len() == 2) {
+        // Places in a text begin with one.
+        w.put("( (")
+        let of = if low == "copy" { parts[0] } else { parts[1] }
+        w.expr_to(of.0, of.1)?
+        if low == "copy" {
+            w.put(") . substr ( (")
+            w.expr_to(parts[1].0, parts[1].1)?
+            w.put(") - 1 ,")
+            w.expr_to(parts[2].0, parts[2].1)?
+            w.put(") )")
+        } else {
+            w.put(") . indexOf (")
+            w.expr_to(parts[0].0, parts[0].1)?
+            w.put(") + 1 )")
+        }
+        w.i = stop + 1
+        return true
+    }
+    for (old, new) in PASCAL_CALLS { if old == low {
+        w.as_call(new, open)?
+        return true
+    } }
+    false
+}

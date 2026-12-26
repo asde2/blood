@@ -1,0 +1,12 @@
+// Blood, язык самого движка. Кубик мигает цветом.
+pub let speed: f32 = 4.0
+let hello: str = "Blood"
+
+fn update() {
+    let k = Mathf.Abs(Mathf.Sin(Time.time * speed))
+    transform.color = Vector3(0.9, 0.1 + 0.5 * k, 0.1)
+}
+
+fn on_trigger_enter(other: GameObject) {
+    if other.CompareTag("Player") { Events.Emit("привет", "$hello, кровь ${Math.round(transform.color.y * 100)}%") }
+}

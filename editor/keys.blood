@@ -1,0 +1,2 @@
+/// Moved to the `engine` package; this file can be deleted.
+namespace editor

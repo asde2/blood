@@ -1,0 +1,99 @@
+/// Saved games.
+namespace engine
+
+test "dates of moments" {
+    assert date_text(0) == "01.01.1970 00:00" && date_text(1_798_131_600) == "24.12.2026 17:00" && date_text(951_782_400) == "29.02.2000 00:00"
+}
+
+test "a game comes back as it was" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(LEVEL_DIR)?
+        let s = floor()
+        let a = thing(.Cube, vec3(0.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Static)
+        a.name = "Главный"
+        a.script = "main.js"
+        s.entities.push(move a)
+        let b = thing(.Sphere, vec3(0.0, 5.0, 0.0), vec3(1.0, 1.0, 1.0), .Dynamic)
+        b.name = "Мяч"
+        b.prefab = true
+        b.script = "ball.js"
+        s.entities.push(move b)
+        let c = thing(.Cube, vec3(4.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Static)
+        c.name = "Дверь"
+        s.entities.push(move c)
+        s.entities.push(thing(.Cube, vec3(8.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Static))
+        s.entities.push(Entity.fresh("Камера", .Camera, vec3(0.0, 3.0, 9.0), false))
+        s.save("$LEVEL_DIR/Лес.json")?
+        let l = Library { scripts: [parse_script("main.js", """
+            export let hp = 10;
+            let bag = { items: ["меч"], owner: null };
+            let last = null;
+            let again = bag;
+            let heard = 0;
+            let where = new Vector3(0, 0, 0);
+            function Start() {
+                Events.On("стук", () => { heard++; });
+                last = Instantiate("Мяч", new Vector3(9, 9, 9));
+                last.name = "Лишний";
+            }
+            function Change() {
+                hp = 3;
+                bag.items.push("щит");
+                bag.owner = gameObject;
+                Destroy(last);
+                last = Instantiate("Мяч", new Vector3(1, 7, 2), { color: Color.red });
+                last.size = 5;
+                last.name = "Мой";
+                where = new Vector3(1, 2, 3);
+                GameObject.Find("Дверь").SetActive(false);
+                transform.position = new Vector3(0, 2, 0);
+                World.sky = Color.black;
+                Save.Set("день", 4);
+                Invoke("Later", 5);
+            }
+            function Later() { }
+            function OnLoad() { console.log("вернулась"); }
+            """), parse_script("ball.js", "let size = 1; function Start() { }")] }
+        let world = Scene.load("$LEVEL_DIR/Лес.json")?
+        let g = start_game(world.clone(), "Лес.json", [], l)
+        for _k in 0..5 { g.think(l, Input.none(), 0.02) }
+        g.call_event(l, 0, Input.none(), "Change", .None)
+        for _k in 0..5 {
+            g.update(STAY, 0.02)
+            g.think(l, Input.none(), 0.02)
+        }
+        assert (if g.log.is_empty() { "" } else { g.log[0].text.clone() }) == ""
+        let kept = g.capture(Game.new(world.clone()))
+        // Only what has changed is in the file: the hero, the door and the ball.
+        let who = ""
+        for t in kept.things { who = "$who${t.i}${t.entity.name} " }
+        assert who == "1Главный 3Дверь 7Мой "
+        let text = std.json.encode(kept)
+        let back = std.json.decode<SavedGame>(text)?
+        let h = start_game(move world, "Лес.json", [], l)
+        h.restore(l, back)
+        for _k in 0..2 { h.think(l, Input.none(), 0.02) }
+        assert h.log.len() == 1 && h.log[0].text == "вернулась"
+        assert h.find_named("Лишний") is .None
+        let i = h.find_named("Мой") ?? 0
+        let ball = g.find_named("Мой") ?? 0
+        assert i > 0 && h.world.colliders[i].position.sub(g.world.colliders[ball].position).length() < 0.001
+        assert !(h.world.speed_of(i) is .None) && h.speed_now(i).sub(g.speed_now(ball)).length() < 0.001
+        assert h.scene.entities[i].color == vec3(0.95, 0.20, 0.20)
+        let door = h.find_named("Дверь")
+        assert door is .None
+        assert h.world.colliders[1].position == vec3(0.0, 2.0, 0.0)
+        assert h.scene.sky == g.scene.sky
+        let vars = h.variables(1)
+        let line = ""
+        for v in vars { line = "$line${v.0}=${v.1};" }
+        assert line == "hp=3;bag={items: [меч, щит], owner: Главный};last=Мой;again={items: [меч, щит], owner: Главный};heard=0;where=(1, 2, 3);"
+        assert h.minds[0].timers.len() == 1 && h.saves.bag.len() == 1
+        // The signal from Start still works, and the two names are still one list.
+        let f = Frame { locals: [], answer: .Null }
+        let _ = h.call_events(0, "Emit", [.Text("стук")], f)?
+        h.think(l, Input.none(), 0.02)
+        let after = h.variables(1)
+        assert after[4].1 == "1"
+    }
+}

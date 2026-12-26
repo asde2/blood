@@ -1,0 +1,677 @@
+/// The window «Диалоги»: lines, answers and conditions as boxes joined with threads.
+namespace editor
+
+pub struct TalkPad {
+    pub names: Vec<str> = []
+    pub name: str = ""
+    pub talk: engine.Talk = engine.Talk {}
+    pub picked: u32 = 0
+    kept: engine.Talk = engine.Talk {}
+    past: Vec<engine.Talk> = []
+    future: Vec<engine.Talk> = []
+    fresh: str = ""
+    typed: str = ""
+    renaming: bool = false
+    doomed: f32 = 0.0
+    scroll: u64 = 0
+    zoom: f32 = 1.0
+    move_x: f32 = 40.0
+    move_y: f32 = 40.0
+    /// 0 nothing, 1 a box moves, 2 a thread is drawn, 3 the picture moves.
+    grab: u64 = 0
+    last_x: f32 = 0.0
+    last_y: f32 = 0.0
+    /// The box and the place in it where the thread begins.
+    thread_box: u32 = 0
+    thread_out: u64 = 0
+    side_scroll: f32 = 0.0
+    fonts: Vec<str> = []
+    words: engine.Words = engine.Words {}
+    /// The dialogue as players see it; a list so it can be changed in place.
+    trial: Vec<engine.Game> = []
+    library: engine.Library
+    wants_undo: i32 = 0
+}
+
+pub fn TalkPad.new() -> TalkPad { TalkPad { library: engine.Library { scripts: [] } } }
+
+const TALK_BOX: f32 = 250.0
+const TALK_ROW: f32 = 24.0
+
+pub fn Editor.open_talks(mut e: Editor, name: str) needs { std.sys.Fs } {
+    e.panel = .Talks
+    e.menu = .Closed
+    e.brush = false
+    e.refresh_files()
+    e.talks.look()
+    let first = if !name.is_empty() { name.clone() } else if !e.talks.name.is_empty() && e.talks.names.contains(e.talks.name) { e.talks.name.clone() } else if e.talks.names.is_empty() { "" } else { e.talks.names[0].clone() }
+    e.choose_talk(first)
+}
+
+priv fn TalkPad.look(mut p: TalkPad) needs { std.sys.Fs } {
+    p.names = engine.talk_names()
+    p.fonts = []
+    for f in engine.files_in(engine.FONT_DIR, engine.FONT_ENDINGS) { p.fonts.push(engine.bare_name(f)) }
+    p.words = engine.load_words()
+}
+
+pub fn Editor.choose_talk(mut e: Editor, name: str) needs { std.sys.Fs } {
+    e.keep_talk()
+    e.talks.name = name.clone()
+    e.talks.picked = 0
+    e.talks.past = []
+    e.talks.future = []
+    e.talks.renaming = false
+    e.talks.trial = []
+    e.talks.talk = engine.load_talk(name) ?? engine.Talk {}
+    e.talks.kept = e.talks.talk.copied()
+    e.talks.zoom = 1.0
+    e.talks.move_x = 40.0
+    e.talks.move_y = 60.0
+}
+
+pub fn Editor.keep_talk(mut e: Editor) needs { std.sys.Fs } {
+    if e.talks.name.is_empty() || e.talks.talk == e.talks.kept { return }
+    let before = std.mem.replace(mut e.talks.kept, e.talks.talk.copied())
+    if e.talks.past.len() >= 80 { let _ = try e.talks.past.remove(0) }
+    e.talks.past.push(move before)
+    e.talks.future = []
+    e.write_talk()
+}
+
+priv fn Editor.write_talk(mut e: Editor) needs { std.sys.Fs } {
+    let name = e.talks.name.clone()
+    e.talks.talk.save(name) catch { std.sys.IoError { .. } => e.say("Не удалось записать диалог") }
+}
+
+priv fn Editor.turn_talk(mut e: Editor, back: bool) needs { std.sys.Fs } {
+    e.keep_talk()
+    if (if back { e.talks.past.len() } else { e.talks.future.len() }) == 0 { return }
+    let t = (if back { e.talks.past.pop() catch { _ => return } } else { e.talks.future.pop() catch { _ => return } })
+    let now = std.mem.replace(mut e.talks.talk, move t)
+    if back { e.talks.future.push(move now) } else { e.talks.past.push(move now) }
+    e.talks.kept = e.talks.talk.copied()
+    if e.talks.talk.at(e.talks.picked) is .None { e.talks.picked = 0 }
+    e.write_talk()
+}
+
+pub fn TalkPad.in_trial(p: TalkPad) -> bool { !p.trial.is_empty() }
+
+/// A small dialogue that shows everything there is.
+pub fn sample_talk() -> engine.Talk {
+    let t = engine.Talk { start: 1 }
+    t.nodes = [
+        engine.TalkNode { id: 1, x: 0.0, y: 0.0, who: "Торговец", text: "Привет! Хочешь купить ключ за 5 монет?", answers: [
+            engine.Answer { text: "Да, беру", when: "монеты >= 5", deed: "монеты -= 5; ключ = true", next: 2 },
+            engine.Answer { text: "У меня нет столько", when: "монеты < 5", next: 3 },
+            engine.Answer { text: "Не сейчас", next: 4 },
+        ] },
+        engine.TalkNode { id: 2, x: 340.0, y: -40.0, who: "Торговец", text: "Держи! У тебя осталось {монеты} {монеты|монета|монеты|монет}." },
+        engine.TalkNode { id: 3, x: 340.0, y: 130.0, who: "Торговец", text: "Тогда приходи, когда накопишь." },
+        engine.TalkNode { id: 4, x: 340.0, y: 300.0, who: "Торговец", text: "Как скажешь." },
+    ]
+    t
+}
+
+priv fn Editor.make_talk(mut e: Editor) needs { std.sys.Fs } {
+    let base = if e.talks.fresh.is_empty() { "Диалог" } else { e.talks.fresh.clone() }
+    if !engine.good_name(base) {
+        e.say("Такое имя не подходит")
+        return
+    }
+    let name = base.clone()
+    let n: u64 = 2
+    while e.talks.names.contains(name) {
+        name = "$base $n"
+        n += 1
+    }
+    e.keep_talk()
+    e.talks.fresh = ""
+    sample_talk().save(name) catch { std.sys.IoError { .. } => {
+        e.say("Не удалось записать диалог")
+        return
+    } }
+    e.talks.look()
+    e.choose_talk(name)
+}
+
+priv fn engine_new_id(t: engine.Talk) -> u32 {
+    let n: u32 = 1
+    for x in t.nodes { if x.id >= n { n = x.id + 1 } }
+    n
+}
+
+// --- The picture ----------------------------------------------------------------
+
+/// How many threads go out of a box.
+priv fn outs(n: engine.TalkNode) -> u64 {
+    match n.kind {
+        .Line => std.num.max(n.answers.len(), 1)
+        .Test => 2
+        .Do => 1
+        .Chance => std.num.max(n.answers.len(), 1)
+        .End => 0
+    }
+}
+
+priv fn out_to(n: engine.TalkNode, k: u64) -> u32 {
+    if n.kind is .Test { return if k == 0 { n.next } else { n.other } }
+    if (n.kind is .Line | .Chance) && k < n.answers.len() { return n.answers[k].next }
+    n.next
+}
+
+priv fn join_out(mut n: engine.TalkNode, k: u64, to: u32) {
+    if n.kind is .Test { if k == 0 { n.next = to } else { n.other = to } } else if (n.kind is .Line | .Chance) && k < n.answers.len() { n.answers[k].next = to } else { n.next = to }
+}
+
+priv fn body_high(n: engine.TalkNode) -> f32 { if n.kind is .Line { 84.0 } else if n.kind is .Test | .Do { 34.0 } else { 6.0 } }
+
+priv fn box_high(n: engine.TalkNode) -> f32 { 30.0 + body_high(n) + outs(n).to_f32() * TALK_ROW + 8.0 }
+
+priv fn talk_color(k: engine.TalkKind) -> engine.Rgba {
+    match k {
+        .Line => engine.Rgba { r: 0.30, g: 0.50, b: 0.86, a: 1.0 }
+        .Test => engine.Rgba { r: 0.84, g: 0.62, b: 0.24, a: 1.0 }
+        .Do => engine.Rgba { r: 0.36, g: 0.68, b: 0.40, a: 1.0 }
+        .Chance => engine.Rgba { r: 0.66, g: 0.44, b: 0.86, a: 1.0 }
+        .End => engine.Rgba { r: 0.55, g: 0.55, b: 0.57, a: 1.0 }
+    }
+}
+
+const TALK_TITLES: [(engine.TalkKind, str); 5] = [(.Line, "Слова"), (.Test, "Условие"), (.Do, "Действие"), (.Chance, "Случай"), (.End, "Конец")]
+
+priv fn thread_line(mut u: engine.Ui, ax: f32, ay: f32, bx: f32, by: f32, wide: f32, c: engine.Rgba) {
+    let d = std.f32.max(std.f32.abs(bx - ax) * 0.5, 40.0 * wide)
+    let last = engine.Point { x: ax, y: ay }
+    for k in 1..19 {
+        let t = k.to_f32() / 18.0
+        let s = 1.0 - t
+        let p = engine.Point { x: ax * s * s * s + (ax + d) * 3.0 * s * s * t + (bx - d) * 3.0 * s * t * t + bx * t * t * t, y: ay * s * s * s + ay * 3.0 * s * s * t + by * 3.0 * s * t * t + by * t * t * t }
+        u.line(last, p, 2.0 * wide, c)
+        last = p
+    }
+}
+
+priv fn Editor.add_talk_box(mut e: Editor, kind: engine.TalkKind, x: f32, y: f32) -> u32 {
+    let id = engine_new_id(e.talks.talk)
+    let n = engine.TalkNode { id, kind, x: std.f32.round(x), y: std.f32.round(y) }
+    if kind is .Line {
+        n.text = "..."
+        if e.talks.talk.at(e.talks.picked) is .Some(i) { n.who = e.talks.talk.nodes[i].who.clone() }
+    }
+    if kind is .Chance { n.answers = [engine.Answer { text: "раз" }, engine.Answer { text: "два" }] }
+    e.talks.talk.nodes.push(move n)
+    if e.talks.talk.nodes.len() == 1 { e.talks.talk.start = id }
+    e.talks.picked = id
+    id
+}
+
+pub fn Editor.talks_panel(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, assets: engine.Assets, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    let top: f32 = 55.0
+    let bottom = u.height
+    u.book.fetch()
+    let mid = u.width - PAD_LIST - PAD_SIDE
+    if e.talks.wants_undo != 0 {
+        let back = e.talks.wants_undo < 0
+        e.talks.wants_undo = 0
+        e.turn_talk(back)
+    }
+    e.talk_canvas(mut u, PAD_LIST, top + 38.0, mid, bottom - top - 38.0, wheel)
+    u.rect(PAD_LIST, top, mid, 38.0, engine.PANEL)
+    u.rect(PAD_LIST, top + 37.0, mid, 1.0, engine.LINE)
+    if !e.talks.name.is_empty() {
+        let x = PAD_LIST + 8.0
+        for k in 0..5 {
+            let w = engine.text_width(TALK_TITLES[k].1) + 34.0
+            if u.button(x, top + 6.0, w, "+ ${TALK_TITLES[k].1}", false) {
+                let _ = e.add_talk_box(TALK_TITLES[k].0, (mid * 0.5 - e.talks.move_x) / e.talks.zoom - 100.0, (bottom * 0.4 - e.talks.move_y) / e.talks.zoom)
+            }
+            x += w + 4.0
+        }
+        if u.main_button(PAD_LIST + mid - 130.0, top + 6.0, 122.0, if e.talks.trial.is_empty() { "Попробовать" } else { "Остановить" }) { e.try_talk() }
+        if u.button(PAD_LIST + mid - 294.0, top + 6.0, 74.0, "Назад", false) { e.talks.wants_undo = -1 }
+        if u.button(PAD_LIST + mid - 216.0, top + 6.0, 80.0, "Вперёд", false) { e.talks.wants_undo = 1 }
+    }
+    e.talk_side(mut u, u.width - PAD_SIDE, top, bottom, wheel)
+    e.talk_list(mut u, top, bottom, wheel, dt)
+    e.run_trial(mut u, keys, assets, dt)
+    if e.talks.name.is_empty() { return }
+    if u.typing == 0 && e.talks.trial.is_empty() {
+        let ctrl = keys.held(gles.KEY_CONTROL)
+        if ctrl && keys.hit(gles.Key.from_vk(90)) { e.turn_talk(true) }
+        if ctrl && keys.hit(gles.Key.from_vk(89)) { e.turn_talk(false) }
+        if keys.hit(gles.Key.from_vk(46)) && e.talks.picked != 0 { e.drop_talk_box() }
+        if ctrl && keys.hit(gles.Key.from_vk(68)) { e.copy_talk_box() }
+    }
+    if !u.down && u.typing == 0 { e.keep_talk() }
+}
+
+priv fn Editor.drop_talk_box(mut e: Editor) {
+    let id = e.talks.picked
+    e.talks.talk.nodes.retain { n => n.id != id }
+    for i in 0..e.talks.talk.nodes.len() {
+        if e.talks.talk.nodes[i].next == id { e.talks.talk.nodes[i].next = 0 }
+        if e.talks.talk.nodes[i].other == id { e.talks.talk.nodes[i].other = 0 }
+        for k in 0..e.talks.talk.nodes[i].answers.len() { if e.talks.talk.nodes[i].answers[k].next == id { e.talks.talk.nodes[i].answers[k].next = 0 } }
+    }
+    if e.talks.talk.start == id { e.talks.talk.start = if e.talks.talk.nodes.is_empty() { 0 } else { e.talks.talk.nodes[0].id } }
+    e.talks.picked = 0
+}
+
+priv fn Editor.copy_talk_box(mut e: Editor) {
+    let .Some(i) = e.talks.talk.at(e.talks.picked) else { return }
+    let n = e.talks.talk.nodes[i].copied()
+    n.id = engine_new_id(e.talks.talk)
+    n.x += 30.0
+    n.y += 30.0
+    e.talks.picked = n.id
+    e.talks.talk.nodes.push(move n)
+}
+
+priv fn Editor.talk_canvas(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32, h: f32, wheel: i32) {
+    u.rect(x, y, w, h, engine.BACK)
+    if e.talks.name.is_empty() {
+        u.text(x + 24.0, y + 14.0, "Создай диалог слева", engine.DIM)
+        return
+    }
+    let quiet = !e.talks.trial.is_empty()
+    let inside = u.over(x, y, w, h) && !quiet
+    if inside && wheel != 0 {
+        let was = e.talks.zoom
+        e.talks.zoom = std.f32.clamp(was * std.f32.exp(0.12 * wheel.to_f32()), 0.25, 2.5)
+        let k = e.talks.zoom / was
+        let cx = u.mouse_x - x
+        let cy = u.mouse_y - y
+        e.talks.move_x = cx - (cx - e.talks.move_x) * k
+        e.talks.move_y = cy - (cy - e.talks.move_y) * k
+    }
+    if inside && e.right_pressed { e.talks.grab = 3 }
+    if e.talks.grab == 3 {
+        if e.right_down {
+            e.talks.move_x += u.mouse_x - e.talks.last_x
+            e.talks.move_y += u.mouse_y - e.talks.last_y
+        } else { e.talks.grab = 0 }
+    }
+    let z = e.talks.zoom
+    let ox = x + e.talks.move_x
+    let oy = y + e.talks.move_y
+    u.frame_in(x, y, w, h)
+    // Dots help to see how far one has gone.
+    let step = 40.0 * z
+    if step > 14.0 {
+        let gx = std.f32.rem_euclid(e.talks.move_x, step)
+        while gx < w {
+            let gy = std.f32.rem_euclid(e.talks.move_y, step)
+            while gy < h {
+                u.rect(x + gx, y + gy, 1.5, 1.5, engine.gray(0.12))
+                gy += step
+            }
+            gx += step
+        }
+    }
+    // Threads under the boxes.
+    for n in e.talks.talk.nodes {
+        for k in 0..outs(n) {
+            let to = out_to(n, k)
+            if e.talks.grab == 2 && e.talks.thread_box == n.id && e.talks.thread_out == k { continue }
+            if e.talks.talk.at(to) is .Some(j) {
+                let ax = ox + (n.x + TALK_BOX) * z
+                let ay = oy + (n.y + 30.0 + body_high(n) + (k.to_f32() + 0.5) * TALK_ROW) * z
+                let on = n.id == e.talks.picked || to == e.talks.picked
+                thread_line(mut u, ax, ay, ox + e.talks.talk.nodes[j].x * z, oy + (e.talks.talk.nodes[j].y + 15.0) * z, z, if on { engine.gray(0.85) } else { engine.gray(0.42) })
+            }
+        }
+    }
+    let live: u32 = if quiet { e.talks.trial[0].talk.node_now() } else { 0 }
+    let hit: Option<u32> = .None
+    let port: Option<(u32, u64)> = .None
+    for i in 0..e.talks.talk.nodes.len() {
+        let n = e.talks.talk.nodes[i].copied()
+        let bx = ox + n.x * z
+        let by = oy + n.y * z
+        let bw = TALK_BOX * z
+        let bh = box_high(n) * z
+        if bx > x + w || by > y + h || bx + bw < x || by + bh < y { continue }
+        let hot = inside && u.mouse_x >= bx && u.mouse_x < bx + bw && u.mouse_y >= by && u.mouse_y < by + bh
+        if hot { hit = .Some(n.id) }
+        let on = n.id == e.talks.picked || n.id == live
+        u.box(bx, by, bw, bh, 8.0 * z, engine.gray(0.085), if on { engine.gray(0.95) } else if hot { engine.BRIGHT_EDGE } else { engine.gray(0.20) })
+        let c = talk_color(n.kind)
+        u.box(bx + 1.0, by + 1.0, bw - 2.0, 28.0 * z, 7.0 * z, engine.Rgba { r: c.r * 0.55, g: c.g * 0.55, b: c.b * 0.55, a: 1.0 }, engine.Rgba { r: c.r * 0.55, g: c.g * 0.55, b: c.b * 0.55, a: 1.0 })
+        let size = 17.0 * z
+        let kind = TALK_TITLES[match n.kind { .Line => 0u64, .Test => 1, .Do => 2, .Chance => 3, .End => 4 }].1.clone()
+        let head = if n.kind is .Line && !n.who.is_empty() { e.talks.shown(n.who) } else { kind }
+        if n.id == e.talks.talk.start { head = "Начало: $head" }
+        if z > 0.4 { u.words("", bx + 10.0 * z, by + 5.0 * z, u.shortened_words("", head, size, bw - 20.0 * z), size, engine.gray(0.95)) }
+        if z > 0.4 && n.kind is .Line {
+            let lines = u.wrapped("", e.talks.shown(n.text), size * 0.94, bw - 20.0 * z)
+            for k in 0..std.num.min(lines.len(), 4) {
+                let t = if k == 3 && lines.len() > 4 { "${lines[k]}…" } else { lines[k].clone() }
+                u.words("", bx + 10.0 * z, by + (35.0 + k.to_f32() * 19.0) * z, t, size * 0.94, engine.gray(0.74))
+            }
+        }
+        if z > 0.4 && n.kind is .Test | .Do { u.words("", bx + 10.0 * z, by + 38.0 * z, u.shortened_words("", if n.sum.is_empty() { "(пусто)" } else { n.sum }, size * 0.94, bw - 20.0 * z), size * 0.94, engine.gray(0.74)) }
+        // Where threads come in and go out.
+        u.box(bx - 5.0 * z, by + 10.0 * z, 10.0 * z, 10.0 * z, 5.0 * z, engine.gray(0.35), engine.gray(0.8))
+        for k in 0..outs(n) {
+            let ry = by + (30.0 + body_high(n) + k.to_f32() * TALK_ROW) * z
+            let title = if n.kind is .Test { if k == 0 { "да" } else { "нет" } } else if (n.kind is .Line | .Chance) && k < n.answers.len() { e.talks.shown(n.answers[k].text) } else { "дальше" }
+            if z > 0.4 {
+                let room = bw - 34.0 * z
+                let t = u.shortened_words("", title, size * 0.94, room)
+                u.words("", bx + bw - 14.0 * z - u.words_width("", t, size * 0.94), ry + 3.0 * z, t, size * 0.94, if (n.kind is .Line) && k < n.answers.len() { engine.gray(0.9) } else { engine.gray(0.5) })
+            }
+            let px = bx + bw
+            let py = ry + TALK_ROW * 0.5 * z
+            let near = inside && std.f32.hypot(u.mouse_x - px, u.mouse_y - py) < std.f32.max(11.0 * z, 8.0)
+            u.box(px - 5.0 * z, py - 5.0 * z, 10.0 * z, 10.0 * z, 5.0 * z, if near { engine.gray(1.0) } else if e.talks.talk.at(out_to(n, k)) is .None { engine.gray(0.2) } else { engine.gray(0.6) }, engine.gray(0.8))
+            if near { port = .Some((n.id, k)) }
+        }
+    }
+    let px = (u.mouse_x - ox) / z
+    let py = (u.mouse_y - oy) / z
+    if inside && u.pressed && u.active == 0 {
+        u.active = 5130
+        u.typing = 0
+        e.talks.side_scroll = 0.0
+        if port is .Some(p) {
+            e.talks.grab = 2
+            e.talks.thread_box = p.0
+            e.talks.thread_out = p.1
+            e.talks.picked = p.0
+        } else if hit is .Some(id) {
+            e.talks.grab = 1
+            e.talks.picked = id
+        } else {
+            e.talks.picked = 0
+            e.talks.grab = 3
+        }
+    }
+    // The left button on an empty place moves the picture too.
+    if e.talks.grab == 3 && u.active == 5130 && u.down && !e.right_down {
+        e.talks.move_x += u.mouse_x - e.talks.last_x
+        e.talks.move_y += u.mouse_y - e.talks.last_y
+    }
+    if e.talks.grab == 1 && u.active == 5130 && u.down {
+        if e.talks.talk.at(e.talks.picked) is .Some(i) {
+            e.talks.talk.nodes[i].x += (u.mouse_x - e.talks.last_x) / z
+            e.talks.talk.nodes[i].y += (u.mouse_y - e.talks.last_y) / z
+        }
+    }
+    if e.talks.grab == 2 && u.active == 5130 {
+        if e.talks.talk.at(e.talks.thread_box) is .Some(i) {
+            let n = e.talks.talk.nodes[i].copied()
+            thread_line(mut u, ox + (n.x + TALK_BOX) * z, oy + (n.y + 30.0 + body_high(n) + (e.talks.thread_out.to_f32() + 0.5) * TALK_ROW) * z, u.mouse_x, u.mouse_y, z, engine.gray(0.95))
+            if u.released {
+                let to: u32 = if hit is .Some(id) { if id == n.id { 0 } else { id } } else { 0 }
+                if hit is .None {
+                    // Let go in an empty place: a new line is there.
+                    let was = out_to(n, e.talks.thread_out)
+                    if std.f32.hypot(px - n.x - TALK_BOX, py - n.y) > 60.0 && was == 0 { to = e.add_talk_box(.Line, px, py - 15.0) }
+                }
+                join_out(mut e.talks.talk.nodes[i], e.talks.thread_out, to)
+            }
+        }
+    }
+    if !u.down && !e.right_down { e.talks.grab = 0 }
+    e.talks.last_x = u.mouse_x
+    e.talks.last_y = u.mouse_y
+    u.frame_out()
+    if !quiet { u.text(x + 12.0, y + h - 26.0, "Тяни нить от кружка справа к другому блоку или в пустое место. Колесо: ближе", engine.DIM) }
+}
+
+/// Keys of the table of words are shown as words.
+priv fn TalkPad.shown(p: TalkPad, t: str) -> str { if t.starts_with("#") && t.len() > 1 { p.words.text(t[1..t.len()].clone(), 0) ?? t.clone() } else { t.clone() } }
+
+// --- Trying it out ---------------------------------------------------------------
+
+priv fn Editor.try_talk(mut e: Editor) needs { std.sys.Fs } {
+    if !e.talks.trial.is_empty() {
+        e.talks.trial = []
+        return
+    }
+    e.keep_talk()
+    let l = engine.Library { scripts: [], words: engine.load_words(), talks: engine.load_talks(), font: e.project.font.clone() }
+    let g = engine.start_game(engine.Scene.new(), "", [], l, e.seed)
+    g.log.clear()
+    g.set_fact("монеты", .Number(10.0))
+    let _ = g.start_talk(l, engine.Input.none(), e.talks.name)
+    e.talks.library = move l
+    e.talks.trial = [move g]
+}
+
+priv fn Editor.run_trial(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, assets: engine.Assets, dt: f32) {
+    if e.talks.trial.is_empty() { return }
+    if !e.talks.trial[0].talk.on && e.talks.trial[0].talk.wish.is_empty() || keys.hit(gles.KEY_ESCAPE) {
+        for l in e.talks.trial[0].log { e.say(l.text) }
+        e.talks.trial = []
+        return
+    }
+    u.rect(0.0, 55.0, u.width, u.height - 55.0, engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.55 })
+    let input = engine.Input { held: [], hit: [] }
+    input.point(u)
+    for (code, name) in [(32i32, "space"), (13, "return"), (69, "e"), (38, "up"), (40, "down"), (49, "1"), (50, "2"), (51, "3"), (52, "4"), (53, "5")] { if keys.hit(gles.Key.from_vk(code)) { input.hit.push(name.clone()) } }
+    if u.pressed && u.mouse_y > 95.0 { input.hit.push("mouse 0") }
+    e.talks.trial[0].handy.real_time += dt
+    let _ = e.talks.trial[0].talk_step(e.talks.library, move input, dt)
+    for p in e.talks.trial[0].handy.pictures { assets_want(mut e.thumbs.pictures, p) }
+    e.talks.trial[0].draw_talk(assets, mut u)
+    e.talks.trial[0].sounds.clear()
+    u.text(PAD_LIST + 16.0, 104.0, "Так это увидит игрок. Для пробы у него 10 монет. Esc: хватит", engine.TEXT)
+}
+
+// --- Lists and properties ----------------------------------------------------------
+
+priv fn Editor.talk_list(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    u.rect(0.0, top, PAD_LIST, bottom - top, engine.PANEL)
+    u.rect(PAD_LIST - 1.0, top, 1.0, bottom - top, engine.LINE)
+    let enter = u.typing == 5131 && was_typed(u.typed, 13)
+    e.talks.fresh = u.field(5131, 12.0, top + 12.0, PAD_LIST - 110.0, e.talks.fresh)
+    if e.talks.fresh.is_empty() && u.typing != 5131 { u.text(20.0, top + 14.0, "Имя", engine.DIM) }
+    if u.main_button(PAD_LIST - 92.0, top + 11.0, 80.0, "Создать") || enter {
+        e.make_talk()
+        return
+    }
+    let y = top + 50.0
+    let foot = bottom - 72.0
+    let fit = std.f32.max((foot - y) / 27.0, 1.0).to_u64()
+    let count = e.talks.names.len()
+    if u.over(0.0, y, PAD_LIST, foot - y) {
+        if wheel > 0 { e.talks.scroll -= std.num.min(e.talks.scroll, 2) }
+        if wheel < 0 { e.talks.scroll += 2 }
+    }
+    e.talks.scroll = std.num.min(e.talks.scroll, if count > fit { count - fit } else { 0 })
+    let pick: Option<str> = .None
+    for r in 0..std.num.min(fit, count) {
+        let name = e.talks.names[r + e.talks.scroll].clone()
+        if u.button(10.0, y + r.to_f32() * 27.0, PAD_LIST - 20.0, short_name(name, 24), name == e.talks.name) && name != e.talks.name { pick = .Some(name) }
+    }
+    if pick is .Some(name) {
+        e.choose_talk(name)
+        return
+    }
+    if count == 0 { u.text(16.0, y + 2.0, "Пока ни одного", engine.DIM) }
+    if e.talks.name.is_empty() { return }
+    let half = (PAD_LIST - 24.0) * 0.5
+    if e.talks.renaming {
+        let done = u.typing == 5132 && was_typed(u.typed, 13)
+        e.talks.typed = u.field(5132, 10.0, foot + 6.0, PAD_LIST - 20.0, e.talks.typed)
+        if u.button(10.0, foot + 36.0, half, "Готово", false) || done { e.rename_talk(e.talks.typed.clone()) }
+        if u.button(14.0 + half, foot + 36.0, half, "Отмена", false) { e.talks.renaming = false }
+        return
+    }
+    e.talks.doomed = std.f32.max(e.talks.doomed - dt, 0.0)
+    if u.button(10.0, foot + 6.0, PAD_LIST - 20.0, "Переименовать", false) {
+        e.talks.renaming = true
+        e.talks.typed = e.talks.name.clone()
+        u.typing = 5132
+    }
+    if u.button(10.0, foot + 36.0, PAD_LIST - 20.0, if e.talks.doomed > 0.0 { "Точно удалить?" } else { "Удалить диалог" }, e.talks.doomed > 0.0) {
+        if e.talks.doomed > 0.0 {
+            std.sys.Fs.remove("${engine.TALK_DIR}/${e.talks.name}.json") catch { std.sys.IoError { .. } => e.say("Не удалось удалить диалог") }
+            e.talks.doomed = 0.0
+            e.talks.name = ""
+            e.talks.look()
+            e.choose_talk(if e.talks.names.is_empty() { "" } else { e.talks.names[0].clone() })
+        } else { e.talks.doomed = 3.0 }
+    }
+}
+
+priv fn Editor.rename_talk(mut e: Editor, to: str) needs { std.sys.Fs } {
+    e.talks.renaming = false
+    let from = e.talks.name.clone()
+    if to == from { return }
+    if !engine.good_name(to) || e.talks.names.contains(to) {
+        e.say("Такое имя не подходит или уже занято")
+        return
+    }
+    e.keep_talk()
+    try {
+        e.talks.talk.save(to)?
+        std.sys.Fs.remove("${engine.TALK_DIR}/$from.json")?
+    } catch { std.sys.IoError { .. } => e.say("Не удалось переименовать диалог") }
+    e.talks.name = ""
+    e.talks.look()
+    e.choose_talk(to)
+}
+
+priv fn Editor.talk_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, bottom: f32, wheel: i32) needs { std.sys.Fs } {
+    u.rect(left, top, PAD_SIDE, bottom - top, engine.PANEL)
+    u.rect(left, top, 1.0, bottom - top, engine.LINE)
+    if e.talks.name.is_empty() || !e.talks.trial.is_empty() { return }
+    let x = left + 14.0
+    let y = top + 12.0 - e.talks.side_scroll
+    let from = y
+    u.wide = PAD_SIDE - 28.0
+    u.clip = top
+    u.frame_in(left, top, PAD_SIDE, bottom - top)
+    if e.talks.talk.at(e.talks.picked) is .Some(i) { e.talk_box_rows(mut u, i, x, mut y) } else { e.talk_look_rows(mut u, x, mut y) }
+    u.frame_out()
+    let long = y - from + 40.0
+    if u.over(left, top, PAD_SIDE, bottom - top) && wheel != 0 { e.talks.side_scroll -= wheel.to_f32() * 60.0 }
+    e.talks.side_scroll = std.f32.clamp(e.talks.side_scroll, 0.0, std.f32.max(long - (bottom - top), 0.0))
+    u.clip = 0.0
+}
+
+/// A text of several lines to type into: shows all of it.
+pub fn text_area(mut u: engine.Ui, id: u64, x: f32, mut y: f32, title: str, value: str, least: u64) -> str {
+    u.text(x, y, title, engine.DIM)
+    y += 21.0
+    let on = u.typing == id
+    let lines = u.wrapped("", value, 20.0, u.wide - 18.0)
+    let high = std.num.max(lines.len(), least).to_f32() * 20.0 + 8.0
+    let hover = u.active == 0 && u.over(x, y, u.wide, high)
+    if hover && u.pressed {
+        u.active = 1
+        u.typing = id
+        on = true
+    }
+    let out = value.clone()
+    if on { for c in u.typed { if c == 13 { out = "$out\n" } else if c == 27 { u.typing = 0 } else { out = engine.typed_into(out, c, 4000) } } }
+    let (body, edge) = engine.control_colors(false, hover)
+    u.box(x, y, u.wide, high, 5.0, if on { engine.gray(0.04) } else { body }, if on { engine.gray(0.62) } else { edge })
+    for k in 0..lines.len() { u.text(x + 8.0, y + 3.0 + k.to_f32() * 20.0, lines[k], engine.TEXT) }
+    if on { u.rect(x + 9.0 + (if lines.is_empty() { 0.0 } else { u.words_width("", lines[lines.len() - 1], 20.0) }), y + 5.0 + (std.num.max(lines.len(), 1) - 1).to_f32() * 20.0, 1.0, 16.0, engine.TEXT) }
+    y += high + 8.0
+    out
+}
+
+priv fn Editor.talk_box_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    let id = 760_000 + e.talks.talk.nodes[i].id.to_u64() * 200
+    let kind = e.talks.talk.nodes[i].kind
+    if e.talks.talk.start == e.talks.talk.nodes[i].id { u.text(x, y, "С этого блока диалог начинается", engine.DIM) } else if u.button(x, y - 2.0, u.wide, "Начинать диалог отсюда", false) { e.talks.talk.start = e.talks.talk.nodes[i].id }
+    y += 32.0
+    match kind {
+        .Line => {
+            e.talks.talk.nodes[i].who = words_row(mut u, id, x, mut y, "Кто говорит", e.talks.talk.nodes[i].who)
+            e.talks.talk.nodes[i].text = text_area(mut u, id + 1, x, mut y, "Что говорит", e.talks.talk.nodes[i].text, 3)
+            u.text(x, y + 3.0, "Портрет", engine.DIM)
+            if e.take_from(mut u, x + 104.0, y, u.wide - 104.0, .Pictures, e.talks.talk.nodes[i].picture.clone()) is .Some(f) { e.talks.talk.nodes[i].picture = f }
+            y += 30.0
+            u.text(x, y + 3.0, "Озвучка", engine.DIM)
+            if e.take_from(mut u, x + 104.0, y, u.wide - 104.0, .Sounds, e.talks.talk.nodes[i].sound.clone()) is .Some(f) { e.talks.talk.nodes[i].sound = f }
+            y += 32.0
+            if e.talks.talk.nodes[i].answers.is_empty() { e.talks.talk.nodes[i].wait = row(mut u, id + 2, x, mut y, "Дальше само через, с", e.talks.talk.nodes[i].wait, 0.05, 0.0, 600.0) }
+        }
+        .Test => {
+            e.talks.talk.nodes[i].sum = text_area(mut u, id + 1, x, mut y, "Условие", e.talks.talk.nodes[i].sum, 1)
+            for t in ["монеты >= 5", "ключ", "не ключ", "Игрок.hp < 50 и ключ"] {
+                u.text(x + 10.0, y, t, engine.DIM)
+                y += 20.0
+            }
+            y += 6.0
+        }
+        .Do => {
+            e.talks.talk.nodes[i].sum = text_area(mut u, id + 1, x, mut y, "Действие", e.talks.talk.nodes[i].sum, 1)
+            for t in ["монеты += 5", "ключ = true", "Игрок.hp = 100", "Дверь.Открыть()", "несколько: через ;"] {
+                u.text(x + 10.0, y, t, engine.DIM)
+                y += 20.0
+            }
+            y += 6.0
+        }
+        .Chance => u.text(x, y, "Один из путей выпадет сам", engine.DIM)
+        .End => u.text(x, y, "Здесь диалог кончается", engine.DIM)
+    }
+    if kind is .Chance { y += 28.0 }
+    if kind is .Line | .Chance {
+        let gone: Option<u64> = .None
+        for k in 0..e.talks.talk.nodes[i].answers.len() {
+            let a = id + 20 + k * 8
+            u.rect(x, y, u.wide, 1.0, engine.LINE)
+            y += 6.0
+            e.talks.talk.nodes[i].answers[k].text = words_row(mut u, a, x, mut y, if kind is .Line { "Ответ ${k + 1}" } else { "Путь ${k + 1}" }, e.talks.talk.nodes[i].answers[k].text)
+            if kind is .Line {
+                e.talks.talk.nodes[i].answers[k].when = words_row(mut u, a + 1, x, mut y, "Виден, если (пусто: всегда)", e.talks.talk.nodes[i].answers[k].when)
+                e.talks.talk.nodes[i].answers[k].deed = words_row(mut u, a + 2, x, mut y, "Что сделать", e.talks.talk.nodes[i].answers[k].deed)
+            }
+            if u.button(x, y, u.wide, if kind is .Line { "Убрать ответ" } else { "Убрать путь" }, false) { gone = .Some(k) }
+            y += 34.0
+        }
+        if gone is .Some(k) { let _ = try e.talks.talk.nodes[i].answers.remove(k) }
+        if e.talks.talk.nodes[i].answers.len() < 9 && u.main_button(x, y, u.wide, if kind is .Line { "+ Ответ игрока" } else { "+ Путь" }) {
+            // The way that was there belongs to the first answer.
+            let next = if e.talks.talk.nodes[i].answers.is_empty() { e.talks.talk.nodes[i].next } else { 0 }
+            e.talks.talk.nodes[i].answers.push(engine.Answer { text: "Ответ", next })
+        }
+        y += 36.0
+    }
+    let half = u.half()
+    if u.button(x, y, half, "Копия", false) { e.copy_talk_box() }
+    if u.button(x + half + 4.0, y, half, "Убрать блок", false) { e.drop_talk_box() }
+    y += 34.0
+}
+
+priv fn Editor.talk_look_rows(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) needs { std.sys.Fs } {
+    u.text(x, y, short_name(e.talks.name, 30), engine.TEXT)
+    y += 28.0
+    u.text(x, y, "Начать из скрипта:", engine.DIM)
+    u.text(x, y + 20.0, "Dialog.Start(\"${e.talks.name}\")", engine.TEXT)
+    y += 52.0
+    if part(mut u, x, mut y, "Окно со словами", mut e.closed, 70) {
+        e.talks.talk.look.place = pick_row(mut u, x, mut y, "Где", ["внизу", "вверху", "посередине"], std.num.max(e.talks.talk.look.place, 0).to_u64()).to_i32()
+        e.talks.talk.look.wide = row(mut u, 5140, x, mut y, "Ширина", e.talks.talk.look.wide, 2.0, 200.0, 1280.0)
+        e.talks.talk.look.size = row(mut u, 5141, x, mut y, "Размер букв", e.talks.talk.look.size, 0.1, 8.0, 100.0)
+        e.talks.talk.look.font = name_row(mut u, x, mut y, "Шрифт", e.talks.fonts, e.talks.talk.look.font, "обычный")
+        e.talks.talk.look.color = mix(mut u, 5142, x, mut y, "Цвет окна", e.talks.talk.look.color)
+        e.talks.talk.look.clear = row(mut u, 5146, x, mut y, "Непрозрачность", e.talks.talk.look.clear, 0.005, 0.0, 1.0)
+        e.talks.talk.look.ink = mix(mut u, 5147, x, mut y, "Цвет слов", e.talks.talk.look.ink)
+        e.talks.talk.look.name_ink = mix(mut u, 5151, x, mut y, "Цвет имени", e.talks.talk.look.name_ink)
+        e.talks.talk.look.round = row(mut u, 5155, x, mut y, "Скругление", e.talks.talk.look.round, 0.2, 0.0, 80.0)
+        e.talks.talk.look.speed = row(mut u, 5156, x, mut y, "Букв в секунду", e.talks.talk.look.speed, 0.5, 0.0, 1000.0)
+        u.text(x, y + 3.0, "Звук букв", engine.DIM)
+        if e.take_from(mut u, x + 104.0, y, u.wide - 104.0, .Sounds, e.talks.talk.look.blip.clone()) is .Some(f) { e.talks.talk.look.blip = f }
+        y += 32.0
+        e.talks.talk.look.holds = switch(mut u, x, mut y, "Игрок стоит, пока говорят", e.talks.talk.look.holds)
+        if u.button(x, y, u.wide, "Такое же окно всем диалогам", false) {
+            e.keep_talk()
+            for name in engine.talk_names() {
+                if name == e.talks.name { continue }
+                let .Some(t) = engine.load_talk(name) else { continue }
+                t.look = e.talks.talk.look.copied()
+                t.save(name) catch { std.sys.IoError { .. } => e.say("Не удалось записать диалог $name") }
+            }
+            e.say("Окно поменялось во всех диалогах")
+        }
+        y += 34.0
+    }
+}

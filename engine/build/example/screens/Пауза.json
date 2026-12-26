@@ -1,0 +1,106 @@
+{
+ "wide": 1280,
+ "high": 720,
+ "scenes": "demo14",
+ "key": "escape",
+ "mouse": true,
+ "stops": true,
+ "dark": 0.6,
+ "enter": 1,
+ "seconds": 0.2,
+ "widgets": [
+  {
+   "id": 1,
+   "kind": "Words",
+   "name": "заголовок",
+   "x": 0,
+   "y": 110,
+   "w": 700,
+   "h": 94,
+   "across": "Middle",
+   "size": 72,
+   "text": "#pause"
+  },
+  {
+   "id": 2,
+   "kind": "Column",
+   "name": "кнопки",
+   "x": 0,
+   "y": 50,
+   "w": 320,
+   "h": 218,
+   "across": "Middle",
+   "along": "Middle",
+   "gap": 14
+  },
+  {
+   "id": 3,
+   "parent": 2,
+   "kind": "Button",
+   "name": "дальше",
+   "w": 320,
+   "h": 58,
+   "size": 24,
+   "text": "#go_on",
+   "deed": "Close",
+   "deed_text": "",
+   "swell": 1.03,
+   "color": {
+    "x": 0.18,
+    "y": 0.18,
+    "z": 0.2
+   },
+   "hot": {
+    "x": 0.3,
+    "y": 0.3,
+    "z": 0.34
+   }
+  },
+  {
+   "id": 4,
+   "parent": 2,
+   "kind": "Button",
+   "name": "настройки",
+   "w": 320,
+   "h": 58,
+   "size": 24,
+   "text": "#settings",
+   "deed": "Open",
+   "deed_text": "Настройки",
+   "swell": 1.03,
+   "color": {
+    "x": 0.18,
+    "y": 0.18,
+    "z": 0.2
+   },
+   "hot": {
+    "x": 0.3,
+    "y": 0.3,
+    "z": 0.34
+   }
+  },
+  {
+   "id": 5,
+   "parent": 2,
+   "kind": "Button",
+   "name": "выход",
+   "w": 320,
+   "h": 58,
+   "size": 24,
+   "text": "#quit",
+   "deed": "Quit",
+   "deed_text": "",
+   "swell": 1.03,
+   "color": {
+    "x": 0.18,
+    "y": 0.18,
+    "z": 0.2
+   },
+   "hot": {
+    "x": 0.3,
+    "y": 0.3,
+    "z": 0.34
+   }
+  }
+ ]
+}

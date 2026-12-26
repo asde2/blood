@@ -1,0 +1,292 @@
+/// Finished games for other systems, made on this one.
+namespace engine
+
+pub const LINUX_DIR: str = "my_game_linux"
+
+/// A number as eight-based digits in a field of a tar header.
+priv fn octal(mut head: Vec<u8>, at: u64, width: u64, value: u64) {
+    let v = value
+    for k in 0..width - 1 {
+        head[at + width - 2 - k] = 48u8 + (v % 8).to_u8()
+        v /= 8
+    }
+}
+
+priv fn tar_header(name: str, size: u64, kind: u8, runs: bool) -> Vec<u8> {
+    let head: Vec<u8> = []
+    for _k in 0..512 { head.push(0u8) }
+    let n = std.num.min(name.len(), 100)
+    for k in 0..n { head[k] = name.byte(k) }
+    octal(mut head, 100, 8, if kind == 53u8 || runs { 493 } else { 420 })
+    octal(mut head, 108, 8, 0)
+    octal(mut head, 116, 8, 0)
+    octal(mut head, 124, 12, size)
+    octal(mut head, 136, 12, 1_798_000_000)
+    for k in 148..156 { head[k] = 32u8 }
+    head[156] = kind
+    let magic = "ustar"
+    for k in 0..magic.len() { head[257 + k] = magic.byte(k) }
+    head[263] = 48u8
+    head[264] = 48u8
+    let sum: u64 = 0
+    for b in head { sum += b.to_u64() }
+    octal(mut head, 148, 7, sum)
+    head[154] = 0u8
+    head
+}
+
+/// Adds a file to a tar archive; `runs` marks a program.
+pub fn tar_add(mut out: Vec<u8>, name: str, bytes: [u8], runs: bool) {
+    if name.len() > 100 {
+        // Long names go before the file as a file of their own.
+        let long: Vec<u8> = []
+        for k in 0..name.len() { long.push(name.byte(k)) }
+        long.push(0u8)
+        for b in tar_header("././@LongLink", long.len(), 76u8, false) { out.push(b) }
+        for b in long { out.push(b) }
+        while out.len() % 512 != 0 { out.push(0u8) }
+    }
+    for b in tar_header(name, bytes.len(), 48u8, runs) { out.push(b) }
+    out.reserve(bytes.len() + 512)
+    for b in bytes { out.push(b) }
+    while out.len() % 512 != 0 { out.push(0u8) }
+}
+
+priv fn tar_end(mut out: Vec<u8>) { for _k in 0..1024 { out.push(0u8) } }
+
+/// Every file under a folder, with `/` between the names.
+pub fn files_under(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for f in std.sys.Fs.list(dir)? {
+        let path = "$dir/${f.name}"
+        if f.kind is std.sys.FileKind.Dir {
+            for x in files_under(path)? { out.push(x.clone()) }
+        } else if !path.ends_with(".autosave") { out.push(move path) }
+    }
+    out
+}
+
+/// What the game consists of besides the program.
+pub fn game_files() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    if std.sys.Fs.exists(PROJECT_FILE)? { out.push(PROJECT_FILE.clone()) }
+    for dir in [LEVEL_DIR, "assets"] { if std.sys.Fs.exists(dir)? { for f in files_under(dir)? { out.push(f.clone()) } } }
+    out
+}
+
+const LINUX_NOTE: str = """
+Игра для Linux (64 бита) и Steam Deck. Proton и Wine не нужны.
+
+Linux
+1. Распакуй архив NAME.tar.gz. Обычно хватает двойного щелчка и «Извлечь».
+2. Открой папку NAME и запусти файл NAME.
+   Если он открывается как текст: правой кнопкой, «Свойства», разреши запуск. Или в терминале: ./NAME
+
+Steam Deck
+1. Перейди в режим рабочего стола: кнопка Steam, «Питание», «Режим рабочего стола».
+2. Скопируй архив на Deck и распакуй его там.
+3. Открой Steam. Внизу слева «Добавить игру», «Добавить стороннюю игру», «Обзор» и выбери файл NAME.
+4. Вернись в игровой режим. Игра лежит в библиотеке, в разделе сторонних.
+
+Архив распаковывай уже на Linux: Windows не умеет хранить отметку, что файл можно запускать.
+DLSS и FSR 4 есть только в Windows, вместо них включается апскейлер движка.
+"""
+
+/// Puts the game for Linux into one archive in `my_game_linux`, and answers its name.
+pub fn pack_linux(engine_dir: str, title: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = if good_name(title) { title.clone() } else { "game" }
+    std.sys.Fs.make_dir_all(LINUX_DIR)?
+    for f in std.sys.Fs.list(LINUX_DIR)? { if f.name.ends_with(".tar.gz") { std.sys.Fs.remove("$LINUX_DIR/${f.name}")? } }
+    let out: Vec<u8> = []
+    tar_add(mut out, "$name/$name", std.sys.Fs.read("$engine_dir/game-linux")?, true)
+    for f in game_files()? { tar_add(mut out, "$name/$f", std.sys.Fs.read(f)?, false) }
+    tar_end(mut out)
+    std.sys.Fs.write("$LINUX_DIR/$name.tar.gz", std.compress.gzip.compress(out))?
+    std.sys.write_text("$LINUX_DIR/Как запустить.txt", LINUX_NOTE.trim().replace("NAME", name))?
+    "$name.tar.gz"
+}
+
+test "a game for Linux is one archive" {
+    provide { std.sys.MemFs } {
+        for d in ["bin", "levels", "assets/scripts", "my_game_linux"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.write_text("bin/game-linux", "program")?
+        std.sys.write_text("levels/a.json", "{}")?
+        std.sys.write_text("levels/a.json.autosave", "no")?
+        std.sys.write_text("assets/scripts/Монета.js", "coin")?
+        std.sys.write_text("project.json", "p")?
+        std.sys.write_text("my_game_linux/Старое.tar.gz", "old")?
+        assert pack_linux("bin", "Гонка")? == "Гонка.tar.gz"
+        assert !std.sys.Fs.exists("my_game_linux/Старое.tar.gz")?
+        let t = std.compress.gzip.decompress(std.sys.Fs.read("my_game_linux/Гонка.tar.gz")?, 100_000) catch { _ => [] }
+        // Four files with a header each, and two empty blocks.
+        assert t.len() == 512 * 10
+        assert t[156] == 48u8 && t[101] == 48u8 && t[104] == 55u8 && t[512] == 112u8
+        assert files_under("levels")? == ["levels/a.json"]
+    }
+}
+
+pub const WEB_DIR: str = "my_game_web"
+
+const WEB_NOTE: str = """
+Игра для браузера
+
+Проверить: открой index.html двойным щелчком.
+
+Выложить для всех:
+1. Зайди на itch.io, нажми «Upload new project».
+2. В «Kind of project» выбери HTML, загрузи файл NAME.zip и поставь галочку «This file will be played in the browser».
+3. Размер окна поставь 1280 на 720 и включи «Fullscreen button».
+Подойдёт и любой свой сайт: положи туда все файлы из этой папки, кроме архива.
+
+На телефоне игра сама показывает на экране стик и кнопки.
+iPhone и Android без магазина: открой страницу игры с сайта, нажми «Поделиться», «На экран Домой».
+Игра встанет рядом с другими приложениями, откроется без адресной строки и дальше работает без интернета.
+Для этого нужен сайт с https, где игра лежит сама по себе: внутри страницы itch.io так не выйдет.
+Мышь для камеры включается после щелчка по игре, Esc её отпускает.
+Игра по сети, DLSS и FSR 4 в браузере не работают.
+"""
+
+priv fn script_with(name: str, bytes: [u8]) -> Vec<u8> {
+    // A script with a text opens from a disk too, where a page may not read files.
+    let packed: Vec<u8> = []
+    let n = std.enc.base64_encoded_len(bytes.len(), .Standard)
+    packed.reserve(n)
+    for _k in 0..n { packed.push(0u8) }
+    let _ = std.enc.base64_encode_into(bytes, .Standard, mut packed)
+    let out: Vec<u8> = []
+    out.reserve(n + 100)
+    let head = "$name = \""
+    for k in 0..head.len() { out.push(head.byte(k)) }
+    for b in packed { out.push(b) }
+    let end = "\";\n"
+    for k in 0..end.len() { out.push(end.byte(k)) }
+    out
+}
+
+pub fn little(mut out: Vec<u8>, value: u64, size: u64) { for k in 0..size { out.push(if k < 8 { ((value >> (k * 8)) & 255).to_u8() } else { 0u8 }) } }
+
+/// A zip archive; everything inside is packed already, so it is only stored. The bytes of every file
+/// begin at a multiple of four. `program` is the name of the one that a Mac may run.
+pub fn zip_of(names: Vec<str>, data: Vec<Vec<u8>>, program: str = "") -> Vec<u8> {
+    let out: Vec<u8> = []
+    let list: Vec<u8> = []
+    for k in 0..names.len() {
+        let at = out.len()
+        let sum = std.hash.crc32(data[k]).to_u64()
+        let size = data[k].len()
+        // The same words stand before the file and in the list at the end; 0x800 means UTF-8 names.
+        let same: Vec<u8> = []
+        little(mut same, 20, 2)
+        little(mut same, 0x800, 2)
+        little(mut same, 0, 2)
+        little(mut same, 0x6000, 2)
+        little(mut same, 0x5C21, 2)
+        little(mut same, sum, 4)
+        little(mut same, size, 4)
+        little(mut same, size, 4)
+        little(mut same, names[k].len(), 2)
+        little(mut same, 0, 2)
+        little(mut out, 0x04034b50, 4)
+        for b in same { out.push(b) }
+        // An extra field as Android's own tools write it: its kind, its length, "by four", and nothing.
+        let gap = 2 + (4 - (out.len() + names[k].len() + 6) % 4) % 4
+        out[out.len() - 2] = (gap + 4).to_u8()
+        for i in 0..names[k].len() { out.push(names[k].byte(i)) }
+        little(mut out, 0xD935, 2)
+        little(mut out, gap, 2)
+        little(mut out, 4, gap)
+        out.reserve(size)
+        for b in data[k] { out.push(b) }
+        little(mut list, 0x02014b50, 4)
+        // Made as if on Unix, where a file knows whether it can be run.
+        little(mut list, 0x0314, 2)
+        for b in same { list.push(b) }
+        little(mut list, 0, 6)
+        little(mut list, if names[k] == program { 0x81ED0000 } else { 0x81A40000 }, 4)
+        little(mut list, at, 4)
+        for i in 0..names[k].len() { list.push(names[k].byte(i)) }
+    }
+    let at = out.len()
+    for b in list { out.push(b) }
+    little(mut out, 0x06054b50, 4)
+    little(mut out, 0, 4)
+    little(mut out, names.len(), 2)
+    little(mut out, names.len(), 2)
+    little(mut out, list.len(), 4)
+    little(mut out, at, 4)
+    little(mut out, 0, 2)
+    out
+}
+
+/// The page of a game with everything it needs: names and what is inside.
+pub fn web_files(engine_dir: str, title: str) -> Vec<(str, Vec<u8>)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let inside: Vec<u8> = []
+    for f in game_files()? { tar_add(mut inside, f, std.sys.Fs.read(f)?, false) }
+    tar_end(mut inside)
+    let out: Vec<(str, Vec<u8>)> = []
+    for f in ["index.html", "player.css", "player.js", "code.js"] { out.push((f.clone(), std.sys.Fs.read("$engine_dir/web/$f")?)) }
+    let title_line = "GAME_NAME = ${std.json.encode(title)};\n"
+    let files: Vec<u8> = []
+    for k in 0..title_line.len() { files.push(title_line.byte(k)) }
+    for b in script_with("GAME_FILES", std.compress.gzip.compress(inside)) { files.push(b) }
+    out.push(("files.js", files))
+    out
+}
+
+/// What lets a phone keep the page among its applications and start it without the internet.
+priv fn web_extras(project: Project) -> Vec<(str, Vec<u8>)> needs { std.sys.Fs } {
+    let name = std.json.encode(project.name)
+    let side = if project.height > project.width { "portrait" } else { "landscape" }
+    let about = "{\"name\":$name,\"short_name\":$name,\"start_url\":\"./index.html\",\"display\":\"fullscreen\",\"orientation\":\"$side\",\"background_color\":\"#0a0a0a\",\"theme_color\":\"#0a0a0a\",\"icons\":[{\"src\":\"icon.png\",\"sizes\":\"512x512\",\"type\":\"image/png\"}]}"
+    let out: Vec<(str, Vec<u8>)> = []
+    out.push(("game.webmanifest", text_bytes(about)))
+    out.push(("icon.png", app_picture(project.icon, 512, true)))
+    out
+}
+
+/// A text of the engine itself, which is always right.
+pub fn read_lines(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_slice(std.sys.Fs.read(path)?) ?? "" }
+
+pub fn text_bytes(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for k in 0..text.len() { out.push(text.byte(k)) }
+    out
+}
+
+/// Puts the game for browsers into `my_game_web`, also as an archive for sites with games.
+pub fn pack_web(engine_dir: str, project: Project, minutes: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = if good_name(project.name) { project.name.clone() } else { "game" }
+    std.sys.Fs.make_dir_all(WEB_DIR)?
+    for f in std.sys.Fs.list(WEB_DIR)? { if f.name.ends_with(".zip") { std.sys.Fs.remove("$WEB_DIR/${f.name}")? } }
+    let names: Vec<str> = []
+    let data: Vec<Vec<u8>> = []
+    for f in web_files(engine_dir, project.name)? {
+        names.push(f.0.clone())
+        data.push(f.1.clone())
+    }
+    for f in web_extras(project) {
+        names.push(f.0.clone())
+        data.push(f.1.clone())
+    }
+    let stamp = project.name.replace("\"", "").replace("\\", "")
+    names.push("sw.js")
+    data.push(text_bytes(read_lines("$engine_dir/web/sw.js")?.replace("GAME_STAMP", "$stamp $minutes")))
+    for k in 0..names.len() { std.sys.Fs.write("$WEB_DIR/${names[k]}", data[k])? }
+    std.sys.Fs.write("$WEB_DIR/$name.zip", zip_of(names, data))?
+    std.sys.write_text("$WEB_DIR/Как выложить.txt", WEB_NOTE.trim().replace("NAME", name))?
+    "$name.zip"
+}
+
+test "a game for browsers is a page and an archive" {
+    provide { std.sys.MemFs } {
+        for d in ["bin/web", "levels"] { std.sys.Fs.make_dir_all(d)? }
+        for f in ["index.html", "player.css", "player.js", "code.js", "sw.js"] { std.sys.write_text("bin/web/$f", "<$f>")? }
+        std.sys.write_text("levels/a.json", "{}")?
+        assert pack_web("bin", Project { name: "Гонка \"2\"" }, 5)? == "game.zip"
+        assert std.sys.Fs.read_text("my_game_web/index.html")? == "<index.html>"
+        let s = std.sys.Fs.read_text("my_game_web/files.js")?
+        assert s.starts_with("GAME_NAME = \"Гонка \\\"2\\\"\";\nGAME_FILES = \"H4sI") && s.ends_with("\";\n")
+        let z = std.sys.Fs.read("my_game_web/game.zip")?
+        assert z[0] == 80u8 && z[z.len() - 22] == 80u8 && z[z.len() - 14] == 8u8
+    }
+}

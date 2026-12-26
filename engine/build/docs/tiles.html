@@ -1,0 +1,44 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Карты из плиток</title><style>
+:root{--bg:#15181d;--panel:#1c2027;--line:#2c323c;--text:#dfe3ea;--dim:#98a1b0;--accent:#5aa2ff;--code:#11141a;--ok:#8fd694;--str:#e6b673;--num:#c3a6ff;--com:#6f7a8c;--key:#7cc4ff}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI",system-ui,sans-serif}
+nav{position:fixed;inset:0 auto 0 0;width:270px;background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:22px 18px}
+nav h1{font-size:18px;margin:0 0 4px}nav p{margin:0 0 14px;color:var(--dim);font-size:13px}
+nav a{display:block;color:var(--text);text-decoration:none;padding:4px 10px;border-radius:6px;font-size:14px}nav a:hover{background:var(--line)}
+nav .pages{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}nav .pages a{flex:1 1 40%;text-align:center;border:1px solid var(--line)}nav .pages a.on{background:var(--accent);color:#0b1220;border-color:var(--accent)}
+nav input{width:100%;padding:8px 10px;margin-bottom:12px;border-radius:6px;border:1px solid var(--line);background:var(--code);color:var(--text);font:inherit;font-size:14px}
+main{margin-left:270px;padding:36px 48px 120px;max-width:1040px}
+h2{font-size:25px;margin:52px 0 10px;padding-top:14px;border-top:1px solid var(--line)}h2:first-child{border:0;margin-top:0;padding-top:0}
+h3{font-size:18px;margin:28px 0 8px}p,li{max-width:74ch}
+code{font:14px/1.5 Consolas,"Cascadia Mono",monospace;background:var(--code);padding:1px 6px;border-radius:4px;color:#cfe3ff}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow:auto;margin:12px 0}pre code{background:none;padding:0;color:var(--text)}
+table{border-collapse:collapse;width:100%;margin:12px 0}th{text-align:left;color:var(--dim);font-weight:600;font-size:13px}td,th{border-bottom:1px solid var(--line);padding:7px 12px 7px 0;vertical-align:top}td:first-child{width:46%}
+.note{border-left:3px solid var(--accent);background:var(--panel);padding:10px 16px;border-radius:0 8px 8px 0;margin:14px 0}
+.c{color:var(--com)}.s{color:var(--str)}.n{color:var(--num)}.k{color:var(--key)}
+@media(max-width:860px){nav{position:static;width:auto;border:0}main{margin:0;padding:20px}}
+</style></head><body>
+<nav><h1>Карты из плиток</h1><p>Как рисовать уровни тайлсетом</p><div class="pages"><a href="scripts.html" class="">Скрипты</a><a href="languages.html" class="">Языки</a><a href="commands.html" class="">Команды</a><a href="objects.html" class="">Объекты</a><a href="saves.html" class="">Сохранения</a><a href="server.html" class="">Свой сервер</a><a href="git.html" class="">Версии, Git</a><a href="files.html" class="">Файлы</a><a href="materials.html" class="">Материалы</a><a href="sound.html" class="">Звук и музыка</a><a href="tiles.html" class="on">Плитки</a><a href="land.html" class="">Ландшафт</a><a href="graphics.html" class="">Графика</a><a href="smooth.html" class="">DLSS, FSR</a><a href="network.html" class="">Сеть и кооп</a><a href="effects.html" class="">Эффекты</a><a href="hitboxes.html" class="">Хитбоксы</a><a href="menu.html" class="">Меню</a><a href="more.html" class="">Враги, движения</a><a href="handy.html" class="">Удобства</a><a href="build.html" class="">Сборка игры</a><a href="deck.html" class="">Steam Deck</a><a href="animation.html" class="">Анимации</a><a href="shaders.html" class="">Шейдеры</a><a href="zed.html" class="">Zed</a></div><input id="q" type="search" placeholder="Найти раздел или команду"><div id="l"><a href="#what">Что это</a><a href="#make">Нарисовать уровень</a><a href="#tools">Инструменты</a><a href="#solid">Через что можно пройти</a><a href="#code">Плитки из скрипта</a></div></nav><main><h2 id="what">Что это</h2><p>Тайлсет это картинка, где рядами лежат плитки: трава, камень, вода. Карта плиток это один объект со множеством клеток, в каждой своя плитка. Уровень из тысяч клеток рисуется за один раз и почти не нагружает видеокарту.</p><p>Пример: проект «Пример с готовыми сценами», сцена «Демо 6». Там кот копает землю и ставит ящики.</p><h2 id="make">Нарисовать уровень</h2><ol><li>Положи картинку тайлсета в <code>assets/textures</code>.</li><li>Нажми «+ Добавить», «Карта плиток».</li><li>Справа выбери картинку в строке «Тайлсет» и впиши размер плитки в пикселях, например 16. Если между плитками есть полоски, впиши их ширину в «Зазор».</li><li>Щёлкни по плитке и рисуй в сцене левой кнопкой.</li><li>Для чёткой пиксельной картинки щёлкни по пустому месту и включи «Пиксели: чёткие».</li></ol><h2 id="tools">Инструменты</h2><table><tr><th>Что</th><th>Как работает</th></tr><tr><td><code>Кисть</code></td><td>ставит выбранные плитки; если выбрать мышью сразу несколько, ставит их вместе</td></tr><tr><td><code>Ластик</code></td><td>убирает; то же делает Shift с любым инструментом</td></tr><tr><td><code>Заливка</code></td><td>меняет все соседние клетки с такой же плиткой</td></tr><tr><td><code>Рамка</code></td><td>заполняет прямоугольник</td></tr><tr><td><code>Ctrl+щелчок</code></td><td>взять плитку прямо из сцены</td></tr><tr><td><code>B или Esc</code></td><td>закончить рисовать</td></tr><tr><td><code>Ctrl+Z</code></td><td>отменить</td></tr></table><h2 id="solid">Через что можно пройти</h2><ul><li>Плитки твёрдые: по ним ходят, в них упираются, о них стукаются предметы.</li><li>Щёлкни по плитке в тайлсете <b>правой</b> кнопкой, и на ней появится кружок: теперь через неё можно пройти. Так делают воду, кусты, фон.</li><li>Физика «Сквозной» делает проходимой всю карту.</li><li>Слоёв может быть сколько угодно: добавь ещё одну карту и поменяй ей «Слой». Например, фон, земля и передний план.</li></ul><h2 id="code">Плитки из скрипта</h2><table><tr><th>Команда</th><th>Что делает</th></tr><tr><td><code>map.GetTile(x, y)</code></td><td>номер плитки в клетке, -1 если пусто</td></tr><tr><td><code>map.SetTile(x, y, 3)</code></td><td>поставить плитку; <code>-1</code> убирает</td></tr><tr><td><code>map.IsSolid(x, y)</code></td><td>твёрдая ли клетка</td></tr><tr><td><code>map.WorldToCell(place)</code></td><td>какая клетка в этом месте</td></tr><tr><td><code>map.CellToWorld(x, y)</code></td><td>середина клетки в сцене</td></tr></table><p>Номера плиток идут по рядам картинки слева направо, начиная с нуля. Номер виден под тайлсетом, если навести мышь. Вместо двух чисел можно дать то, что ответила <code>WorldToCell</code>.</p><pre><code><span class="c">// Копает по щелчку: луч летит к мыши и убирает первую плитку. Повесь на героя.</span>
+<span class="k">let</span> map = <span class="k">null</span>;
+
+<span class="k">function</span> Start() {
+    map = <span class="k">GameObject</span>.Find(<span class="s">&quot;Земля&quot;</span>);
+}
+
+<span class="k">function</span> Update() {
+    <span class="k">if</span> (!map || !Input.GetMouseButtonDown(<span class="n">0</span>)) <span class="k">return</span>;
+    <span class="k">const</span> mouse = Camera.main.ScreenToWorldPoint(Input.mousePosition);
+    <span class="k">const</span> hit = Physics.Raycast(transform.position, mouse - transform.position, <span class="n">5</span>);
+    <span class="k">if</span> (hit &amp;&amp; hit.gameObject == map) map.SetTile(map.WorldToCell(hit.point - hit.normal * <span class="n">0.1</span>), -<span class="n">1</span>);
+}</code></pre><pre><code><span class="c">// Строит случайный уровень. Повесь на карту плиток.</span>
+<span class="k">export</span> <span class="k">let</span> width = <span class="n">40</span>;
+
+<span class="k">function</span> Start() {
+    <span class="k">let</span> height = <span class="n">5</span>;
+    <span class="k">for</span> (<span class="k">let</span> x = <span class="n">0</span>; x &lt; width; x++) {
+        height = Mathf.Clamp(height + Random.Range(-<span class="n">1</span>, <span class="n">2</span>), <span class="n">2</span>, <span class="n">9</span>);
+        <span class="k">for</span> (<span class="k">let</span> y = <span class="n">0</span>; y &lt; height; y++) transform.SetTile(x, y, y == height - <span class="n">1</span> ? <span class="n">0</span> : <span class="n">2</span>);
+    }
+}</code></pre></main>
+<script>const q=document.getElementById('q'),links=[...document.querySelectorAll('#l a')];const text={};let id='';for(const e of document.querySelector('main').children){if(e.tagName==='H2')id=e.id;text[id]=(text[id]||'')+' '+e.textContent.toLowerCase()}
+q.addEventListener('input',()=>{const v=q.value.trim().toLowerCase();for(const a of links)a.style.display=!v||text[a.hash.slice(1)].includes(v)?'':'none'});
+q.addEventListener('keydown',e=>{if(e.key==='Enter'){const a=links.find(a=>a.style.display!=='none');if(a)a.click()}});</script></body></html>

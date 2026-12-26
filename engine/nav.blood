@@ -1,0 +1,475 @@
+/// Finding the way: `MoveTo` leads an object around walls, up stairs and through doors.
+///
+/// There is nothing to bake. The search asks the colliders where one can stand, cell by cell,
+/// so doors that open and walls that appear are noticed by themselves.
+namespace engine
+
+pub struct Route {
+    object: u64
+    goal: Vec3
+    points: Vec<Vec3>
+    at: u64 = 0
+    age: f32 = 0.0
+    /// Seconds without getting anywhere.
+    stuck: f32 = 0.0
+    last: Vec3
+    whole: bool = true
+    used: bool = true
+}
+
+/// Who walks: its size, and what does not stop it.
+priv struct Hiker {
+    own: u64
+    target: Option<u64>
+    radius: f32
+    height: f32
+    /// Seen from above in 2D: the floor is the plane of the picture.
+    top: bool
+    cell: f32
+}
+
+const STAIR: f32 = 0.42
+const DEEPEST: f32 = 2.5
+const MOST_NODES: u64 = 5000
+
+/// The point between the feet of an object.
+pub fn Game.feet(g: Game, i: u64) -> Vec3 {
+    if g.legs_of(i) is .Some(k) { return g.legs[k].body.position }
+    let m = g.world.colliders[i].middle()
+    if g.world.from_above() { m } else { vec3(m.x, m.y - g.world.colliders[i].half.y, m.z) }
+}
+
+priv fn Game.stops(g: Game, h: Hiker, c: u64) -> bool {
+    if !g.world.colliders[c].solid { return false }
+    let who = g.real(c)
+    if g.gone[c] || g.gone[who] { return false }
+    if g.scene.entities[who].body is .Walker || g.belongs(who, h.own) { return false }
+    if h.target is .Some(t) { if g.belongs(who, t) { return false } }
+    true
+}
+
+/// The height of the floor under a place, when one can get there from `y`.
+priv fn Game.floor_at(g: Game, h: Hiker, x: f32, y: f32, z: f32, near: Vec<u32>) -> Option<f32> {
+    let from = vec3(x, y + STAIR, z)
+    let best: Option<f32> = .None
+    for c in near {
+        let k = c.to_u64()
+        if !g.stops(h, k) { continue }
+        if g.world.colliders[k].surface(from).distance < 0.0 { return .None }
+        if g.world.colliders[k].meets(from, vec3(0.0, -1.0, 0.0)) is .Some(t) {
+            if t <= STAIR + DEEPEST && from.y - t > (best ?? -1.0e9) { best = .Some(from.y - t) }
+        }
+    }
+    best
+}
+
+/// Where one stands at a place reached from height `y`; `None` when there is a wall or a hole.
+priv fn Game.stand(g: Game, h: Hiker, x: f32, y: f32, z: f32) -> Option<f32> {
+    if h.top {
+        // `y` and `z` change places: the plane is x and y.
+        let p = vec3(x, z, y)
+        for c in g.world.near(p, h.radius) {
+            if g.stops(h, c.to_u64()) && g.world.colliders[c.to_u64()].surface(p).distance < h.radius * 0.96 { return .None }
+        }
+        return .Some(y)
+    }
+    let near = g.world.near(vec3(x, y + h.height * 0.5, z), h.height + DEEPEST)
+    let .Some(floor) = g.floor_at(h, x, y, z, near) else { return .None }
+    let low = floor + STAIR + h.radius * 0.9
+    let high = std.f32.max(floor + h.height - h.radius, low)
+    for c in near {
+        let k = c.to_u64()
+        if !g.stops(h, k) { continue }
+        for n in 0..3 {
+            let p = vec3(x, low + (high - low) * n.to_f32() * 0.5, z)
+            if g.world.colliders[k].surface(p).distance < h.radius * 0.9 { return .None }
+        }
+    }
+    .Some(floor)
+}
+
+/// Whether one can go straight between two places.
+priv fn Game.straight(g: Game, h: Hiker, a: Vec3, b: Vec3) -> bool {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    let far = std.f32.hypot(dx, dz)
+    let steps = std.f32.ceil(far / (h.cell * 0.5)).to_u64()
+    if steps > 200 { return false }
+    let y = a.y
+    for n in 1..steps + 1 {
+        let t = n.to_f32() / steps.to_f32()
+        let .Some(now) = g.stand(h, a.x + dx * t, y, a.z + dz * t) else { return false }
+        if now < y - 1.2 { return false }
+        y = now
+    }
+    std.f32.abs(y - b.y) < 1.0
+}
+
+/// What `stand` has answered during one search: most cells are asked for many times.
+priv struct Ground { known: std.Map<u64, f32> }
+
+priv fn Ground.stand(mut m: Ground, g: Game, h: Hiker, x: i32, y: f32, z: i32) -> Option<f32> {
+    let key = ((x + 500_000).to_u64() << 40) | ((z + 500_000).to_u64() << 16) | (std.f32.clamp(std.f32.round(y * 5.0) + 30_000.0, 0.0, 60_000.0)).to_u64()
+    if (try m.known.get(key)) is .Ok(old) { return if old > 1.0e8 { .None } else { .Some(old) } }
+    let now = g.stand(h, x.to_f32() * h.cell, y, z.to_f32() * h.cell)
+    let _ = m.known.insert(key, now ?? 1.0e9)
+    now
+}
+
+priv struct Spot {
+    x: i32
+    z: i32
+    y: f32
+    cost: f32
+    from: i32
+    closed: bool = false
+}
+
+priv fn spot_key(x: i32, z: i32, y: f32) -> u64 {
+    ((x + 500_000).to_u64() << 40) | ((z + 500_000).to_u64() << 16) | (std.f32.clamp(std.f32.round(y / 1.5) + 20_000.0, 0.0, 60_000.0)).to_u64()
+}
+
+priv fn guess(dx: i32, dz: i32) -> f32 {
+    let a = (if dx < 0 { -dx } else { dx }).to_f32()
+    let b = (if dz < 0 { -dz } else { dz }).to_f32()
+    if a > b { a + b * 0.4142 } else { b + a * 0.4142 }
+}
+
+/// Puts a spot into the heap of open ones.
+priv fn heap_push(mut heap: Vec<(f32, u64)>, cost: f32, k: u64) {
+    heap.push((cost, k))
+    let i = heap.len() - 1
+    while i > 0 {
+        let up = (i - 1) / 2
+        if heap[up].0 <= heap[i].0 { break }
+        let t = heap[up]
+        heap[up] = heap[i]
+        heap[i] = t
+        i = up
+    }
+}
+
+priv fn heap_pop(mut heap: Vec<(f32, u64)>) -> u64 {
+    let first = heap[0].1
+    let last = heap.len() - 1
+    heap[0] = heap[last]
+    heap.truncate(last)
+    let i: u64 = 0
+    while i * 2 + 1 < last {
+        let k = i * 2 + 1
+        if k + 1 < last && heap[k + 1].0 < heap[k].0 { k += 1 }
+        if heap[i].0 <= heap[k].0 { break }
+        let t = heap[k]
+        heap[k] = heap[i]
+        heap[i] = t
+        i = k
+    }
+    first
+}
+
+/// The way between two places and whether it gets there; otherwise it ends as near as possible.
+/// Here `z` of a point is always across the floor, also in 2D seen from above.
+priv fn Game.search(g: Game, h: Hiker, from: Vec3, to: Vec3, any_height: bool, most: u64) -> (Vec<Vec3>, bool) {
+    if g.straight(h, from, vec3(to.x, if any_height { from.y } else { to.y }, to.z)) { return ([to], true) }
+    let s = h.cell
+    let gx = std.f32.round(to.x / s).to_i32()
+    let gz = std.f32.round(to.z / s).to_i32()
+    let x0 = std.f32.round(from.x / s).to_i32()
+    let z0 = std.f32.round(from.z / s).to_i32()
+    let ground = Ground { known: std.Map.new() }
+    let spots: Vec<Spot> = [Spot { x: x0, z: z0, y: from.y, cost: 0.0, from: -1 }]
+    let known: std.Map<u64, u64> = std.Map.new()
+    let _ = known.insert(spot_key(x0, z0, from.y), 0)
+    let heap: Vec<(f32, u64)> = []
+    heap_push(mut heap, guess(gx - x0, gz - z0), 0)
+    let best: u64 = 0
+    let best_left = guess(gx - x0, gz - z0)
+    let found = false
+    let ways: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+    while !heap.is_empty() && spots.len() < most {
+        let k = heap_pop(mut heap)
+        if spots[k].closed { continue }
+        spots[k].closed = true
+        let here = spots[k]
+        let left = guess(gx - here.x, gz - here.z)
+        if left < best_left {
+            best_left = left
+            best = k
+        }
+        if here.x == gx && here.z == gz && (any_height || std.f32.abs(here.y - to.y) < 1.5) {
+            best = k
+            found = true
+            break
+        }
+        let open: [bool; 4] = [false; 4]
+        for n in 0..8 {
+            let (dx, dz) = ways[n]
+            // No cutting of corners.
+            if n >= 4 && !((if dx > 0 { open[0] } else { open[1] }) && (if dz > 0 { open[2] } else { open[3] })) { continue }
+            let x = here.x + dx
+            let z = here.z + dz
+            let .Some(y) = ground.stand(g, h, x, here.y, z) else { continue }
+            if n < 4 { open[n] = true }
+            let cost = here.cost + (if n < 4 { 1.0 } else { 1.4142 }) + std.f32.abs(y - here.y) * 0.5
+            let key = spot_key(x, z, y)
+            if (try known.get(key)) is .Ok(old) {
+                let o = old
+                if spots[o].closed || spots[o].cost <= cost { continue }
+                spots[o].cost = cost
+                spots[o].from = k.to_i32()
+                spots[o].y = y
+                heap_push(mut heap, cost + guess(gx - x, gz - z), o)
+                continue
+            }
+            let new = spots.len()
+            spots.push(Spot { x, z, y, cost, from: k.to_i32() })
+            let _ = known.insert(key, new)
+            heap_push(mut heap, cost + guess(gx - x, gz - z), new)
+        }
+    }
+    let back: Vec<Vec3> = []
+    let k = best.to_i32()
+    while k > 0 {
+        let p = spots[k.to_u64()]
+        back.push(vec3(p.x.to_f32() * s, p.y, p.z.to_f32() * s))
+        k = p.from
+    }
+    let line: Vec<Vec3> = [from]
+    while !back.is_empty() {
+        line.push(back[back.len() - 1])
+        back.truncate(back.len() - 1)
+    }
+    if found { line.push(vec3(to.x, line[line.len() - 1].y, to.z)) }
+    // Points that can be passed by are left out.
+    let out: Vec<Vec3> = []
+    let at: u64 = 0
+    while at + 1 < line.len() {
+        let next = at + 1
+        let far = std.num.min(at + 24, line.len() - 1)
+        while far > next {
+            if g.straight(h, line[at], line[far]) {
+                next = far
+                break
+            }
+            far = next + (far - next) / 2
+        }
+        out.push(line[next])
+        at = next
+    }
+    (out, found)
+}
+
+priv fn Game.hiker(g: Game, i: u64, target: Option<u64>) -> Hiker {
+    let radius: f32 = 0.35
+    let height: f32 = 1.7
+    if g.legs_of(i) is .Some(k) {
+        radius = g.legs[k].body.radius
+        height = g.legs[k].body.height
+    } else {
+        radius = std.f32.clamp(std.f32.max(g.world.colliders[i].half.x, if g.world.from_above() { g.world.colliders[i].half.y } else { g.world.colliders[i].half.z }), 0.05, 5.0)
+        height = std.f32.max(g.world.colliders[i].half.y * 2.0, radius * 2.0)
+    }
+    Hiker { own: i, target, radius, height, top: g.world.from_above(), cell: std.f32.clamp(radius * 1.2, 0.3, 1.0) }
+}
+
+/// A place turned so that `z` goes across the floor, and back.
+priv fn Game.lay(g: Game, p: Vec3) -> Vec3 { if g.world.from_above() { vec3(p.x, p.z, p.y) } else { p } }
+
+/// The way of an object to a place, for `FindPath`.
+pub fn Game.path_for(g: Game, i: u64, target: Option<u64>, to: Vec3, most: u64) -> (Vec<Vec3>, bool) {
+    let h = g.hiker(i, target)
+    let (line, whole) = g.search(h, g.lay(g.feet(i)), g.lay(to), target is .None, most)
+    let out: Vec<Vec3> = []
+    for p in line { out.push(g.lay(p)) }
+    (out, whole)
+}
+
+/// Leads an object to a place for this frame; answers whether it is there.
+pub fn Game.lead(mut g: Game, i: u64, target: Option<u64>, to: Vec3, speed: f32, stop: f32) -> bool {
+    let me = g.feet(i)
+    let dt = g.last_step
+    let side = g.world.flat && !g.world.from_above()
+    let gap = g.lay(to.sub(me))
+    let far = if side { std.f32.abs(gap.x) } else { std.f32.hypot(gap.x, gap.z) }
+    let at: Option<u64> = .None
+    for k in 0..g.routes.len() { if g.routes[k].object == i { at = .Some(k) } }
+    if far <= stop && std.f32.abs(gap.y) < 2.0 {
+        if at is .Some(k) { g.routes[k].used = false }
+        return true
+    }
+    if dt <= 0.0 { return false }
+    if side {
+        // From the side there is one way: ahead, and over what is in it.
+        let dir: f32 = if gap.x > 0.0 { 1.0 } else { -1.0 }
+        if g.legs_of(i) is .Some(k) {
+            g.legs[k].wish = vec3(dir * speed, 0.0, 0.0)
+            let blocked = std.f32.abs(g.legs[k].body.velocity.x) < speed * 0.2
+            if blocked && g.legs[k].body.grounded {
+                g.legs[k].jump = std.f32.max(g.legs[k].body.height * 0.9, 1.1)
+                g.legs[k].jump_age = 0.0
+            }
+        } else { g.place(i, g.world.colliders[i].position.add(vec3(dir * std.f32.min(speed * dt, far), 0.0, 0.0))) }
+        return false
+    }
+    let k = if at is .Some(old) { old } else {
+        g.routes.push(Route { object: i, goal: vec3(1.0e9, 0.0, 0.0), points: [], last: me })
+        g.routes.len() - 1
+    }
+    g.routes[k].used = true
+    g.routes[k].age += dt
+    let step = me.sub(g.routes[k].last).length()
+    g.routes[k].last = me
+    g.routes[k].stuck = if step < speed * dt * 0.2 { g.routes[k].stuck + dt } else { std.f32.max(g.routes[k].stuck - dt, 0.0) }
+    let moved = to.sub(g.routes[k].goal).length()
+    let old = g.routes[k].age
+    let done = g.routes[k].at >= g.routes[k].points.len()
+    let again = moved > 1.0e6 || (moved > 0.6 && old > (if g.routes[k].whole { 0.25 } else { 1.0 })) || old > (if g.routes[k].whole { 1.5 } else { 3.0 }) || (done && old > (if g.routes[k].whole { 0.3 } else { 1.0 })) || (g.routes[k].stuck > 0.6 && old > 0.4)
+    if again && g.searches < 3 {
+        g.searches += 1
+        let (points, whole) = g.path_for(i, target, to, if g.routes[k].whole { MOST_NODES } else { MOST_NODES / 2 })
+        // A long search is the only one of its frame.
+        if !whole { g.searches = 3 }
+        g.routes[k].points = move points
+        g.routes[k].whole = whole
+        g.routes[k].at = 0
+        g.routes[k].goal = to
+        g.routes[k].age = g.dice() * 0.2
+        g.routes[k].stuck = 0.0
+    }
+    // The next corner; those already reached are passed.
+    let near = std.f32.max(speed * dt * 1.5, 0.12)
+    while g.routes[k].at < g.routes[k].points.len() {
+        let d = g.lay(g.routes[k].points[g.routes[k].at].sub(me))
+        if std.f32.hypot(d.x, d.z) > near { break }
+        g.routes[k].at += 1
+    }
+    if g.routes[k].at >= g.routes[k].points.len() { return false }
+    let d = g.lay(g.routes[k].points[g.routes[k].at].sub(me))
+    let long = std.f32.max(std.f32.hypot(d.x, d.z), 0.0001)
+    let go = std.f32.min(speed, long / dt)
+    let wish = g.lay(vec3(d.x / long * go, 0.0, d.z / long * go))
+    if g.legs_of(i) is .Some(l) { g.legs[l].wish = wish } else {
+        let p = g.world.colliders[i].position.add(wish.scale(dt))
+        if !g.world.flat { p.y += std.f32.clamp(d.y, -speed * dt, speed * dt) }
+        g.place(i, p)
+    }
+    false
+}
+
+/// Forgets the ways nobody uses, before scripts run.
+pub fn Game.tidy_routes(mut g: Game) {
+    g.searches = 0
+    let list = std.mem.replace(mut g.routes, [])
+    list.retain { r => r.used }
+    for r in mut list { r.used = false }
+    g.routes = move list
+}
+
+/// Lines along all ways, for `Debug.ShowPaths`.
+pub fn Game.route_lines(g: Game) -> Vec<DrawnLine> {
+    let out: Vec<DrawnLine> = []
+    for r in g.routes {
+        let a = g.feet(r.object)
+        for k in r.at..r.points.len() {
+            let b = r.points[k]
+            let up = if g.world.flat { vec3(0.0, 0.0, 0.0) } else { vec3(0.0, 0.08, 0.0) }
+            out.push(DrawnLine { a: a.add(up), b: b.add(up), color: if r.whole { vec3(0.3, 0.8, 1.0) } else { vec3(1.0, 0.6, 0.2) }, left: 0.0 })
+            a = b
+        }
+    }
+    out
+}
+
+/// `MoveTo(target, speed, stop)` and `FindPath(target)` of an object.
+pub fn Game.call_nav(mut g: Game, i: u64, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if args.is_empty() || args.len() > 3 { fail wrong(f, "нужно место или объект: $name(цель, скорость)") }
+    let target: Option<u64> = .None
+    let to = vec3(0.0, 0.0, 0.0)
+    if args[0] is .Object(o) {
+        target = .Some(o)
+        to = g.feet(o)
+    } else { to = finite(as_vector(args[0], f)?, f)? }
+    if name == "FindPath" {
+        if g.searches >= 40 { return .Null }
+        g.searches += 1
+        let (points, whole) = g.path_for(i, target, to, MOST_NODES)
+        if !whole { return .Null }
+        let items: Vec<Value> = []
+        for p in points { items.push(.Vector(p)) }
+        return g.loose_list(move items, false)
+    }
+    let speed = if args.len() > 1 { std.f32.clamp(as_number(args[1], f)?, 0.0, 60.0) } else { 3.0 }
+    let stop = if args.len() > 2 { std.f32.max(as_number(args[2], f)?, 0.0) } else if target is .None { 0.2 } else { 1.0 }
+    .Flag(g.lead(i, target, to, speed, stop))
+}
+
+test "the way goes around a wall and up the stairs" {
+    let s = Scene.new()
+    let boxes: [(Vec3, Vec3); 7] = [
+        (vec3(0.0, -0.5, 0.0), vec3(30.0, 1.0, 30.0)), (vec3(0.0, 1.0, 0.0), vec3(12.0, 2.0, 0.5)), (vec3(-6.0, 1.0, 3.0), vec3(0.5, 2.0, 6.5)),
+        (vec3(10.0, 0.15, -6.0), vec3(3.0, 0.3, 1.0)), (vec3(10.0, 0.3, -7.0), vec3(3.0, 0.6, 1.0)), (vec3(10.0, 0.45, -8.0), vec3(3.0, 0.9, 1.0)),
+        (vec3(10.0, 0.6, -10.5), vec3(3.0, 1.2, 4.0)),
+    ]
+    for (p, size) in boxes {
+        let e = Entity.new("Стена", .Cube, p)
+        e.scale = size
+        s.entities.push(e)
+    }
+    let man = Entity.new("Бот", .Cylinder, vec3(0.0, 0.85, 3.0))
+    man.scale = vec3(0.7, 1.7, 0.7)
+    man.body = .Walker
+    s.entities.push(man)
+    let g = Game.new(move s)
+    let bot = g.scene.entities.len() - 1
+    let there = false
+    let steps: u64 = 0
+    while !there && steps < 900 {
+        g.update(Controls {}, 0.02)
+        g.tidy_routes()
+        there = g.lead(bot, .None, vec3(0.0, 0.0, -3.0), 5.0, 0.3)
+        steps += 1
+    }
+    // Straight through the wall it is 1.2 s; around it more than 12 units.
+    assert there && steps > 100
+    there = false
+    steps = 0
+    while !there && steps < 900 {
+        g.update(Controls {}, 0.02)
+        g.tidy_routes()
+        there = g.lead(bot, .None, vec3(10.0, 1.2, -11.0), 5.0, 0.4)
+        steps += 1
+    }
+    assert there && g.feet(bot).y > 1.0
+    // Nobody gets into a closed room.
+    let (_line, whole) = g.path_for(bot, .None, vec3(0.0, 0.0, 40.0), MOST_NODES)
+    assert !whole
+}
+
+test "the way in 2D seen from above and from the side" {
+    for above in [true, false] {
+        let s = Scene.new_2d()
+        s.entities = []
+        s.gravity = if above { 0.0 } else { 20.0 }
+        let wall = Entity.fresh("Стена", .Cube, if above { vec3(0.0, 0.0, 0.0) } else { vec3(0.0, 0.5, 0.0) }, true)
+        wall.scale = if above { vec3(0.6, 8.0, 1.0) } else { vec3(0.6, 1.0, 1.0) }
+        s.entities.push(move wall)
+        let floor = Entity.fresh("Пол", .Cube, vec3(0.0, if above { -30.0 } else { -0.5 }, 0.0), true)
+        floor.scale = vec3(40.0, 1.0, 1.0)
+        s.entities.push(move floor)
+        let man = Entity.fresh("Бот", .Sprite, vec3(-3.0, if above { 0.0 } else { 0.5 }, 0.0), true)
+        man.scale = vec3(0.8, 0.9, 1.0)
+        man.body = .Walker
+        s.entities.push(move man)
+        let g = Game.new(move s)
+        assert g.world.from_above() == above
+        let there = false
+        let steps: u64 = 0
+        while !there && steps < 600 {
+            g.update(Controls {}, 0.02)
+            g.tidy_routes()
+            there = g.lead(2, .None, vec3(3.0, 0.0, 0.0), 4.0, 0.3)
+            steps += 1
+        }
+        assert there && steps > 70
+    }
+}

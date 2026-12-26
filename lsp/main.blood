@@ -1,0 +1,325 @@
+/// The server: reads requests from the editor and writes answers, as the Language Server Protocol says.
+namespace lsp
+
+priv struct Doc {
+    uri: str
+    text: str
+    outline: Outline
+}
+
+priv struct Server {
+    helper: Helper
+    docs: Vec<Doc>
+    done: bool = false
+}
+
+/// A text as JSON.
+priv fn q(s: str) -> str { std.json.encode(s.clone()) }
+
+priv fn hex(c: u8) -> u8 { if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { 0 } }
+
+/// `file:///e%3A/games/a.cs` as a path.
+pub fn path_of(uri: str) -> str {
+    let s = if uri.starts_with("file://") { uri[7..uri.len()].clone() } else { uri.clone() }
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() {
+            b.push_byte(hex(s.byte(i + 1)) * 16 + hex(s.byte(i + 2)))
+            i += 3
+        } else {
+            b.push_byte(s.byte(i))
+            i += 1
+        }
+    }
+    let path = b.to_str() ?? s
+    // `/E:/folder` is `E:/folder` on Windows.
+    if path.len() > 2 && path.byte(0) == '/' && path.byte(2) == ':' { path[1..path.len()].clone() } else { path }
+}
+
+pub fn uri_of(path: str) -> str {
+    let digits = "0123456789ABCDEF"
+    let b = std.bytes.Bytes.new()
+    b.push_str("file://")
+    if !path.starts_with("/") { b.push_byte('/') }
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '.' || c == '-' || c == '_' || c == '~' { b.push_byte(c) } else if c == '\\' { b.push_byte('/') } else {
+            b.push_byte('%')
+            b.push_byte(digits.byte((c >> 4).to_u64()))
+            b.push_byte(digits.byte((c & 15).to_u64()))
+        }
+    }
+    b.to_str() ?? ""
+}
+
+priv fn folder_of(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != '/' && path.byte(i - 1) != '\\' { i -= 1 }
+    if i == 0 { "" } else { path[0..i - 1].clone() }
+}
+
+/// The folder of the game a script belongs to: the one that has `assets`.
+priv fn root_of(path: str) -> str needs { std.sys.Fs } {
+    let dir = folder_of(path)
+    for _i in 0..6 {
+        if dir.is_empty() { break }
+        if std.sys.Fs.exists("$dir/assets") ?? false { return dir }
+        dir = folder_of(dir)
+    }
+    ""
+}
+
+priv fn add_name(mut list: Vec<str>, name: str) { if !name.is_empty() && !list.contains(name) { list.push(name.clone()) } }
+
+/// Reads what the project has. Open documents count as they are in the editor.
+priv fn Server.look_around(s: Server, uri: str) -> Project needs { std.sys.Fs } {
+    let p = Project.empty()
+    let path = path_of(uri)
+    let root = root_of(path)
+    for f in ["coin", "jump", "land", "step", "key", "door", "hurt", "stomp", "spring", "win", "lose", "click"] { p.sounds.push(f.clone()) }
+    if root.is_empty() { return p }
+    let here = folder_of(path)
+    for f in engine.files_in(here, engine.SCRIPT_ENDINGS) {
+        if path.ends_with("/$f") || path.ends_with("\\$f") { continue }
+        let text = std.sys.Fs.read_text("$here/$f") ?? ""
+        for d in s.docs { if path_of(d.uri).replace("\\", "/") == "$here/$f".replace("\\", "/") { text = d.text.clone() } }
+        p.scripts.push(Neighbour { file: f.clone(), outline: outline_in(text, engine.tongue_of(f)) })
+    }
+    for f in engine.files_in("$root/levels", [".json"]) {
+        p.scenes.push(engine.level_title(f))
+        let scene = engine.Scene.load("$root/levels/$f") ?? engine.Scene.new()
+        for e in scene.entities {
+            add_name(mut p.objects, e.name)
+            add_name(mut p.tags, e.tag)
+        }
+    }
+    for f in engine.files_in("$root/assets/animations", [".anim"]) { p.clips.push(f[0..f.len() - 5].clone()) }
+    for f in engine.files_in("$root/assets/models", [".glb", ".gltf"]) {
+        let (names, _) = engine.glb_clip_names("$root/assets/models/$f", "$root/assets/models")
+        for n in names { add_name(mut p.clips, n) }
+    }
+    for f in engine.files_in("$root/assets/sounds", [".wav", ".mp3", ".ogg"]) { add_name(mut p.sounds, f[0..f.len() - 4].clone()) }
+    p.textures = engine.files_in("$root/assets/textures", [".png", ".jpg", ".jpeg", ".bmp", ".webp"])
+    p.shaders = engine.files_in("$root/assets/shaders", [".glsl"])
+    for f in p.shaders { for k in engine.parse_shader(std.sys.Fs.read_text("$root/assets/shaders/$f") ?? "").knobs { add_name(mut p.knobs, k.name) } }
+    p
+}
+
+priv fn send(body: str) needs { std.sys.Stdio } {
+    let n = body.len()
+    std.sys.Stdio.write_out(std.bytes.of_str("Content-Length: $n\r\n\r\n$body")) catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn answer(id: str, result: str) needs { std.sys.Stdio } { send("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}") }
+
+priv fn point(text: str, at: u64) -> str {
+    let (line, column) = place_of(text, at)
+    "{\"line\":$line,\"character\":$column}"
+}
+
+priv fn range(text: str, from: u64, to: u64) -> str { "{\"start\":${point(text, from)},\"end\":${point(text, to)}}" }
+
+priv fn page(text: str) -> str { "{\"kind\":\"markdown\",\"value\":${q(text)}}" }
+
+const ABILITIES: str = "{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\"\\\"\"]},\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}},\"serverInfo\":{\"name\":\"Blood engine\",\"version\":\"1\"}}"
+
+priv fn Server.doc(s: Server, uri: str) -> Option<u64> {
+    for i in 0..s.docs.len() { if s.docs[i].uri == uri { return .Some(i) } }
+    .None
+}
+
+/// Keeps the text and tells the editor what is wrong with it.
+priv fn Server.keep(mut s: Server, uri: str, text: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let d = Doc { uri: uri.clone(), text: text.clone(), outline: outline_in(text, engine.tongue_of(path_of(uri))) }
+    if s.doc(uri) is .Some(i) { s.docs[i] = move d } else { s.docs.push(move d) }
+    let .Some(i) = s.doc(uri) else { return }
+    let p = s.look_around(uri)
+    s.helper.scripts = p.script_names()
+    let known = !root_of(path_of(uri)).is_empty()
+    let list = ""
+    for x in s.helper.problems(s.docs[i].outline, p, text, known, path_of(uri)) {
+        let one = "{\"range\":${range(text, x.from, x.to)},\"severity\":${x.weight},\"source\":\"движок\",\"message\":${q(x.text)}}"
+        list = if list.is_empty() { one } else { "$list,$one" }
+    }
+    send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":${q(uri)},\"diagnostics\":[$list]}}")
+}
+
+priv fn offers_json(list: Vec<Offer>) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"isIncomplete\":false,\"items\":[")
+    for i in 0..list.len() {
+        if i > 0 { b.push_byte(',') }
+        let n = i + 10_000
+        b.push_str("{\"label\":${q(list[i].label)},\"kind\":${list[i].kind},\"sortText\":\"$n\"")
+        if !list[i].detail.is_empty() { b.push_str(",\"detail\":${q(list[i].detail)}") }
+        if !list[i].doc.is_empty() { b.push_str(",\"documentation\":${page(list[i].doc)}") }
+        if !list[i].insert.is_empty() { b.push_str(",\"insertText\":${q(list[i].insert)},\"insertTextFormat\":2") }
+        b.push_byte('}')
+    }
+    b.push_str("]}")
+    b.to_str() ?? "null"
+}
+
+priv fn hint_json(h: Hint) -> str {
+    let list = ""
+    for x in h.params {
+        let one = "{\"label\":${q(x.text)},\"documentation\":${q(x.doc)}}"
+        list = if list.is_empty() { one } else { "$list,$one" }
+    }
+    "{\"signatures\":[{\"label\":${q(h.label)},\"documentation\":${page(h.doc)},\"parameters\":[$list]}],\"activeSignature\":0,\"activeParameter\":${h.active}}"
+}
+
+/// Functions, fields and enums for the list in the editor.
+priv fn symbols_json(o: Outline, text: str) -> str {
+    let list = ""
+    for d in o.decls {
+        if d.depth > 0 { continue }
+        let kind: u64 = if d.call { 12 } else { 8 }
+        let r = range(text, d.at, d.at + d.name.len())
+        let one = "{\"name\":${q(d.name)},\"detail\":${q(d.kind)},\"kind\":$kind,\"range\":$r,\"selectionRange\":$r}"
+        list = if list.is_empty() { one } else { "$list,$one" }
+    }
+    "[$list]"
+}
+
+priv fn text_field(c: std.json.Cursor, key: str) -> str {
+    (c.opt_str(key) ?? .None) ?? ""
+}
+
+/// Carries out one message.
+priv fn Server.take(mut s: Server, body: [u8]) needs { std.sys.Fs, std.sys.Stdio } fails { std.json.Bad } {
+    let m = std.json.Cursor.new(body)
+    let method = text_field(m, "method")
+    let id = ""
+    if m.get_field("id")? is .Some(x) { 
+        let raw = std.bytes.Bytes.new()
+        raw.push_bytes(x.raw()?)
+        id = raw.to_str() ?? "null"
+    }
+    if method.is_empty() { return }
+    if method == "initialize" {
+        answer(id, ABILITIES)
+        return
+    }
+    if method == "shutdown" {
+        answer(id, "null")
+        return
+    }
+    if method == "exit" {
+        s.done = true
+        return
+    }
+    let .Some(params) = m.get_field("params")? else {
+        if !id.is_empty() { answer(id, "null") }
+        return
+    }
+    if !method.starts_with("textDocument/") {
+        if !id.is_empty() { answer(id, "null") }
+        return
+    }
+    let td = params.field("textDocument")?
+    let uri = text_field(td, "uri")
+    if method == "textDocument/didOpen" {
+        s.keep(uri, text_field(td, "text"))
+        return
+    }
+    if method == "textDocument/didChange" {
+        let all = params.field("contentChanges")?
+        let last = ""
+        let any = false
+        while all.next_elem()? is .Some(c) {
+            last = text_field(c, "text")
+            any = true
+        }
+        if any { s.keep(uri, last) }
+        return
+    }
+    if method == "textDocument/didClose" {
+        s.docs.retain { d => d.uri != uri }
+        return
+    }
+    if id.is_empty() { return }
+    let .Some(i) = s.doc(uri) else {
+        answer(id, "null")
+        return
+    }
+    if method == "textDocument/documentSymbol" {
+        answer(id, symbols_json(s.docs[i].outline, s.docs[i].text))
+        return
+    }
+    let .Some(where) = params.get_field("position")? else {
+        answer(id, "null")
+        return
+    }
+    let at = offset_at(s.docs[i].text, where.field("line")?.as_u64()?, where.field("character")?.as_u64()?)
+    let p = s.look_around(uri)
+    s.helper.scripts = p.script_names()
+    let result = "null"
+    if method == "textDocument/hover" {
+        if s.helper.hover(s.docs[i].outline, p, at) is .Some((text, w)) {
+            let r = range(s.docs[i].text, s.docs[i].outline.words[w].at, s.docs[i].outline.words[w].end)
+            result = "{\"contents\":${page(text)},\"range\":$r}"
+        }
+    } else if method == "textDocument/completion" {
+        result = offers_json(s.helper.complete(s.docs[i].outline, p, at))
+    } else if method == "textDocument/signatureHelp" {
+        if s.helper.signature(s.docs[i].outline, p, at) is .Some(h) { result = hint_json(h) }
+    } else if method == "textDocument/definition" {
+        if s.helper.definition(s.docs[i].outline, p, at) is .Some((file, to)) {
+            if file.is_empty() { result = "{\"uri\":${q(uri)},\"range\":${range(s.docs[i].text, to, to)}}" } else {
+                let full = "${folder_of(path_of(uri))}/$file"
+                let text = std.sys.Fs.read_text(full) ?? ""
+                result = "{\"uri\":${q(uri_of(full))},\"range\":${range(text, to, to)}}"
+            }
+        }
+    }
+    answer(id, result)
+}
+
+/// The length that a head like `Content-Length: 12` names, and where the message starts.
+priv fn read_head(b: [u8], from: u64) -> Option<(u64, u64)> {
+    let i = from
+    while i + 3 < b.len() {
+        if b[i] == '\r' && b[i + 1] == '\n' && b[i + 2] == '\r' && b[i + 3] == '\n' {
+            let size: u64 = 0
+            let on = false
+            for k in from..i {
+                if b[k] == ':' { on = true } else if b[k] == '\r' {
+                    // Only the first line matters; the other names a kind of text.
+                    break
+                } else if on && b[k] >= '0' && b[k] <= '9' { size = size * 10 + (b[k] - '0').to_u64() }
+            }
+            return .Some((size, i + 4))
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let s = Server { helper: Helper.new(), docs: [] }
+    let b = std.bytes.Bytes.new()
+    while !s.done {
+        let more = std.sys.Stdio.read_in(mut b) catch { std.sys.IoError { .. } => 0 }
+        if more == 0 { return 0 }
+        let from: u64 = 0
+        while read_head(b.view_of(), from) is .Some((size, start)) {
+            if start + size > b.len() { break }
+            s.take(b.view_of()[start..start + size]) catch { std.json.Bad { .. } => {} }
+            from = start + size
+        }
+        if from > 0 {
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(b.view_of()[from..b.len()])
+            b = move rest
+        }
+    }
+    0
+}
+
+test "paths and addresses" {
+    assert path_of("file:///e%3A/vibe/%D0%BA%D0%BE%D1%82/a.cs") == "e:/vibe/кот/a.cs"
+    assert path_of("file:///home/a.cs") == "/home/a.cs"
+    assert uri_of("e:/vibe/кот/a.cs") == "file:///e%3A/vibe/%D0%BA%D0%BE%D1%82/a.cs"
+}

@@ -1,0 +1,442 @@
+/// The list of objects as a tree, choosing several, and groups.
+namespace editor
+
+const ROW: f32 = 24.0
+
+/// All chosen objects, the main one first.
+pub fn Editor.chosen(e: Editor) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if e.selected is .Some(i) { if i < e.scene.entities.len() { out.push(i) } }
+    for i in e.also { if i < e.scene.entities.len() && !out.contains(i) { out.push(i) } }
+    out
+}
+
+/// The chosen ones that do not stand under another chosen one.
+pub fn Editor.chosen_roots(e: Editor) -> Vec<u64> {
+    let all = e.chosen()
+    let out: Vec<u64> = []
+    for i in all {
+        let inner = false
+        for k in all { if k != i && e.scene.holds(k, i) { inner = true } }
+        if !inner { out.push(i) }
+    }
+    out
+}
+
+pub fn Editor.choose_none(mut e: Editor) {
+    e.selected = .None
+    e.also = []
+}
+
+pub fn Editor.choose_all(mut e: Editor) {
+    e.choose_none()
+    for i in 0..e.scene.entities.len() { e.also.push(i) }
+    if !e.also.is_empty() { e.selected = .Some(e.also[0]) }
+}
+
+/// Adds an object to the chosen ones, or takes it out.
+pub fn Editor.choose_more(mut e: Editor, i: u64) {
+    let all = e.chosen()
+    if all.contains(i) {
+        let rest: Vec<u64> = []
+        for k in all { if k != i { rest.push(k) } }
+        e.selected = if rest.is_empty() { .None } else { .Some(rest[0]) }
+        e.also = move rest
+        return
+    }
+    e.also = all
+    e.selected = .Some(i)
+}
+
+/// A click in the view means the outer group first, and what is inside at the next click.
+pub fn Editor.group_first(e: Editor, hit: u64) -> u64 {
+    let chain: Vec<u64> = [hit]
+    let k = e.scene.entities[hit].parent
+    while k >= 0 {
+        if e.scene.entities[k.to_u64()].shape is .Group { chain.push(k.to_u64()) }
+        k = e.scene.entities[k.to_u64()].parent
+    }
+    if e.selected is .Some(now) {
+        for n in 0..chain.len() { if chain[n] == now { return chain[if n > 0 { n - 1 } else { 0 }] } }
+        // A neighbour of the chosen part is reached at once.
+        let up = e.scene.entities[now].parent
+        for n in 0..chain.len() { if up >= 0 && chain[n] == up.to_u64() && n > 0 { return chain[n - 1] } }
+    }
+    chain[chain.len() - 1]
+}
+
+pub fn Editor.in_group(e: Editor) -> bool {
+    for i in e.chosen() { if e.scene.entities[i].parent >= 0 { return true } }
+    false
+}
+
+pub fn Editor.can_ungroup(e: Editor) -> bool {
+    for i in e.chosen() { if !e.scene.children(i).is_empty() { return true } }
+    false
+}
+
+/// Puts the chosen objects into a new group.
+pub fn Editor.group(mut e: Editor) {
+    let roots = e.chosen_roots()
+    if roots.is_empty() { return }
+    let n = e.next_number()
+    let g = engine.Entity.fresh("Группа $n", .Group, e.scene.entities[roots[0]].position, e.scene.flat())
+    g.parent = e.scene.entities[roots[0]].parent
+    let least = g.position
+    let most = g.position
+    for i in roots {
+        let p = e.scene.entities[i].position
+        least = engine.vec3(std.f32.min(least.x, p.x), std.f32.min(least.y, p.y), std.f32.min(least.z, p.z))
+        most = engine.vec3(std.f32.max(most.x, p.x), std.f32.max(most.y, p.y), std.f32.max(most.z, p.z))
+    }
+    g.position = least.add(most).scale(0.5)
+    e.scene.entities.push(move g)
+    let at = e.scene.entities.len() - 1
+    for i in roots { e.scene.entities[i].parent = at.to_i32() }
+    e.selected = .Some(at)
+    e.also = []
+}
+
+/// Lets the members of the chosen groups go. Groups disappear; other parents stay.
+pub fn Editor.ungroup(mut e: Editor) {
+    let gone: Vec<u64> = []
+    let free: Vec<u64> = []
+    for i in e.chosen() {
+        for k in e.scene.children(i) {
+            if !(e.scene.entities[i].shape is .Group) { e.scene.entities[k].parent = e.scene.entities[i].parent }
+            free.push(k)
+        }
+        if e.scene.entities[i].shape is .Group { gone.push(i) }
+    }
+    if free.is_empty() { return }
+    let shift: Vec<u64> = []
+    for k in free {
+        if gone.contains(k) { continue }
+        let less: u64 = 0
+        for g in gone { if g < k { less += 1 } }
+        shift.push(k - less)
+    }
+    e.scene.take_out(gone)
+    e.selected = if shift.is_empty() { .None } else { .Some(shift[0]) }
+    e.also = move shift
+}
+
+/// Puts the chosen objects under another one, or at the top level.
+pub fn Editor.move_under(mut e: Editor, parent: Option<u64>) {
+    for i in e.chosen_roots() {
+        if parent is .Some(p) {
+            if e.scene.holds(i, p) { continue }
+            e.scene.entities[i].parent = p.to_i32()
+            e.scene.entities[p].folded = false
+        } else { e.scene.entities[i].parent = -1 }
+    }
+}
+
+/// The chosen objects with everything under them; parents are places in this list.
+pub fn Editor.taken(e: Editor) -> Vec<engine.Entity> {
+    let from: Vec<u64> = []
+    for i in e.chosen_roots() {
+        from.push(i)
+        for k in e.scene.offspring(i) { from.push(k) }
+    }
+    let out: Vec<engine.Entity> = []
+    for i in from {
+        let x = e.scene.entities[i].clone()
+        let up: i32 = -1
+        for n in 0..from.len() { if x.parent == from[n].to_i32() { up = n.to_i32() } }
+        x.parent = up
+        out.push(move x)
+    }
+    out
+}
+
+/// "Куб 12" is a "Куб".
+priv fn without_number(name: str) -> str {
+    let n = name.len()
+    while n > 0 && name.byte(n - 1) >= '0' && name.byte(n - 1) <= '9' { n -= 1 }
+    if n == name.len() || n == 0 || name.byte(n - 1) != ' ' { return name.clone() }
+    name[0..n - 1].clone()
+}
+
+/// Adds a taken family to the scene, moved by a step, and chooses its roots.
+pub fn Editor.put_family(mut e: Editor, family: Vec<engine.Entity>, step: engine.Vec3, parents: Vec<i32>) {
+    let base = e.scene.entities.len()
+    let roots: Vec<u64> = []
+    for n in 0..family.len() {
+        let x = family[n].clone()
+        x.position = x.position.add(step)
+        if x.parent >= 0 { x.parent += base.to_i32() } else {
+            let title = without_number(x.name)
+            if title.is_empty() { title = shape_title(x.shape, e.scene.flat()) }
+            let k = e.next_number()
+            // Names of parts stay, since scripts and animations look for them.
+            x.name = "$title $k"
+            if roots.len() < parents.len() { x.parent = parents[roots.len()] }
+            roots.push(base + n)
+        }
+        e.scene.entities.push(move x)
+    }
+    if roots.is_empty() { return }
+    e.selected = .Some(roots[0])
+    e.also = move roots
+}
+
+pub fn Editor.take_copy(mut e: Editor) {
+    let family = e.taken()
+    if family.is_empty() { return }
+    let n = family.len()
+    e.pocket = move family
+    e.say("Скопировано объектов: $n")
+}
+
+pub fn Editor.paste(mut e: Editor) {
+    if e.pocket.is_empty() { return }
+    e.put_family(e.pocket.clone(), engine.vec3(1.0, 0.0, 0.0), [])
+}
+
+pub fn Editor.duplicate(mut e: Editor) {
+    let parents: Vec<i32> = []
+    for i in e.chosen_roots() { parents.push(e.scene.entities[i].parent) }
+    e.put_family(e.taken(), engine.vec3(1.0, 0.0, 0.0), parents)
+}
+
+/// Deletes the chosen objects with everything under them.
+pub fn Editor.delete(mut e: Editor) {
+    let all = e.chosen()
+    if all.is_empty() { return }
+    for i in e.chosen() { for k in e.scene.offspring(i) { if !all.contains(k) { all.push(k) } } }
+    e.scene.take_out(all)
+    e.choose_none()
+    e.drag = .None
+}
+
+/// After the chosen object left the pose `was`: its children and the others that are chosen follow.
+pub fn Editor.spread(mut e: Editor, i: u64, was: engine.Pose) {
+    let now = e.scene.entities[i].pose()
+    if now == was { return }
+    let all: Vec<u64> = e.scene.offspring(i)
+    for k in e.chosen_roots() {
+        if k == i || e.scene.holds(k, i) || all.contains(k) { continue }
+        all.push(k)
+        for c in e.scene.offspring(k) { all.push(c) }
+    }
+    if all.is_empty() { return }
+    // While the button is down, everything is counted from the start of the movement.
+    let poses: Vec<engine.Pose> = []
+    let from = was
+    let exact = false
+    if e.before is .Some(b) {
+        if b.entities.len() == e.scene.entities.len() {
+            exact = true
+            from = b.entities[i].pose()
+            for k in all { poses.push(b.entities[k].pose()) }
+        }
+    }
+    if !exact { for k in all { poses.push(e.scene.entities[k].pose()) } }
+    for n in 0..all.len() {
+        let old = e.scene.entities[all[n]].pose()
+        e.scene.entities[all[n]].take_pose(old, poses[n].carried(from, now))
+    }
+}
+
+/// Objects in the order of the tree, with their depth. Folded groups hide their members.
+priv fn rows_of(s: engine.Scene) -> Vec<(u64, u64)> {
+    let n = s.entities.len()
+    let first: Vec<i32> = []
+    let next: Vec<i32> = []
+    for _i in 0..n {
+        first.push(-1)
+        next.push(-1)
+    }
+    let top: i32 = -1
+    let k = n
+    while k > 0 {
+        k -= 1
+        let p = s.entities[k].parent
+        if p >= 0 {
+            next[k] = first[p.to_u64()]
+            first[p.to_u64()] = k.to_i32()
+        } else {
+            next[k] = top
+            top = k.to_i32()
+        }
+    }
+    let out: Vec<(u64, u64)> = []
+    let way: Vec<i32> = [top]
+    while !way.is_empty() {
+        let d = way.len() - 1
+        let at = way[d]
+        if at < 0 {
+            way.truncate(d)
+            continue
+        }
+        let i = at.to_u64()
+        out.push((i, d))
+        way[d] = next[i]
+        if first[i] >= 0 && !s.entities[i].folded { way.push(first[i]) }
+    }
+    out
+}
+
+/// The field over the list.
+pub const SEARCH: u64 = 990
+
+/// Objects whose name, tag, script, model or picture has the words being looked for.
+priv fn Editor.found(e: Editor) -> Vec<(u64, u64)> {
+    let words = engine.recased(e.search, false)
+    let out: Vec<(u64, u64)> = []
+    for i in 0..e.scene.entities.len() {
+        let x = "${e.scene.entities[i].name} ${e.scene.entities[i].tag} ${e.scene.entities[i].script} ${e.scene.entities[i].texture}"
+        if e.scene.entities[i].shape is .Model { x = "$x ${e.scene.entities[i].model}" }
+        if engine.recased(x, false).contains(words.trim()) { out.push((i, 0)) }
+    }
+    out
+}
+
+/// The panel on the left. `right` is a press of the right button.
+pub fn Editor.object_list(mut e: Editor, mut u: engine.Ui, wheel: i32, more: bool, range: bool, right: bool) {
+    let wide = e.left()
+    let top = e.top()
+    let bottom = e.bottom(u)
+    if wide <= 0.0 { return }
+    u.rect(0.0, top, wide, bottom - top, engine.PANEL)
+    u.rect(wide - 1.0, top, 1.0, bottom - top, engine.LINE)
+    let rows = if e.search.is_empty() { rows_of(e.scene) } else { e.found() }
+    let count = e.scene.entities.len()
+    e.search = u.field(SEARCH, 6.0, top + 4.0, if e.search.is_empty() { wide - 14.0 } else { wide - 42.0 }, e.search)
+    if e.search.is_empty() && u.typing != SEARCH { u.text(14.0, top + 6.0, "Поиск, объектов: $count", engine.DIM) }
+    if !e.search.is_empty() && u.button(wide - 32.0, top + 4.0, 24.0, "x", false) {
+        e.search = ""
+        u.typing = 0
+    }
+    let y0 = top + 32.0
+    let visible = std.f32.max((bottom - y0) / ROW, 1.0).to_u64()
+    let last = if rows.len() > visible { rows.len() - visible } else { 0 }
+    let inside = u.over(0.0, top, wide - 4.0, bottom - top)
+    if inside {
+        if wheel > 0 { e.list_scroll -= std.num.min(e.list_scroll, 3) }
+        if wheel < 0 { e.list_scroll += 3 }
+    }
+    e.list_scroll = std.num.min(e.list_scroll, last)
+    let chosen = e.chosen()
+    let over_row: Option<u64> = .None
+    for row in 0..std.num.min(visible, rows.len() - e.list_scroll) {
+        let (i, depth) = rows[row + e.list_scroll]
+        let y = y0 + row.to_f32() * ROW
+        let x = 8.0 + std.num.min(depth, 12).to_f32() * 14.0
+        let hover = u.over(0.0, y, wide - 4.0, ROW)
+        if hover { over_row = .Some(i) }
+        if chosen.contains(i) {
+            u.box(4.0, y, wide - 8.0, ROW, 4.0, if e.selected == .Some(i) { engine.gray(0.20) } else { engine.gray(0.145) }, if e.selected == .Some(i) { engine.gray(0.28) } else { engine.gray(0.145) })
+        } else if hover && u.active == 0 { u.rect(4.0, y, wide - 8.0, ROW, engine.HOVER) }
+        let parent = !e.scene.children(i).is_empty()
+        if parent {
+            // A small arrow folds the group.
+            let folded = e.scene.entities[i].folded
+            let a = engine.Point { x: x + 3.0, y: y + 8.0 }
+            let b = if folded { engine.Point { x: x + 8.0, y: y + 12.0 } } else { engine.Point { x: x + 7.0, y: y + 15.0 } }
+            let c = if folded { engine.Point { x: x + 3.0, y: y + 16.0 } } else { engine.Point { x: x + 11.0, y: y + 8.0 } }
+            u.line(a, b, 2.0, engine.TEXT)
+            u.line(b, c, 2.0, engine.TEXT)
+            if u.pressed && u.active == 0 && u.over(x - 2.0, y, 16.0, ROW) {
+                u.active = 1
+                e.scene.entities[i].folded = !folded
+                continue
+            }
+        }
+        let c = e.scene.entities[i].color
+        let shown = e.scene.shown(i)
+        if e.scene.entities[i].shape is .Group {
+            u.rect(x + 15.0, y + 8.0, 5.0, 3.0, engine.gray(0.7))
+            u.rect(x + 15.0, y + 10.0, 11.0, 7.0, engine.gray(0.7))
+        } else { u.box(x + 16.0, y + 7.0, 10.0, 10.0, 2.5, engine.Rgba { r: c.x, g: c.y, b: c.z }, engine.gray(0.30)) }
+        // The lock and the eye stand at the end of the row.
+        let locked = e.scene.entities[i].locked
+        let unseen = e.scene.entities[i].unseen
+        let signs = hover || locked || unseen
+        if signs {
+            let ink = engine.gray(0.62)
+            let faint = engine.gray(0.34)
+            let clear = engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+            let lx = wide - 48.0
+            let ex = wide - 28.0
+            if hover || locked {
+                let c = if locked { engine.Rgba { r: 1.0, g: 0.72, b: 0.20 } } else if u.over(lx - 3.0, y, 18.0, ROW) { ink } else { faint }
+                u.box(lx + 2.0, y + 6.0, 7.0, 9.0, 3.0, clear, c)
+                u.rect(lx, y + 11.0, 11.0, 7.0, c)
+            }
+            if hover || unseen {
+                let c = if unseen { engine.Rgba { r: 1.0, g: 0.72, b: 0.20 } } else if u.over(ex - 3.0, y, 20.0, ROW) { ink } else { faint }
+                u.box(ex, y + 8.0, 14.0, 9.0, 4.5, clear, c)
+                u.rect(ex + 5.5, y + 11.0, 3.0, 3.0, c)
+                if unseen { u.line(engine.Point { x: ex, y: y + 18.0 }, engine.Point { x: ex + 14.0, y: y + 6.0 }, 1.5, c) }
+            }
+            if hover && u.pressed && u.active == 0 && u.mouse_x > lx - 4.0 {
+                u.active = 1
+                if u.mouse_x > ex - 4.0 { e.toggle_unseen(i) } else { e.toggle_lock(i) }
+                u.pressed = false
+            }
+        }
+        let name = short_name(e.scene.entities[i].name, std.f32.max((wide - x - (if signs { 86.0 } else { 42.0 })) / 8.0, 3.0).to_u64())
+        u.text(x + 32.0, y + 2.0, name, if e.scene.is_template(i) { engine.gray(0.62) } else if shown && !e.scene.unseen(i) { engine.TEXT } else { engine.gray(0.38) })
+        if hover && u.pressed && u.active == 0 {
+            u.active = LIST_DRAG
+            e.row_y = u.mouse_y
+            e.row_was = e.selected
+            e.row_also = e.also.clone()
+            if range && !(e.selected is .None) {
+                // Everything between the chosen row and this one.
+                let from = row + e.list_scroll
+                let to = from
+                for n in 0..rows.len() { if e.selected == .Some(rows[n].0) { to = n } }
+                e.also = []
+                for n in std.num.min(from, to)..std.num.max(from, to) + 1 { e.also.push(rows[n].0) }
+            } else if more { e.choose_more(i) } else if !chosen.contains(i) || !(e.picking is .None) { e.choose(.Some(i)) }
+        }
+        if hover && right {
+            if !chosen.contains(i) { e.choose(.Some(i)) }
+            e.menu = .Context
+            e.menu_x = u.mouse_x
+            e.menu_y = u.mouse_y
+        }
+    }
+    // Rows can be dragged into groups.
+    if u.active != LIST_DRAG && e.taken is .None { e.tow = .None }
+    if u.active == LIST_DRAG {
+        let far = std.f32.abs(u.mouse_y - e.row_y) > 8.0
+        // Out of the list with it: the panel on the right shows what it showed before, so that it can go into a field there.
+        if e.tow is .None && u.mouse_x > wide + 6.0 && u.down && e.also.is_empty() {
+            if e.selected is .Some(i) {
+                if e.row_was is .Some(before) {
+                    if before != i {
+                        e.tow = .Some(i)
+                        e.selected = .Some(before)
+                        e.also = e.row_also.clone()
+                    }
+                }
+            }
+        } else if e.tow is .Some(i) {
+            if inside {
+                e.tow = .None
+                e.selected = .Some(i)
+                e.also = []
+            }
+        }
+        if e.tow is .None && far && u.down {
+            let n = chosen.len()
+            u.box(u.mouse_x + 12.0, u.mouse_y + 4.0, 150.0, 24.0, 5.0, engine.HOVER, engine.BRIGHT_EDGE)
+            u.text(u.mouse_x + 18.0, u.mouse_y + 6.0, if over_row is .None { "Вынести: $n" } else { "Положить: $n" }, engine.TEXT)
+            if over_row is .Some(i) { if !chosen.contains(i) { u.rect(4.0, u.mouse_y - std.f32.rem_euclid(u.mouse_y - y0, ROW) + ROW - 2.0, wide - 8.0, 2.0, engine.Rgba { r: 1.0, g: 0.72, b: 0.20 }) } }
+        }
+        if u.released {
+            if far && inside {
+                if over_row is .Some(i) { if !chosen.contains(i) { e.move_under(.Some(i)) } } else { e.move_under(.None) }
+            } else if !far && !more && !range && chosen.len() > 1 {
+                // A plain click on one of many leaves only that one.
+                if over_row is .Some(i) { e.choose(.Some(i)) }
+            }
+        }
+    } else if inside && u.pressed && u.active == 0 && over_row is .None && u.mouse_y > y0 { e.choose_none() }
+}
+
+pub const LIST_DRAG: u64 = 5000

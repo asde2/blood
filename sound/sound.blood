@@ -1,0 +1,179 @@
+/// Playing samples, and reading them from .wav files.
+namespace sound
+
+/// The mixer in `mixer.c`. Without a sound device every call does nothing.
+pub extern service Mixer {
+    pub fn open() -> i32 = "bsound_open";
+    pub fn load(data: [i16], channels: i32, rate: i32) -> i32 = "bsound_load";
+    pub fn play(sample: i32, volume: f32, repeat: i32) -> i32 = "bsound_play";
+    pub fn volume(voice: i32, volume: f32) = "bsound_volume";
+    pub fn pitch(voice: i32, pitch: f32) = "bsound_pitch";
+    pub fn stop(voice: i32) = "bsound_stop";
+    pub fn close() = "bsound_close";
+    /// Where it is heard, -1 left to 1 right, and how much of its high tones is left.
+    pub fn pan(voice: i32, pan: f32, low: f32) = "bsound_pan";
+    pub fn at(voice: i32) -> f64 = "bsound_at";
+    pub fn seek(voice: i32, frame: f64) = "bsound_seek";
+    pub fn change(sample: i32, data: [i16], channels: i32, rate: i32) = "bsound_change";
+    pub fn space(room: f32, size: f32, soft: f32, clear: f32) = "bsound_space";
+    pub fn listen() -> i32 = "bsound_listen";
+    pub fn heard(mut out: [i16]) -> i32 = "bsound_heard";
+    pub fn deaf() = "bsound_deaf";
+}
+
+/// Readers of packed sound in `decode.c`.
+pub extern service Decoder {
+    pub fn decode(data: [u8]) -> u64 = "bsound_decode";
+    pub fn channels() -> i32 = "bsound_decoded_channels";
+    pub fn rate() -> i32 = "bsound_decoded_rate";
+    pub fn take(mut out: [i16]) = "bsound_decoded";
+}
+
+pub const SOUND_ENDS: [str; 3] = [".wav", ".ogg", ".mp3"]
+
+/// Reads a sound file of any kind the engine knows, by what is in it.
+pub fn read_sound(b: Vec<u8>) -> Clip needs { Decoder } fails { WavError } {
+    if b.len() > 12 && tag(b, 0, "RIFF") { return parse_wav(b)? }
+    let n = Decoder.decode(b)
+    if n == 0 { fail WavError.NotWav }
+    let channels = Decoder.channels().to_u32()
+    let rate = Decoder.rate().to_u32()
+    let samples: Vec<i16> = Vec.with_capacity(n)
+    for _i in 0..n { samples.push(0) }
+    Decoder.take(mut samples)
+    Clip { samples, channels, rate }
+}
+
+priv fn put(mut out: Vec<u8>, v: u64, size: u64) { for k in 0..size { out.push(((v >> (8 * k)) & 255).to_u8()) } }
+
+priv fn word(mut out: Vec<u8>, text: str) { for k in 0..text.len() { out.push(text.byte(k)) } }
+
+/// A .wav file of 16 bits.
+pub fn write_wav(c: Clip) -> Vec<u8> {
+    let size = c.samples.len() * 2
+    let b: Vec<u8> = Vec.with_capacity(size + 44)
+    word(mut b, "RIFF")
+    put(mut b, 36 + size, 4)
+    word(mut b, "WAVEfmt ")
+    put(mut b, 16, 4)
+    put(mut b, 1, 2)
+    put(mut b, c.channels.to_u64(), 2)
+    put(mut b, c.rate.to_u64(), 4)
+    put(mut b, (c.rate * c.channels * 2).to_u64(), 4)
+    put(mut b, (c.channels * 2).to_u64(), 2)
+    put(mut b, 16, 2)
+    word(mut b, "data")
+    put(mut b, size, 4)
+    for s in c.samples {
+        let v = if s < 0 { (s.to_i32() + 65536).to_u32() } else { s.to_u32() }
+        b.push((v & 255).to_u8())
+        b.push((v >> 8).to_u8())
+    }
+    b
+}
+
+pub struct Clip {
+    pub samples: Vec<i16>
+    pub channels: u32
+    pub rate: u32
+}
+
+pub enum WavError {
+    NotWav
+    /// Only plain sound with one or two channels.
+    Unsupported
+}
+
+priv fn little(b: [u8], at: u64, size: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..size { v += b[at + i].to_u64() << (8 * i) }
+    v
+}
+
+priv fn tag(b: [u8], at: u64, text: str) -> bool {
+    for i in 0..4 {
+        if b[at + i] != text.byte(i) { return false }
+    }
+    true
+}
+
+pub fn parse_wav(b: [u8]) -> Clip fails { WavError } {
+    if b.len() < 12 || !tag(b, 0, "RIFF") || !tag(b, 8, "WAVE") { fail WavError.NotWav }
+    let at: u64 = 12
+    let channels: u64 = 0
+    let rate: u64 = 0
+    let bits: u64 = 0
+    let real = false
+    while at + 8 <= b.len() {
+        let size = little(b, at + 4, 4)
+        let body = at + 8
+        if tag(b, at, "fmt ") && size >= 16 && body + 16 <= b.len() {
+            let kind = little(b, body, 2)
+            channels = little(b, body + 2, 2)
+            rate = little(b, body + 4, 4)
+            bits = little(b, body + 14, 2)
+            // 3 is numbers with a point.
+            if kind != 1 && kind != 3 && kind != 0xFFFE { fail WavError.Unsupported }
+            real = kind == 3 || (kind == 0xFFFE && size >= 40 && body + 26 <= b.len() && little(b, body + 24, 2) == 3)
+        }
+        if tag(b, at, "data") {
+            if channels < 1 || channels > 2 || (bits != 8 && bits != 16 && bits != 24 && bits != 32) || (real && bits != 32) || rate < 1000 || rate > 400000 { fail WavError.Unsupported }
+            let end = std.num.min(body + size, b.len())
+            let out: Vec<i16> = []
+            let step = bits / 8
+            let i = body
+            while i + step <= end {
+                if real {
+                    let v = std.f32.from_bits(little(b, i, 4).to_u32())
+                    out.push((std.f32.clamp(if v == v { v } else { 0.0 }, -1.0, 1.0) * 32767.0).to_i16())
+                } else if bits > 16 {
+                    let v = little(b, i + step - 2, 2).to_i64()
+                    out.push((if v >= 32768 { v - 65536 } else { v }).to_i16())
+                } else if bits == 16 {
+                    let v = little(b, i, 2).to_i64()
+                    out.push((if v >= 32768 { v - 65536 } else { v }).to_i16())
+                } else {
+                    out.push(((b[i].to_i64() - 128) * 256).to_i16())
+                }
+                i += step
+            }
+            return Clip { samples: out, channels: channels.to_u32(), rate: rate.to_u32() }
+        }
+        at = body + size + size % 2
+    }
+    fail WavError.NotWav
+}
+
+test "a small wav file is read" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(0)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(2)
+    b.push_u32_le(22050)
+    b.push_u32_le(88200)
+    b.push_u16_le(4)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(8)
+    for v in [1u16, 65535, 32767, 32768] { b.push_u16_le(v) }
+    let c = parse_wav(b)?
+    assert c.channels == 2 && c.rate == 22050
+    assert c.samples[1] == -1 && c.samples[2] == 32767 && c.samples[3] == -32768
+}
+
+test "other files are refused" {
+    let refused = false
+    let _ = parse_wav([1, 2, 3]) catch { WavError.NotWav => { refused = true
+        Clip { samples: [], channels: 1, rate: 1 } }
+        WavError.Unsupported => Clip { samples: [], channels: 1, rate: 1 } }
+    assert refused
+}
+
+test "a sound comes back from its own file" {
+    let c = Clip { samples: [0, 1, -1, 32767, -32768, 1200], channels: 2, rate: 44100 }
+    let d = parse_wav(write_wav(c))?
+    assert d.samples == c.samples && d.channels == 2 && d.rate == 44100
+}

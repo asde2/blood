@@ -1,0 +1,64 @@
+/// Materials of nodes.
+namespace engine
+
+test "every kind of node is well described" {
+    let kinds = node_kinds()
+    assert kinds.len() > 55
+    for k in kinds {
+        assert k.outs.len() == k.outcome.len() || k.key == OUT_NODE
+        assert !k.title.is_empty() && !k.help.is_empty()
+        for i in k.inputs {
+            let used = k.key == OUT_NODE || k.body.contains("{${i.name}}")
+            for o in k.outcome { used = used || o.contains("{${i.name}}") }
+            assert used
+        }
+    }
+}
+
+test "nodes become a shader" {
+    let kinds = node_kinds()
+    for (name, text) in READY_GRAPHS {
+        let g = read_graph(text, kinds)
+        assert g.nodes.len() > 1 && g.wires.len() >= 1
+        let m = g.shader(kinds, .None)
+        assert m.error.is_empty()
+        let s = parse_shader(m.text)
+        assert s.has_surface && s.knobs.len() == m.knobs.len()
+        assert s.has_vertex == (name == "Вода")
+        // A look at one node.
+        assert g.shader(kinds, .Some((g.nodes[0].id, 0))).text.contains("s.glow")
+    }
+    // A number that takes part in colors becomes three numbers.
+    let g = read_graph("n 1 number 0 0 v=0.25\nn 2 color 0 0 v=1 0 0\nn 3 mul 0 0\nn 9 out 0 0\nw 1.0 3.0\nw 2.0 3.1\nw 3.0 9.0\nw 3.0 9.1", kinds)
+    g.nodes[0].name = "Сила цвета"
+    let m = g.shader(kinds, .None)
+    assert m.text.contains("uniform float Sila_tsveta") || m.text.contains("uniform float Sila_cveta")
+    assert m.text.contains("vec3 n3_0") && m.text.contains("s.shine = dot(n3_0")
+    // Circles are refused.
+    assert !g.join(Wire { from: 3, out: 0, to: 1, input: 0 })
+    assert !g.join(Wire { from: 3, out: 0, to: 3, input: 0 })
+}
+
+test "pictures of a set find each other" {
+    let files: Vec<str> = ["Bricks01_Color.jpg", "Bricks01_NormalDX.jpg", "Bricks01_NormalGL.jpg", "Bricks01_Roughness.jpg", "Bricks01_AmbientOcclusion.jpg", "Bricks01_Displacement.jpg", "Bricks02_Roughness.jpg", "cat.png"]
+    let m = Material { texture: "Bricks01_Color.jpg" }
+    assert m.find_maps(files) == 5
+    assert m.maps.normal == "Bricks01_NormalGL.jpg" && !m.maps.flip && m.maps.rough == "Bricks01_Roughness.jpg" && m.maps.height == "Bricks01_Displacement.jpg" && m.maps.open == "Bricks01_AmbientOcclusion.jpg"
+    assert Maps {}.shader() is .None
+    m.maps.covers.push(Cover {})
+    m.maps.three_sides = true
+    m.maps.sway = 1.0
+    let made = m.maps.shader() ?? Made { text: "", knobs: [], error: "", bad: 0 }
+    let s = parse_shader(made.text)
+    assert s.has_surface && s.has_vertex && s.knobs.len() == made.knobs.len()
+}
+
+test "relief is made from a picture" {
+    let p: Vec<u8> = []
+    for _y in 0..4 { for x in 0..4u64 { for _c in 0..3 { p.push(if x < 2 { 40 } else { 220 }) }
+        p.push(255) } }
+    let (n, r, h) = maps_of(image.Image { w: 4, h: 4, pixels: p })
+    // The step up to the right leans to the left.
+    assert n.pixels[4 * 1] < 110 && n.pixels[4 * 1 + 2] > 128
+    assert r.pixels[0] > r.pixels[8] && h.pixels[0] < h.pixels[8]
+}

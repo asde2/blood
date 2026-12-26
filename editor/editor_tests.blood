@@ -1,0 +1,279 @@
+namespace editor
+
+priv fn same(a: engine.Vec3, b: engine.Vec3) -> bool { a.sub(b).length() < 0.01 }
+
+/// A camera at (0, 5, 10) looking at the origin, and rays through a 1000 x 800 window.
+priv fn camera() -> engine.Camera {
+    engine.Camera { position: engine.vec3(0.0, 5.0, 10.0), yaw: 0.0, pitch: -0.4636 }
+}
+
+priv fn projector() -> Projector {
+    Projector { matrix: camera().view_projection(1000, 800), width: 1000.0, height: 800.0 }
+}
+
+priv fn ray_to(p: engine.Vec3) -> engine.Ray {
+    let c = camera().position
+    engine.Ray { origin: c, dir: p.sub(c).normalized() }
+}
+
+priv fn cube() -> engine.Entity {
+    engine.Entity {
+        name: "Куб 1", shape: .Cube
+        position: engine.vec3(0.0, 0.0, 0.0), rotation: engine.vec3(0.0, 0.0, 0.0)
+        scale: engine.vec3(1.0, 1.0, 1.0), color: engine.vec3(1.0, 1.0, 1.0)
+    }
+}
+
+priv fn dragged(tool: Tool, handle: Handle, from: engine.Vec3, to: engine.Vec3, snapped: bool) -> engine.Entity {
+    let e = cube()
+    let d = Drag { tool, handle, start: cube(), ray: ray_to(from), mouse_x: 0.0 }
+    d.apply(mut e, ray_to(to), 0.0, snapped)
+    e
+}
+
+test "moving along each axis follows the mouse" {
+    assert same(dragged(.Move, .Axis(0), engine.vec3(1.0, 0.0, 0.0), engine.vec3(3.0, 0.0, 0.0), false).position, engine.vec3(2.0, 0.0, 0.0))
+    assert same(dragged(.Move, .Axis(1), engine.vec3(0.0, 1.0, 0.0), engine.vec3(0.0, 2.5, 0.0), false).position, engine.vec3(0.0, 1.5, 0.0))
+    assert same(dragged(.Move, .Axis(2), engine.vec3(0.0, 0.0, 1.0), engine.vec3(0.0, 0.0, -2.0), false).position, engine.vec3(0.0, 0.0, -3.0))
+}
+
+test "the centre handle moves over the ground and snaps" {
+    let free = dragged(.Move, .Center, engine.vec3(0.0, 0.0, 0.0), engine.vec3(1.3, 0.0, -2.2), false)
+    assert same(free.position, engine.vec3(1.3, 0.0, -2.2))
+    let grid = dragged(.Move, .Center, engine.vec3(0.0, 0.0, 0.0), engine.vec3(1.3, 0.0, -2.2), true)
+    assert same(grid.position, engine.vec3(1.5, 0.0, -2.0))
+}
+
+test "scaling an axis is proportional and never reaches zero" {
+    assert same(dragged(.Scale, .Axis(0), engine.vec3(1.0, 0.0, 0.0), engine.vec3(2.0, 0.0, 0.0), false).scale, engine.vec3(2.0, 1.0, 1.0))
+    let tiny = dragged(.Scale, .Axis(0), engine.vec3(1.0, 0.0, 0.0), engine.vec3(-3.0, 0.0, 0.0), false)
+    assert tiny.scale.x == engine.MIN_SCALE
+}
+
+test "a ring turns the object with the mouse" {
+    let e = dragged(.Rotate, .Axis(1), engine.vec3(0.0, 0.0, 1.0), engine.vec3(1.0, 0.0, 0.0), false)
+    assert same(e.rotation, engine.vec3(0.0, 90.0, 0.0))
+    assert same(e.orientation().point(engine.vec3(0.0, 0.0, 1.0)), engine.vec3(1.0, 0.0, 0.0))
+}
+
+test "rings match the stored angles when the object is already turned" {
+    let e = cube()
+    e.rotation = engine.vec3(30.0, 40.0, 50.0)
+    let axes = handle_axes(.Rotate, e)
+    for i in 0..3 {
+        let more = e.clone()
+        let by = 0.1
+        more.rotation = nudge(e.rotation, i, component(e.rotation, i) + by)
+        // Points on the turning axis must not move.
+        let local = engine.vec3(e.orientation().axis(0).dot(axes[i]), e.orientation().axis(1).dot(axes[i]), e.orientation().axis(2).dot(axes[i]))
+        assert more.orientation().point(local).sub(axes[i]).length() < 0.0005
+    }
+}
+
+test "angles wrap" {
+    assert std.f32.abs(wrap_degrees(190.0) + 170.0) < 0.001
+    assert std.f32.abs(wrap_degrees(-190.0) - 170.0) < 0.001
+}
+
+test "the mouse finds handles on the screen" {
+    let p = projector()
+    let .Some(center) = p.point(engine.vec3(0.0, 0.0, 0.0)) else { return }
+    assert hovered_handle(p, camera(), .Move, cube(), center) == .Some(.Center)
+    let .Some(right) = p.point(engine.vec3(1.0, 0.0, 0.0)) else { return }
+    assert hovered_handle(p, camera(), .Move, cube(), right) == .Some(.Axis(0))
+    assert hovered_handle(p, camera(), .Move, cube(), engine.Point { x: 5.0, y: 5.0 }) == .None
+}
+
+test "add, copy, delete, undo and redo" {
+    let e = Editor.new(engine.Scene.new())
+    let empty = e.scene.clone()
+    e.add(.Sphere)
+    e.commit(empty.clone())
+    assert e.scene.entities[0].name == "Шар 1"
+    let one = e.scene.clone()
+    e.duplicate()
+    e.commit(one.clone())
+    assert e.scene.entities.len() == 2
+    assert e.scene.entities[1].name == "Шар 2"
+    assert e.selected == .Some(1)
+    e.undo()
+    assert e.scene == one
+    assert e.selected == .None
+    e.undo()
+    assert e.scene == empty
+    e.undo()
+    e.redo()
+    assert e.scene == one
+    e.selected = .Some(0)
+    e.delete()
+    e.commit(one.clone())
+    assert e.scene.entities.is_empty()
+    assert !e.history.can_redo()
+}
+
+test "saving, damaged files and unsaved work" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new(engine.Scene.sample())
+        e.save()
+        assert !e.dirty
+        let saved = e.scene.clone()
+        e.add(.Cone)
+        e.dirty = true
+        let changed = e.scene.clone()
+        e.autosave()
+        let again = Editor.new(engine.Scene.new())
+        assert again.open("level1.json")
+        assert again.scene == changed && again.dirty
+        again.reload()
+        assert again.scene == saved
+        again.undo()
+        assert again.scene == changed
+        std.sys.write_text("levels/level2.json", "{ nope")?
+        assert !again.open("level2.json")
+        assert again.scene == changed
+    }
+}
+
+test "scenes: new, renamed, copied and deleted" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new(engine.Scene.sample())
+        e.title = "Сцена 1"
+        e.save()
+        e.add(.Lamp)
+        e.dirty = true
+        let changed = e.scene.clone()
+        e.new_scene(true)
+        assert e.file == "level2.json"
+        assert e.scene.flat() && e.camera.flat > 0.0
+        assert e.scene.entities.len() == 1
+        e.start_here()
+        e.title = "Лес"
+        e.rename_scene()
+        assert e.file == "Лес.json"
+        assert e.project.start == "Лес.json"
+        assert engine.level_files() == ["level1.json", "Лес.json"]
+        e.title = "a/b"
+        e.rename_scene()
+        e.title = "Сцена 1"
+        e.rename_scene()
+        assert e.file == "Лес.json"
+        // Unsaved work of another scene is still there.
+        e.go("level1.json")
+        assert e.scene == changed && e.dirty
+        assert e.camera.flat == 0.0
+        e.copy_scene()
+        assert e.file == "level2.json"
+        e.delete_scene()
+        assert engine.level_files() == ["level1.json", "Лес.json"]
+    }
+}
+
+test "the brush paints a grid and erases" {
+    let s = engine.Scene.new_2d()
+    let t = engine.Entity.new("Плитка", .Sprite, engine.vec3(0.5, 0.5, 0.0))
+    s.entities.push(t)
+    let e = Editor.new(move s)
+    e.set_flat(true)
+    e.selected = .Some(1)
+    e.toggle_brush()
+    assert e.brush
+    e.paint(engine.vec3(0.6, 0.4, 0.0), false)
+    assert e.scene.entities.len() == 2
+    e.paint(engine.vec3(5.4, 0.4, 0.0), false)
+    assert e.scene.entities.len() == 7
+    assert e.scene.entities[6].position.sub(engine.vec3(5.5, 0.5, 0.0)).length() < 0.001
+    e.brush_from = .None
+    e.paint(engine.vec3(0.4, 0.4, 0.0), true)
+    e.paint(engine.vec3(5.4, 0.4, 0.0), true)
+    // The painted ones are gone, the first one stays.
+    assert e.scene.entities.len() == 2
+    assert e.selected == .Some(1)
+}
+
+test "devices are added with a camera and lights of their own" {
+    let e = Editor.new(engine.Scene.new_3d())
+    e.add(.Lamp)
+    assert e.scene.entities[2].name == "Лампа 1"
+    assert e.scene.still_mood().lights.len() == 2
+    e.scene.entities[1].visible = false
+    assert e.scene.still_mood().lights.len() == 1
+    e.add_zone()
+    assert !e.scene.entities[3].visible
+}
+
+test "a camera takes its target by a click" {
+    let e = Editor.new(engine.Scene.sample())
+    e.selected = .Some(4)
+    e.picking = .Some(4)
+    e.choose(.Some(1))
+    assert e.scene.entities[4].target == "Куб 1"
+    assert e.scene.entities[4].watch is .Follow
+    assert e.selected == .Some(4)
+    e.choose(.Some(1))
+    assert e.selected == .Some(1)
+}
+
+test "going round a list of files" {
+    let files: Vec<str> = ["a", "b"]
+    assert cycle(files, "", 1) == "a"
+    assert cycle(files, "b", 1) == ""
+    assert cycle(files, "", -1) == "b"
+    assert cycle([], "gone", 1) == ""
+}
+
+test "from the side the middle handle moves over x and y" {
+    let e = cube()
+    let down = engine.vec3(0.0, 0.0, -1.0)
+    let d = Drag { tool: .Move, handle: .Center, start: cube(), ray: engine.Ray { origin: engine.vec3(0.0, 0.0, 9.0), dir: down }, mouse_x: 0.0, flat: true }
+    d.apply(mut e, engine.Ray { origin: engine.vec3(2.0, 3.0, 9.0), dir: down }, 0.0, false)
+    assert same(e.position, engine.vec3(2.0, 3.0, 0.0))
+}
+
+test "long names are cut between characters" {
+    assert short_name("Цилиндр", 3) == "Цил"
+    assert short_name("Куб", 3) == "Куб"
+}
+
+test "script fields in the editor" {
+    let s = engine.parse_script("t.cs", "public float speed = -2.5f; public bool on = true; public string word = \"да\"; public int n;")
+    let e = cube()
+    assert setting_of(e, s, 0) == "-2.5"
+    assert setting_of(e, s, 1) == "true"
+    assert setting_of(e, s, 2) == "да"
+    assert setting_of(e, s, 3) == "0"
+    set_setting(mut e, "n", "4")
+    set_setting(mut e, "n", "5")
+    assert setting_of(e, s, 3) == "5"
+    assert e.settings.len() == 1
+}
+
+test "objects are put into fields of scripts and keep their places there" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(engine.SCRIPT_DIR)?
+        std.sys.write_text("${engine.SCRIPT_DIR}/Cam.js", "export let target = null;\nexport let doors = [null];\nexport let word = 'Игрок';")?
+        let e = Editor.new(engine.Scene.new_3d())
+        e.scene.entities = []
+        for n in ["Камера", "Игрок", "Дверь", "Дверь"] { e.scene.entities.push(engine.Entity.new(n, .Cube, engine.vec3(0.0, 0.0, 0.0))) }
+        e.scene.entities[0].script = "Cam.js"
+        e.scene.entities[0].target = "Игрок"
+        let s = engine.load_script("Cam.js")
+        assert s.fields[0].kind == "GameObject" && s.fields[1].kind == "GameObject[]"
+        e.point_field(0, "target", 1)
+        e.point_field(0, "doors[]", 2)
+        e.point_field(0, "doors[]", 3)
+        // The first door has got a number, so both can be told apart.
+        assert setting_of(e.scene.entities[0], s, 1) == "Дверь 2, Дверь"
+        set_setting(mut e.scene.entities[0], "word", "Игрок")
+        e.scene.entities[1].name = "Герой"
+        e.follow_name(1, "Игрок")
+        assert setting_of(e.scene.entities[0], s, 0) == "Герой" && setting_of(e.scene.entities[0], s, 2) == "Игрок" && e.scene.entities[0].target == "Герой"
+        e.scene.entities[3].name = "Ворота"
+        e.follow_name(3, "Дверь")
+        assert setting_of(e.scene.entities[0], s, 1) == "Дверь 2, Ворота"
+        // The game gets the objects themselves.
+        let l = engine.Library.load(e.scene)
+        let g = engine.Game.new(e.scene.clone())
+        g.wake_scripts(l)
+        assert g.log.is_empty()
+    }
+}

@@ -1,0 +1,148 @@
+/// Finds things near a point without looking at all of them.
+namespace engine
+
+/// Things are sorted into cubes of space; large ones are kept in a list of their own.
+pub struct Grid {
+    priv start: Vec<u32>
+    priv items: Vec<u32>
+    /// The cube of every thing, packed into one number.
+    priv keys: Vec<u64>
+    priv big: Vec<u32>
+    priv mask: u64
+}
+
+const CELL: f32 = 4.0
+/// Wider than this in radius counts as large.
+const LARGE: f32 = 2.0
+const NOWHERE: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+pub fn Grid.new() -> Grid { Grid { start: [], items: [], keys: [], big: [], mask: 0 } }
+
+priv fn cell_of(x: f32) -> i64 { std.f32.floor(std.f32.clamp(x, -400_000.0, 400_000.0) / CELL).to_i64() + 1_000_000 }
+
+priv fn pack(x: i64, y: i64, z: i64) -> u64 { (x.to_u64() << 42) | (y.to_u64() << 21) | z.to_u64() }
+
+priv fn Grid.slot(g: Grid, key: u64) -> u64 {
+    // Mix the three parts so neighbours land far apart in the table.
+    let h = (key ^ (key >> 21) * 73 ^ (key >> 42) * 19349) & 0xFFFF_FFFF
+    ((h * 2654435761) >> 12) & g.mask
+}
+
+/// Sorts all colliders anew.
+pub fn Grid.fill(mut g: Grid, all: Vec<Collider>) {
+    let n = all.len()
+    let size: u64 = 64
+    while size < n * 2 { size *= 2 }
+    g.mask = size - 1
+    g.big.clear()
+    g.keys.clear()
+    g.start.clear()
+    for _i in 0..(size + 1) { g.start.push(0) }
+    for i in 0..n {
+        let r = all[i].radius()
+        let p = all[i].position
+        if r > LARGE || !std.f32.is_finite(p.x + p.y + p.z) {
+            g.big.push(i.to_u32())
+            g.keys.push(NOWHERE)
+            continue
+        }
+        let key = pack(cell_of(p.x), cell_of(p.y), cell_of(p.z))
+        g.keys.push(key)
+        g.start[g.slot(key) + 1] += 1
+    }
+    for i in 0..size { g.start[i + 1] += g.start[i] }
+    while g.items.len() < n { g.items.push(0) }
+    // Walk back so that every slot is filled from its end.
+    let i = n
+    while i > 0 {
+        i -= 1
+        if g.keys[i] == NOWHERE { continue }
+        let s = g.slot(g.keys[i]) + 1
+        g.start[s] -= 1
+        g.items[g.start[s].to_u64()] = i.to_u32()
+    }
+    // Every start has moved to where the slot before it ends; shift them back by one.
+    let k: u64 = 0
+    while k < size {
+        g.start[k] = g.start[k + 1]
+        k += 1
+    }
+    g.start[size] = (n - g.big.len()).to_u32()
+}
+
+/// Something new that is not in the cubes yet.
+pub fn Grid.note(mut g: Grid, i: u64) { g.big.push(i.to_u32()) }
+
+/// Adds everything whose bounding ball comes within `reach` of a point.
+pub fn Grid.near(g: Grid, all: Vec<Collider>, p: Vec3, reach: f32, mut out: Vec<u32>) {
+    for k in g.big {
+        let i = k.to_u64()
+        let d = all[i].position.sub(p)
+        let r = all[i].radius() + reach
+        if d.dot(d) <= r * r { out.push(k) }
+    }
+    // A little more, because things have moved since they were sorted.
+    let far = reach + LARGE + 0.6
+    let x0 = cell_of(p.x - far)
+    let x1 = cell_of(p.x + far)
+    let y0 = cell_of(p.y - far)
+    let y1 = cell_of(p.y + far)
+    let z0 = cell_of(p.z - far)
+    let z1 = cell_of(p.z + far)
+    if (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 400 || !std.f32.is_finite(p.x + p.y + p.z) {
+        // So wide that looking at everything is quicker.
+        for i in 0..g.keys.len() {
+            if g.keys[i] == NOWHERE { continue }
+            let d = all[i].position.sub(p)
+            let r = all[i].radius() + reach
+            if d.dot(d) <= r * r { out.push(i.to_u32()) }
+        }
+        return
+    }
+    for x in x0..=x1 {
+        for y in y0..=y1 {
+            for z in z0..=z1 {
+                let key = pack(x, y, z)
+                let s = g.slot(key)
+                for at in g.start[s]..g.start[s + 1] {
+                    let k = g.items[at.to_u64()]
+                    let i = k.to_u64()
+                    if g.keys[i] != key { continue }
+                    let d = all[i].position.sub(p)
+                    let r = all[i].radius() + reach
+                    if d.dot(d) <= r * r { out.push(k) }
+                }
+            }
+        }
+    }
+}
+
+priv fn dice(mut seed: u32) -> f32 {
+    seed = (seed * 1103 + 12345) & 0xF_FFFF
+    (seed % 10007).to_f32() / 10007.0
+}
+
+test "the grid finds the same things as looking at everything" {
+    let all: Vec<Collider> = []
+    let seed: u32 = 12345
+    for i in 0..500 {
+        let e = Entity.new("", .Cube, vec3(dice(mut seed) * 80.0 - 40.0, dice(mut seed) * 30.0 - 15.0, dice(mut seed) * 80.0 - 40.0))
+        let s = if i % 20 == 0 { 12.0 * dice(mut seed) + 0.1 } else { 2.0 * dice(mut seed) + 0.1 }
+        e.scale = vec3(s, s, s)
+        all.push(e.collider())
+    }
+    let g = Grid.new()
+    g.fill(all)
+    for _i in 0..60 {
+        let p = vec3(dice(mut seed) * 90.0 - 45.0, dice(mut seed) * 30.0 - 15.0, dice(mut seed) * 90.0 - 45.0)
+        let reach = dice(mut seed) * 12.0
+        let found: Vec<u32> = []
+        g.near(all, p, reach, mut found)
+        found.sort()
+        let want: Vec<u32> = []
+        for i in 0..all.len() {
+            if all[i].position.sub(p).length() <= all[i].radius() + reach { want.push(i.to_u32()) }
+        }
+        assert found == want
+    }
+}

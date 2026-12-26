@@ -1,0 +1,1467 @@
+/// Draws lists of items with a sun and its shadows, lamps, textures, users' shaders and effects.
+///
+/// Things that look alike are drawn together: one call for a thousand equal boxes.
+namespace engine
+
+/// One thing to draw.
+pub struct Item {
+    pub mesh: Mesh
+    pub model: Mat4
+    pub color: Vec3
+    pub texture: Option<gles.Texture> = .None
+    pub tile: f32 = 0.0
+    /// Files with careless winding need both sides.
+    pub both_sides: bool = false
+    pub unlit: bool = false
+    /// Lit like a flat picture, from all sides.
+    pub sprite: bool = false
+    /// See-through; drawn after the rest, by `order` and then from far to near.
+    pub blend: bool = false
+    pub order: i32 = 0
+    /// Adds light instead of covering, for fire and sparks.
+    pub glow: bool = false
+    /// Left, top, width and height of the part of the picture to show.
+    pub frame: [f32; 4] = [0.0, 0.0, 1.0, 1.0]
+    /// The endless grid of the editor.
+    pub grid: bool = false
+    /// Its shape does not fit the unit box, so it is always drawn.
+    pub endless: bool = false
+    /// Where its bones start among those of the frame, counted from 1; 0 is without bones.
+    pub bones: u64 = 0
+    pub shine: f32 = 0.3
+    pub light: f32 = 0.0
+    pub metal: f32 = 0.0
+    /// How uneven the picture makes the surface.
+    pub bump: f32 = 0.0
+    /// How solid it is, and how fast its picture moves.
+    pub alpha: f32 = 1.0
+    pub flow_x: f32 = 0.0
+    pub flow_y: f32 = 0.0
+    /// Only its shadow is seen, like the body of the one whose eyes the camera uses.
+    pub hidden: bool = false
+    /// Whether it throws a shadow, whether shadows fall on it, and whether its picture has holes.
+    pub casts: bool = true
+    pub takes: bool = true
+    pub holes: bool = false
+    /// A user's shader and its settings; empty for the usual look.
+    pub shader: str = ""
+    pub knobs: Vec<Setting>
+}
+
+/// How much work the video card gets.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Quality {
+    /// Smooth edges: 0, 2, 4 or 8.
+    pub samples: i32 = 4
+    /// Width of the shadow map; 0 is without shadows.
+    pub shadows: i32 = 2048
+    /// Size of the inner picture against the window: 0.5 to 2.
+    pub scale: f32 = 1.0
+    pub bloom: bool = true
+    /// Darker corners, where light from everywhere does not reach.
+    pub corners: bool = true
+    /// Smooth edges found in the finished picture, instead of `samples`.
+    pub edges: EdgeKind = .None
+    /// How a small picture becomes as large as the window.
+    pub enlarge: Enlarge = .Plain
+    /// Makes an enlarged picture crisper: 0 to 1.
+    pub sharp: f32 = 0.5
+}
+
+/// Numbers for the counter in the corner.
+@derive(Copy, Show)
+pub struct Stats {
+    pub calls: u64 = 0
+    pub shown: u64 = 0
+    pub total: u64 = 0
+}
+
+/// A program with the places of its uniforms.
+@derive(Copy)
+priv struct Paint {
+    program: gles.Program
+    view_projection: Option<gles.Uniform>
+    light_matrix: Option<gles.Uniform>
+    time: Option<gles.Uniform>
+    eye: Option<gles.Uniform>
+    sun_dir: Option<gles.Uniform>
+    sun: Option<gles.Uniform>
+    sky: Option<gles.Uniform>
+    fog: Option<gles.Uniform>
+    ambient: Option<gles.Uniform>
+    blend: Option<gles.Uniform>
+    shadows: Option<gles.Uniform>
+    lamps: Option<gles.Uniform>
+    lamp_place: Option<gles.Uniform>
+    lamp_color: Option<gles.Uniform>
+    lamp_dir: Option<gles.Uniform>
+    cascade: Option<gles.Uniform>
+    reach: Option<gles.Uniform>
+    look: Option<gles.Uniform>
+    shade_color: Option<gles.Uniform>
+    soft: Option<gles.Uniform>
+    taps: Option<gles.Uniform>
+    shade: Option<gles.Uniform>
+    fog_color: Option<gles.Uniform>
+    sky_kind: Option<gles.Uniform>
+    sky_turn: Option<gles.Uniform>
+    sky_power: Option<gles.Uniform>
+    cloudy: Option<gles.Uniform>
+    stars: Option<gles.Uniform>
+    now: Option<gles.Uniform>
+    was: Option<gles.Uniform>
+    shift: Option<gles.Uniform>
+    bones_was: Option<gles.Uniform>
+    bias: Option<gles.Uniform>
+}
+
+pub fn Paint.create(sources: (str, str)) -> Paint needs { gles.Gles, gles.Shim } fails { gles.ProgramError } {
+    let (vertex, fragment) = sources
+    let program = gles.Program.from_sources(vertex, fragment)?
+    program.use()
+    if program.uniform("u_texture") is .Some(slot) { slot.set_sampler(0) }
+    if program.uniform("u_shadow") is .Some(slot) { slot.set_sampler(1) }
+    if program.uniform("u_shadow_raw") is .Some(slot) { slot.set_sampler(12) }
+    if program.uniform("u_lamp_map") is .Some(slot) { slot.set_sampler(13) }
+    if program.uniform("u_lamp_raw") is .Some(slot) { slot.set_sampler(14) }
+    if program.uniform("u_bones") is .Some(slot) { slot.set_sampler(2) }
+    if program.uniform("u_picture") is .Some(slot) { slot.set_sampler(0) }
+    if program.uniform("u_bloom") is .Some(slot) { slot.set_sampler(1) }
+    if program.uniform("u_panorama") is .Some(slot) { slot.set_sampler(3) }
+    if program.uniform("u_depth") is .Some(slot) { slot.set_sampler(0) }
+    if program.uniform("u_corners") is .Some(slot) { slot.set_sampler(2) }
+    if program.uniform("u_rays") is .Some(slot) { slot.set_sampler(3) }
+    if program.uniform("u_before") is .Some(slot) { slot.set_sampler(4) }
+    if program.uniform("u_move") is .Some(slot) { slot.set_sampler(1) }
+    if program.uniform("u_old") is .Some(slot) { slot.set_sampler(2) }
+    if program.uniform("u_far") is .Some(slot) { slot.set_sampler(3) }
+    if program.uniform("u_edges") is .Some(slot) { slot.set_sampler(1) }
+    if program.uniform("u_area") is .Some(slot) { slot.set_sampler(2) }
+    if program.uniform("u_search") is .Some(slot) { slot.set_sampler(3) }
+    Paint {
+        program
+        view_projection: program.uniform("u_view_projection")
+        light_matrix: program.uniform("u_light_matrix")
+        time: program.uniform("TIME")
+        eye: program.uniform("EYE")
+        sun_dir: program.uniform("SUN")
+        sun: program.uniform("u_sun")
+        sky: program.uniform("u_sky")
+        fog: program.uniform("u_fog")
+        ambient: program.uniform("u_ambient")
+        blend: program.uniform("u_blend")
+        shadows: program.uniform("u_shadows")
+        lamps: program.uniform("u_lamps")
+        lamp_place: program.uniform("u_lamp_place")
+        lamp_color: program.uniform("u_lamp_color")
+        lamp_dir: program.uniform("u_lamp_dir")
+        cascade: program.uniform("u_cascade")
+        reach: program.uniform("u_reach")
+        look: program.uniform("u_look")
+        shade_color: program.uniform("u_shade_color")
+        soft: program.uniform("u_soft")
+        taps: program.uniform("u_taps")
+        shade: program.uniform("u_shade")
+        fog_color: program.uniform("u_fog_color")
+        sky_kind: program.uniform("u_sky_kind")
+        sky_turn: program.uniform("u_sky_turn")
+        sky_power: program.uniform("u_sky_power")
+        cloudy: program.uniform("u_clouds")
+        stars: program.uniform("u_stars")
+        now: program.uniform("u_now")
+        was: program.uniform("u_was")
+        shift: program.uniform("u_shift")
+        bones_was: program.uniform("u_bones_was")
+        bias: program.uniform("u_bias")
+    }
+}
+
+/// A shader file of the user.
+pub struct Custom {
+    pub name: str
+    priv raw: str
+    pub text: ShaderText
+    pub error: Option<ShaderError>
+    /// For objects; `None` when it does not compile or is only for the screen.
+    priv paint: Option<Paint>
+    priv shadow: Option<Paint>
+    priv last: Option<Paint>
+}
+
+priv struct Batch {
+    /// Decides whether another item fits in; an index into the items.
+    first: u64
+    key: u64
+    members: Vec<u32>
+    /// Its place in the buffer of copies.
+    start: u64
+}
+
+/// The inner picture and what the effects need.
+priv struct Targets {
+    width: i32
+    height: i32
+    samples: i32
+    many: Option<gles.Framebuffer>
+    many_color: gles.Renderbuffer
+    depth: gles.Renderbuffer
+    /// Depth of the finished picture, for the effects.
+    depth_map: gles.Texture
+    corners: Small
+    rays: Small
+    frame: gles.Framebuffer
+    color: gles.Texture
+    bloom: Vec<Small>
+    /// Where every point came from; only for ways that look back.
+    move_map: Option<gles.Texture>
+}
+
+/// What is left of the frame before.
+priv struct Before {
+    view: Mat4
+    eye: Vec3
+    ahead: Vec3
+    /// The mesh and the matrix of every item, by its place in the list.
+    items: Vec<(u64, Mat4)>
+    bones: Vec<f32>
+}
+
+@derive(Copy)
+priv struct Small {
+    frame: gles.Framebuffer
+    texture: gles.Texture
+    width: i32
+    height: i32
+}
+
+pub struct Renderer {
+    priv plain: Paint
+    priv plain_shadow: Paint
+    priv holes_shadow: Paint
+    priv sky: Paint
+    priv dim: Paint
+    priv corners: Paint
+    priv rays: Paint
+    priv last: Paint
+    pub customs: Vec<Custom>
+    /// Seconds since the files of shaders were looked at.
+    priv age: f32 = 100.0
+    priv quality: Quality
+    priv targets: Vec<Targets>
+    priv copies: gles.Buffer
+    priv floats: Vec<f32>
+    priv shadow_map: gles.Texture
+    priv shadow_frame: gles.Framebuffer
+    priv shadow_size: i32
+    /// The same for lamps, made when the first of them throws shadows.
+    priv lamp_map: Vec<(gles.Texture, gles.Framebuffer)>
+    priv white: gles.Texture
+    priv empty: gles.VertexArray
+    /// The matrices of all bones in the frame.
+    priv bones: gles.Texture
+    /// Pictures with more than 8 bits, so light can be brighter than white.
+    priv deep_color: bool
+    priv most_samples: i32
+    pub stats: Stats
+    /// Where the bones of the frame before start; 0 when they are not there.
+    priv bones_was: i32
+    /// Frames drawn, for looking at another place of a pixel each time.
+    priv tick: u64
+    priv before: Vec<Before>
+    priv before_rows: gles.Texture
+    /// The gathered picture and the one before it; they take turns.
+    priv old: Vec<Small>
+    priv fresh: bool
+    /// Finished pictures between the steps to the window, and programs for these steps.
+    priv pages: Vec<Option<Small>>
+    priv steps: Vec<Option<Paint>>
+    priv smaa: Vec<gles.Texture>
+    /// DLSS or FSR while it works, and frames to put its pictures in.
+    priv outer: Vec<Outer>
+    priv outer_size: (i32, i32)
+    priv kept: Vec<Kept>
+    priv slot: u64
+    priv corner: (i32, i32)
+    priv several: bool
+    /// The step being drawn goes into the window.
+    priv at_window: bool
+    /// It has said no; the engine's own way is used until the size or the quality changes.
+    priv refused: bool
+    /// How DLSS or FSR is doing, in words.
+    pub note: str
+    priv step_time: f32
+}
+
+@derive(Copy)
+priv struct Outer {
+    up: gles.Upscaler
+    color: gles.Framebuffer
+    moves: gles.Framebuffer
+}
+
+/// Floats for one copy; see the shader.
+const COPY_FLOATS: u64 = 32
+
+pub fn Renderer.create() -> Renderer needs { gles.Gles, gles.Shim } fails { gles.ProgramError } {
+    let plain = Paint.create(object_program(.None))?
+    let plain_shadow = Paint.create(shadow_program(.None))?
+    let holes_shadow = Paint.create(holes_program())?
+    let sky = Paint.create((COVER_VERTEX.trim().clone(), joined([SKY_IN, SHARED, SKY_SHARED, SKY_MAIN])))?
+    let dim = Paint.create((COVER_VERTEX.trim().clone(), DIM_FRAGMENT.trim().clone()))?
+    let corners = Paint.create((COVER_VERTEX.trim().clone(), CORNERS_FRAGMENT.trim().clone()))?
+    let rays = Paint.create((COVER_VERTEX.trim().clone(), RAYS_FRAGMENT.trim().clone()))?
+    let last = Paint.create(final_program(.None))?
+    let white = gles.Texture.create()
+    white.bind(.Texture2D)
+    white.upload_2d(0, .Rgba8, 1, 1, .Rgba, .U8, [255, 255, 255, 255])
+    white.set_filter(.Texture2D, .Nearest, .Nearest)
+    let bones = gles.Texture.create()
+    bones.upload_2d_f32(0, .Rgba32f, 1, 1, .Rgba, .Float, [0.0, 0.0, 0.0, 0.0])
+    bones.set_filter(.Texture2D, .Nearest, .Nearest)
+    bones.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+    let deep_color = gles.has_extension("GL_EXT_color_buffer_float") || gles.has_extension("GL_EXT_color_buffer_half_float")
+    let most_samples = gles.get_int(gles.GL_MAX_SAMPLES)
+    let quality = Quality {}
+    let pages: Vec<Option<Small>> = []
+    for _k in 0..6 { pages.push(.None) }
+    let steps: Vec<Option<Paint>> = []
+    for _k in 0..9 { steps.push(.None) }
+    let (shadow_map, shadow_frame) = make_shadow(quality.shadows)
+    // Shadow maps are also read as plain numbers, through these two places.
+    let plain_read: [u32; 1] = [0u32]
+    gles.Gles.gen_samplers(1, mut plain_read)
+    for (name, value) in [(gles.GL_TEXTURE_MIN_FILTER, gles.GL_NEAREST), (gles.GL_TEXTURE_MAG_FILTER, gles.GL_NEAREST), (gles.GL_TEXTURE_WRAP_S, gles.GL_CLAMP_TO_EDGE), (gles.GL_TEXTURE_WRAP_T, gles.GL_CLAMP_TO_EDGE), (gles.GL_TEXTURE_COMPARE_MODE, gles.GL_NONE)] { gles.Gles.sampler_parameteri(plain_read[0], name, value.to_i32()) }
+    gles.Gles.bind_sampler(12u32, plain_read[0])
+    gles.Gles.bind_sampler(14u32, plain_read[0])
+    gles.clear_errors()
+    Renderer {
+        plain, plain_shadow, holes_shadow, lamp_map: [], sky, dim, corners, rays, last, white, deep_color, most_samples, quality, shadow_map, shadow_frame
+        customs: [], targets: [], copies: gles.Buffer.create(), floats: [], shadow_size: quality.shadows
+        empty: gles.VertexArray.create(), bones, stats: Stats {}
+        bones_was: 0, tick: 0, before: [], before_rows: rows_picture(), old: [], fresh: true, pages, steps, smaa: [], outer: [], outer_size: (0, 0), kept: [], slot: 0, corner: (0, 0), several: false, at_window: false, refused: false, note: "", step_time: 0.016
+    }
+}
+
+/// Four areas in the sun, each in a quarter of the picture.
+priv fn atlas(shadows: i32) -> i32 { std.num.min(shadows * 2, 8192) }
+
+priv fn make_shadow(shadows: i32) -> (gles.Texture, gles.Framebuffer) needs { gles.Gles } {
+    let size = atlas(shadows)
+    let map = gles.Texture.create()
+    map.bind(.Texture2D)
+    map.storage_2d(1, .DepthComponent24, std.num.max(size, 1), std.num.max(size, 1))
+    map.set_filter(.Texture2D, .Linear, .Linear)
+    map.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+    map.parameter_i(.Texture2D, gles.GL_TEXTURE_COMPARE_MODE, gles.GL_COMPARE_REF_TO_TEXTURE.to_i32())
+    map.parameter_i(.Texture2D, gles.GL_TEXTURE_COMPARE_FUNC, gles.GL_LEQUAL.to_i32())
+    let frame = gles.Framebuffer.create()
+    frame.bind()
+    frame.attach_texture(.Depth, map, 0)
+    frame.draw_buffers([gles.GL_NONE])
+    gles.Framebuffer.unbind()
+    (map, frame)
+}
+
+pub fn Renderer.set_quality(mut r: Renderer, wanted: Quality) needs { gles.Gles, gles.Shim } {
+    let q = wanted
+    q.samples = std.num.min(q.samples, r.most_samples)
+    q.scale = std.f32.clamp(q.scale, 0.25, 2.0)
+    // They only make pictures bigger.
+    if q.enlarge is .Dlss | .Fsr { q.scale = std.f32.min(q.scale, 1.0) }
+    q.sharp = std.f32.clamp(q.sharp, 0.0, 1.0)
+    q.shadows = std.num.max(0, std.num.min(q.shadows, 8192))
+    if q == r.quality { return }
+    if q.shadows != r.shadow_size {
+        r.shadow_frame.destroy()
+        r.shadow_map.destroy()
+        let (map, frame) = make_shadow(q.shadows)
+        r.shadow_map = map
+        r.shadow_frame = frame
+        r.shadow_size = q.shadows
+        r.drop_lamps()
+    }
+    r.quality = q
+    for k in 0..r.kept.len() {
+        r.enter(k)
+        r.drop_targets()
+    }
+    r.enter(0)
+    r.drop_targets()
+}
+
+priv fn Renderer.drop_lamps(mut r: Renderer) needs { gles.Gles } {
+    for (map, frame) in r.lamp_map {
+        frame.destroy()
+        map.destroy()
+    }
+    r.lamp_map = []
+}
+
+priv fn Renderer.drop_targets(mut r: Renderer) needs { gles.Gles, gles.Shim } {
+    r.drop_outer()
+    r.refused = false
+    r.note = ""
+    for t in r.targets {
+        if t.many is .Some(f) { f.destroy() }
+        t.many_color.destroy()
+        t.depth.destroy()
+        t.depth_map.destroy()
+        if t.move_map is .Some(m) { m.destroy() }
+        for b in [t.corners, t.rays] {
+            b.frame.destroy()
+            b.texture.destroy()
+        }
+        t.frame.destroy()
+        t.color.destroy()
+        for b in t.bloom {
+            b.frame.destroy()
+            b.texture.destroy()
+        }
+    }
+    r.targets = []
+    for b in r.old {
+        b.frame.destroy()
+        b.texture.destroy()
+    }
+    r.old = []
+    for k in 0..r.pages.len() {
+        if r.pages[k] is .Some(b) {
+            b.frame.destroy()
+            b.texture.destroy()
+        }
+        r.pages[k] = .None
+    }
+    r.fresh = true
+}
+
+/// Four numbers in every point, not smoothed: a list for the video card.
+priv fn rows_picture() -> gles.Texture needs { gles.Gles, gles.Shim } {
+    let t = gles.Texture.create()
+    t.upload_2d_f32(0, .Rgba32f, 1, 1, .Rgba, .Float, [0.0, 0.0, 0.0, 0.0])
+    t.set_filter(.Texture2D, .Nearest, .Nearest)
+    t.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+    t
+}
+
+/// A picture that can be drawn into.
+pub fn Renderer.small_picture(r: Renderer, width: i32, height: i32) -> Small needs { gles.Gles } {
+    let texture = gles.Texture.create()
+    texture.bind(.Texture2D)
+    texture.storage_2d(1, if r.deep_color { .Rgba16f } else { .Rgba8 }, width, height)
+    texture.set_filter(.Texture2D, .Linear, .Linear)
+    texture.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+    let frame = gles.Framebuffer.create()
+    frame.bind()
+    frame.attach_texture(.Color(0), texture, 0)
+    Small { frame, texture, width, height }
+}
+
+/// Makes the inner pictures when the window or the quality has changed.
+priv fn Renderer.fit_targets(mut r: Renderer, width: i32, height: i32) needs { gles.Gles, gles.Shim } {
+    if !r.targets.is_empty() && r.targets[0].width == width && r.targets[0].height == height { return }
+    r.drop_targets()
+    let main = r.small_picture(width, height)
+    let depth_map = gles.Texture.create()
+    depth_map.bind(.Texture2D)
+    depth_map.storage_2d(1, .DepthComponent24, width, height)
+    depth_map.set_filter(.Texture2D, .Nearest, .Nearest)
+    depth_map.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+    main.frame.bind()
+    main.frame.attach_texture(.Depth, depth_map, 0)
+    let depth = gles.Renderbuffer.create()
+    let many_color = gles.Renderbuffer.create()
+    let many: Option<gles.Framebuffer> = .None
+    let back = r.quality.looks_back() && r.deep_color
+    let samples = if back { 0 } else { r.quality.samples }
+    let move_map: Option<gles.Texture> = .None
+    if back {
+        let t = gles.Texture.create()
+        t.bind(.Texture2D)
+        t.storage_2d(1, .Rg16f, width, height)
+        t.set_filter(.Texture2D, .Nearest, .Nearest)
+        t.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+        main.frame.attach_texture(.Color(1), t, 0)
+        main.frame.draw_buffers([gles.GL_COLOR_ATTACHMENT0, gles.GL_NONE])
+        move_map = .Some(t)
+    }
+    if samples > 0 {
+        many_color.storage_multisample(samples, if r.deep_color { .Rgba16f } else { .Rgba8 }, width, height)
+        depth.storage_multisample(samples, .DepthComponent24, width, height)
+        let f = gles.Framebuffer.create()
+        f.bind()
+        f.attach_renderbuffer(.Color(0), many_color)
+        f.attach_renderbuffer(.Depth, depth)
+        if f.is_complete() {
+            many = .Some(f)
+        } else {
+            // Smooth edges are not worth a black window.
+            f.destroy()
+            samples = 0
+        }
+    }
+    let corners = r.small_picture(std.num.max(width / 2, 1), std.num.max(height / 2, 1))
+    let rays = r.small_picture(std.num.max(width / 2, 1), std.num.max(height / 2, 1))
+    let bloom: Vec<Small> = []
+    let w = width / 2
+    let h = height / 2
+    while bloom.len() < 6 && w >= 8 && h >= 8 {
+        bloom.push(r.small_picture(w, h))
+        w /= 2
+        h /= 2
+    }
+    gles.Framebuffer.unbind()
+    gles.clear_errors()
+    r.targets.push(Targets { width, height, samples, many, many_color, depth, depth_map, corners, rays, frame: main.frame, color: main.texture, bloom, move_map })
+}
+
+// --- Users' shaders ------------------------------------------------------------
+
+pub fn Renderer.custom(r: Renderer, name: str) -> Option<u64> {
+    for i in 0..r.customs.len() { if r.customs[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// Loads the shaders a scene uses. With `watch` files that have changed are loaded again.
+pub fn Renderer.prepare(mut r: Renderer, scene: Scene, watch: bool, dt: f32) needs { gles.Gles, gles.Shim, std.sys.Fs } {
+    r.age += dt
+    r.step_time = dt
+    if watch && r.age > 0.7 {
+        r.age = 0.0
+        for i in 0..r.customs.len() {
+            let now = load_shader(r.customs[i].name) ?? ""
+            if now != r.customs[i].raw {
+                r.customs[i].forget()
+                r.customs[i] = r.compile(r.customs[i].name.clone())
+            }
+        }
+    }
+    for e in scene.entities {
+        if !e.shader.is_empty() && r.custom(e.shader) is .None { r.customs.push(r.compile(e.shader)) }
+        if e.shape is .Land && e.shader.is_empty() {
+            let name = e.land.shader()
+            if r.custom(name) is .None { r.customs.push(r.compile(name)) }
+        }
+    }
+    if !scene.screen.is_empty() && r.custom(scene.screen) is .None { r.customs.push(r.compile(scene.screen)) }
+}
+
+/// Looks at the files of shaders in the next frame already.
+pub fn Renderer.hurry(mut r: Renderer) { r.age = 10.0 }
+
+/// Shaders that make things see-through.
+pub fn Renderer.clear_names(r: Renderer) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in r.customs { if c.text.clear { out.push(c.name.clone()) } }
+    out
+}
+
+priv fn Custom.forget(c: Custom) needs { gles.Gles } {
+    for p in [c.paint, c.shadow, c.last] { if p is .Some(x) { x.program.destroy() } }
+}
+
+/// Compiles for all uses at once, so mistakes are seen early.
+pub fn Renderer.compile(r: Renderer, name: str) -> Custom needs { gles.Gles, gles.Shim, std.sys.Fs } {
+    let _ = r
+    let empty = Custom { name: name.clone(), raw: "", text: parse_shader(""), error: .None, paint: .None, shadow: .None, last: .None }
+    let .Some(raw) = load_shader(name) else {
+        empty.error = .Some(ShaderError { line: 0, text: "файл не открывается" })
+        return empty
+    }
+    let text = parse_shader(raw)
+    let out = Custom { name: name.clone(), raw, text, error: .None, paint: .None, shadow: .None, last: .None }
+    if !out.text.has_vertex && !out.text.has_surface && !out.text.has_screen {
+        out.error = .Some(ShaderError { line: 0, text: "нет функции surface, vertex или screen" })
+        return out
+    }
+    try {
+        if out.text.has_vertex || out.text.has_surface {
+            let p = Paint.create(object_program(.Some(parse_shader(out.raw))))?
+            out.paint = .Some(p)
+            if out.text.has_vertex { out.shadow = .Some(Paint.create(shadow_program(.Some(parse_shader(out.raw))))?) }
+        }
+        if out.text.has_screen { out.last = .Some(Paint.create(final_program(.Some(parse_shader(out.raw))))?) }
+    } catch { gles.ProgramError { log } => {
+        out.error = .Some(first_error(log))
+        out.forget()
+        out.paint = .None
+        out.shadow = .None
+        out.last = .None
+    } }
+    gles.clear_errors()
+    out
+}
+
+/// Gives the numbers, colors and pictures of a shader to its program.
+priv fn Custom.set_knobs(c: Custom, p: Paint, settings: Vec<Setting>, assets: Assets) needs { gles.Gles, gles.Shim } {
+    let unit: u32 = 4
+    for k in c.text.knobs {
+        let .Some(slot) = p.program.uniform(k.name) else { continue }
+        let value = knob_value(k, settings)
+        match k.kind {
+            .Number => slot.set_f32((std.num.parse_f64(value) ?? 0.0).to_f32())
+            .Color => {
+                let v = numbers_in(value)
+                slot.set_vec3(v.x, v.y, v.z)
+            }
+            .Picture => {
+                if unit < 12 {
+                    if assets.texture(value) is .Some(t) { t.bind_unit(unit, .Texture2D) } else { gles.Texture.active(unit); assets.blank.bind(.Texture2D) }
+                    slot.set_sampler(unit.to_i32())
+                    unit += 1
+                }
+            }
+        }
+    }
+}
+
+// --- Drawing -------------------------------------------------------------------
+
+priv fn set_f32(u: Option<gles.Uniform>, v: f32) needs { gles.Gles } {
+    if u is .Some(slot) { slot.set_f32(v) }
+}
+
+priv fn set_vec3(u: Option<gles.Uniform>, v: Vec3) needs { gles.Gles } {
+    if u is .Some(slot) { slot.set_vec3(v.x, v.y, v.z) }
+}
+
+priv fn set_mat4(u: Option<gles.Uniform>, m: Mat4) needs { gles.Gles } {
+    if u is .Some(slot) { slot.set_mat4(m.m) }
+}
+
+/// Half the width of the areas around the camera that have shadows, from sharp to coarse, and how many.
+priv fn reaches_of(far: f32) -> ([f32; 4], u64) {
+    if far > 130.0 { return ([7.0, 26.0, 85.0, far], 4) }
+    let k = far / 85.0
+    ([7.0 * k, 24.0 * k, far, far], 3)
+}
+
+/// Parts of the map for lamps: six in a row, six rows.
+const LAMP_PARTS: u64 = 36
+/// The way a part of the map of a lamp looks, in the order the shader takes them.
+const SIX_WAYS: [Vec3; 6] = [Vec3 { x: 1.0, y: 0.0, z: 0.0 }, Vec3 { x: -1.0, y: 0.0, z: 0.0 }, Vec3 { x: 0.0, y: 1.0, z: 0.0 }, Vec3 { x: 0.0, y: -1.0, z: 0.0 }, Vec3 { x: 0.0, y: 0.0, z: 1.0 }, Vec3 { x: 0.0, y: 0.0, z: -1.0 }]
+
+/// One view of a lamp into its part of the map.
+@derive(Copy)
+priv struct LampView {
+    view: Mat4
+    part: u64
+    place: Vec3
+    range: f32
+}
+
+priv fn lamp_view(place: Vec3, dir: Vec3, half_angle: f32, range: f32) -> Mat4 {
+    let up = if std.f32.abs(dir.y) > 0.95 { vec3(1.0, 0.0, 0.0) } else { vec3(0.0, 1.0, 0.0) }
+    Mat4.perspective(half_angle * 2.0, 1.0, 0.08, std.f32.max(range, 0.5)).mul(Mat4.look_to(place, dir, up))
+}
+
+/// The sun's view of the area in front of the camera, moved in whole texels so edges stay still.
+priv fn sun_matrix(camera: Camera, sun: Vec3, tile: i32, reach: f32) -> Mat4 {
+    let up = if std.f32.abs(sun.y) > 0.99 { vec3(1.0, 0.0, 0.0) } else { vec3(0.0, 1.0, 0.0) }
+    let view = Mat4.look_to(vec3(0.0, 0.0, 0.0), sun.scale(-1.0), up)
+    let middle = view.point(camera.position.add(camera.forward().scale(reach * 0.6)))
+    let texel = 2.0 * reach / std.num.max(tile, 1).to_f32()
+    let x = std.f32.floor(middle.x / texel) * texel
+    let y = std.f32.floor(middle.y / texel) * texel
+    let deep = std.f32.max(100.0, reach * 1.25)
+    Mat4.orthographic(reach, reach, -deep, deep)
+        .mul(Mat4.translation(vec3(-x, -y, -middle.z)))
+        .mul(view)
+}
+
+priv fn by_size(a: f32, b: f32) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// Lamps in the order of their importance for the picture, as uniform arrays.
+priv struct Lamps {
+    count: i32
+    place: [f32; 64]
+    color: [f32; 64]
+    dir: [f32; 64]
+    /// What the lamps with shadows see.
+    views: Vec<LampView>
+}
+
+priv fn pick_lamps(camera: Camera, mood: Mood, parts: u64) -> Lamps {
+    let middle = camera.position.add(camera.forward().scale(if camera.flat > 0.0 { 0.0 } else { 6.0 }))
+    let near: Vec<Light> = []
+    for l in mood.lights {
+        if !l.sun { near.push(l) }
+    }
+    near.sort_by { a, b => by_size(a.position.sub(middle).length() - a.range, b.position.sub(middle).length() - b.range) }
+    let out = Lamps { count: std.num.min(near.len(), MOST_LAMPS).to_i32(), place: [0.0; 64], color: [0.0; 64], dir: [0.0; 64], views: [] }
+    let used: u64 = 0
+    let first_spot = true
+    for i in 0..std.num.min(near.len(), MOST_LAMPS) {
+        let l = near[i]
+        let p: [f32; 4] = [l.position.x, l.position.y, l.position.z, l.range]
+        let is_spot = l.cone > -1.5
+        let need: u64 = if is_spot { 1 } else { 6 }
+        let casts = l.casts is .On || (l.casts is .Auto && is_spot && first_spot)
+        let code: f32 = 0.0
+        if casts && used + need <= parts {
+            code = (used + 1).to_f32() + l.soft / 8.0
+            if is_spot {
+                let half_angle = std.f32.min(std.f32.acos(std.f32.clamp(l.cone, -1.0, 1.0)) * 1.04 + 0.01, 1.45)
+                out.views.push(LampView { view: lamp_view(l.position, l.dir, half_angle, l.range), part: used, place: l.position, range: l.range })
+                first_spot = false
+            } else {
+                // A little wider than a quarter turn, so that soft edges do not end at the seams.
+                for k in 0..6 { out.views.push(LampView { view: lamp_view(l.position, SIX_WAYS[k], std.f32.atan(1.06), l.range), part: used + k, place: l.position, range: l.range }) }
+            }
+            used += need
+        }
+        let c: [f32; 4] = [l.color.x, l.color.y, l.color.z, code]
+        let d: [f32; 4] = [l.dir.x, l.dir.y, l.dir.z, l.cone]
+        for k in 0..4 {
+            out.place[i * 4 + k] = p[k]
+            out.color[i * 4 + k] = c[k]
+            out.dir[i * 4 + k] = d[k]
+        }
+    }
+    out
+}
+
+/// What a program must know once a frame.
+priv struct Air {
+    view: Mat4
+    /// Without the shift inside a pixel, now and one frame ago.
+    now: Mat4
+    was: Mat4
+    shift: (f32, f32)
+    jitter: (f32, f32)
+    /// Sharper pictures on things when the frame is made bigger from several.
+    bias: f32
+    light: Mat4
+    eye: Vec3
+    sun: Vec3
+    sunlight: Vec3
+    time: f32
+    fog: f32
+    shadows: f32
+    lamps: Lamps
+    /// The areas in the sun, for the picture; `light` is the one being drawn.
+    cascades: Vec<f32>
+    reaches: [f32; 4]
+    areas: f32
+    soft: f32
+    live: bool
+    sun_soft: f32
+    sky_kind: i32
+    /// Looks into the shadow map for one point.
+    taps: i32
+}
+
+priv fn Paint.begin(p: Paint, a: Air, mood: Mood) needs { gles.Gles } {
+    p.program.use()
+    set_mat4(p.view_projection, a.view)
+    set_mat4(p.now, a.now)
+    set_mat4(p.was, a.was)
+    if p.shift is .Some(slot) { slot.set_vec2(a.shift.0, a.shift.1) }
+    set_mat4(p.light_matrix, a.light)
+    set_f32(p.time, a.time)
+    set_vec3(p.eye, a.eye)
+    set_vec3(p.sun_dir, a.sun)
+    set_vec3(p.sun, a.sunlight)
+    set_vec3(p.sky, mood.sky)
+    set_vec3(p.fog_color, mood.fog_color)
+    if p.cascade is .Some(slot) { slot.set_mat4_array(4, a.cascades) }
+    if p.reach is .Some(slot) { slot.set_vec4(a.reaches[0], a.reaches[1], a.reaches[2], a.reaches[3]) }
+    if p.look is .Some(slot) { slot.set_vec4(if a.live { 1.0 } else { 0.0 }, a.areas, a.sun_soft, 0.0) }
+    set_vec3(p.shade_color, mood.shadow_color)
+    set_f32(p.soft, a.soft)
+    if p.taps is .Some(slot) { slot.set_i32(a.taps) }
+    set_f32(p.shade, mood.shadow_dark)
+    if p.sky_kind is .Some(slot) { slot.set_i32(a.sky_kind) }
+    set_f32(p.sky_turn, radians(mood.sky_turn))
+    set_f32(p.sky_power, mood.sky_power)
+    set_f32(p.bias, a.bias)
+    set_f32(p.cloudy, mood.clouds)
+    set_f32(p.stars, mood.stars)
+    set_f32(p.fog, a.fog)
+    set_f32(p.ambient, std.f32.max(mood.ambient, 0.0))
+    set_f32(p.shadows, a.shadows)
+    if p.lamps is .Some(slot) { slot.set_i32(a.lamps.count) }
+    if p.lamp_place is .Some(slot) { slot.set_vec4_array(MOST_LAMPS.to_i32(), a.lamps.place) }
+    if p.lamp_color is .Some(slot) { slot.set_vec4_array(MOST_LAMPS.to_i32(), a.lamps.color) }
+    if p.lamp_dir is .Some(slot) { slot.set_vec4_array(MOST_LAMPS.to_i32(), a.lamps.dir) }
+}
+
+/// The ball around an item: its middle and radius.
+priv fn Item.ball(i: Item) -> (Vec3, f32) {
+    let m = i.model.m
+    let r = std.f32.sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[4] * m[4] + m[5] * m[5] + m[6] * m[6] + m[8] * m[8] + m[9] * m[9] + m[10] * m[10]) * 0.5
+    // A user's shader may move the surface.
+    (vec3(m[12], m[13], m[14]), if i.bones > 0 { r * 2.0 } else if i.shader.is_empty() { r } else { r * 1.6 + 0.5 })
+}
+
+priv fn plane_row(v: Mat4, i: u64) -> (Vec3, f32) { (vec3(v.m[i], v.m[4 + i], v.m[8 + i]), v.m[12 + i]) }
+
+/// Six planes around what a matrix shows, each as a normal and a distance.
+priv fn planes_of(v: Mat4) -> [(Vec3, f32); 6] {
+    let (w, wd) = plane_row(v, 3)
+    let out: [(Vec3, f32); 6] = [(w, wd); 6]
+    for k in 0..3 {
+        let (a, d) = plane_row(v, k)
+        out[k * 2] = unit_plane(w.add(a), wd + d)
+        out[k * 2 + 1] = unit_plane(w.sub(a), wd - d)
+    }
+    out
+}
+
+priv fn unit_plane(n: Vec3, d: f32) -> (Vec3, f32) {
+    let len = std.f32.max(n.length(), 0.000001)
+    (n.scale(1.0 / len), d / len)
+}
+
+priv fn inside(planes: [(Vec3, f32); 6], c: Vec3, r: f32) -> bool {
+    for k in 0..6 {
+        let (n, d) = planes[k]
+        if n.dot(c) + d < -r { return false }
+    }
+    true
+}
+
+/// Items with the same key can be drawn by one call, except when users' shaders differ.
+priv fn Item.key(i: Item, shadow: bool) -> u64 {
+    let k = i.mesh.id() | (if i.both_sides { 1 << 62 } else { 0 })
+    if shadow {
+        if i.holes && i.shader.is_empty() { if i.texture is .Some(t) { return k | (t.id().to_u64() << 24) | (1 << 57) } }
+        return if i.shader.is_empty() { k } else { k | (1 << 61) }
+    }
+    if i.texture is .Some(t) { k = k | (t.id().to_u64() << 24) }
+    if i.blend { k = k | (1 << 60) }
+    if i.glow { k = k | (1 << 59) }
+    if i.grid { k = k | (1 << 58) }
+    if !i.shader.is_empty() { k = k | (1 << 61) }
+    k
+}
+
+priv fn alike(a: Item, b: Item) -> bool { a.shader == b.shader && a.knobs == b.knobs }
+
+priv fn add_to(mut batches: Vec<Batch>, items: Vec<Item>, i: u64, shadow: bool) {
+    let key = items[i].key(shadow)
+    // Neighbours are often alike, so look from the end.
+    let b = batches.len()
+    while b > 0 {
+        b -= 1
+        if batches[b].key == key && (items[i].shader.is_empty() || alike(items[batches[b].first], items[i])) {
+            batches[b].members.push(i.to_u32())
+            return
+        }
+    }
+    batches.push(Batch { first: i, key, members: [i.to_u32()], start: 0 })
+}
+
+priv fn write_copy(mut out: Vec<f32>, i: Item, flat: bool, before: u32) {
+    let m = i.model.m
+    let mode: f32 = if i.grid { 3.0 } else if i.unlit { 1.0 } else if i.sprite || flat { 2.0 } else if !i.takes { 0.25 } else { 0.0 }
+    let all: [f32; 32] = [
+        m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]
+        i.color.x, i.color.y, i.color.z, mode
+        i.frame[0], i.frame[1], i.frame[2], i.frame[3]
+        if i.texture is .None { 0.0 } else { 1.0 }, i.tile, if i.blend && i.tile == 0.0 { 1.0 } else { 0.0 }, i.bones.to_f32()
+        i.shine, i.light, i.metal, i.bump
+        i.alpha, i.flow_x, i.flow_y, before.to_f32()
+    ]
+    for k in 0..32 { out.push(all[k]) }
+}
+
+priv fn write_batches(mut floats: Vec<f32>, mut batches: Vec<Batch>, items: Vec<Item>, flat: bool, before: Vec<u32>) {
+    for b in mut batches {
+        b.start = floats.len() / COPY_FLOATS
+        for k in b.members { write_copy(mut floats, items[k.to_u64()], flat, if before.is_empty() { 0 } else { before[k.to_u64()] }) }
+    }
+}
+
+/// Where a picture is taken from and when.
+pub struct Shot {
+    pub camera: Camera
+    pub width: i32
+    pub height: i32
+    pub time: f32
+    /// Where in the window the picture goes, from the lower left corner.
+    pub left: i32 = 0
+    pub low: i32 = 0
+    /// Every camera keeps its own earlier frames.
+    pub slot: u64 = 0
+    pub several: bool = false
+}
+
+/// What belongs to one of several cameras.
+priv struct Kept {
+    targets: Vec<Targets> = []
+    before: Vec<Before> = []
+    old: Vec<Small> = []
+    fresh: bool = true
+    pages: Vec<Option<Small>> = []
+}
+
+/// Clears the window and draws all items.
+pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>, assets: Assets) needs { gles.Gles, gles.Shim } {
+    let camera = shot.camera
+    let sun = vec3(0.45, 0.80, 0.40).normalized()
+    let sunlight = vec3(0.0, 0.0, 0.0)
+    let sun_soft: f32 = 1.0
+    let sun_casts = true
+    for l in mood.lights {
+        if l.sun && sunlight.length() == 0.0 {
+            sun = l.dir.scale(-1.0)
+            sunlight = l.color
+            sun_soft = l.soft
+            sun_casts = !(l.casts is .Off)
+        }
+    }
+    r.enter(shot.slot)
+    r.corner = (shot.left, shot.low)
+    r.several = shot.several
+    let width = std.num.max((shot.width.to_f32() * r.quality.scale).to_i32(), 8)
+    let height = std.num.max((shot.height.to_f32() * r.quality.scale).to_i32(), 8)
+    r.fit_targets(width, height)
+    let flat = mood.flat
+    let tile = atlas(r.shadow_size) / 2
+    let with_shadows = !flat && r.shadow_size > 0 && mood.shadow_dark > 0.0
+    // Weak video cards get shadows of one lamp, or of six spotlights.
+    let lamps = pick_lamps(camera, mood, if !with_shadows { 0 } else if r.shadow_size <= 1024 { 6 } else { LAMP_PARTS })
+    let (reaches, areas) = reaches_of(mood.shadow_far)
+    let views: Vec<Mat4> = []
+    for k in 0..4 { views.push(sun_matrix(camera, sun, tile, reaches[k])) }
+    let cascades: Vec<f32> = []
+    for v in views { for k in 0..16 { cascades.push(v.m[k]) } }
+    let sunny = with_shadows && sun_casts && sunlight.length() > 0.0
+    let sky_kind: i32 = 0
+    let panorama = r.white
+    if assets.texture(mood.sky_picture) is .Some(t) {
+        panorama = t
+        let (w, h) = assets.picture_size(mood.sky_picture) ?? (2.0, 1.0)
+        sky_kind = if w < h * 1.7 { 2 } else { 1 }
+    }
+    // Ways that look back need every frame a little aside.
+    let back = !flat && camera.flat == 0.0 && !(r.targets[0].move_map is .None)
+    let now = camera.view_projection(width, height)
+    let jitter: (f32, f32) = (0.0, 0.0)
+    if back {
+        r.tick += 1
+        jitter = jitter_of(r.tick, jitter_count(width, shot.width))
+    } else { r.fresh = true }
+    let shift = (jitter.0 * 2.0 / width.to_f32(), jitter.1 * 2.0 / height.to_f32())
+    let aside = now
+    for c in 0..4 {
+        aside.m[c * 4] += shift.0 * now.m[c * 4 + 3]
+        aside.m[c * 4 + 1] += shift.1 * now.m[c * 4 + 3]
+    }
+    if back && !r.before.is_empty() {
+        // A jump of the camera: nothing of the frame before fits.
+        if r.before[0].eye.sub(camera.position).length() > 6.0 || r.before[0].ahead.dot(camera.forward()) < 0.6 { r.fresh = true }
+    }
+    let moved: Vec<u32> = if back { r.find_moved(items) } else { [] }
+    let air = Air {
+        view: aside
+        now
+        was: if back && !r.fresh && !r.before.is_empty() { r.before[0].view } else { now }
+        shift, jitter
+        bias: if back && r.quality.scale < 0.999 { std.f32.max(std.f32.ln(r.quality.scale) * 1.4427, -2.0) - 0.35 } else if back { -0.4 } else { 0.0 }
+        light: views[0]
+        eye: camera.position
+        sun, sunlight
+        time: shot.time
+        fog: if mood.fog && camera.flat == 0.0 { mood.fog_power } else { 0.0 }
+        shadows: if sunny { 1.0 } else { 0.0 }
+        lamps, cascades, reaches, sky_kind
+        areas: areas.to_f32()
+        soft: mood.shadow_soft, sun_soft
+        live: mood.shadow_live && r.shadow_size > 1024
+        taps: if r.quality.shadows <= 1024 { if r.quality.samples == 0 { 5 } else { 8 } } else if r.quality.shadows <= 2048 { 12 } else { 16 }
+    }
+
+    // Sort everything into batches.
+    let seen = planes_of(air.view)
+    let shaded: Vec<[(Vec3, f32); 6]> = []
+    for v in views { shaded.push(planes_of(v)) }
+    let casts: Vec<Vec<Batch>> = [[], [], [], []]
+    let lamp_planes: Vec<[(Vec3, f32); 6]> = []
+    for v in air.lamps.views {
+        lamp_planes.push(planes_of(v.view))
+        casts.push([])
+    }
+    let solid: Vec<Batch> = []
+    let late: Vec<u64> = []
+    for k in 0..items.len() {
+        let (middle, radius) = items[k].ball()
+        let blend = items[k].blend
+        if with_shadows && items[k].casts && !items[k].unlit && !items[k].grid && (!blend || items[k].holes) {
+            if sunny {
+                for c in 0..areas { if inside(shaded[c], middle, radius) { add_to(mut casts[c], items, k, true) } }
+            }
+            for n in 0..lamp_planes.len() {
+                let v = air.lamps.views[n]
+                let far = middle.sub(v.place).length()
+                if far > v.range + radius || !inside(lamp_planes[n], middle, radius) { continue }
+                // The lamp does not shine at what holds it.
+                if far < radius && (radius < 0.8 || items[k].hidden) { continue }
+                add_to(mut casts[4 + n], items, k, true)
+            }
+        }
+        if items[k].hidden { continue }
+        if !items[k].endless && !items[k].grid && !inside(seen, middle, radius) { continue }
+        if blend || flat { late.push(k) } else { add_to(mut solid, items, k, false) }
+    }
+    let f = camera.forward()
+    late.sort_by { a, b =>
+        let x = items[a].order
+        let y = items[b].order
+        if x != y {
+            if x < y { Ordering.Less } else { Ordering.Greater }
+        } else if flat {
+            let near = by_size(items[a].model.m[14], items[b].model.m[14])
+            // The list on the left decides between equals.
+            if near is .Equal { std.Ord.cmp(a, b) } else { near }
+        } else {
+            by_size(items[b].model.axis(3).dot(f), items[a].model.axis(3).dot(f))
+        }
+    }
+    // These keep their order, so only neighbours go together.
+    let clear: Vec<Batch> = []
+    for k in late {
+        let key = items[k].key(false)
+        let n = clear.len()
+        let folded = flat && !items[k].blend && items[k].both_sides
+        if n > 0 && clear[n - 1].key == key && !folded && alike(items[clear[n - 1].first], items[k]) {
+            clear[n - 1].members.push(k.to_u32())
+        } else {
+            clear.push(Batch { first: k, key, members: [k.to_u32()], start: 0 })
+        }
+    }
+    let floats = std.mem.replace(mut r.floats, [])
+    floats.clear()
+    for c in 0..casts.len() { write_batches(mut floats, mut casts[c], items, flat, []) }
+    write_batches(mut floats, mut solid, items, flat, moved)
+    write_batches(mut floats, mut clear, items, flat, [])
+    r.copies.upload_f32(.Array, floats, .StreamDraw)
+    r.send_bones(assets.bones, back)
+    if back { r.keep(camera, air.now, items, assets.bones) }
+    r.floats = move floats
+    r.stats = Stats { total: items.len() }
+    for b in solid { r.stats.shown += b.members.len() }
+    r.stats.shown += late.len()
+
+    gles.depth_test(true)
+    gles.depth_mask(true)
+    gles.blend(false)
+    gles.cull_face(false)
+    if with_shadows {
+        r.shadow_frame.bind()
+        gles.viewport(0, 0, tile * 2, tile * 2)
+        gles.clear(gles.GL_DEPTH_BUFFER_BIT)
+        for c in 0..4 {
+            if casts[c].is_empty() { continue }
+            air.light = views[c]
+            let at = c.to_i32()
+            gles.viewport(at % 2 * tile, at / 2 * tile, tile, tile)
+            r.draw_batches(casts[c], items, air, mood, assets, true)
+        }
+        if !air.lamps.views.is_empty() {
+            if r.lamp_map.is_empty() {
+                // Its own place, so that pictures already bound stay.
+                gles.Texture.active(13)
+                r.lamp_map.push(make_shadow(r.shadow_size))
+                gles.Texture.active(0)
+            }
+            r.lamp_map[0].1.bind()
+            let part = atlas(r.shadow_size) / 6
+            gles.viewport(0, 0, atlas(r.shadow_size), atlas(r.shadow_size))
+            gles.clear(gles.GL_DEPTH_BUFFER_BIT)
+            for n in 0..air.lamps.views.len() {
+                if casts[4 + n].is_empty() { continue }
+                air.light = air.lamps.views[n].view
+                let at = air.lamps.views[n].part.to_i32()
+                gles.viewport(at % 6 * part, at / 6 * part, part, part)
+                r.draw_batches(casts[4 + n], items, air, mood, assets, true)
+            }
+        }
+    }
+
+    let main = r.targets[0].many ?? r.targets[0].frame
+    main.bind()
+    gles.viewport(0, 0, width, height)
+    gles.clear_color(gles.Color.rgb(mood.sky.x, mood.sky.y, mood.sky.z))
+    gles.clear(gles.GL_COLOR_BUFFER_BIT | gles.GL_DEPTH_BUFFER_BIT)
+    r.shadow_map.bind_unit(1, .Texture2D)
+    r.shadow_map.bind_unit(12, .Texture2D)
+    let lamp_map = if r.lamp_map.is_empty() { r.shadow_map } else { r.lamp_map[0].0 }
+    lamp_map.bind_unit(13, .Texture2D)
+    lamp_map.bind_unit(14, .Texture2D)
+    panorama.bind_unit(3, .Texture2D)
+    if back { main.draw_buffers([gles.GL_COLOR_ATTACHMENT0, gles.GL_COLOR_ATTACHMENT0 + 1]) }
+    r.draw_batches(solid, items, air, mood, assets, false)
+    if !flat { r.draw_sky(camera, air, mood, width, height) }
+    if back { main.draw_buffers([gles.GL_COLOR_ATTACHMENT0, gles.GL_NONE]) }
+
+    if !clear.is_empty() {
+        gles.blend(true)
+        gles.depth_mask(false)
+        if flat { gles.depth_test(false) }
+        r.draw_batches(clear, items, air, mood, assets, false)
+        gles.blend(false)
+        gles.depth_mask(true)
+    }
+    r.finish(shot, air, mood, assets, width, height, back)
+    gles.depth_test(true)
+    gles.depth_mask(true)
+}
+
+priv fn Renderer.draw_batches(mut r: Renderer, batches: Vec<Batch>, items: Vec<Item>, air: Air, mood: Mood, assets: Assets, shadow: bool) needs { gles.Gles, gles.Shim } {
+    // Which program is on: 0 none, 1 the usual one, 2 + n the user's.
+    let on: u64 = 0
+    let blending = false
+    for b in batches {
+        let i = b.first
+        let folded = mood.flat && !shadow && !items[i].blend && items[i].both_sides
+        let want: u64 = 1
+        let paint = if shadow { r.plain_shadow } else { r.plain }
+        let holes = shadow && items[i].holes && items[i].shader.is_empty() && !(items[i].texture is .None)
+        if holes {
+            paint = r.holes_shadow
+            want = 1_000_000
+            if items[i].texture is .Some(t) { t.bind_unit(0, .Texture2D) }
+        }
+        let user: Option<u64> = .None
+        if !items[i].shader.is_empty() && !items[i].grid {
+            if r.custom(items[i].shader) is .Some(c) {
+                let own = if shadow { r.customs[c].shadow } else { r.customs[c].paint }
+                if own is .Some(p) {
+                    paint = p
+                    want = 2 + c
+                    user = .Some(c)
+                }
+            }
+        }
+        if want != on {
+            paint.begin(air, mood)
+            if paint.bones_was is .Some(slot) { slot.set_i32(r.bones_was) }
+            on = want
+            blending = false
+            set_f32(paint.blend, 0.0)
+        }
+        if user is .Some(c) { r.customs[c].set_knobs(paint, items[i].knobs, assets) }
+        if !shadow {
+            if items[i].texture is .Some(t) { t.bind_unit(0, .Texture2D) } else { r.white.bind_unit(0, .Texture2D) }
+            let see = items[i].blend || items[i].grid
+            if see != blending {
+                set_f32(paint.blend, if see { 1.0 } else { 0.0 })
+                blending = see
+            }
+            if see { gles.blend_func(.SrcAlpha, if items[i].glow { .One } else { .OneMinusSrcAlpha }) }
+            gles.cull_face(!items[i].both_sides && !items[i].grid)
+        }
+        // Models have folds that need depth even in 2D.
+        if folded {
+            gles.depth_test(true)
+            gles.depth_mask(true)
+            gles.clear(gles.GL_DEPTH_BUFFER_BIT)
+        }
+        items[i].mesh.draw_copies(r.copies, b.start, b.members.len())
+        if folded {
+            gles.depth_mask(false)
+            gles.depth_test(false)
+        }
+        r.stats.calls += 1
+    }
+    gles.cull_face(false)
+}
+
+/// Gives the bones of the frame to the video card as a picture 1024 points wide, three points for each.
+/// With `back` those of the frame before follow.
+priv fn Renderer.send_bones(mut r: Renderer, bones: Vec<f32>, back: bool) needs { gles.Gles, gles.Shim } {
+    r.bones_was = 0
+    if !bones.is_empty() {
+        let all = bones.clone()
+        if back && !r.fresh && !r.before.is_empty() && r.before[0].bones.len() == bones.len() {
+            r.bones_was = (bones.len() / 4).to_i32()
+            for v in r.before[0].bones { all.push(v) }
+        }
+        let rows = (all.len() / 4 + 1023) / 1024
+        while all.len() < rows * 4096 { all.push(0.0) }
+        r.bones.upload_2d_f32(0, .Rgba32f, 1024, rows.to_i32(), .Rgba, .Float, all)
+    }
+    r.bones.bind_unit(2, .Texture2D)
+}
+
+priv fn Renderer.draw_sky(r: Renderer, camera: Camera, air: Air, mood: Mood, width: i32, height: i32) needs { gles.Gles, gles.Shim } {
+    r.sky.begin(air, mood)
+    let f = camera.forward()
+    let right = f.cross(vec3(0.0, 1.0, 0.0)).normalized()
+    let up = right.cross(f)
+    let tall = std.f32.tan(radians(std.f32.clamp(camera.fov, 5.0, 150.0)) * 0.5)
+    let wide = tall * width.to_f32() / height.to_f32()
+    set_vec3(r.sky.program.uniform("u_ahead"), f)
+    set_vec3(r.sky.program.uniform("u_right"), right.scale(wide))
+    set_vec3(r.sky.program.uniform("u_up"), up.scale(tall))
+    gles.depth_mask(false)
+    gles.depth_func(.LessEqual)
+    r.cover()
+    gles.depth_func(.Less)
+    gles.depth_mask(true)
+}
+
+/// One triangle over everything.
+pub fn Renderer.cover(r: Renderer) needs { gles.Gles } {
+    r.empty.bind()
+    gles.draw_arrays(.Triangles, 0, 3)
+}
+
+/// Effects, and the finished picture into the window.
+priv fn Renderer.finish(mut r: Renderer, shot: Shot, air: Air, mood: Mood, assets: Assets, width: i32, height: i32, back: bool) needs { gles.Gles, gles.Shim } {
+    let deep = !mood.flat && shot.camera.flat == 0.0
+    let with_corners = r.quality.corners && mood.corners > 0.0 && deep
+    // Where the sun is in the picture.
+    let sun_place = shot.camera.position.add(air.sun.scale(1000.0))
+    let sun_ahead = air.sun.dot(shot.camera.forward())
+    let with_rays = mood.rays > 0.0 && deep && sun_ahead > 0.05 && air.sunlight.length() > 0.0
+    if r.targets[0].many is .Some(many) {
+        many.bind_target(.Read)
+        r.targets[0].frame.bind_target(.Draw)
+        gles.blit_framebuffer(0, 0, width, height, 0, 0, width, height, gles.GL_COLOR_BUFFER_BIT, gles.GL_NEAREST)
+        if with_corners || with_rays { gles.blit_framebuffer(0, 0, width, height, 0, 0, width, height, gles.GL_DEPTH_BUFFER_BIT, gles.GL_NEAREST) }
+    }
+    gles.depth_test(false)
+    gles.depth_mask(false)
+    if with_corners || with_rays {
+        r.targets[0].depth_map.bind_unit(0, .Texture2D)
+        let tall = std.f32.tan(radians(std.f32.clamp(shot.camera.fov, 5.0, 150.0)) * 0.5)
+        if with_corners {
+            r.targets[0].corners.frame.bind()
+            gles.viewport(0, 0, r.targets[0].corners.width, r.targets[0].corners.height)
+            r.corners.program.use()
+            if r.corners.program.uniform("u_lens") is .Some(s) { s.set_vec4(tall * width.to_f32() / height.to_f32(), tall, 0.1, 500.0) }
+            set_f32(r.corners.program.uniform("u_mist"), air.fog)
+            r.cover()
+        }
+        if with_rays {
+            r.targets[0].rays.frame.bind()
+            gles.viewport(0, 0, r.targets[0].rays.width, r.targets[0].rays.height)
+            r.rays.program.use()
+            let at = air.view.point(sun_place)
+            let w = std.f32.max(air.view.point_w(sun_place), 0.001)
+            if r.rays.program.uniform("u_from") is .Some(s) { s.set_vec2(at.x / w * 0.5 + 0.5, at.y / w * 0.5 + 0.5) }
+            set_f32(r.rays.program.uniform("u_wide"), width.to_f32() / height.to_f32())
+            r.cover()
+        }
+    }
+    let small = r.targets[0].bloom.len()
+    let glow = r.quality.bloom && mood.bloom > 0.0 && r.deep_color && small > 1
+    if glow {
+        r.dim.program.use()
+        let step = r.dim.program.uniform("u_step")
+        let least = r.dim.program.uniform("u_least")
+        let from = r.targets[0].color
+        let fw = width.to_f32()
+        let fh = height.to_f32()
+        for k in 0..small {
+            r.targets[0].bloom[k].frame.bind()
+            gles.viewport(0, 0, r.targets[0].bloom[k].width, r.targets[0].bloom[k].height)
+            from.bind_unit(0, .Texture2D)
+            if step is .Some(s) { s.set_vec2(0.5 / fw, 0.5 / fh) }
+            set_f32(least, if k == 0 { 1.1 } else { 0.0 })
+            r.cover()
+            from = r.targets[0].bloom[k].texture
+            fw = r.targets[0].bloom[k].width.to_f32()
+            fh = r.targets[0].bloom[k].height.to_f32()
+        }
+        // Back up, adding every size to the one before it.
+        gles.blend(true)
+        gles.blend_func(.One, .One)
+        set_f32(least, 0.0)
+        let k = small - 1
+        while k > 0 {
+            r.targets[0].bloom[k - 1].frame.bind()
+            gles.viewport(0, 0, r.targets[0].bloom[k - 1].width, r.targets[0].bloom[k - 1].height)
+            r.targets[0].bloom[k].texture.bind_unit(0, .Texture2D)
+            if step is .Some(s) { s.set_vec2(1.0 / r.targets[0].bloom[k].width.to_f32(), 1.0 / r.targets[0].bloom[k].height.to_f32()) }
+            r.cover()
+            k -= 1
+        }
+        gles.blend(false)
+    }
+    // Earlier frames give what this one has missed.
+    let picture = if back { r.gather(shot, air, width, height) } else { r.targets[0].color }
+    let (w, h) = if back { (shot.width, shot.height) } else { (width, height) }
+    let steps = r.plan_steps(back, w != shot.width || h != shot.height)
+    if steps.is_empty() {
+        gles.Framebuffer.unbind()
+        w = shot.width
+        h = shot.height
+        gles.viewport(shot.left, shot.low, w, h)
+    } else {
+        r.page(0, w, h).frame.bind()
+        gles.viewport(0, 0, w, h)
+    }
+    let paint = r.last
+    let user: Option<u64> = .None
+    if !mood.screen.is_empty() {
+        if r.custom(mood.screen) is .Some(c) {
+            if r.customs[c].last is .Some(p) {
+                paint = p
+                user = .Some(c)
+            }
+        }
+    }
+    paint.program.use()
+    set_f32(paint.time, shot.time)
+    set_vec3(paint.eye, shot.camera.position)
+    set_f32(paint.program.uniform("u_bloom_power"), if glow { mood.bloom } else { 0.0 })
+    set_f32(paint.program.uniform("u_exposure"), mood.exposure)
+    set_f32(paint.program.uniform("u_contrast"), mood.contrast)
+    set_f32(paint.program.uniform("u_saturation"), mood.saturation)
+    set_f32(paint.program.uniform("u_vignette"), mood.vignette)
+    set_f32(paint.program.uniform("u_corner_power"), if with_corners { std.f32.min(mood.corners, 2.0) } else { 0.0 })
+    set_vec3(paint.program.uniform("u_ray_color"), if with_rays { air.sunlight.scale(mood.rays * 0.6 * std.f32.clamp((sun_ahead - 0.05) * 3.0, 0.0, 1.0)) } else { vec3(0.0, 0.0, 0.0) })
+    set_vec3(paint.program.uniform("u_tint"), mood.tint)
+    set_f32(paint.program.uniform("u_film"), mood.film)
+    if with_corners { r.targets[0].corners.texture.bind_unit(2, .Texture2D) } else { r.white.bind_unit(2, .Texture2D) }
+    if with_rays { r.targets[0].rays.texture.bind_unit(3, .Texture2D) } else { r.white.bind_unit(3, .Texture2D) }
+    if paint.program.uniform("RESOLUTION") is .Some(s) { s.set_vec2(w.to_f32(), h.to_f32()) }
+    if user is .Some(c) { r.customs[c].set_knobs(paint, mood.screen_knobs, assets) }
+    if glow { r.targets[0].bloom[0].texture.bind_unit(1, .Texture2D) } else { r.white.bind_unit(1, .Texture2D) }
+    picture.bind_unit(0, .Texture2D)
+    r.cover()
+    if !steps.is_empty() { r.walk_steps(steps, w, h, shot.width, shot.height) }
+}
+
+pub fn Renderer.destroy(mut r: Renderer) needs { gles.Gles, gles.Shim } {
+    r.drop_targets()
+    gles.close_upscaler()
+    for c in r.customs { c.forget() }
+    r.drop_lamps()
+    for p in [r.plain, r.plain_shadow, r.holes_shadow, r.sky, r.dim, r.corners, r.rays, r.last] { p.program.destroy() }
+    r.shadow_frame.destroy()
+    r.shadow_map.destroy()
+    r.white.destroy()
+    r.bones.destroy()
+    r.before_rows.destroy()
+    for t in r.smaa { t.destroy() }
+    for k in 0..r.steps.len() { if r.steps[k] is .Some(p) { p.program.destroy() } }
+    r.copies.destroy()
+    r.empty.destroy()
+}
+
+/// Which part of its picture an entity shows after `time` seconds.
+pub fn Entity.frame_at(e: Entity, time: f32) -> [f32; 4] {
+    let all = std.num.max(e.cols * e.rows, 1)
+    let count = if e.frames > 0 { std.num.min(e.frames, all) } else { all }
+    let shift = if e.fps > 0.0 { std.f32.floor(time * std.f32.min(e.fps, 240.0)).to_i32() } else { 0 }
+    let at = ((std.num.max(e.frame, 0) + shift % count) % all)
+    let w = 1.0 / e.cols.to_f32()
+    let h = 1.0 / e.rows.to_f32()
+    let x = (at % e.cols).to_f32() * w
+    let y = (at / e.cols).to_f32() * h
+    if e.flip { [x + w, y, -w, h] } else { [x, y, w, h] }
+}
+
+/// The item for an entity standing where `model` puts it.
+pub fn Assets.item(a: Assets, e: Entity, model: Mat4, time: f32) -> Item {
+    let picture = e.shape is .Sprite
+    // Boxes made thin to carry a picture, from before there were sprites.
+    let thin = e.shape is .Cube && e.tile == 0.0 && !e.texture.is_empty() && e.scale.z < 0.2 * std.f32.min(e.scale.x, e.scale.y)
+    let clear = picture || thin
+    if !e.shader.is_empty() && !clear { clear = a.clear_shaders.contains(e.shader) }
+    Item {
+        sprite: picture || thin
+        blend: clear || e.alpha < 0.999
+        alpha: std.f32.clamp(e.alpha, 0.0, 1.0), flow_x: e.flow_x, flow_y: e.flow_y
+        order: e.order
+        frame: if picture { e.frame_at(time) } else { [0.0, 0.0, 1.0, 1.0] }
+        mesh: if thin { a.shape(.Sprite) } else { a.model(e).mesh }
+        model
+        color: e.color
+        texture: a.texture(e.texture)
+        tile: if e.shape is .Model | .Sprite { 0.0 } else { e.tile }
+        both_sides: e.shape is .Model || picture || thin
+        shine: e.shine, light: e.light, metal: e.metal, bump: e.bump
+        shader: e.shader.clone(), knobs: e.knobs.clone()
+    }
+}
+
+/// Adds what an entity is drawn with: one item, or several for models of many parts.
+pub fn Assets.put(mut a: Assets, e: Entity, model: Mat4, time: f32, moves: Moves, mut out: Vec<Item>) {
+    let first = out.len()
+    a.put_plain(e, model, time, moves, mut out)
+    let holes = e.alpha > 0.999 && (a.has_holes(e.texture) || (e.shape is .Sprite && !e.texture.is_empty()))
+    if e.shade is .Usual && e.shaded && !holes { return }
+    for k in first..out.len() {
+        out[k].casts = !(e.shade is .None)
+        out[k].hidden = e.shade is .Only
+        out[k].takes = e.shaded
+        out[k].holes = holes
+    }
+}
+
+priv fn Assets.put_plain(mut a: Assets, e: Entity, model: Mat4, time: f32, moves: Moves, mut out: Vec<Item>) {
+    let which: Option<u64> = if e.shape is .Model { a.model_index(e.model) } else { .None }
+    if e.shape is .Tiles {
+        if e.tiles.cells.is_empty() { return }
+        let i = a.item(e, model, time)
+        let .Some(mesh) = a.map_mesh(e) else { return }
+        i.mesh = mesh
+        i.sprite = true
+        i.blend = true
+        i.tile = 0.0
+        i.both_sides = true
+        i.endless = true
+        out.push(move i)
+        return
+    }
+    if e.shape is .Land {
+        let i = a.item(e, model, time)
+        let .Some(mesh) = a.land_mesh(e) else { return }
+        i.mesh = mesh
+        i.texture = .None
+        i.endless = true
+        if i.shader.is_empty() {
+            i.shader = e.land.shader()
+            i.knobs = e.land.knobs()
+        }
+        out.push(move i)
+        return
+    }
+    let .Some(m) = which else {
+        out.push(a.item(e, model, time))
+        return
+    }
+    if a.models[m].parts.is_empty() {
+        out.push(a.item(e, model, time))
+        return
+    }
+    let start = a.bones.len() / 4 + 1
+    if a.models[m].skeleton[0].has_bones() {
+        let bones = std.mem.replace(mut a.bones, [])
+        a.models[m].skeleton[0].bones(moves.clip, moves.time, moves.before, moves.before_time, moves.share, mut bones)
+        a.bones = move bones
+    }
+    for k in 0..a.models[m].parts.len() {
+        let i = a.item(e, model, time)
+        i.mesh = a.models[m].parts[k].mesh
+        if i.texture is .None { i.texture = a.models[m].parts[k].texture }
+        if a.models[m].parts[k].boned { i.bones = start }
+        out.push(move i)
+    }
+}
+
+/// The names of the animations inside the model of an entity.
+pub fn Assets.model_clips(a: Assets, e: Entity) -> Vec<str> {
+    let out: Vec<str> = []
+    if !(e.shape is .Model) { return out }
+    if a.model_index(e.model) is .Some(m) {
+        for s in a.models[m].skeleton { for c in s.clips { out.push(c.name.clone()) } }
+    }
+    out
+}
+
+/// The endless grid of the editor: on the ground, or behind everything in 2D.
+pub fn grid_item(a: Assets, camera: Camera) -> Item {
+    let flat = camera.flat > 0.0
+    let model = if flat {
+        Mat4.translation(vec3(camera.position.x, camera.position.y, -3.0)).mul(Mat4.scaling(vec3(1000.0, 1000.0, 1.0)))
+    } else {
+        Mat4.translation(vec3(camera.position.x, 0.003, camera.position.z)).mul(Mat4.rotation_x(-std.f32.HALF_PI)).mul(Mat4.scaling(vec3(400.0, 400.0, 1.0)))
+    }
+    Item { mesh: a.shape(.Sprite), model, color: vec3(0.40, 0.48, 0.56), blend: true, both_sides: true, unlit: true, grid: true, endless: true, order: -1_000_000, knobs: [] }
+}

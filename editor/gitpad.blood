@@ -1,0 +1,665 @@
+/// Versions of the project, kept by Git: saving, history, differences, branches, and exchange through a folder or a server.
+namespace editor
+
+@derive(Copy, Eq)
+pub enum Ask { Exists, Name, Status, Log, Branches, Address, Distance, Difference, Files, Act }
+
+/// One call of Git.
+pub struct Step {
+    pub words: Vec<str>
+    pub ask: Ask
+    /// Shown when it is done; and whether files of the project have changed.
+    pub done: str = ""
+    pub reread: bool = false
+    /// It may answer with an error, that is fine.
+    pub free: bool = false
+}
+
+pub struct Version {
+    pub id: str
+    pub who: str
+    pub when: str
+    pub words: str
+}
+
+pub struct Change {
+    pub code: str
+    pub path: str
+}
+
+pub struct GitPad {
+    /// 0 not asked yet, 1 there is no Git, 2 no versions here, 3 ready.
+    pub state: u8 = 0
+    pub queue: Vec<Step> = []
+    pub busy: Option<Step> = .None
+    pub changes: Vec<Change> = []
+    pub history: Vec<Version> = []
+    pub branches: Vec<str> = []
+    pub branch: str = ""
+    pub address: str = ""
+    pub known_address: str = ""
+    pub who: str = ""
+    pub ahead: u64 = 0
+    pub behind: u64 = 0
+    pub merging: bool = false
+    pub trouble: str = ""
+    words: str = ""
+    pub typed_name: str = ""
+    new_branch: str = ""
+    clone_from: str = ""
+    /// The chosen file of the changes, or the chosen version and its file.
+    file: str = ""
+    version: str = ""
+    files: Vec<Change> = []
+    pub lines: Vec<str> = []
+    scroll: u64 = 0
+    history_scroll: u64 = 0
+    changes_scroll: u64 = 0
+    /// A button that asks to be pressed again.
+    sure: str = ""
+    sure_left: f32 = 0.0
+}
+
+const GIT_IGNORE: str = "my_game/\nmy_game_linux/\nmy_game_web/\nmy_game_server/\nmy_game_android/\nmy_game_mac/\nmy_game_iphone/\nandroid key.json\ndeleted_files/\n*.autosave\nsave.json\nsaves/\nsettings.json\nscreenshots/\n"
+
+/// The words of a call with what is the same in all of them.
+priv fn git_call(words: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["git", "-c", "core.quotepath=false", "-c", "i18n.logOutputEncoding=utf-8", "-c", "color.ui=false", "-c", "safe.directory=*"]
+    for w in words { out.push(w.clone()) }
+    out
+}
+
+pub fn GitPad.act(mut g: GitPad, words: Vec<str>, done: str, reread: bool) { g.queue.push(Step { words: git_call(words), ask: .Act, done: done.clone(), reread }) }
+
+pub fn GitPad.ask(mut g: GitPad, words: Vec<str>, what: Ask) { g.queue.push(Step { words: git_call(words), ask: what, free: true }) }
+
+/// Asks everything the window shows.
+pub fn GitPad.look(mut g: GitPad) needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(".git") ?? false) {
+        g.state = 2
+        g.history = []
+        g.changes = []
+        return
+    }
+    g.state = 3
+    g.merging = std.sys.Fs.exists(".git/MERGE_HEAD") ?? false
+    g.ask(["config", "user.name"], .Name)
+    g.ask(["status", "--porcelain", "-uall"], .Status)
+    g.ask(["log", "-300", "--date=format:%d.%m.%Y %H:%M", "--format=%H%x1f%an%x1f%ad%x1f%s"], .Log)
+    g.ask(["branch", "--format=%(HEAD)%(refname:short)"], .Branches)
+    g.ask(["remote", "get-url", "origin"], .Address)
+    g.ask(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], .Distance)
+}
+
+/// Starts what waits and takes what is ready; once a frame.
+pub fn Editor.git_work(mut e: Editor) needs { gles.Win, std.sys.Fs } {
+    if e.git.busy is .None {
+        if e.git.queue.is_empty() { return }
+        let step = e.git.queue.remove(0) catch { _ => return }
+        if !gles.run_program(step.words, ".") {
+            if step.words[0] == "git" {
+                e.git.state = 1
+                e.git.queue = []
+            }
+            return
+        }
+        e.git.busy = .Some(step)
+        return
+    }
+    let .Some((code, text)) = gles.run_answer() else { return }
+    let .Some(step) = std.mem.replace(mut e.git.busy, .None) else { return }
+    e.git_answer(move step, code, text)
+}
+
+/// What an answer of Git means for the window.
+pub fn Editor.git_answer(mut e: Editor, move step: Step, code: i32, text: str) needs { std.sys.Fs } {
+    let ok = code == 0
+    match step.ask {
+        .Exists => {
+            if ok { e.git.look() } else { e.git.state = 1 }
+        }
+        .Name => { e.git.who = if ok { text.trim().clone() } else { "" } }
+        .Status => {
+            e.git.changes = if ok { changes_in(text) } else { [] }
+            let still = false
+            for c in e.git.changes { if c.path == e.git.file { still = true } }
+            if !still && e.git.version.is_empty() {
+                e.git.file = ""
+                e.git.lines = []
+            }
+        }
+        .Log => {
+            e.git.history = []
+            if ok {
+                for line in text.lines() {
+                    let p = line.split("\x1f")
+                    if p.len() == 4 { e.git.history.push(Version { id: p[0].clone(), who: p[1].clone(), when: p[2].clone(), words: p[3].clone() }) }
+                }
+            }
+        }
+        .Branches => {
+            e.git.branches = []
+            e.git.branch = ""
+            for line in text.lines() {
+                if line.len() < 2 { continue }
+                let name = line[1..line.len()].trim().clone()
+                if line.starts_with("*") { e.git.branch = name.clone() }
+                if !name.starts_with("(") { e.git.branches.push(name) }
+            }
+        }
+        .Address => {
+            e.git.known_address = if ok { text.trim().clone() } else { "" }
+            if e.git.address.is_empty() { e.git.address = e.git.known_address.clone() }
+        }
+        .Distance => {
+            e.git.ahead = 0
+            e.git.behind = 0
+            let p = text.trim().split("\t")
+            if ok && p.len() == 2 {
+                e.git.ahead = (std.num.parse_f64(p[0]) ?? 0.0).to_u64()
+                e.git.behind = (std.num.parse_f64(p[1]) ?? 0.0).to_u64()
+            }
+        }
+        .Difference => {
+            e.git.lines = []
+            e.git.scroll = 0
+            let begun = false
+            for line in text.lines() {
+                // The head of a difference says nothing to a person.
+                if line.starts_with("diff --git") { begun = false }
+                if line.starts_with("@@") { begun = true }
+                if line.starts_with("Binary files") { e.git.lines.push(" Это не текст: по строкам не сравнить") }
+                if begun && e.git.lines.len() < 5000 { e.git.lines.push(line.replace("\t", "    ")) }
+            }
+            if e.git.lines.is_empty() { e.git.lines.push(" Файл пустой или поменялось только имя") }
+        }
+        .Files => {
+            e.git.files = []
+            for line in text.lines() {
+                let p = line.split("\t")
+                if p.len() >= 2 { e.git.files.push(Change { code: p[0].clone(), path: p[p.len() - 1].clone() }) }
+            }
+        }
+        .Act => {
+            if !ok && !step.free {
+                e.git.trouble = git_trouble(text)
+                e.git.queue = []
+                e.git.look()
+                // A merge that stopped half way has changed files too.
+                if step.reread { e.read_again() }
+                return
+            }
+            if step.reread { e.read_again() }
+            if !step.done.is_empty() {
+                e.git.trouble = ""
+                e.say(step.done)
+            }
+            let more = false
+            for s in e.git.queue { if s.ask is .Act { more = true } }
+            if !more { e.git.look() }
+        }
+    }
+}
+
+/// `XY path` lines; for renamed files the new name.
+priv fn changes_in(text: str) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for line in text.lines() {
+        if line.len() < 4 { continue }
+        let path = line[3..line.len()].clone()
+        let parts = path.split(" -> ")
+        path = parts[parts.len() - 1].clone()
+        if path.starts_with("\"") && path.ends_with("\"") && path.len() > 2 { path = path[1..path.len() - 1].clone() }
+        out.push(Change { code: line[0..2].clone(), path })
+    }
+    out
+}
+
+/// What went wrong, in plain words, with Git's own after them.
+priv fn git_trouble(text: str) -> str {
+    let last = ""
+    for line in text.lines() { if !line.trim().is_empty() && (last.is_empty() || line.starts_with("fatal") || line.starts_with("error") || line.starts_with("CONFLICT")) { last = line.trim().clone() } }
+    let known: [(str, str); 12] = [
+        ("CONFLICT", "Одно и то же место поменяли двое. Выбери слева у красных файлов, чьё оставить"),
+        ("nothing to commit", "Сохранять нечего: с прошлой версии ничего не изменилось"),
+        ("fetch first", "Там уже есть чужие изменения. Сначала нажми «Забрать»"),
+        ("non-fast-forward", "Там уже есть чужие изменения. Сначала нажми «Забрать»"),
+        ("couldn't find remote ref", "Там пока ничего нет: сначала кто-то должен нажать «Отправить»"),
+        ("does not appear to be a git repository", "По этому адресу нет проекта. Проверь адрес"),
+        ("Could not read from remote", "Нет доступа к этому адресу. Проверь адрес и доступ"),
+        ("Could not resolve host", "Сервер не отвечает: проверь интернет и адрес"),
+        ("Authentication failed", "Сервер не пустил: неверный логин или пароль"),
+        ("could not read Username", "Сервер просит логин. Один раз выполни «git pull» в обычной консоли, Git его запомнит"),
+        ("already exists", "Такое имя уже занято"),
+        ("would be overwritten", "Сначала сохрани версию: иначе твои изменения пропадут"),
+    ]
+    for (sign, words) in known { if text.contains(sign) { return words.clone() } }
+    if last.is_empty() { "Git не справился" } else { "Git ответил: $last" }
+}
+
+/// The open scene and the lists as they are on the disk now.
+priv fn Editor.read_again(mut e: Editor) needs { std.sys.Fs } {
+    let auto = "${engine.level_path(e.file)}.autosave"
+    if std.sys.Fs.exists(auto) ?? false { std.sys.Fs.remove(auto) catch { _ => {} } }
+    e.browser.reload = true
+    e.browser.sounds_changed = true
+    e.refresh_files()
+    let files = engine.level_files()
+    if files.contains(e.file) { let _ = e.open(e.file.clone()) } else if !files.is_empty() { let _ = e.open(files[0].clone()) }
+}
+
+pub fn Editor.open_git(mut e: Editor) needs { std.sys.Fs } {
+    e.panel = .Git
+    e.git.queue = []
+    e.git.trouble = ""
+    e.git.queue.push(Step { words: ["git", "--version"], ask: .Exists })
+}
+
+/// Begins to keep versions of this project.
+pub fn Editor.git_begin(mut e: Editor) needs { std.sys.Fs } {
+    if e.dirty { e.save() }
+    if !(std.sys.Fs.exists(".gitignore") ?? false) { std.sys.write_text(".gitignore", GIT_IGNORE) catch { _ => {} } }
+    e.git.act(["init", "-b", "main"], "", false)
+    // Files stay byte for byte as the editor writes them.
+    e.git.act(["config", "core.autocrlf", "false"], "", false)
+    e.git_name()
+    e.git.act(["add", "-A"], "", false)
+    e.git.act(["commit", "-m", "Начало"], "Готово: первая версия сохранена", false)
+}
+
+/// Git wants to know who saves versions.
+pub fn Editor.git_name(mut e: Editor) {
+    let name = e.git.typed_name.trim().clone()
+    if name.is_empty() { return }
+    e.git.act(["config", "user.name", name.clone()], "", false)
+    e.git.act(["config", "user.email", "player@local"], "", false)
+    e.git.who = name
+}
+
+pub fn Editor.git_save(mut e: Editor, words: str, done: str) needs { std.sys.Fs } {
+    if e.dirty { e.save() }
+    e.git.act(["add", "-A"], "", false)
+    // Before something else a version is saved only when there is something in it.
+    if done.is_empty() { e.git.queue.push(Step { words: git_call(["commit", "-m", words.clone()]), ask: .Act, free: true }) } else { e.git.act(["commit", "-m", words.clone()], done, false) }
+}
+
+/// The project becomes as it was in a version; what is now stays in the history.
+pub fn Editor.git_return(mut e: Editor, v: u64) needs { std.sys.Fs } {
+    if e.dirty { e.save() }
+    let id = e.git.history[v].id.clone()
+    let words = e.git.history[v].words.clone()
+    if !e.git.changes.is_empty() { e.git_save("Перед возвратом к «$words»", "") }
+    e.git.act(["read-tree", "-u", "--reset", id], "", true)
+    e.git.act(["commit", "--allow-empty", "-m", "Возврат к «$words»"], "Проект снова как в версии «$words». Прошлое состояние осталось в истории", false)
+}
+
+/// Whether a place for exchange is a folder and not a server.
+priv fn is_folder_address(a: str) -> bool {
+    if a.contains("://") { return false }
+    // `C:\games` and `\\PC\games`, but not `me@server:game`.
+    !(a.contains("@") && a.contains(":"))
+}
+
+pub fn Editor.git_send(mut e: Editor) needs { std.sys.Fs } {
+    let to = e.git.address.trim().clone()
+    if to.is_empty() {
+        e.git.trouble = "Напиши, куда отправлять: папку или адрес своего сервера"
+        return
+    }
+    if is_folder_address(to) && !(std.sys.Fs.exists("$to/HEAD") ?? false) {
+        std.sys.Fs.make_dir_all(to) catch { _ => {
+            e.git.trouble = "Не получилось создать папку $to"
+            return
+        } }
+        e.git.act(["init", "--bare", "-b", "main", to.clone()], "", false)
+    }
+    e.git_address(to)
+    e.git.act(["push", "-u", "origin", "HEAD"], "Отправлено", false)
+}
+
+pub fn Editor.git_address(mut e: Editor, to: str) {
+    if e.git.known_address == to { return }
+    if e.git.known_address.is_empty() { e.git.act(["remote", "add", "origin", to.clone()], "", false) } else { e.git.act(["remote", "set-url", "origin", to.clone()], "", false) }
+    e.git.known_address = to.clone()
+}
+
+pub fn Editor.git_fetch(mut e: Editor) needs { std.sys.Fs } {
+    let from = e.git.address.trim().clone()
+    if from.is_empty() {
+        e.git.trouble = "Напиши, откуда забирать: папку или адрес своего сервера"
+        return
+    }
+    if e.dirty { e.save() }
+    if !e.git.changes.is_empty() { e.git_save("Перед обменом", "") }
+    e.git_address(from)
+    e.git.act(["pull", "--no-rebase", "--no-edit", "--allow-unrelated-histories", "origin", if e.git.branch.is_empty() { "main" } else { e.git.branch.clone() }], "Забрал всё новое", true)
+}
+
+/// A button that throws something away is pressed twice.
+pub fn Editor.git_sure(mut e: Editor, what: str) -> bool {
+    if e.git.sure == what && e.git.sure_left > 0.0 {
+        e.git.sure = ""
+        return true
+    }
+    e.git.sure = what.clone()
+    e.git.sure_left = 4.0
+    false
+}
+
+priv fn code_words(code: str) -> (str, engine.Rgba) {
+    if code.contains("U") || code == "AA" || code == "DD" { return ("спор", engine.RED) }
+    if code.contains("?") || code.contains("A") { return ("новый", engine.Rgba { r: 0.45, g: 0.82, b: 0.48, a: 1.0 }) }
+    if code.contains("D") { return ("удалён", engine.Rgba { r: 0.90, g: 0.48, b: 0.44, a: 1.0 }) }
+    if code.contains("R") { return ("имя", engine.Rgba { r: 0.55, g: 0.70, b: 0.98, a: 1.0 }) }
+    ("изменён", engine.Rgba { r: 0.95, g: 0.76, b: 0.36, a: 1.0 })
+}
+
+const GIT_LEFT: f32 = 372.0
+const GIT_MIDDLE: f32 = 380.0
+
+pub fn Editor.git_panel(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    e.git.sure_left -= dt
+    let y: f32 = 72.0
+    let working = !(e.git.busy is .None) || !e.git.queue.is_empty()
+    if e.git.state == 0 {
+        u.text(30.0, y, "Ищу Git...", engine.DIM)
+        return
+    }
+    if e.git.state == 1 {
+        u.title(30.0, y, "Git не установлен", 1.4, engine.TEXT)
+        u.text(30.0, y + 40.0, "Это бесплатная программа, которая помнит все версии проекта.", engine.DIM)
+        u.text(30.0, y + 62.0, "Поставь её, во всех вопросах жми Next, потом открой редактор заново.", engine.DIM)
+        if u.main_button(30.0, y + 100.0, 170.0, "Скачать Git") { e.git.queue.push(Step { words: ["cmd", "/c", "start", "", "https://git-scm.com/download/win"], ask: .Difference, free: true }) }
+        if u.button(206.0, y + 100.0, 150.0, "Проверить ещё раз", false) { e.open_git() }
+        return
+    }
+    if e.git.state == 2 {
+        u.title(30.0, y, "Версии проекта", 1.4, engine.TEXT)
+        u.text(30.0, y + 40.0, "Редактор будет помнить каждую сохранённую версию. Любую можно вернуть.", engine.DIM)
+        u.text(30.0, y + 62.0, "Всё хранится в папке проекта, никакие сайты не нужны.", engine.DIM)
+        u.text(30.0, y + 103.0, "Твоё имя", engine.DIM)
+        e.git.typed_name = u.field(995, 110.0, y + 100.0, 220.0, e.git.typed_name)
+        if u.main_button(30.0, y + 140.0, 220.0, if working { "Готовлю..." } else { "Начать хранить версии" }) && !working {
+            if e.git.typed_name.trim().is_empty() { e.git.typed_name = "Я" }
+            e.git_begin()
+        }
+        u.text(30.0, y + 210.0, "Или скачай проект друга: папка или адрес сервера", engine.DIM)
+        e.git_clone(mut u, 30.0, y + 236.0, working)
+        if !e.git.trouble.is_empty() { u.text(30.0, y + 290.0, e.git.trouble, engine.RED) }
+        return
+    }
+    // --- Branches and exchange
+    u.text(30.0, y + 3.0, "Ветка", engine.DIM)
+    let at: u64 = 0
+    for k in 0..e.git.branches.len() { if e.git.branches[k] == e.git.branch { at = k } }
+    let go = u.pick(80.0, y, 170.0, e.git.branches, at)
+    if go != 0 && !working {
+        if !e.git.changes.is_empty() || e.dirty { e.git_save("Перед переходом на другую ветку", "") }
+        e.git.act(["checkout", e.git.branches[(at.to_i32() + go).to_u64()].clone()], "Ветка сменилась", true)
+    }
+    e.git.new_branch = u.field(996, 258.0, y, 130.0, e.git.new_branch)
+    if e.git.new_branch.is_empty() && u.typing != 996 { u.text(267.0, y + 3.0, "Имя новой", engine.DIM) }
+    if u.button(392.0, y, 82.0, "Создать", false) && !working {
+        let name = e.git.new_branch.trim().replace(" ", "-")
+        if !name.is_empty() {
+            e.git.act(["checkout", "-b", name], "Новая ветка: дальше версии сохраняются в неё", false)
+            e.git.new_branch = ""
+        }
+    }
+    let others: Vec<str> = ["Влить ветку..."]
+    for b in e.git.branches { if b != e.git.branch { others.push(b.clone()) } }
+    if others.len() > 1 {
+        let which = u.pick(480.0, y, 150.0, others, 0)
+        if which > 0 && !working {
+            if !e.git.changes.is_empty() || e.dirty { e.git_save("Перед слиянием", "") }
+            e.git.act(["merge", "--no-edit", others[which.to_u64()].clone()], "Готово: ${others[which.to_u64()]} теперь и здесь", true)
+        }
+    }
+    let ax: f32 = 646.0
+    let aw = std.f32.max(u.width - ax - 30.0 - 230.0, 120.0)
+    e.git.address = u.long_field(997, ax, y, aw, e.git.address)
+    if e.git.address.is_empty() && u.typing != 997 { u.text(ax + 9.0, y + 3.0, engine.shortened("Общая папка или адрес сервера", aw - 16.0), engine.DIM) }
+    if u.button(ax + aw + 6.0, y, 108.0, if e.git.ahead > 0 { "Отправить: ${e.git.ahead}" } else { "Отправить" }, false) && !working { e.git_send() }
+    if u.button(ax + aw + 118.0, y, 108.0, if e.git.behind > 0 { "Забрать: ${e.git.behind}" } else { "Забрать" }, false) && !working { e.git_fetch() }
+    y += 38.0
+    if !e.git.trouble.is_empty() || e.git.merging {
+        u.text(30.0, y, if e.git.trouble.is_empty() { "Идёт слияние: выбери у красных файлов, чьё оставить, и закончи" } else { e.git.trouble.clone() }, engine.RED)
+        y += 28.0
+    }
+    if e.git.who.is_empty() {
+        u.text(30.0, y + 3.0, "Твоё имя для версий", engine.DIM)
+        e.git.typed_name = u.field(995, 180.0, y, 180.0, e.git.typed_name)
+        if u.main_button(366.0, y, 100.0, "Запомнить") && !working { e.git_name() }
+        y += 34.0
+    }
+    let bottom = u.height - 40.0
+    e.git_changes(mut u, 30.0, y, GIT_LEFT, bottom, wheel, working)
+    e.git_history(mut u, 30.0 + GIT_LEFT + 14.0, y, GIT_MIDDLE, bottom, wheel, working)
+    let x = 30.0 + GIT_LEFT + GIT_MIDDLE + 28.0
+    e.git_lines(mut u, x, y, u.width - x - 30.0, bottom, wheel)
+    if keys.hit(gles.KEY_F5) { e.git.look() }
+}
+
+pub fn Editor.git_clone(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, working: bool) needs { std.sys.Fs } {
+    e.git.clone_from = u.long_field(998, x, y, 360.0, e.git.clone_from)
+    if u.button(x + 366.0, y, 110.0, "Скачать", false) && !working && !e.git.clone_from.trim().is_empty() {
+        let from = e.git.clone_from.trim().replace("\\", "/")
+        while from.ends_with("/") { from = from[0..from.len() - 1].clone() }
+        let parts = from.split("/")
+        let name = parts[parts.len() - 1].replace(".git", "")
+        if name.is_empty() || (std.sys.Fs.exists("../$name") ?? true) {
+            e.git.trouble = "Проект «$name» уже есть рядом с этим"
+            return
+        }
+        e.git.queue.push(Step { words: git_call(["clone", "-c", "core.autocrlf=false", e.git.clone_from.trim().clone(), "../$name"]), ask: .Act, done: "Скачано: открой проект «$name» в списке проектов" })
+    }
+}
+
+/// What has changed since the last version, and saving a new one.
+pub fn Editor.git_changes(mut e: Editor, mut u: engine.Ui, x: f32, top: f32, w: f32, bottom: f32, wheel: i32, working: bool) needs { std.sys.Fs } {
+    u.box(x, top, w, bottom - top, 6.0, engine.PANEL, engine.LINE)
+    let n = e.git.changes.len()
+    u.text(x + 12.0, top + 8.0, if n == 0 { "С прошлой версии ничего не менялось" } else { "Изменилось файлов: $n" }, engine.TEXT)
+    let list = top + 36.0
+    let foot = bottom - 78.0
+    let fit = std.f32.max((foot - list) / 26.0, 1.0).to_u64()
+    if u.over(x, list, w, foot - list) {
+        if wheel > 0 { e.git.changes_scroll -= std.num.min(e.git.changes_scroll, 3) }
+        if wheel < 0 { e.git.changes_scroll += 3 }
+    }
+    e.git.changes_scroll = std.num.min(e.git.changes_scroll, if n > fit { n - fit } else { 0 })
+    let fights = false
+    for c in e.git.changes { if code_words(c.code).0 == "спор" { fights = true } }
+    for r in 0..std.num.min(fit, n - e.git.changes_scroll) {
+        let c = Change { code: e.git.changes[r + e.git.changes_scroll].code.clone(), path: e.git.changes[r + e.git.changes_scroll].path.clone() }
+        let y = list + r.to_f32() * 26.0
+        let on = e.git.version.is_empty() && e.git.file == c.path
+        let hot = u.over(x + 6.0, y, w - 12.0, 26.0)
+        if on || hot { u.box(x + 6.0, y, w - 12.0, 25.0, 4.0, if on { engine.ACCENT } else { engine.HOVER }, engine.HOVER) }
+        let (word, tint) = code_words(c.code)
+        u.text(x + 14.0, y + 3.0, word, tint)
+        let fight = word == "спор"
+        let room = w - 96.0 - (if fight { 146.0 } else if hot { 92.0 } else { 8.0 })
+        u.text(x + 84.0, y + 3.0, short_end(c.path, room), engine.TEXT)
+        if fight {
+            if u.button(x + w - 146.0, y, 66.0, "Моё", false) && !working { e.git_settle(c.path, true) }
+            if u.button(x + w - 76.0, y, 66.0, "Чужое", false) && !working { e.git_settle(c.path, false) }
+        } else if hot {
+            let key = "back ${c.path}"
+            if u.button(x + w - 92.0, y, 82.0, if e.git.sure == key && e.git.sure_left > 0.0 { "Точно?" } else { "Вернуть" }, false) && !working { if e.git_sure(key) { e.git_restore(c) } }
+        }
+        if hot && u.pressed && u.active == 0 {
+            u.active = 1
+            e.git.version = ""
+            e.git.file = c.path.clone()
+            e.git.queue.retain { s => !(s.ask is .Difference) }
+            if c.code.contains("?") { e.git.ask(["diff", "--no-index", "--", "/dev/null", c.path], .Difference) } else { e.git.ask(["diff", "HEAD", "--", c.path], .Difference) }
+        }
+    }
+    u.rect(x + 1.0, foot, w - 2.0, 1.0, engine.LINE)
+    if e.git.merging {
+        if u.main_button(x + 12.0, foot + 12.0, w - 24.0, "Закончить слияние") && !working {
+            if fights { e.git.trouble = "Сначала выбери, чьё оставить, у всех красных файлов" } else {
+                e.git.act(["add", "-A"], "", false)
+                e.git.act(["commit", "--no-edit"], "Слияние закончено", true)
+            }
+        }
+        let key = "abort"
+        if u.button(x + 12.0, foot + 42.0, w - 24.0, if e.git.sure == key && e.git.sure_left > 0.0 { "Точно? Чужие изменения уйдут" } else { "Отменить слияние" }, false) && !working { if e.git_sure(key) { e.git.act(["merge", "--abort"], "Всё как до слияния", true) } }
+        return
+    }
+    e.git.words = u.long_field(999, x + 12.0, foot + 10.0, w - 24.0, e.git.words)
+    if e.git.words.is_empty() && u.typing != 999 { u.text(x + 21.0, foot + 13.0, "Что сделал: новый враг, починил дверь", engine.DIM) }
+    if u.main_button(x + 12.0, foot + 42.0, w - 24.0, if working { "Работаю..." } else { "Сохранить версию" }) && !working {
+        let words = e.git.words.trim().clone()
+        e.git_save(if words.is_empty() { "Без названия" } else { words }, "Версия сохранена")
+        e.git.words = ""
+    }
+}
+
+pub fn Editor.git_settle(mut e: Editor, path: str, mine: bool) {
+    e.git.queue.push(Step { words: git_call(["checkout", if mine { "--ours" } else { "--theirs" }, "--", path.clone()]), ask: .Act, free: true })
+    e.git.act(["add", "-A", "--", path.clone()], if mine { "Осталось моё" } else { "Взято чужое" }, true)
+}
+
+/// One file as it was in the last version; a new file goes to the deleted ones.
+pub fn Editor.git_restore(mut e: Editor, c: Change) needs { std.sys.Fs } {
+    if c.code.contains("?") || c.code.contains("A") {
+        try {
+            let to = "$TRASH_FILES/${c.path}"
+            std.sys.Fs.make_dir_all(engine.folder_of_file(to))?
+            std.sys.Fs.write_atomic(to, std.sys.Fs.read(c.path)?)?
+            std.sys.Fs.remove(c.path)?
+            e.say("Новый файл убран в папку $TRASH_FILES")
+        } catch { std.sys.IoError { .. } => e.git.trouble = "Не получилось убрать ${c.path}" }
+        e.read_again()
+        e.git.look()
+        return
+    }
+    e.git.act(["checkout", "HEAD", "--", c.path.clone()], "Файл снова как в прошлой версии", true)
+}
+
+/// All versions, and the files of the chosen one.
+pub fn Editor.git_history(mut e: Editor, mut u: engine.Ui, x: f32, top: f32, w: f32, bottom: f32, wheel: i32, working: bool) needs { std.sys.Fs } {
+    u.box(x, top, w, bottom - top, 6.0, engine.PANEL, engine.LINE)
+    u.text(x + 12.0, top + 8.0, "История: ${e.git.history.len()}", engine.TEXT)
+    let chosen: Option<u64> = .None
+    for k in 0..e.git.history.len() { if e.git.history[k].id == e.git.version { chosen = .Some(k) } }
+    let end = if chosen is .None { bottom - 8.0 } else { top + (bottom - top) * 0.55 }
+    let list = top + 36.0
+    let fit = std.f32.max((end - list) / 46.0, 1.0).to_u64()
+    let n = e.git.history.len()
+    if u.over(x, list, w, end - list) {
+        if wheel > 0 { e.git.history_scroll -= std.num.min(e.git.history_scroll, 2) }
+        if wheel < 0 { e.git.history_scroll += 2 }
+    }
+    e.git.history_scroll = std.num.min(e.git.history_scroll, if n > fit { n - fit } else { 0 })
+    for r in 0..std.num.min(fit, n - e.git.history_scroll) {
+        let k = r + e.git.history_scroll
+        let y = list + r.to_f32() * 46.0
+        let on = chosen == .Some(k)
+        let hot = u.over(x + 6.0, y, w - 12.0, 46.0)
+        if on || hot { u.box(x + 6.0, y, w - 12.0, 44.0, 4.0, if on { engine.ACCENT } else { engine.HOVER }, engine.HOVER) }
+        // A thread of versions.
+        u.rect(x + 18.0, y, 2.0, 46.0, engine.gray(0.22))
+        u.box(x + 14.0, y + 10.0, 10.0, 10.0, 5.0, if k == 0 { engine.Rgba { r: 0.45, g: 0.82, b: 0.48, a: 1.0 } } else { engine.gray(0.55) }, engine.PANEL)
+        u.text(x + 34.0, y + 2.0, engine.shortened(e.git.history[k].words, w - 48.0), engine.TEXT)
+        u.text(x + 34.0, y + 21.0, engine.shortened("${e.git.history[k].when}, ${e.git.history[k].who}", w - 48.0), engine.DIM)
+        if hot && u.pressed && u.active == 0 {
+            u.active = 1
+            e.git.version = if on { "" } else { e.git.history[k].id.clone() }
+            e.git.file = ""
+            e.git.files = []
+            e.git.lines = []
+            if !on { e.git.ask(["show", "--format=", "--name-status", "--root", e.git.history[k].id.clone()], .Files) }
+        }
+    }
+    let .Some(v) = chosen else { return }
+    u.rect(x + 1.0, end, w - 2.0, 1.0, engine.LINE)
+    let key = "all ${e.git.version}"
+    if v > 0 && u.button(x + 12.0, end + 8.0, w - 24.0, if e.git.sure == key && e.git.sure_left > 0.0 { "Точно? Нынешнее останется в истории" } else { "Вернуть проект к этой версии" }, false) && !working { if e.git_sure(key) { e.git_return(v) } }
+    let y = end + (if v > 0 { 42.0 } else { 10.0 })
+    for f in 0..e.git.files.len() {
+        if y + 26.0 > bottom - 4.0 {
+            break
+        }
+        let path = e.git.files[f].path.clone()
+        let code = e.git.files[f].code.clone()
+        let hot = u.over(x + 6.0, y, w - 12.0, 26.0)
+        let on = e.git.file == path
+        if on || hot { u.box(x + 6.0, y, w - 12.0, 25.0, 4.0, if on { engine.ACCENT } else { engine.HOVER }, engine.HOVER) }
+        let (word, tint) = code_words(code)
+        u.text(x + 14.0, y + 3.0, word, tint)
+        u.text(x + 84.0, y + 3.0, short_end(path, w - 96.0 - (if hot { 112.0 } else { 8.0 })), engine.TEXT)
+        if hot && !code.starts_with("D") && u.button(x + w - 116.0, y, 106.0, "Взять отсюда", false) && !working {
+            if e.dirty { e.save() }
+            e.git.act(["checkout", e.git.version.clone(), "--", path.clone()], "Файл взят из этой версии", true)
+        }
+        if hot && u.pressed && u.active == 0 {
+            u.active = 1
+            e.git.file = path.clone()
+            e.git.ask(["show", "--format=", "--root", e.git.version.clone(), "--", path], .Difference)
+        }
+        y += 26.0
+    }
+}
+
+/// The end of a path is worth more than its beginning.
+priv fn short_end(path: str, room: f32) -> str {
+    if engine.text_width(path) <= room { return path.clone() }
+    let from: u64 = 0
+    for k in 0..path.len() {
+        if path.byte(k) != '/' { continue }
+        from = k + 1
+        if engine.text_width(path[from..path.len()]) + 24.0 <= room { return ".../${path[from..path.len()]}" }
+    }
+    engine.shortened(path[from..path.len()].clone(), room)
+}
+
+/// The difference by lines.
+pub fn Editor.git_lines(mut e: Editor, mut u: engine.Ui, x: f32, top: f32, w: f32, bottom: f32, wheel: i32) {
+    if w < 120.0 { return }
+    u.box(x, top, w, bottom - top, 6.0, engine.gray(0.035), engine.LINE)
+    if e.git.lines.is_empty() {
+        u.text(x + 14.0, top + 10.0, engine.shortened("Щёлкни по файлу, и здесь будет видно, что в нём поменялось", w - 24.0), engine.DIM)
+        return
+    }
+    u.text(x + 12.0, top + 8.0, short_end(e.git.file, w - 24.0), engine.TEXT)
+    let list = top + 34.0
+    let fit = std.f32.max((bottom - list - 6.0) / 20.0, 1.0).to_u64()
+    let n = e.git.lines.len()
+    if u.over(x, top, w, bottom - top) {
+        if wheel > 0 { e.git.scroll -= std.num.min(e.git.scroll, 6) }
+        if wheel < 0 { e.git.scroll += 6 }
+    }
+    e.git.scroll = std.num.min(e.git.scroll, if n > fit { n - fit } else { 0 })
+    for r in 0..std.num.min(fit, n - e.git.scroll) {
+        let line = e.git.lines[r + e.git.scroll].clone()
+        let y = list + r.to_f32() * 20.0
+        let c = if line.is_empty() { ' ' } else { line.byte(0) }
+        if c == '+' { u.rect(x + 1.0, y, w - 2.0, 20.0, engine.Rgba { r: 0.10, g: 0.42, b: 0.16, a: 0.35 }) }
+        if c == '-' { u.rect(x + 1.0, y, w - 2.0, 20.0, engine.Rgba { r: 0.50, g: 0.12, b: 0.12, a: 0.35 }) }
+        if c == '@' {
+            u.rect(x + 1.0, y + 10.0, w - 2.0, 1.0, engine.gray(0.18))
+            continue
+        }
+        let tint = if c == '+' { engine.Rgba { r: 0.62, g: 0.92, b: 0.64, a: 1.0 } } else if c == '-' { engine.Rgba { r: 0.95, g: 0.62, b: 0.60, a: 1.0 } } else { engine.gray(0.62) }
+        u.text(x + 12.0, y, engine.shortened(line, w - 22.0), tint)
+    }
+}
+
+/// Does everything that waits; for tests.
+pub fn Editor.git_finish(mut e: Editor) needs { gles.Win, std.sys.Fs } {
+    for _k in 0..4_000_000 {
+        e.git_work()
+        if e.git.busy is .None && e.git.queue.is_empty() { return }
+    }
+}
+
+test "answers of Git are understood" {
+    let list = changes_in(" M levels/a.json\n?? \"assets/мой кот.png\"\nR  a.js -> b.js\nUU levels/c.json\n")
+    assert list.len() == 4 && list[1].path == "assets/мой кот.png" && list[2].path == "b.js"
+    assert code_words(list[0].code).0 == "изменён" && code_words(list[1].code).0 == "новый" && code_words(list[3].code).0 == "спор"
+    assert git_trouble("error: failed\nhint: fetch first").contains("«Забрать»")
+    assert is_folder_address("D:\\games\\my.git") && is_folder_address("//PC/games") && !is_folder_address("me@server:game.git") && !is_folder_address("http://192.168.0.5:3000/a/b.git")
+}

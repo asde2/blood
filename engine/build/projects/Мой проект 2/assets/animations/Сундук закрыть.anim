@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "length": 0.4,
+  "loops": false,
+  "tracks": [
+    {
+      "target": "Крышка",
+      "what": "Rotation",
+      "keys": [
+        {
+          "time": 0,
+          "value": {
+            "x": -110,
+            "y": 0,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 0.4,
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        }
+      ]
+    },
+    {
+      "target": "Монеты",
+      "what": "Size",
+      "keys": [
+        {
+          "time": 0,
+          "value": {
+            "x": 1,
+            "y": 1,
+            "z": 1
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 0.2,
+          "value": {
+            "x": 0.05,
+            "y": 0.05,
+            "z": 0.05
+          },
+          "ease": "Smooth",
+          "text": ""
+        }
+      ]
+    }
+  ],
+  "calls": []
+}

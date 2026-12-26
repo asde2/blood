@@ -1,0 +1,85 @@
+/// The window where the author says what the engine may do by itself over the network.
+namespace editor
+
+const NET_NOTES: [str; 12] = [
+    "Иначе скрипт и физика общего объекта идут у каждого сами по себе",
+    "Иначе создавай сам: Network.Spawn(\"Игрок\", место, номер)",
+    "Иначе он появится только у тебя, а для всех есть Network.Spawn",
+    "Иначе хозяина меняет только Network.SetOwner",
+    "Иначе функция сработает у тебя, а другим шли Rpc или Send",
+    "Иначе каждый слышит только своё",
+    "Иначе каждый открывает сцены сам, а о чужой узнаёт из OnHostScene",
+    "Иначе они переходят к хозяину игры",
+    "Для объектов, у которых есть владелец",
+    "", "", "",
+]
+
+pub fn Editor.net_panel(mut e: Editor, mut u: engine.Ui) needs { std.sys.Fs } {
+    let r = e.project.net.clone()
+    let x: f32 = 40.0
+    let y: f32 = 70.0
+    let all = true
+    let none = true
+    for k in 0..12 { if r.flag(k) { none = false } else { all = false } }
+    u.text(x, y, "Что в игре по сети делает движок", engine.TEXT)
+    y += 28.0
+    u.text(x, y, "Соединяет игроков и носит сообщения он всегда. Остальное можно забрать себе и написать в скриптах.", engine.DIM)
+    y += 32.0
+    if u.button(x, y, 200.0, "Всё сам", all) { r.set_all(true) }
+    if u.button(x + 208.0, y, 200.0, "Всё вручную", none) { r.set_all(false) }
+    if u.button(x + 424.0, y, 150.0, "Документация", false) { e.wants = .Some(Wanted { path: "$ENGINE_DIR/docs/network.html", folder: true }) }
+    y += 44.0
+    for k in 0..12 {
+        if k == 8 {
+            y += 10.0
+            u.text(x, y, "Что передаёт об объекте с владельцем. У отдельного объекта это можно поменять справа в сцене", engine.DIM)
+            y += 28.0
+        }
+        let on = r.flag(k)
+        if u.button(x, y, 60.0, if on { "да" } else { "нет" }, on) { r.set_flag(k, !on) }
+        u.text(x + 74.0, y + 3.0, engine.NET_FLAGS[k].1, if on { engine.TEXT } else { engine.DIM })
+        if u.width > 1100.0 { u.text(x + 500.0, y + 3.0, engine.shortened(NET_NOTES[k], u.width - x - 530.0), engine.gray(0.40)) }
+        y += 30.0
+    }
+    y += 10.0
+    u.text(x, y + 3.0, "Сколько раз в секунду", engine.DIM)
+    r.rate = u.whole(2301, x + 240.0, y, 100.0, r.rate, 1, 120)
+    u.text(x + 356.0, y + 3.0, "Больше: точнее, но тяжелее для сети", engine.gray(0.40))
+    y += 32.0
+    u.text(x, y + 3.0, "Задержка показа, секунд", engine.DIM)
+    r.delay = u.number(2302, x + 240.0, y, 100.0, r.delay, 0.005, engine.gray(0.6))
+    u.text(x + 356.0, y + 3.0, "Больше: плавнее. 0: сразу, как пришло, без сглаживания", engine.gray(0.40))
+    r.sane()
+    if r != e.project.net {
+        e.project.net = move r
+        e.project.save() catch { std.sys.IoError { .. } => e.say("Не удалось записать project.json") }
+    }
+}
+
+/// What is told about one object.
+pub fn Editor.sync_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    let own = !(e.scene.entities[i].sync is .None)
+    if u.button(x, y, u.wide, if own { "Передаёт: своё" } else { "Передаёт: как в проекте" }, own) {
+        let r = e.project.net.clone()
+        e.scene.entities[i].sync = if own { .None } else { .Some(engine.SyncWhat { place: r.place, look: r.look, clips: r.clips, fields: r.fields }) }
+    }
+    y += 30.0
+    let .Some(old) = e.scene.entities[i].sync else { return }
+    let s = old.clone()
+    let titles: [str; 4] = ["Место", "Вид", "Анимации", "Переменные"]
+    let on: [bool; 4] = [s.place, s.look, s.clips, s.fields]
+    for k in 0..4 { if u.button(x + (k % 2).to_f32() * (u.half() + 4.0), y + (k / 2).to_f32() * 30.0, u.half(), titles[k], on[k]) { on[k] = !on[k] } }
+    s.place = on[0]
+    s.look = on[1]
+    s.clips = on[2]
+    s.fields = on[3]
+    y += 62.0
+    u.text(x, y + 2.0, "Раз в секунду", engine.DIM)
+    s.rate = u.whole(2303, x + u.wide - 84.0, y, 84.0, s.rate, 0, 120)
+    y += 28.0
+    if s.rate == 0 {
+        u.text(x, y, "0: как в проекте", engine.gray(0.40))
+        y += 24.0
+    }
+    e.scene.entities[i].sync = .Some(move s)
+}

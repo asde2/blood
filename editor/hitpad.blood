@@ -1,0 +1,230 @@
+/// The panel of hitboxes: the body of an object and its named zones.
+/// The chosen one is moved and stretched in the view with the usual handles.
+namespace editor
+
+/// Numbers from here on are figures of the body after the first.
+const MORE: u64 = 1000
+
+/// The hitbox the handles hold: 0 the first figure of the body, then the zones; the other figures from `MORE`.
+pub fn Editor.held_box(e: Editor) -> Option<u64> {
+    let .Some(i) = e.selected else { return .None }
+    let .Some(k) = e.box_pick else { return .None }
+    if i >= e.scene.entities.len() || e.scene.entities[i].shape.is_device() { return .None }
+    if k == 0 { return if e.scene.entities[i].own_body { .Some(0) } else { .None } }
+    if k >= MORE { return if e.scene.entities[i].own_body && k - MORE < e.scene.entities[i].body_more.len() { .Some(k) } else { .None } }
+    if k <= e.scene.entities[i].zones.len() { .Some(k) } else { .None }
+}
+
+/// What the handles move: the object, or its chosen hitbox as an object of its own.
+pub fn Editor.held(e: Editor, i: u64) -> engine.Entity {
+    match e.held_box() {
+        .Some(0) => e.scene.entities[i].box_entity(e.scene.entities[i].body_box)
+        .Some(k) => e.scene.entities[i].box_entity(if k >= MORE { e.scene.entities[i].body_more[k - MORE].clone() } else { e.scene.entities[i].zones[k - 1].clone() })
+        .None => e.scene.entities[i].clone()
+    }
+}
+
+/// Puts back what the handles have changed.
+pub fn Editor.put_held(mut e: Editor, i: u64, now: engine.Entity) {
+    let owner = e.scene.entities[i].clone()
+    match e.held_box() {
+        .Some(0) => owner.box_back(mut e.scene.entities[i].body_box, now)
+        .Some(k) => if k >= MORE { owner.box_back(mut e.scene.entities[i].body_more[k - MORE], now) } else { owner.box_back(mut e.scene.entities[i].zones[k - 1], now) }
+        .None => { e.scene.entities[i] = now.clone() }
+    }
+}
+
+/// Draws the hitboxes of an object.
+pub fn Editor.show_boxes(e: Editor, mut u: engine.Ui, p: Projector, i: u64) {
+    if e.scene.entities[i].shape.is_device() { return }
+    let held = e.held_box()
+    if e.scene.entities[i].own_body {
+        for k in 0..e.scene.entities[i].body_more.len() + 1 {
+            let on = held == .Some(if k == 0 { 0 } else { MORE + k - 1 })
+            let c = engine.Rgba { r: 0.35, g: 1.0, b: 0.45, a: if on { 1.0 } else { 0.55 } }
+            let h = if k == 0 { e.scene.entities[i].body_box.clone() } else { e.scene.entities[i].body_more[k - 1].clone() }
+            for (a, b) in e.scene.entities[i].box_entity(h).collider().wires() { world_line(mut u, p, a, b, if on { 2.0 } else { 1.2 }, c) }
+        }
+    }
+    for k in 0..e.scene.entities[i].zones.len() {
+        let chosen = held == .Some(k + 1)
+        let c = engine.Rgba { r: 1.0, g: 0.28, b: 0.28, a: if !e.scene.entities[i].zones[k].on { 0.25 } else if chosen { 1.0 } else { 0.55 } }
+        for (a, b) in e.scene.entities[i].box_entity(e.scene.entities[i].zones[k]).collider().wires() { world_line(mut u, p, a, b, if chosen { 2.0 } else { 1.2 }, c) }
+    }
+}
+
+const FIGURE_TITLES: [str; 4] = ["коробка", "шар", "цилиндр", "конус"]
+priv fn figure_number(s: engine.Shape) -> u64 { if s is .Sphere { 1 } else if s is .Cylinder { 2 } else if s is .Cone { 3 } else { 0 } }
+
+priv fn box_rows(mut u: engine.Ui, id: u64, x: f32, mut y: f32, mut h: engine.HitBox) {
+    u.text(x, y + 3.0, "Форма", engine.DIM)
+    let at = figure_number(h.kind)
+    let go = u.pick(x + 76.0, y, u.wide - 76.0, FIGURE_TITLES, at)
+    y += 30.0
+    if go != 0 {
+        let all: [engine.Shape; 4] = [.Cube, .Sphere, .Cylinder, .Cone]
+        h.kind = all[(at.to_i32() + go).to_u64()]
+    }
+    h.shift = vector(mut u, id, x, y, "Сдвиг (1: весь объект)", h.shift, 0.005)
+    y += 52.0
+    let s = vector(mut u, id + 3, x, y, "Размер (1: весь объект)", h.size, 0.005)
+    h.size = engine.vec3(std.f32.clamp(s.x, 0.01, 100.0), std.f32.clamp(s.y, 0.01, 100.0), std.f32.clamp(s.z, 0.01, 100.0))
+    y += 52.0
+    h.turn = vector(mut u, id + 6, x, y, "Поворот, °", h.turn, 0.3)
+    y += 56.0
+}
+
+/// The figures that stop others: one or many.
+priv fn Editor.body_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    let own = e.scene.entities[i].own_body
+    e.scene.entities[i].own_body = switch(mut u, x, mut y, if own { "Коллизия: свои фигуры" } else { "Коллизия: как сам объект" }, own)
+    if e.scene.entities[i].own_body && !own { e.box_pick = .Some(0) }
+    if !own && e.scene.entities[i].shape is .Model {
+        if u.button(x, y, u.wide, "Собрать фигуры по модели", false) { e.wants_figures = .Some(8) }
+        y += 30.0
+    }
+    if !e.scene.entities[i].own_body { return }
+    if e.scene.entities[i].body is .Walker { u.text(x, y, "Кто ходит, тот капсула этого размера", engine.gray(0.40)); y += 24.0 }
+    let count = e.scene.entities[i].body_more.len() + 1
+    let held = e.held_box()
+    for k in 0..count {
+        let id = if k == 0 { 0u64 } else { MORE + k - 1 }
+        let kind = if k == 0 { e.scene.entities[i].body_box.kind } else { e.scene.entities[i].body_more[k - 1].kind }
+        let on = held == .Some(id)
+        // Two in a row, or many figures would take the whole panel.
+        let half = u.half()
+        if u.button(x + (k % 2).to_f32() * (half + 4.0), y, half, "${k + 1}. ${FIGURE_TITLES[figure_number(kind)]}", on) { e.box_pick = if on { .None } else { .Some(id) } }
+        if k % 2 == 1 || k + 1 == count { y += 30.0 }
+    }
+    let third = (u.wide - 8.0) / 3.0
+    let now: Option<u64> = match held { .Some(0) => .Some(0), .Some(k) => if k >= MORE { .Some(k - MORE + 1) } else { .None }, .None => .None }
+    if u.button(x, y, third, "Добавить", false) && count < 64 {
+        e.scene.entities[i].body_more.push(engine.HitBox { name: "Фигура ${count + 1}", size: engine.vec3(0.5, 0.5, 0.5) })
+        e.box_pick = .Some(MORE + count - 1)
+    }
+    if u.button(x + third + 4.0, y, third, "Копия", false) && count < 64 {
+        if now is .Some(k) {
+            let h = if k == 0 { e.scene.entities[i].body_box.clone() } else { e.scene.entities[i].body_more[k - 1].clone() }
+            e.scene.entities[i].body_more.push(move h)
+            e.box_pick = .Some(MORE + count - 1)
+        }
+    }
+    if u.button(x + (third + 4.0) * 2.0, y, third, "Убрать", false) && count > 1 {
+        if now is .Some(k) {
+            if k == 0 { e.scene.entities[i].body_box = e.scene.entities[i].body_more[0].clone() }
+            let _ = try e.scene.entities[i].body_more.remove(if k == 0 { 0 } else { k - 1 })
+            e.box_pick = .None
+            now = .None
+        }
+    }
+    y += 30.0
+    if e.scene.entities[i].shape is .Model {
+        let amounts: [u64; 4] = [4, 8, 16, 32]
+        u.text(x, y + 3.0, "По модели, до", engine.DIM)
+        for k in 0..4 { if u.button(x + u.wide - 116.0 + k.to_f32() * 29.0, y, 27.0, "${amounts[k]}", false) { e.wants_figures = .Some(amounts[k]) } }
+        y += 32.0
+    }
+    if now is .Some(k) {
+        y += 4.0
+        if k == 0 { box_rows(mut u, 260, x, mut y, mut e.scene.entities[i].body_box) } else if k <= e.scene.entities[i].body_more.len() { box_rows(mut u, 260, x, mut y, mut e.scene.entities[i].body_more[k - 1]) }
+    }
+}
+
+/// Makes the figures the button asked for.
+pub fn Editor.apply_figures(mut e: Editor, assets: engine.Assets) {
+    let .Some(most) = e.wants_figures else { return }
+    e.wants_figures = .None
+    let .Some(i) = e.selected else { return }
+    if i >= e.scene.entities.len() { return }
+    let .Some(m) = assets.model_index(e.scene.entities[i].model) else {
+        e.say("Модель ещё не загрузилась")
+        return
+    }
+    let list = engine.figures_from(assets.models[m].data, e.scene.entities[i].scale, most)
+    if list.is_empty() {
+        e.say("В этой модели нечего обводить")
+        return
+    }
+    let before = e.scene.clone()
+    e.scene.entities[i].own_body = true
+    e.scene.entities[i].body_box = list[0].clone()
+    e.scene.entities[i].body_more = []
+    for k in 1..list.len() { e.scene.entities[i].body_more.push(list[k].clone()) }
+    e.box_pick = .None
+    e.commit(move before)
+    e.say("Готово, фигур: ${list.len()}. Щёлкни по фигуре справа, и её можно двигать, растягивать и крутить мышью")
+}
+
+pub fn Editor.hitbox_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    if !part(mut u, x, mut y, "Коллизия и хитбоксы", mut e.closed, 10) { return }
+    e.body_rows(mut u, i, x, mut y)
+    let held = e.held_box()
+    // The zones.
+    u.text(x, y + 2.0, "Зоны: где попали, чем ударили", engine.DIM)
+    y += 24.0
+    let count = e.scene.entities[i].zones.len()
+    for k in 0..count {
+        let on = held == .Some(k + 1)
+        if u.button(x, y, u.wide, short_name(e.scene.entities[i].zones[k].name, 26), on) { e.box_pick = if on { .None } else { .Some(k + 1) } }
+        y += 30.0
+    }
+    let third = (u.wide - 8.0) / 3.0
+    if u.button(x, y, third, "Добавить", false) && count < 24 {
+        e.scene.entities[i].zones.push(engine.HitBox { name: "Зона ${count + 1}" })
+        e.box_pick = .Some(count + 1)
+    }
+    if u.button(x + third + 4.0, y, third, "Копия", false) && count < 24 {
+        if held is .Some(k) {
+            if k > 0 && k < MORE {
+                let z = e.scene.entities[i].zones[k - 1].clone()
+                e.scene.entities[i].zones.push(move z)
+                e.box_pick = .Some(count + 1)
+            }
+        }
+    }
+    if u.button(x + (third + 4.0) * 2.0, y, third, "Убрать", false) {
+        if held is .Some(k) {
+            if k > 0 && k < MORE {
+                let _ = try e.scene.entities[i].zones.remove(k - 1)
+                e.box_pick = .None
+                y += 36.0
+                return
+            }
+        }
+    }
+    y += 30.0
+    if count == 0 {
+        if u.button(x, y, u.wide, "Готовые: голова, тело, ноги", false) { e.scene.entities[i].zones = engine.figure_zones() }
+        y += 30.0
+    }
+    if held is .Some(k) {
+        if k > 0 && k <= e.scene.entities[i].zones.len() {
+            y += 6.0
+            e.scene.entities[i].zones[k - 1].name = u.field(908, x, y, u.wide, e.scene.entities[i].zones[k - 1].name)
+            y += 32.0
+            box_rows(mut u, 290, x, mut y, mut e.scene.entities[i].zones[k - 1])
+            let on = e.scene.entities[i].zones[k - 1].on
+            e.scene.entities[i].zones[k - 1].on = switch(mut u, x, mut y, if on { "Включена сразу" } else { "Выключена, пока не включит скрипт" }, on)
+            let rays = e.scene.entities[i].zones[k - 1].rays
+            e.scene.entities[i].zones[k - 1].rays = switch(mut u, x, mut y, if rays { "Лучи попадают" } else { "Лучи не замечают (оружие)" }, rays)
+        }
+    }
+    y += 6.0
+}
+
+test "handles move a hitbox and leave the object alone" {
+    let e = Editor.new(engine.Scene.sample())
+    e.selected = .Some(1)
+    let was = e.scene.entities[1].clone()
+    e.scene.entities[1].zones = [engine.HitBox { name: "Голова", size: engine.vec3(0.5, 0.5, 0.5) }]
+    e.box_pick = .Some(1)
+    let h = e.held(1)
+    assert std.f32.abs(h.scale.y - was.scale.y * 0.5) < 0.001
+    h.position.y += was.scale.y
+    h.scale.x *= 2.0
+    e.put_held(1, h)
+    assert e.scene.entities[1].position == was.position && e.scene.entities[1].scale == was.scale
+    assert std.f32.abs(e.scene.entities[1].zones[0].shift.y - 1.0) < 0.001 && std.f32.abs(e.scene.entities[1].zones[0].size.x - 1.0) < 0.001
+    e.box_pick = .None
+    assert e.held(1).scale == was.scale
+}

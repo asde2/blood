@@ -1,0 +1,112 @@
+/// Sounds, instruments and music.
+namespace engine
+
+/// How many times a second the wave goes up through zero.
+priv fn hertz_of(t: Tape, from: u64, to: u64) -> f32 {
+    let n: u64 = 0
+    for i in from + 1..to { if t.left[i - 1] < 0.0 && t.left[i] >= 0.0 { n += 1 } }
+    n.to_f32() * t.rate.to_f32() / (to - from).to_f32()
+}
+
+priv fn tone(hz: f32, seconds: f32) -> Tape {
+    let t = Tape {}
+    for i in 0..(seconds * 44100.0).to_u64() { t.left.push(std.f32.sin(i.to_f32() * hz / 44100.0 * std.f32.TAU) * 0.5) }
+    t
+}
+
+test "cutting and laying sounds" {
+    let t = tone(441.0, 1.0)
+    let n = t.len()
+    t.cut(1000, 2000)
+    assert t.len() == n - 1000
+    t.insert(500, tone(441.0, 0.1))
+    assert t.len() == n - 1000 + 4410
+    let half = tone(441.0, 0.5)
+    half.to_stereo()
+    t.lay(n, half, 1.0)
+    assert t.stereo() && t.len() == n + 22050 && t.right.len() == t.left.len()
+    let q = Tape { left: [0.0, 0.0, 0.5, -0.5, 0.0, 0.0] }
+    assert q.trimmed().left == [0.5, -0.5]
+    q.normalize(1.0)
+    assert q.top() == 1.0
+    q.put_back(2, 4, Tape { left: [0.25] })
+    assert q.left == [0.0, 0.0, 0.25, 0.0, 0.0]
+}
+
+test "speed and pitch" {
+    let t = tone(440.0, 1.0)
+    let fast = t.twin()
+    fast.speed(2.0)
+    assert std.f32.abs(fast.seconds() - 0.5) < 0.01 && std.f32.abs(hertz_of(fast, 2000, 20000) - 880.0) < 12.0
+    let long = t.twin()
+    long.stretch(1.5)
+    assert std.f32.abs(long.seconds() - 1.5) < 0.05 && std.f32.abs(hertz_of(long, 6000, 60000) - 440.0) < 14.0
+    let high = t.twin()
+    high.pitch(12.0)
+    assert std.f32.abs(high.seconds() - 1.0) < 0.05 && std.f32.abs(hertz_of(high, 6000, 36000) - 880.0) < 26.0
+    assert std.f32.abs(t.resampled(22050).seconds() - 1.0) < 0.01
+}
+
+test "filters let through what they should" {
+    for (kind, low, high) in [(Sieve.Low, 0.4f32, 0.05f32), (.High, 0.05, 0.4)] {
+        let a = tone(100.0, 0.3)
+        let b = tone(8000.0, 0.3)
+        a.sieve(kind, 900.0, 0.7, 0.0)
+        b.sieve(kind, 900.0, 0.7, 0.0)
+        let ta = a.part(6000, 13000).top()
+        let tb = b.part(6000, 13000).top()
+        assert if kind is .Low { ta > low && tb < high } else { ta < low && tb > high }
+    }
+}
+
+test "every effect gives a sound that is whole" {
+    for k in 0..10 {
+        let t = tone(300.0, 0.4)
+        t.disguise(k)
+        assert t.top() > 0.02 && t.top() <= 1.0
+        for v in t.left { assert v == v }
+    }
+    let e = tone(300.0, 0.2)
+    e.echo(0.1, 0.5, 0.5, true)
+    assert e.seconds() > 0.7 && e.part(6000, 13000).top() > 0.02
+}
+
+test "ready sounds and instruments are heard" {
+    for k in 0..14 {
+        for s in 0..4u32 {
+            let t = random_zap(k, s).tape()
+            assert t.seconds() > 0.02 && t.seconds() < 12.0 && t.top() > 0.3 && t.top() <= 1.0
+            for v in t.left { assert v == v }
+        }
+    }
+    for k in 0..15 {
+        let v = ready_tool(k).note(69.0, 0.5, 0.8, .None)
+        let t = Tape { left: move v }
+        assert t.top() > 0.05 && t.top() < 1.6
+        let want = 440.0 * std.f32.pow(2.0, ready_tool(k).octave.to_f32())
+        // Only the lowest tone is counted.
+        for _r in 0..3 { t.sieve(.Low, want * 1.2, 0.9, 0.0) }
+        if ready_tool(k).way is .String { assert std.f32.abs(hertz_of(t, 9000, 20000) - want) < want * 0.03 }
+    }
+    for k in 0..12 { assert Tape { left: ready_tool(15).note((36 + k).to_f32(), 0.1, 0.8, .None) }.top() > 0.05 }
+}
+
+test "music is composed and mixed" {
+    for m in 0..6 {
+        let s = compose(m, 3)
+        assert s.tracks.len() == 4 && s.tracks[0].notes.len() > 3 && s.tracks[2].notes.len() > 3
+        for t in s.tracks { for n in t.notes { assert n.key > 10 && n.key < 110 && n.at >= 0 && n.at < s.ticks() } }
+    }
+    let s = compose(0, 1)
+    s.bars = 2
+    let parts: Vec<Tape> = []
+    for k in 0..4 { parts.push(s.track_tape(k, .None)) }
+    let all = s.mixed(parts)
+    assert std.f32.abs(all.seconds() - s.seconds()) < 0.01 && all.top() > 0.2 && all.top() <= 1.0
+    s.tracks[0].alone = true
+    assert s.heard(0) && !s.heard(1)
+    provide { std.sys.MemFs } {
+        s.save("Мой трек")?
+        assert song_names() == ["Мой трек"] && load_song("Мой трек") == .Some(s)
+    }
+}

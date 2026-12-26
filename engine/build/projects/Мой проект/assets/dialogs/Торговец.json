@@ -1,0 +1,116 @@
+{
+ "start": 1,
+ "look": {
+  "speed": 45
+ },
+ "nodes": [
+  {
+   "id": 1,
+   "kind": "Test",
+   "x": 0,
+   "y": 0,
+   "sum": "ключ",
+   "next": 9,
+   "other": 2
+  },
+  {
+   "id": 2,
+   "kind": "Line",
+   "x": 320,
+   "y": 40,
+   "who": "#trader",
+   "text": "#t_hello",
+   "answers": [
+    {
+     "text": "#t_buy",
+     "when": "Игрок.coins >= 5",
+     "deed": "Игрок.coins -= 5; ключ = true",
+     "next": 3
+    },
+    {
+     "text": "#t_poor",
+     "when": "Игрок.coins < 5",
+     "next": 4
+    },
+    {
+     "text": "#t_who",
+     "next": 5
+    },
+    {
+     "text": "#t_bye",
+     "next": 6
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "Line",
+   "x": 660,
+   "y": -120,
+   "who": "#trader",
+   "text": "#t_sold",
+   "next": 0
+  },
+  {
+   "id": 4,
+   "kind": "Line",
+   "x": 660,
+   "y": 40,
+   "who": "#trader",
+   "text": "#t_later",
+   "next": 0
+  },
+  {
+   "id": 5,
+   "kind": "Line",
+   "x": 660,
+   "y": 200,
+   "who": "#trader",
+   "text": "#t_story",
+   "next": 2
+  },
+  {
+   "id": 6,
+   "kind": "Chance",
+   "x": 660,
+   "y": 360,
+   "answers": [
+    {
+     "text": "1",
+     "next": 7
+    },
+    {
+     "text": "2",
+     "next": 8
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "Line",
+   "x": 980,
+   "y": 320,
+   "who": "#trader",
+   "text": "#t_luck",
+   "next": 0
+  },
+  {
+   "id": 8,
+   "kind": "Line",
+   "x": 980,
+   "y": 480,
+   "who": "#trader",
+   "text": "#t_come",
+   "next": 0
+  },
+  {
+   "id": 9,
+   "kind": "Line",
+   "x": 320,
+   "y": -140,
+   "who": "#trader",
+   "text": "#t_go",
+   "next": 0
+  }
+ ]
+}

@@ -1,0 +1,696 @@
+/// A small immediate-mode UI: rectangles, text, buttons and draggable numbers.
+/// Everything is measured in UI units; one unit is `zoom` window pixels.
+namespace engine
+
+const UI_VERTEX: str = """
+#version 300 es
+layout(location = 0) in vec2 a_position;
+layout(location = 1) in vec2 a_uv;
+layout(location = 2) in vec4 a_color;
+layout(location = 3) in vec4 a_shape;
+layout(location = 4) in vec4 a_edge;
+uniform vec2 u_size;
+out vec2 v_uv;
+out vec4 v_color;
+flat out vec4 v_shape;
+flat out vec4 v_edge;
+void main() {
+    v_uv = a_uv;
+    v_color = a_color;
+    v_shape = a_shape;
+    v_edge = a_edge;
+    gl_Position = vec4(a_position.x / u_size.x * 2.0 - 1.0, 1.0 - a_position.y / u_size.y * 2.0, 0.0, 1.0);
+}
+"""
+
+const UI_FRAGMENT: str = """
+#version 300 es
+precision highp float;
+in vec2 v_uv;
+in vec4 v_color;
+flat in vec4 v_shape;
+flat in vec4 v_edge;
+uniform sampler2D u_small;
+uniform sampler2D u_large;
+uniform sampler2D u_picture;
+uniform sampler2D u_book;
+uniform float u_zoom;
+out vec4 o_color;
+void main() {
+    float small = texture(u_small, v_uv).r;
+    float large = texture(u_large, v_uv).r;
+    vec4 picture = texture(u_picture, v_uv);
+    float word = texture(u_book, v_uv).r;
+    if (v_shape.x >= 0.0) {
+        // A box with round corners: half its size, the radius and the width of the edge.
+        vec2 q = abs(v_uv) - v_shape.xy + v_shape.z;
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - v_shape.z;
+        float body = clamp(0.5 - d * u_zoom, 0.0, 1.0);
+        float inner = clamp(0.5 - (d + v_shape.w) * u_zoom, 0.0, 1.0);
+        vec4 c = mix(v_edge, v_color, v_shape.w > 0.0 ? inner : 1.0);
+        o_color = vec4(c.rgb, c.a * body);
+    } else if (v_shape.x > -1.5) {
+        o_color = vec4(v_color.rgb, v_color.a * small);
+    } else if (v_shape.x > -2.5) {
+        o_color = vec4(v_color.rgb, v_color.a * large);
+    } else if (v_shape.x > -3.5) {
+        o_color = picture * v_color;
+    } else if (v_shape.x < -4.5) {
+        o_color = vec4(v_color.rgb, v_color.a * word);
+    } else {
+        o_color = v_color;
+    }
+}
+"""
+
+@derive(Copy)
+pub struct Rgba {
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    pub a: f32 = 1.0
+}
+
+pub fn gray(level: f32) -> Rgba { Rgba { r: level, g: level, b: level, a: 1.0 } }
+
+// Black and gray only: color belongs to the scene.
+pub const TEXT: Rgba = Rgba { r: 0.90, g: 0.90, b: 0.90, a: 1.0 }
+pub const DIM: Rgba = Rgba { r: 0.52, g: 0.52, b: 0.52, a: 1.0 }
+/// Behind everything: windows without a scene.
+pub const BACK: Rgba = Rgba { r: 0.035, g: 0.035, b: 0.037, a: 1.0 }
+pub const PANEL: Rgba = Rgba { r: 0.066, g: 0.066, b: 0.068, a: 1.0 }
+/// Cards, menus and rows on a panel.
+pub const RAISED: Rgba = Rgba { r: 0.092, g: 0.092, b: 0.095, a: 1.0 }
+pub const CONTROL: Rgba = Rgba { r: 0.108, g: 0.108, b: 0.111, a: 1.0 }
+pub const HOVER: Rgba = Rgba { r: 0.155, g: 0.155, b: 0.158, a: 1.0 }
+/// Chosen, switched on, or held.
+pub const ACCENT: Rgba = Rgba { r: 0.235, g: 0.235, b: 0.240, a: 1.0 }
+/// Lines between parts, and around controls.
+pub const LINE: Rgba = Rgba { r: 0.150, g: 0.150, b: 0.153, a: 1.0 }
+pub const EDGE: Rgba = Rgba { r: 0.180, g: 0.180, b: 0.184, a: 1.0 }
+pub const BRIGHT_EDGE: Rgba = Rgba { r: 0.400, g: 0.400, b: 0.405, a: 1.0 }
+pub const RED: Rgba = Rgba { r: 0.95, g: 0.42, b: 0.40, a: 1.0 }
+
+const VERTEX: u64 = 16
+/// Kinds of vertices that are not boxes.
+const SMALL_LETTER: f32 = -1.0
+const LARGE_LETTER: f32 = -2.0
+const PICTURE: f32 = -3.0
+const FLAT: f32 = -4.0
+/// From a font of the project.
+pub const BOOK_LETTER: f32 = -5.0
+
+/// The picture for vertices from this one on.
+priv struct Cut {
+    from: u64
+    texture: Option<gles.Texture> = .None
+    /// From here on only this part of the window is drawn into: left, top, width, height. Empty is everything.
+    frame: Option<[f32; 4]> = .None
+}
+
+pub struct Ui {
+    priv program: gles.Program
+    priv vao: gles.VertexArray
+    priv buffer: gles.Buffer
+    priv texture: gles.Texture
+    priv large: gles.Texture
+    priv zoom_at: Option<gles.Uniform>
+    priv cuts: Vec<Cut>
+    priv size: Option<gles.Uniform>
+    priv vertices: Vec<f32>
+    pub book: Book
+    /// The font of the game for words that have none of their own.
+    pub voice: str = ""
+    /// The color that is being chosen on a square, and its hue, richness and brightness.
+    pub mixing: u64 = 0
+    pub hue: [f32; 3] = [0.0, 0.0, 0.0]
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    pub zoom: f32 = 1.0
+    pub mouse_x: f32 = 0.0
+    pub mouse_y: f32 = 0.0
+    pub delta_x: f32 = 0.0
+    /// How far the mouse went since the button went down.
+    priv went: f32 = 0.0
+    /// The number being typed, and whether the next letter replaces all of it.
+    priv rest: f32 = 0.0
+    priv draft: str = ""
+    priv whole_draft: bool = false
+    /// The number that was being typed when the mouse was pressed elsewhere.
+    leaving: u64 = 0
+    /// Tab was pressed: the next number is typed.
+    priv hop: bool = false
+    pub down: bool = false
+    pub pressed: bool = false
+    /// The right button went down in this frame; the window says so.
+    pub right: bool = false
+    pub released: bool = false
+    /// The control the mouse holds; 0 is none.
+    pub active: u64 = 0
+    /// The text field that takes the keyboard; 0 is none.
+    pub typing: u64 = 0
+    /// Controls above this line do not react (they are under another panel).
+    pub clip: f32 = 0.0
+    /// The same for controls below this line.
+    pub floor: f32 = 100_000.0
+    /// Width of the rows in the panel being drawn.
+    pub wide: f32 = 248.0
+    pub typed: Vec<u32>
+    /// The list that is open over everything.
+    pub dropdown: Dropdown = Dropdown {}
+    /// Texts of the level go only into this part of the window; empty is the whole.
+    pub part: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// Controls drawn since `begin`, for a gamepad, and how it changes the one it has chosen.
+    pub areas: Vec<Area> = []
+    pub nudge: f32 = 0.0
+    pub by_pad: bool = false
+}
+
+pub fn Ui.create() -> Ui needs { gles.Gles, gles.Shim } fails { gles.ProgramError } {
+    let program = gles.Program.from_sources(UI_VERTEX.trim(), UI_FRAGMENT.trim())?
+    let vao = gles.VertexArray.create()
+    vao.bind()
+    let buffer = gles.Buffer.create()
+    buffer.bind(.Array)
+    vao.attribute(0, 2, .Float, false, 64, 0)
+    vao.attribute(1, 2, .Float, false, 64, 8)
+    vao.attribute(2, 4, .Float, false, 64, 16)
+    vao.attribute(3, 4, .Float, false, 64, 32)
+    vao.attribute(4, 4, .Float, false, 64, 48)
+    gles.VertexArray.unbind()
+    let texture = font_texture(FONT_SMALL, 1)
+    let large = font_texture(FONT_LARGE, 2)
+    program.use()
+    for (name, slot) in [("u_small", 0i32), ("u_large", 1), ("u_picture", 2), ("u_book", 3)] { if program.uniform(name) is .Some(at) { at.set_i32(slot) } }
+    Ui { program, vao, buffer, texture, large, size: program.uniform("u_size"), zoom_at: program.uniform("u_zoom"), vertices: [], typed: [], cuts: [], book: Book.new() }
+}
+
+priv fn font_texture(packed: str, k: u64) -> gles.Texture needs { gles.Gles, gles.Shim } {
+    let t = gles.Texture.create()
+    t.bind(.Texture2D)
+    // Both atlases are a multiple of 4 pixels wide, so the default row alignment fits.
+    t.upload_2d(0, .R8, (GLYPH * FONT_COLS * k).to_i32(), (GLYPH * FONT_ROWS * k).to_i32(), .Red, .U8, font_pixels(packed))
+    if k == 1 { t.set_filter(.Texture2D, .Nearest, .Nearest) } else {
+        t.generate_mipmap(.Texture2D)
+        t.set_filter(.Texture2D, .LinearMipmapLinear, .Linear)
+    }
+    t.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+    t
+}
+
+pub fn Ui.destroy(u: Ui) needs { gles.Gles } {
+    u.texture.destroy()
+    u.large.destroy()
+    if u.book.texture is .Some(t) { t.destroy() }
+    u.buffer.destroy()
+    u.vao.destroy()
+    u.program.destroy()
+}
+
+/// Reads the mouse and starts a new frame.
+pub fn Ui.begin(mut u: Ui, window: gles.Window) needs { gles.Win } {
+    let h = window.height()
+    u.zoom = std.num.max(h / 1100, 1).to_f32()
+    u.width = window.width().to_f32() / u.zoom
+    u.height = h.to_f32() / u.zoom
+    let x = window.mouse_x().to_f32() / u.zoom
+    u.delta_x = x - u.mouse_x
+    u.mouse_x = x
+    u.mouse_y = window.mouse_y().to_f32() / u.zoom
+    let down = window.mouse_down(.Left)
+    u.pressed = down && !u.down
+    u.released = !down && u.down
+    u.down = down
+    if !down && !u.released { u.active = 0 }
+    u.leaving = 0
+    if u.pressed {
+        u.leaving = u.typing
+        u.typing = 0
+        u.went = 0.0
+        u.hop = false
+    }
+    u.went += std.f32.abs(u.delta_x)
+    u.typed.clear()
+    while true {
+        let c = window.take_char()
+        if c == 0 { break }
+        u.typed.push(c.to_u32())
+    }
+    u.vertices.clear()
+    u.cuts.clear()
+    u.nudge = 0.0
+    u.by_pad = false
+    u.feed_list()
+}
+
+pub fn Ui.over(u: Ui, x: f32, y: f32, w: f32, h: f32) -> bool {
+    u.mouse_y >= u.clip && u.mouse_y < u.floor && u.mouse_x >= x && u.mouse_x < x + w && u.mouse_y >= y && u.mouse_y < y + h
+}
+
+priv fn Ui.vertex(mut u: Ui, x: f32, y: f32, s: f32, t: f32, c: Rgba, kind: f32) {
+    let all: [f32; 16] = [x, y, s, t, c.r, c.g, c.b, c.a, kind, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for v in all { u.vertices.push(v) }
+}
+
+pub fn Ui.quad(mut u: Ui, x: f32, y: f32, w: f32, h: f32, part: [f32; 4], c: Rgba, kind: f32) {
+    for (a, b) in [(0.0f32, 0.0f32), (0.0, 1.0), (1.0, 1.0), (0.0, 0.0), (1.0, 1.0), (1.0, 0.0)] { u.vertex(x + w * a, y + h * b, part[0] + part[2] * a, part[1] + part[3] * b, c, kind) }
+}
+
+pub fn Ui.rect(mut u: Ui, x: f32, y: f32, w: f32, h: f32, c: Rgba) { u.quad(x, y, w, h, [0.0, 0.0, 0.0, 0.0], c, FLAT) }
+
+/// A rectangle whose corners have their own colors: left top, right top, left bottom, right bottom.
+pub fn Ui.blend(mut u: Ui, x: f32, y: f32, w: f32, h: f32, a: Rgba, b: Rgba, c: Rgba, d: Rgba) {
+    u.vertex(x, y, 0.0, 0.0, a, FLAT)
+    u.vertex(x, y + h, 0.0, 0.0, c, FLAT)
+    u.vertex(x + w, y + h, 0.0, 0.0, d, FLAT)
+    u.vertex(x, y, 0.0, 0.0, a, FLAT)
+    u.vertex(x + w, y + h, 0.0, 0.0, d, FLAT)
+    u.vertex(x + w, y, 0.0, 0.0, b, FLAT)
+}
+
+/// A box with round corners and a thin line around it.
+pub fn Ui.box(mut u: Ui, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Rgba, edge: Rgba) {
+    let a = w * 0.5
+    let b = h * 0.5
+    let r = std.f32.min(radius, std.f32.min(a, b))
+    for (i, j) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (1.0, -1.0)] {
+        // A pixel more on every side for the soft border.
+        let px = (a + 1.0) * i
+        let py = (b + 1.0) * j
+        let all: [f32; 16] = [x + a + px, y + b + py, px, py, c.r, c.g, c.b, c.a, a, b, r, 1.0, edge.r, edge.g, edge.b, edge.a]
+        for v in all { u.vertices.push(v) }
+    }
+}
+
+/// Everything after this is drawn only inside a part of the window.
+pub fn Ui.frame_in(mut u: Ui, x: f32, y: f32, w: f32, h: f32) { u.cuts.push(Cut { from: u.vertices.len() / VERTEX, frame: .Some([x, y, std.f32.max(w, 0.0), std.f32.max(h, 0.0)]) }) }
+
+pub fn Ui.frame_out(mut u: Ui) { u.cuts.push(Cut { from: u.vertices.len() / VERTEX, frame: .Some([0.0, 0.0, 0.0, 0.0]) }) }
+
+/// A part of a picture: left, top, width and height from 0 to 1.
+pub fn Ui.picture(mut u: Ui, t: gles.Texture, x: f32, y: f32, w: f32, h: f32, part: [f32; 4], c: Rgba) {
+    u.cuts.push(Cut { from: u.vertices.len() / VERTEX, texture: .Some(t) })
+    u.quad(x, y, w, h, part, c, PICTURE)
+}
+
+pub fn Ui.line(mut u: Ui, a: Point, b: Point, thickness: f32, c: Rgba) {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let len = std.f32.hypot(dx, dy)
+    if len < 0.01 { return }
+    let nx = -dy / len * thickness * 0.5
+    let ny = dx / len * thickness * 0.5
+    u.vertex(a.x + nx, a.y + ny, 0.0, 0.0, c, FLAT)
+    u.vertex(a.x - nx, a.y - ny, 0.0, 0.0, c, FLAT)
+    u.vertex(b.x - nx, b.y - ny, 0.0, 0.0, c, FLAT)
+    u.vertex(a.x + nx, a.y + ny, 0.0, 0.0, c, FLAT)
+    u.vertex(b.x - nx, b.y - ny, 0.0, 0.0, c, FLAT)
+    u.vertex(b.x + nx, b.y + ny, 0.0, 0.0, c, FLAT)
+}
+
+/// The height of a line of text.
+pub const LETTER: f32 = 20.0
+
+/// The number of characters, not bytes.
+pub fn text_length(s: str) -> u64 {
+    let n: u64 = 0
+    for _c in s.chars() { n += 1 }
+    n
+}
+
+pub fn text_width(s: str) -> f32 {
+    let w: f32 = 0.0
+    for c in s.chars() { w += glyph_step(glyph_index(c)) }
+    w
+}
+
+pub fn Ui.text(mut u: Ui, x: f32, y: f32, s: str, c: Rgba) { u.letters(std.f32.floor(x), std.f32.floor(y), s, 1.0, c) }
+
+/// Text `k` times larger, for titles.
+pub fn Ui.title(mut u: Ui, x: f32, y: f32, s: str, k: f32, c: Rgba) { u.letters(x, y, s, k, c) }
+
+priv fn Ui.letters(mut u: Ui, x: f32, y: f32, s: str, k: f32, c: Rgba) {
+    let kind = if k == 1.0 && u.zoom < 1.5 { SMALL_LETTER } else { LARGE_LETTER }
+    let side = GLYPH.to_f32()
+    // Small letters stand exactly on pixels.
+    let x = if kind == SMALL_LETTER { std.f32.floor(x) } else { x }
+    let y = if kind == SMALL_LETTER { std.f32.floor(y) } else { y }
+    // Without its edge a scaled letter takes nothing from the one next to it.
+    let trim: f32 = if kind == LARGE_LETTER { 0.5 } else { 0.0 }
+    let cols = FONT_COLS.to_f32()
+    let rows = FONT_ROWS.to_f32()
+    let px = x
+    for code in s.chars() {
+        let g = glyph_index(code)
+        // A letter that the engine does not have may be in another font.
+        if g == 31 && code != '?' {
+            if u.book.holder(.None, code) is .Some(f) {
+                u.put_letter(f, code, px, y, k * LETTER, c)
+                px += if u.zoom > 0.0 { std.f32.max(u.book.faces[f].step(code) * k * LETTER * EM, glyph_step(31) * k) } else { 0.0 }
+                continue
+            }
+            u.book.lost = .Some(code)
+        }
+        if g > 0 { u.quad(px - (GLYPH_PEN - trim) * k, y + trim * k, (side - trim * 2.0) * k, (side - trim * 2.0) * k, [((g % FONT_COLS).to_f32() + trim / side) / cols, ((g / FONT_COLS).to_f32() + trim / side) / rows, (1.0 - trim * 2.0 / side) / cols, (1.0 - trim * 2.0 / side) / rows], c, kind) }
+        px += glyph_step(g) * k
+    }
+}
+
+/// The end of a text that fits into a width, or its beginning with dots.
+priv fn fitting(s: str, room: f32, end: bool) -> str {
+    if text_width(s) <= room { return s.clone() }
+    let out = s.clone()
+    while !out.is_empty() && text_width(out) > (if end { room } else { room - 9.0 }) {
+        if end {
+            let from: u64 = 1
+            while from < out.len() && !out.is_char_boundary(from) { from += 1 }
+            out = out[from..out.len()].clone()
+        } else { out = typed_into(out, 8, 10_000) }
+    }
+    if end { out } else { "$out…" }
+}
+
+/// One letter of the engine's font.
+pub fn Ui.put_old_letter(mut u: Ui, x: f32, y: f32, code: u32, k: f32, c: Rgba) {
+    if code == 32 { return }
+    let one = typed_into("", code, 1)
+    if !one.is_empty() { u.letters(x, y, one, k, c) }
+}
+
+pub fn shortened(s: str, room: f32) -> str { fitting(s, room, false) }
+
+/// Two controls side by side are this wide.
+pub fn Ui.half(u: Ui) -> f32 { (u.wide - 4.0) * 0.5 }
+
+/// Gives the controls to a gamepad for this frame. Forgets those of the last frame.
+pub fn Ui.take_pad(mut u: Ui, mut f: Focus, keys: Keys, dt: f32) {
+    let areas = std.mem.replace(mut u.areas, [])
+    f.step(areas, keys.stick(), u.mouse_x, u.mouse_y, dt)
+    let .Some((x, y)) = f.at else { return }
+    u.mouse_x = x
+    u.mouse_y = y
+    u.by_pad = true
+    u.nudge = f.nudge
+    u.pressed = f.press
+}
+
+/// The colors of a control: its body and its edge.
+pub fn control_colors(on: bool, hover: bool) -> (Rgba, Rgba) { if on { (ACCENT, BRIGHT_EDGE) } else if hover { (HOVER, gray(0.26)) } else { (CONTROL, EDGE) } }
+
+/// True on the frame the button is pressed.
+pub fn Ui.button(mut u: Ui, x: f32, y: f32, w: f32, label: str, on: bool) -> bool {
+    let hover = u.active == 0 && u.over(x, y, w, 26.0)
+    let (body, edge) = control_colors(on, hover)
+    if hover && u.by_pad { edge = gray(0.95) }
+    u.areas.push(Area { x, y, w, h: 26.0 })
+    u.box(x, y, w, 26.0, 5.0, body, edge)
+    let shown = shortened(label, w - 8.0)
+    u.text(x + (w - text_width(shown)) * 0.5, y + 3.0, shown, if on || hover { gray(0.97) } else { gray(0.80) })
+    if hover && u.pressed {
+        u.active = 1
+        return true
+    }
+    false
+}
+
+/// The one button that matters most: light on black.
+pub fn Ui.main_button(mut u: Ui, x: f32, y: f32, w: f32, label: str) -> bool {
+    let hover = u.active == 0 && u.over(x, y, w, 26.0)
+    u.areas.push(Area { x, y, w, h: 26.0 })
+    if hover && u.by_pad { u.box(x - 4.0, y - 4.0, w + 8.0, 34.0, 8.0, gray(0.05), gray(0.95)) }
+    u.box(x, y, w, 26.0, 5.0, if hover { gray(0.98) } else { gray(0.86) }, gray(0.98))
+    u.text(x + (w - text_width(label)) * 0.5, y + 3.0, label, gray(0.05))
+    if hover && u.pressed {
+        u.active = 1
+        return true
+    }
+    false
+}
+
+/// A number changed by dragging it sideways, or typed after a click; `id` must be unique and above 1.
+pub fn Ui.number(mut u: Ui, id: u64, x: f32, y: f32, w: f32, value: f32, step: f32, tint: Rgba) -> f32 {
+    let hover = u.active == 0 && u.over(x, y, w, 24.0)
+    if hover && u.pressed { u.active = id }
+    let held = u.active == id
+    let out = value
+    // A small shake of the hand is still a click.
+    if held && u.down && u.went > 3.0 { out = value + u.delta_x * step }
+    if (held && u.released && u.went <= 3.0) || (u.hop && u.typing == 0) {
+        u.hop = false
+        u.typing = id
+        u.draft = number_text(value)
+        u.whole_draft = true
+    }
+    let typing = u.typing == id
+    if u.leaving == id { out = typed_number(u.draft) ?? value }
+    if typing {
+        for k in 0..u.typed.len() {
+            let c = u.typed[k]
+            if c == 13 || c == 9 {
+                out = typed_number(u.draft) ?? value
+                u.typing = 0
+                u.hop = c == 9
+                // The next number must not see the same key.
+                let rest: Vec<u32> = []
+                for q in k + 1..u.typed.len() { rest.push(u.typed[q]) }
+                u.typed = move rest
+                break
+            }
+            if c == 27 {
+                u.typing = 0
+                break
+            }
+            if u.whole_draft {
+                u.whole_draft = false
+                u.draft = ""
+                if c == 8 { continue }
+            }
+            u.draft = typed_into(u.draft, c, 16)
+        }
+    }
+    let (body, edge) = control_colors(held && u.went > 3.0, hover)
+    u.box(x, y, w, 24.0, 5.0, if typing { gray(0.04) } else { body }, if typing { gray(0.62) } else { edge })
+    u.box(x + 5.0, y + 7.0, 3.0, 10.0, 1.5, tint, tint)
+    let shown = if typing { fitting(u.draft, w - 20.0, true) } else { shortened(number_text(out), w - 16.0) }
+    if typing && u.whole_draft { u.box(x + 11.0, y + 3.0, text_width(shown) + 4.0, 18.0, 2.0, gray(0.30), gray(0.30)) }
+    u.text(x + 13.0, y + 2.0, shown, TEXT)
+    if typing && !u.whole_draft { u.rect(x + 14.0 + text_width(shown), y + 4.0, 1.0, 16.0, TEXT) }
+    out
+}
+
+/// A number as a person types it: with a comma too, and with one sum like `3+0.5` or `10/4`.
+priv fn typed_number(s: str) -> Option<f32> {
+    let t = replaced(replaced(s, ",", "."), " ", "")
+    if (try std.num.parse_f64(t)) is .Ok(n) { return if std.f32.is_finite(n.to_f32()) { .Some(n.to_f32()) } else { .None } }
+    let k = t.len()
+    while k > 1 {
+        k -= 1
+        let c = t.byte(k)
+        if c != '+' && c != '-' && c != '*' && c != '/' { continue }
+        let before = t.byte(k - 1)
+        if !is_digit(before) && before != '.' { continue }
+        let .Some(a) = typed_number(t[0..k].clone()) else { return .None }
+        let .Some(b) = typed_number(t[k + 1..t.len()].clone()) else { return .None }
+        if c == '/' && b == 0.0 { return .None }
+        return .Some(if c == '+' { a + b } else if c == '-' { a - b } else if c == '*' { a * b } else { a / b })
+    }
+    .None
+}
+
+test "numbers are typed" {
+    assert typed_number("1,5") == .Some(1.5) && typed_number("-3") == .Some(-3.0) && typed_number(" 10/4 ") == .Some(2.5)
+    assert typed_number("2*-3") == .Some(-6.0) && typed_number("абв") is .None && typed_number("") is .None && typed_number("1/0") is .None
+}
+
+/// A whole number changed by dragging, one for every few pixels, or typed.
+pub fn Ui.whole(mut u: Ui, id: u64, x: f32, y: f32, w: f32, value: i32, least: i32, most: i32) -> i32 {
+    let moved = u.number(id, x, y, w, value.to_f32(), 0.15, gray(0.45))
+    // What is left of the way is kept between frames.
+    if u.active == id && u.pressed { u.rest = 0.0 }
+    let out = moved
+    if u.active == id && u.down {
+        u.rest += moved - value.to_f32()
+        out = value.to_f32() + std.f32.trunc(u.rest)
+        u.rest -= std.f32.trunc(u.rest)
+    }
+    std.num.max(least, std.num.min(std.f32.round(std.f32.clamp(out, -2.0e9, 2.0e9)).to_i32(), most))
+}
+
+/// `s` after typing one character; 8 is backspace.
+/// A whole number changed by dragging, one for every pixel.
+pub fn typed_into(s: str, c: u32, limit: u64) -> str {
+    if c == 8 {
+        if s.is_empty() { return "" }
+        let end = s.len() - 1
+        while end > 0 && !s.is_char_boundary(end) { end -= 1 }
+        return s[0..end].clone()
+    }
+    if c < 32 || (c >= 0xD800 && c < 0xE000) || text_length(s) >= limit { return s.clone() }
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    if c < 0x80 {
+        b.push_byte(c.to_u8())
+    } else if c < 0x800 {
+        b.push_byte((0xC0 | (c >> 6)).to_u8())
+        b.push_byte((0x80 | (c & 63)).to_u8())
+    } else {
+        b.push_byte((0xE0 | (c >> 12)).to_u8())
+        b.push_byte((0x80 | ((c >> 6) & 63)).to_u8())
+        b.push_byte((0x80 | (c & 63)).to_u8())
+    }
+    b.to_str() ?? s.clone()
+}
+
+test "typing" {
+    assert typed_into("Ку", 0x431, 9) == "Куб"
+    assert typed_into("Куб", 8, 9) == "Ку"
+    assert typed_into("", 8, 9) == ""
+    assert typed_into("ab", 13, 9) == "ab"
+    assert typed_into("ab", 'c', 2) == "ab"
+}
+
+/// A line of text to click and type into; Enter or a click elsewhere ends it.
+pub fn Ui.field(mut u: Ui, id: u64, x: f32, y: f32, w: f32, value: str) -> str { u.typing_field(id, x, y, w, value, 40) }
+
+/// The same for texts that can be long.
+pub fn Ui.long_field(mut u: Ui, id: u64, x: f32, y: f32, w: f32, value: str) -> str { u.typing_field(id, x, y, w, value, 400) }
+
+priv fn Ui.typing_field(mut u: Ui, id: u64, x: f32, y: f32, w: f32, value: str, limit: u64) -> str {
+    let hover = u.active == 0 && u.over(x, y, w, 24.0)
+    if hover && u.pressed {
+        u.active = 1
+        u.typing = id
+    }
+    let on = u.typing == id
+    let out = value.clone()
+    if on {
+        for c in u.typed {
+            if c == 13 || c == 27 { u.typing = 0 }
+            out = typed_into(out, c, limit)
+        }
+    }
+    let (body, edge) = control_colors(false, hover)
+    u.box(x, y, w, 24.0, 5.0, if on { gray(0.04) } else { body }, if on { gray(0.62) } else { edge })
+    // A long text shows its end while it is typed.
+    let shown = fitting(out, w - 16.0, on)
+    u.text(x + 8.0, y + 2.0, shown, TEXT)
+    if on { u.rect(x + 9.0 + text_width(shown), y + 4.0, 1.0, 16.0, TEXT) }
+    out
+}
+
+/// `< value >`: answers -1 or 1 when an arrow is pressed, else 0.
+pub fn Ui.choice(mut u: Ui, x: f32, y: f32, w: f32, value: str) -> i32 {
+    u.box(x, y, w, 26.0, 5.0, gray(0.045), EDGE)
+    let shown = shortened(value, w - 56.0)
+    u.text(x + (w - text_width(shown)) * 0.5, y + 3.0, shown, TEXT)
+    let out = 0i32
+    for k in 0..2 {
+        let left = k == 0
+        let bx = if left { x } else { x + w - 26.0 }
+        let hover = u.active == 0 && u.over(bx, y, 26.0, 26.0)
+        if hover { u.box(bx + 2.0, y + 2.0, 22.0, 22.0, 4.0, HOVER, HOVER) }
+        let c = if hover { TEXT } else { DIM }
+        let at = bx + (if left { 15.0 } else { 11.0 })
+        let to = if left { at - 4.0 } else { at + 4.0 }
+        u.line(Point { x: at, y: y + 9.0 }, Point { x: to, y: y + 13.0 }, 1.5, c)
+        u.line(Point { x: to, y: y + 13.0 }, Point { x: at, y: y + 17.0 }, 1.5, c)
+        if hover && u.pressed {
+            u.active = 1
+            out = if left { -1i32 } else { 1i32 }
+        }
+    }
+    out
+}
+
+/// A bar for a value from 0 to 1; `id` must be unique and above 1.
+pub fn Ui.slider(mut u: Ui, id: u64, x: f32, y: f32, w: f32, label: str, value: f32) -> f32 {
+    let out = u.slide(id, x, y, w, "", value)
+    u.text(x + 10.0, y + 3.0, "$label ${std.f32.round(out * 100.0).to_u64()}%", TEXT)
+    out
+}
+
+/// The same with any words in it.
+pub fn Ui.slide(mut u: Ui, id: u64, x: f32, y: f32, w: f32, label: str, value: f32) -> f32 {
+    let hover = u.active == 0 && u.over(x, y, w, 26.0)
+    if hover && u.pressed { u.active = id }
+    let held = u.active == id && u.down
+    let out = if held && !u.by_pad { std.f32.clamp((u.mouse_x - x) / w, 0.0, 1.0) } else if hover { std.f32.clamp(value + u.nudge * 0.02, 0.0, 1.0) } else { value }
+    let (body, edge) = control_colors(false, hover || held)
+    if hover && u.by_pad { edge = gray(0.95) }
+    u.areas.push(Area { x, y, w, h: 26.0, slides: true })
+    u.box(x, y, w, 26.0, 5.0, body, edge)
+    if out > 0.02 { u.box(x, y, w * out, 26.0, 5.0, ACCENT, BRIGHT_EDGE) }
+    if !label.is_empty() { u.text(x + 10.0, y + 3.0, label, TEXT) }
+    out
+}
+
+/// The same for a value between two others, shown as a number. Small values get more room.
+pub fn Ui.bar(mut u: Ui, id: u64, x: f32, y: f32, w: f32, label: str, value: f32, least: f32, most: f32) -> f32 {
+    let hover = u.active == 0 && u.over(x, y, w, 26.0)
+    if hover && u.pressed { u.active = id }
+    let held = u.active == id && u.down
+    let part = std.f32.sqrt(std.f32.clamp((value - least) / (most - least), 0.0, 1.0))
+    if held && !u.by_pad { part = std.f32.clamp((u.mouse_x - x) / w, 0.0, 1.0) }
+    if hover && u.nudge != 0.0 { part = std.f32.clamp(part + u.nudge * 0.02, 0.0, 1.0) }
+    let out = if held || (hover && u.nudge != 0.0) { std.f32.round((least + (most - least) * part * part) * 100.0) / 100.0 } else { value }
+    let (body, edge) = control_colors(false, hover || held)
+    if hover && u.by_pad { edge = gray(0.95) }
+    u.areas.push(Area { x, y, w, h: 26.0, slides: true })
+    u.box(x, y, w, 26.0, 5.0, body, edge)
+    if part > 0.02 { u.box(x, y, w * part, 26.0, 5.0, ACCENT, BRIGHT_EDGE) }
+    let shown = std.text.fmt_f32_fixed(out, 2)
+    u.text(x + 10.0, y + 3.0, "$label $shown", TEXT)
+    out
+}
+
+/// Draws everything collected since `begin` over the picture.
+pub fn Ui.finish(mut u: Ui) needs { gles.Gles, gles.Shim } {
+    u.book.upload()
+    gles.depth_test(false)
+    gles.cull_face(false)
+    gles.blend(true)
+    gles.blend_func(.SrcAlpha, .OneMinusSrcAlpha)
+    u.program.use()
+    if u.size is .Some(slot) { slot.set_vec2(u.width, u.height) }
+    if u.zoom_at is .Some(slot) { slot.set_f32(u.zoom) }
+    u.texture.bind_unit(0, .Texture2D)
+    u.large.bind_unit(1, .Texture2D)
+    u.texture.bind_unit(2, .Texture2D)
+    if u.book.texture is .Some(t) { t.bind_unit(3, .Texture2D) } else { u.texture.bind_unit(3, .Texture2D) }
+    u.vao.bind()
+    u.buffer.upload_f32(.Array, u.vertices, .StreamDraw)
+    let from: u64 = 0
+    let all = u.vertices.len() / VERTEX
+    for c in u.cuts {
+        // Neighbours with the same picture are one piece.
+        if c.from > from { gles.draw_arrays(.Triangles, from.to_i32(), (c.from - from).to_i32()) }
+        if c.texture is .Some(t) { t.bind_unit(2, .Texture2D) }
+        if c.frame is .Some(f) {
+            gles.scissor_test(f[2] > 0.0 && f[3] > 0.0)
+            gles.scissor((f[0] * u.zoom).to_i32(), ((u.height - f[1] - f[3]) * u.zoom).to_i32(), (f[2] * u.zoom).to_i32(), (f[3] * u.zoom).to_i32())
+        }
+        from = c.from
+    }
+    if all > from { gles.draw_arrays(.Triangles, from.to_i32(), (all - from).to_i32()) }
+    gles.scissor_test(false)
+    gles.VertexArray.unbind()
+    u.book.turn_page()
+}
+
+@derive(Copy, Show)
+pub struct Point {
+    pub x: f32
+    pub y: f32
+}
+
+pub fn Point.distance(a: Point, b: Point) -> f32 { std.f32.hypot(a.x - b.x, a.y - b.y) }
+
+/// Distance from a point to the segment `a`-`b`.
+pub fn Point.to_segment(p: Point, a: Point, b: Point) -> f32 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let len2 = dx * dx + dy * dy
+    if len2 < 0.0001 { return p.distance(a) }
+    let t = std.f32.clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0.0, 1.0)
+    p.distance(Point { x: a.x + dx * t, y: a.y + dy * t })
+}

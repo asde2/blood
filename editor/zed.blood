@@ -1,0 +1,67 @@
+/// Settings that make the editor Zed ask our server for hints about scripts.
+namespace editor
+
+const ZED_FILE: str = ".zed/settings.json"
+/// Tells our file from one the person wrote.
+const ZED_MARK: str = "blood-lsp"
+
+/// Whether a program wants the folder of the project together with a file.
+pub fn likes_folders(program: str) -> bool {
+    let name = engine.recased(program_title(program), false)
+    name.starts_with("zed") || name.starts_with("vs code") || name.starts_with("cursor") || name.starts_with("code.exe")
+}
+
+priv fn zed_settings(server: str) -> str {
+    let path = std.json.encode(server.clone())
+    """
+{
+  // Этот файл пишет движок: он подключает подсказки к скриптам.
+  // Ставить ничего не нужно, только разрешить: Trust and Continue.
+  "languages": {
+    "JavaScript": { "language_servers": ["vtsls"], "tab_size": 4, "format_on_save": "off" },
+    "TypeScript": { "language_servers": ["vtsls"], "tab_size": 4, "format_on_save": "off" },
+    "Python": { "language_servers": ["pyright"], "tab_size": 4, "format_on_save": "off" },
+    "C": { "language_servers": ["clangd"], "tab_size": 4, "format_on_save": "off" },
+    "C++": { "language_servers": ["clangd"], "tab_size": 4, "format_on_save": "off" },
+    "Go": { "language_servers": ["gopls"], "tab_size": 4, "format_on_save": "off" },
+    "Rust": { "language_servers": ["rust-analyzer"], "tab_size": 4, "format_on_save": "off" }
+  },
+  "lsp": {
+    "vtsls": { "binary": { "path": $path, "arguments": [] } },
+    "pyright": { "binary": { "path": $path, "arguments": [] } },
+    "clangd": { "binary": { "path": $path, "arguments": [] } },
+    "gopls": { "binary": { "path": $path, "arguments": [] } },
+    "rust-analyzer": { "binary": { "path": $path, "arguments": [] } }
+  }
+}
+"""
+}
+
+/// Writes the settings into the project, unless there is a file of the person's own.
+pub fn connect_zed(server: str) -> bool needs { std.sys.Fs } {
+    let text = zed_settings(server).trim().clone()
+    if std.sys.Fs.exists(ZED_FILE) ?? false {
+        let old = std.sys.Fs.read_text(ZED_FILE) ?? ""
+        if old.trim() == text { return true }
+        if !old.contains(ZED_MARK) { return false }
+    }
+    try {
+        std.sys.Fs.make_dir_all(".zed")?
+        std.sys.Fs.write_atomic(ZED_FILE, std.bytes.of_str(text))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+test "Zed is connected and own settings are kept" {
+    provide { std.sys.MemFs } {
+        assert connect_zed("E:\\my\\blood-lsp.exe")
+        let text = std.sys.Fs.read_text(ZED_FILE)?
+        assert text.contains("E:\\\\my") || text.contains("blood-lsp.exe")
+        assert connect_zed("D:\\blood-lsp.exe")
+        assert std.sys.Fs.read_text(ZED_FILE)?.contains("D:")
+        std.sys.write_text(ZED_FILE, "{ mine }")?
+        assert !connect_zed("D:\\blood-lsp.exe")
+        assert std.sys.Fs.read_text(ZED_FILE)? == "{ mine }"
+    }
+    assert likes_folders("C:\\Zed\\bin\\zed.exe") && !likes_folders("C:\\notepad.exe")
+}

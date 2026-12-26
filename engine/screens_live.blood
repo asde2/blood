@@ -1,0 +1,592 @@
+/// Screens in a running game: opening them, putting values in, and what a click does.
+namespace engine
+
+pub struct OpenScreen {
+    pub name: str
+    pub file: Screenful
+    pub open: bool = false
+    /// It goes away, backwards.
+    leaving: bool = false
+    /// Seconds since it began to open, up to its own `seconds`.
+    age: f32 = 0.0
+    scroll: Vec<f32> = []
+    /// It belongs to this scene, so its key works.
+    here: bool = true
+    pub lives: Vec<Live> = []
+}
+
+pub struct Screens {
+    pub all: Vec<OpenScreen> = []
+    /// Places in `all`, the last on top.
+    pub order: Vec<u64> = []
+    /// Names of the parts that were pressed in this frame.
+    pub clicks: Vec<str> = []
+    /// The slider that is held: the screen, the part, the thing of the list.
+    grip: Option<(u64, u64, i64)> = .None
+    typing: Option<(u64, u64, i64)> = .None
+    /// The speed of time before a screen stopped it.
+    slow: Option<f32> = .None
+    /// The thing that is being shown, for `item` and `index`.
+    pub item: Value = Value.Null
+    pub number: i64 = -1
+    was_y: f32 = 0.0
+}
+
+pub fn Game.take_screens(mut g: Game, all: Vec<NamedScreen>) {
+    g.screens = Screens {}
+    for s in all {
+        let scroll: Vec<f32> = []
+        for _w in s.file.widgets { scroll.push(0.0) }
+        g.screens.all.push(OpenScreen { name: s.name.clone(), file: s.file.copied(), scroll })
+    }
+    for i in 0..g.screens.all.len() {
+        let here = g.screens.all[i].file.scenes.is_empty()
+        for part in g.screens.all[i].file.scenes.split(",") { if part.trim() == g.name { here = true } }
+        g.screens.all[i].here = here
+        if here && g.screens.all[i].file.key == "escape" { g.wants_escape = true }
+        if here && g.screens.all[i].file.at_start { g.open_screen(i) }
+    }
+}
+
+pub fn Game.screen_named(g: Game, name: str) -> Option<u64> {
+    for i in 0..g.screens.all.len() { if g.screens.all[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// Whether the cursor belongs to a screen.
+pub fn Game.screen_mouse(g: Game) -> bool {
+    for i in g.screens.order { if g.screens.all[i].file.mouse && !g.screens.all[i].leaving { return true } }
+    false
+}
+
+pub fn Game.open_screen(mut g: Game, i: u64) {
+    g.screens.order.retain { k => k != i }
+    g.screens.order.push(i)
+    g.screens.all[i].open = true
+    if g.screens.all[i].leaving { g.screens.all[i].leaving = false } else { g.screens.all[i].age = 0.0 }
+    for k in 0..g.screens.all[i].scroll.len() { g.screens.all[i].scroll[k] = 0.0 }
+    // With others the game never stops.
+    if g.screens.all[i].file.stops && g.screens.slow is .None && g.net.id == 0 {
+        g.screens.slow = .Some(g.speed)
+        g.speed = 0.0
+    }
+}
+
+pub fn Game.close_screen(mut g: Game, i: u64) {
+    if !g.screens.all[i].open { return }
+    g.screens.all[i].open = false
+    g.screens.all[i].leaving = true
+    if g.screens.typing is .Some(t) { if t.0 == i { g.stop_typing() } }
+    let held = false
+    for k in g.screens.order { if g.screens.all[k].open && g.screens.all[k].file.stops { held = true } }
+    if !held {
+        if g.screens.slow is .Some(v) {
+            // A script may have changed it meanwhile.
+            if g.speed == 0.0 { g.speed = v }
+            g.screens.slow = .None
+        }
+    }
+}
+
+priv fn Game.stop_typing(mut g: Game) {
+    g.screens.typing = .None
+    g.handy.typing = .None
+}
+
+/// Calls a function of every script that has it.
+pub fn Game.call_all(mut g: Game, l: Library, input: Input, name: str, args: Vec<Value>) {
+    for m in 0..g.minds.len() {
+        let mine: Vec<Value> = []
+        for a in args { mine.push(a.clone()) }
+        g.call_with(l, m, input, name, move mine)
+    }
+}
+
+/// The name under which a part keeps its value.
+priv fn Widget.keeps(w: Widget) -> str { if w.value.is_empty() { w.name.clone() } else { w.value.clone() } }
+
+/// `Settings.musicVolume`, `Игрок.hp` or the name of a value of the game.
+pub fn Game.put_value(mut g: Game, name: str, move v: Value) {
+    if name.is_empty() { return }
+    let dot: Option<u64> = .None
+    for k in 0..name.len() { if name.byte(k) == '.' { dot = .Some(k) } }
+    let .Some(d) = dot else {
+        g.set_fact(name.trim().clone(), v)
+        return
+    }
+    let of = name[0..d].trim().clone()
+    let part = name[d + 1..name.len()].trim().clone()
+    if of == "Settings" {
+        let o = g.options
+        if o.write(part, v) is .Some(why) { g.write_log(why, true) } else { g.options = o }
+        return
+    }
+    if of == "Lang" {
+        if v is .Text(t) { for i in 0..g.words.languages.len() { if g.words.languages[i] == t { g.options.language = i.to_i32() } } }
+        return
+    }
+    let .Some(i) = g.find_named(of) else {
+        g.write_log("На экране: нет объекта $of", true)
+        return
+    }
+    try { g.write_object(i, part, move v, Frame { locals: [], answer: .Null })? } catch { ScriptError { line: _, text } => g.write_log(text, true) }
+}
+
+priv fn Game.value_of(mut g: Game, text: str) -> Value {
+    if text.is_empty() { return .Null }
+    try { g.work_out(text)? } catch {
+        ScriptError { line: _, text: why } => {
+            g.write_log("На экране «$text»: $why", true)
+            .Null
+        }
+    }
+}
+
+/// Words of a choice: what is kept and what is shown.
+priv fn Game.choices(g: Game, w: Widget) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if w.options.is_empty() && w.keeps() == "Lang.current" {
+        for c in g.words.languages { out.push((c.clone(), language_name(c))) }
+        return out
+    }
+    for part in w.options.split(",") {
+        if part.trim().is_empty() { continue }
+        let two = part.split("=")
+        let key = two[0].trim().clone()
+        out.push((key.clone(), if two.len() > 1 { two[1].trim().clone() } else { key }))
+    }
+    out
+}
+
+/// Makes the list of parts to show, with their values.
+priv fn Game.live_parts(mut g: Game, n: u64, mut out: Vec<Live>, parent: u32, up: i64, item: Option<(i64, Value)>) {
+    for i in 0..g.screens.all[n].file.widgets.len() {
+        if out.len() > 3000 { return }
+        if g.screens.all[n].file.widgets[i].parent != parent || g.screens.all[n].file.widgets[i].hidden { continue }
+        let w = g.screens.all[n].file.widgets[i].copied()
+        g.screens.item = if item is .Some(x) { x.1.clone() } else { .Null }
+        g.screens.number = if item is .Some(x) { x.0 } else { -1 }
+        let which = g.screens.number
+        if !w.when.is_empty() && !g.holds(w.when) { continue }
+        let l = Live { of: i, up, item: which, text: g.spoken(w.text) }
+        if !w.picture.is_empty() {
+            l.picture = if w.picture.contains("{") { g.filled(w.picture) } else { w.picture.clone() }
+            if !g.handy.pictures.contains(l.picture) && g.handy.pictures.len() < 200 { g.handy.pictures.push(l.picture.clone()) }
+        }
+        match w.kind {
+            .Bar | .Slider => {
+                let v = g.value_of(w.keeps()).amount() ?? 0.0
+                if w.most != w.least { l.part = std.f32.clamp((v - w.least) / (w.most - w.least), 0.0, 1.0) }
+            }
+            .Switch => { l.part = if as_flag(g.value_of(w.keeps()), Frame { locals: [], answer: .Null }) ?? false { 1.0 } else { 0.0 } }
+            .Field => {
+                let v = g.value_of(w.keeps())
+                l.text = if v is .Null { "" } else { g.text_of(v) }
+            }
+            .Choice => {
+                let v = g.text_of(g.value_of(w.keeps()))
+                let shown = ""
+                for (key, title) in g.choices(w) { if key == v || shown.is_empty() { shown = g.said(title) } }
+                l.text = shown
+            }
+            _ => {}
+        }
+        out.push(move l)
+        let me = out.len().to_i64() - 1
+        if w.each.is_empty() {
+            g.live_parts(n, mut out, w.id, me, if item is .Some(x) { .Some((x.0, x.1.clone())) } else { .None })
+            continue
+        }
+        let v = g.value_of(w.each)
+        let things: Vec<Value> = []
+        if v is .List(q) { if !g.piles[q].map { for x in g.piles[q].items { things.push(x.clone()) } } }
+        // A number shows as many of them: hearts, stars.
+        if v is .Number(x) { for k in 0..std.f32.clamp(x, 0.0, 200.0).to_u64() { things.push(.Number(k.to_f32())) } }
+        for k in 0..things.len() { g.live_parts(n, mut out, w.id, me, .Some((k.to_i64(), things[k].clone()))) }
+    }
+}
+
+/// How far a screen has come: 0 is not there, 1 is all of it.
+priv fn OpenScreen.come(s: OpenScreen) -> f32 {
+    if s.file.enter == 0 || s.file.seconds <= 0.0 { return if s.open { 1.0 } else { 0.0 } }
+    let t = std.f32.clamp(s.age / s.file.seconds, 0.0, 1.0)
+    1.0 - (1.0 - t) * (1.0 - t)
+}
+
+priv fn OpenScreen.lens(s: OpenScreen, wide: f32, high: f32) -> Lens {
+    let l = s.file.lens(wide, high)
+    let t = s.come()
+    if s.file.enter == 0 { return l }
+    l.clear = t
+    if s.file.enter == 2 { l.y = (1.0 - t) * 80.0 * l.k }
+    if s.file.enter == 3 { l.x = -(1.0 - t) * 120.0 * l.k }
+    if s.file.enter == 4 {
+        let k = l.k * (0.88 + 0.12 * t)
+        l.x = wide * 0.5 * (1.0 - k / l.k)
+        l.y = high * 0.5 * (1.0 - k / l.k)
+        l.k = k
+    }
+    l
+}
+
+/// Everything screens do in a frame. Answers what is left of the input for the scripts.
+pub fn Game.screens_step(mut g: Game, l: Library, input: Input, dt: f32) -> Input {
+    g.screens.clicks.clear()
+    let out = input.copied()
+    if g.screens.all.is_empty() { return out }
+    // Keys that open and close.
+    if g.screens.typing is .None {
+        for i in 0..g.screens.all.len() {
+            let key = g.screens.all[i].file.key.clone()
+            if key.is_empty() || !input.hit.contains(key) || !g.screens.all[i].here { continue }
+            if g.screens.all[i].open { g.shut(l, input, i) } else if key != "escape" || !g.screen_mouse() { g.show_screen(l, input, i) } else {
+                // Escape closes what is on top first.
+                let top = g.screens.order[g.screens.order.len() - 1]
+                if g.screens.all[top].file.key.is_empty() { g.shut(l, input, top) } else { g.show_screen(l, input, i) }
+            }
+            out.hit.retain { k => k != key }
+            break
+        }
+    }
+    for i in 0..g.screens.all.len() {
+        if g.screens.all[i].open { g.screens.all[i].age = std.f32.min(g.screens.all[i].age + dt, g.screens.all[i].file.seconds) } else if g.screens.all[i].leaving {
+            g.screens.all[i].age -= dt
+            if g.screens.all[i].age <= 0.0 || g.screens.all[i].file.enter == 0 {
+                g.screens.all[i].leaving = false
+                g.screens.order.retain { k => k != i }
+            }
+        }
+    }
+    let free = !g.captures()
+    let press = input.hit.contains("mouse 0")
+    let holds = input.held.contains("mouse 0")
+    if !holds { g.screens.grip = .None }
+    let taken = false
+    let shut_off = false
+    let pressed: Option<(u64, u64)> = .None
+    for n in g.screens.order.clone() {
+        let parts: Vec<Live> = []
+        g.live_parts(n, mut parts, 0, -1, .None)
+        let lens = g.screens.all[n].lens(input.width, input.height)
+        let k = g.screens.all[n].file.lens(input.width, input.height).k
+        g.screens.all[n].file.arrange(mut parts, input.width / k, input.height / k, g.screens.all[n].scroll)
+        for p in 0..parts.len() { if parts[p].longer > 0.0 { parts[p].part = std.f32.clamp(g.screens.all[n].scroll[parts[p].of] / parts[p].longer, 0.0, 1.0) } }
+        g.screens.all[n].lives = move parts
+        let _ = lens
+    }
+    g.screens.item = .Null
+    g.screens.number = -1
+    let at = g.screens.order.len()
+    while at > 0 && !shut_off {
+        at -= 1
+        let n = g.screens.order[at]
+        if !g.screens.all[n].open { continue }
+        let lens = g.screens.all[n].lens(input.width, input.height)
+        let px = (input.point_x - lens.x) / lens.k
+        let py = (input.point_y - lens.y) / lens.k
+        let count = g.screens.all[n].lives.len()
+        let best: Option<u64> = .None
+        let body = false
+        for p in 0..count {
+            let of = g.screens.all[n].lives[p].of
+            let kind = g.screens.all[n].file.widgets[of].kind
+            let (x, y, w, h) = (g.screens.all[n].lives[p].x, g.screens.all[n].lives[p].y, g.screens.all[n].lives[p].w, g.screens.all[n].lives[p].h)
+            let seen = g.screens.all[n].lives[p].seen
+            let on = free && px >= x && px < x + w && py >= y && py < y + h && px >= seen[0] && px < seen[2] && py >= seen[1] && py < seen[3]
+            if kind.pressed() {
+                if y + h > seen[1] && y < seen[3] && g.areas.len() < 300 { g.areas.push(Area { x: lens.x + x * lens.k, y: lens.y + y * lens.k, w: w * lens.k, h: h * lens.k, slides: kind is .Slider | .Choice }) }
+                if on && !taken { best = .Some(p) }
+            } else if on && kind is .Panel { body = true }
+            if on && kind is .Scroll && input.wheel != 0.0 {
+                g.screens.all[n].scroll[of] = std.f32.clamp(g.screens.all[n].scroll[of] - input.wheel * 48.0, 0.0, g.screens.all[n].lives[p].longer)
+                out.wheel = 0.0
+            }
+            // A finger or the button moves the list too.
+            if on && kind is .Scroll && holds && !press && g.screens.grip is .None {
+                let step = (input.point_y - g.screens.was_y) / lens.k
+                if std.f32.abs(step) < 200.0 { g.screens.all[n].scroll[of] = std.f32.clamp(g.screens.all[n].scroll[of] - step, 0.0, g.screens.all[n].lives[p].longer) }
+            }
+        }
+        if best is .Some(p) {
+            taken = true
+            g.screens.all[n].lives[p].hot = true
+            if press { pressed = .Some((n, p)) }
+        } else if body { taken = true }
+        if g.screens.all[n].file.stops || g.screens.all[n].file.mouse { shut_off = true }
+    }
+    g.screens.was_y = input.point_y
+    if press && !(g.screens.typing is .None) { g.stop_typing() }
+    if pressed is .Some((n, p)) { g.press_part(l, input, n, p) }
+    g.hold_slider(l, input)
+    g.type_letters(l, input)
+    if taken || shut_off { for name in ["mouse 0", "mouse 1"] {
+        out.hit.retain { k => k != name }
+        out.held.retain { k => k != name }
+    } }
+    out
+}
+
+pub fn Game.show_screen(mut g: Game, l: Library, input: Input, i: u64) {
+    if g.screens.all[i].open { return }
+    g.open_screen(i)
+    g.call_all(l, input, "OnMenuOpen", [.Text(g.screens.all[i].name.clone())])
+}
+
+pub fn Game.shut(mut g: Game, l: Library, input: Input, i: u64) {
+    if !g.screens.all[i].open { return }
+    g.close_screen(i)
+    g.call_all(l, input, "OnMenuClose", [.Text(g.screens.all[i].name.clone())])
+}
+
+/// Where a part keeps its value, when it stands in a list too.
+priv fn Game.part_name(g: Game, n: u64, of: u64) -> str { g.screens.all[n].file.widgets[of].keeps() }
+
+priv fn Game.thing(mut g: Game, n: u64, of: u64, item: i64) -> Value {
+    if item < 0 { return .Null }
+    // The list belongs to one of those it lies in.
+    let up = g.screens.all[n].file.widgets[of].parent
+    for _k in 0..32 {
+        let .Some(i) = g.screens.all[n].file.at(up) else { return .Null }
+        let each = g.screens.all[n].file.widgets[i].each.clone()
+        if !each.is_empty() {
+            let v = g.value_of(each)
+            if v is .List(q) { if item.to_u64() < g.piles[q].items.len() { return g.piles[q].items[item.to_u64()].clone() } }
+            return .Number(item.to_f32())
+        }
+        up = g.screens.all[n].file.widgets[i].parent
+    }
+    .Null
+}
+
+priv fn Game.press_part(mut g: Game, l: Library, input: Input, n: u64, p: u64) {
+    let of = g.screens.all[n].lives[p].of
+    let item = g.screens.all[n].lives[p].item
+    let w = g.screens.all[n].file.widgets[of].copied()
+    if !w.sound.is_empty() && g.sounds.len() < 16 { g.sounds.push(w.sound.clone()) }
+    match w.kind {
+        .Slider => { g.screens.grip = .Some((n, of, item)) }
+        .Switch => {
+            let v = g.screens.all[n].lives[p].part < 0.5
+            g.put_value(w.keeps(), .Flag(v))
+            g.call_all(l, input, "OnMenuChange", [.Text(w.name.clone()), .Flag(v)])
+        }
+        .Field => {
+            g.screens.typing = .Some((n, of, item))
+            // Letters go to the field and not to the walking hero.
+            g.handy.typing = .Some((-1.0, -1.0))
+        }
+        .Choice => {
+            let all = g.choices(w)
+            if all.is_empty() { return }
+            let now = g.text_of(g.value_of(w.keeps()))
+            let k: u64 = 0
+            for i in 0..all.len() { if all[i].0 == now { k = i } }
+            let lens = g.screens.all[n].lens(input.width, input.height)
+            let left = (input.point_x - lens.x) / lens.k < g.screens.all[n].lives[p].x + g.screens.all[n].lives[p].w * 0.5 && g.focus.at is .None
+            k = if left { (k + all.len() - 1) % all.len() } else { (k + 1) % all.len() }
+            let word = all[k].0.clone()
+            let v: Value = if word == "true" || word == "false" { .Flag(word == "true") } else if (try std.num.parse_f64(word)) is .Ok(x) { .Number(x.to_f32()) } else { .Text(word) }
+            g.put_value(w.keeps(), v.clone())
+            g.call_all(l, input, "OnMenuChange", [.Text(w.name.clone()), v])
+        }
+        _ => {
+            g.screens.clicks.push(w.name.clone())
+            let thing = g.thing(n, of, item)
+            g.screens.item = thing.clone()
+            g.screens.number = item
+            g.do_deed(l, input, n, w.deed, w.deed_text)
+            g.call_all(l, input, "OnMenuClick", [.Text(w.name.clone()), thing, .Number(item.to_f32())])
+            g.screens.item = .Null
+            g.screens.number = -1
+        }
+    }
+}
+
+/// What a button was made for.
+pub fn Game.do_deed(mut g: Game, l: Library, input: Input, n: u64, deed: Deed, text: str) {
+    let word = if deed is .Do { text.clone() } else { g.filled(text) }
+    match deed {
+        .Nothing => {}
+        .Open | .Change => {
+            let .Some(i) = g.screen_named(word) else {
+                g.write_log("Нет экрана $word", true)
+                return
+            }
+            if deed is .Change { g.shut(l, input, n) }
+            g.show_screen(l, input, i)
+        }
+        .Close => g.shut(l, input, n)
+        .Scene => { g.next_scene = .Some(word) }
+        .Again => { g.next_scene = .Some(g.name.clone()) }
+        .Quit => { g.quit = true }
+        .Do => g.carry_out(l, input, word)
+        .Event => { if g.news.len() < 1000 { g.news.push((word, g.screens.item.clone())) } }
+        .Save => g.saves.wants.push((slot_name(if word.is_empty() { "1" } else { word }), ""))
+        .Load => {
+            let slot = slot_name(if word.is_empty() { "1" } else { word })
+            for x in g.saves.all { if x.name == slot { g.saves.load = .Some(slot.clone()) } }
+            if g.saves.load is .None { g.toast(g.spoken("#no_save"), 2.0) }
+        }
+        .Language => { if word.is_empty() { if !g.words.languages.is_empty() { g.options.language = ((g.tongue_now() + 1) % g.words.languages.len()).to_i32() } } else { g.put_value("Lang.current", .Text(word)) } }
+        .Link => { if word.starts_with("https://") || word.starts_with("http://") { g.handy.link = word } else { g.write_log("Ссылка должна начинаться с https://", true) } }
+        .Talk => { g.talk.wish = word }
+        .Film => { g.film.wish = word }
+    }
+}
+
+priv fn Game.hold_slider(mut g: Game, l: Library, input: Input) {
+    // A gamepad moves the chosen one step by step.
+    let way: f32 = 0.0
+    let which: Option<(u64, u64, i64)> = g.screens.grip
+    if g.nudge != 0.0 && !(g.focus.at is .None) {
+        way = g.nudge
+        for n in g.screens.order { for p in g.screens.all[n].lives { if p.hot && g.screens.all[n].file.widgets[p.of].kind is .Slider { which = .Some((n, p.of, p.item)) } } }
+    }
+    let .Some((n, of, item)) = which else { return }
+    if n >= g.screens.all.len() || !g.screens.all[n].open { return }
+    let lens = g.screens.all[n].lens(input.width, input.height)
+    for p in 0..g.screens.all[n].lives.len() {
+        if g.screens.all[n].lives[p].of != of || g.screens.all[n].lives[p].item != item { continue }
+        let was = g.screens.all[n].lives[p].part
+        let x = g.screens.all[n].lives[p].x
+        let w = std.f32.max(g.screens.all[n].lives[p].w, 1.0)
+        let part = if way != 0.0 { std.f32.clamp(was + way * 0.02, 0.0, 1.0) } else { std.f32.clamp(((input.point_x - lens.x) / lens.k - x) / w, 0.0, 1.0) }
+        g.screens.all[n].lives[p].hot = true
+        if part == was { return }
+        g.screens.all[n].lives[p].part = part
+        let least = g.screens.all[n].file.widgets[of].least
+        let most = g.screens.all[n].file.widgets[of].most
+        let v = least + (most - least) * part
+        // A wide range has no use for fractions.
+        if most - least >= 20.0 { v = std.f32.round(v) } else { v = std.f32.round(v * 1000.0) / 1000.0 }
+        g.put_value(g.part_name(n, of), .Number(v))
+        g.call_all(l, input, "OnMenuChange", [.Text(g.screens.all[n].file.widgets[of].name.clone()), .Number(v)])
+        return
+    }
+}
+
+priv fn Game.type_letters(mut g: Game, l: Library, input: Input) {
+    let .Some((n, of, item)) = g.screens.typing else { return }
+    if n >= g.screens.all.len() || !g.screens.all[n].open {
+        g.stop_typing()
+        return
+    }
+    for p in 0..g.screens.all[n].lives.len() {
+        if g.screens.all[n].lives[p].of != of || g.screens.all[n].lives[p].item != item { continue }
+        g.screens.all[n].lives[p].typing = true
+        if input.typed.is_empty() { return }
+        let text = g.screens.all[n].lives[p].text.clone()
+        let was = text.clone()
+        let limit = if g.screens.all[n].file.widgets[of].most > 1.0 { g.screens.all[n].file.widgets[of].most.to_u64() } else { 60 }
+        let done = false
+        for c in input.typed { if c == 13 || c == 27 { done = true } else { text = typed_into(text, c, limit) } }
+        g.screens.all[n].lives[p].text = text.clone()
+        if text != was {
+            g.put_value(g.part_name(n, of), .Text(text.clone()))
+            g.call_all(l, input, "OnMenuChange", [.Text(g.screens.all[n].file.widgets[of].name.clone()), .Text(text)])
+        }
+        if done { g.stop_typing() }
+        return
+    }
+}
+
+/// `only_menus` leaves out those that do not take the mouse.
+pub fn Game.draw_screens(g: Game, assets: Assets, mut u: Ui, only_menus: bool) {
+    for n in g.screens.order {
+        if only_menus && !g.screens.all[n].file.mouse { continue }
+        let s = g.screens.all[n]
+        let dark = s.file.dark * s.come()
+        if dark > 0.0 { u.rect(0.0, 0.0, u.width, u.height, Rgba { r: 0.0, g: 0.0, b: 0.0, a: dark }) }
+        u.draw_screen(s.file, s.lives, assets, s.lens(u.width, u.height))
+    }
+}
+
+// --- What scripts call ----------------------------------------------------------
+
+/// `кнопка` or `экран/кнопка`: the screen and the part. Open screens come first.
+priv fn Game.find_part(g: Game, name: str) -> Option<(u64, u64)> {
+    let screen = ""
+    let part = name.clone()
+    for k in 0..name.len() {
+        if name.byte(k) == '/' {
+            screen = name[0..k].clone()
+            part = name[k + 1..name.len()].clone()
+        }
+    }
+    for open in [true, false] {
+        for i in 0..g.screens.all.len() {
+            if g.screens.all[i].open != open || (!screen.is_empty() && g.screens.all[i].name != screen) { continue }
+            for w in 0..g.screens.all[i].file.widgets.len() { if g.screens.all[i].file.widgets[w].name == part { return .Some((i, w)) } }
+        }
+    }
+    .None
+}
+
+pub fn Game.call_menu(mut g: Game, l: Library, input: Input, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "CloseAll" {
+        for i in 0..g.screens.all.len() { g.shut(l, input, i) }
+        return .Null
+    }
+    if name == "Open" || name == "Close" || name == "Toggle" || name == "IsOpen" {
+        need_count(args, 1, 1, f, name)?
+        let title = as_text(args[0], f)?
+        let .Some(i) = g.screen_named(title) else {
+            let all: Vec<str> = []
+            for s in g.screens.all { all.push(s.name.clone()) }
+            fail wrong(f, "нет экрана $title${hinted(title, all)}")
+        }
+        let on = g.screens.all[i].open
+        if name == "IsOpen" { return .Flag(on) }
+        if on && name != "Open" { g.shut(l, input, i) } else if !on && name != "Close" { g.show_screen(l, input, i) }
+        return .Null
+    }
+    if name == "Clicked" {
+        need_count(args, 1, 1, f, name)?
+        return .Flag(g.screens.clicks.contains(as_text(args[0], f)?))
+    }
+    if name != "Set" && name != "Get" && name != "Show" && name != "Hide" { fail wrong(f, "у Menu нет $name${hinted(name, names_of("Menu"))}") }
+    let least: u64 = if name == "Set" { 3 } else if name == "Get" { 2 } else { 1 }
+    need_count(args, least, least, f, name)?
+    let title = as_text(args[0], f)?
+    let .Some((i, w)) = g.find_part(title) else {
+        let all: Vec<str> = []
+        for s in g.screens.all { for x in s.file.widgets { all.push(x.name.clone()) } }
+        fail wrong(f, "на экранах нет $title${hinted(title, all)}")
+    }
+    if name == "Show" || name == "Hide" {
+        g.screens.all[i].file.widgets[w].hidden = name == "Hide"
+        return .Null
+    }
+    let what = as_text(args[1], f)?
+    if name == "Get" {
+        return match what {
+            "value" => g.value_of(g.part_name(i, w))
+            "text" => .Text(g.screens.all[i].file.widgets[w].text.clone())
+            "picture" => .Text(g.screens.all[i].file.widgets[w].picture.clone())
+            "hidden" => .Flag(g.screens.all[i].file.widgets[w].hidden)
+            "x" => .Number(g.screens.all[i].file.widgets[w].x)
+            "y" => .Number(g.screens.all[i].file.widgets[w].y)
+            "width" => .Number(g.screens.all[i].file.widgets[w].w)
+            "height" => .Number(g.screens.all[i].file.widgets[w].h)
+            _ => fail wrong(f, "у части экрана нет $what. Есть $WIDGET_WORDS")
+        }
+    }
+    match what {
+        "value" => g.put_value(g.part_name(i, w), args[2].clone())
+        "text" => { g.screens.all[i].file.widgets[w].text = g.text_of(args[2]) }
+        "picture" => { g.screens.all[i].file.widgets[w].picture = as_text(args[2], f)? }
+        "hidden" => { g.screens.all[i].file.widgets[w].hidden = as_flag(args[2], f)? }
+        "color" => { g.screens.all[i].file.widgets[w].color = finite(as_vector(args[2], f)?, f)? }
+        "textColor" => { g.screens.all[i].file.widgets[w].ink = finite(as_vector(args[2], f)?, f)? }
+        "clear" => { g.screens.all[i].file.widgets[w].clear = std.f32.clamp(as_number(args[2], f)?, 0.0, 1.0) }
+        "size" => { g.screens.all[i].file.widgets[w].size = std.f32.clamp(as_number(args[2], f)?, 4.0, 400.0) }
+        "x" => { g.screens.all[i].file.widgets[w].x = as_number(args[2], f)? }
+        "y" => { g.screens.all[i].file.widgets[w].y = as_number(args[2], f)? }
+        "width" => { g.screens.all[i].file.widgets[w].w = std.f32.max(as_number(args[2], f)?, 0.0) }
+        "height" => { g.screens.all[i].file.widgets[w].h = std.f32.max(as_number(args[2], f)?, 0.0) }
+        _ => fail wrong(f, "у части экрана нет $what. Есть $WIDGET_WORDS")
+    }
+    .Null
+}
+
+const WIDGET_WORDS: str = "text, value, picture, color, textColor, clear, size, hidden, x, y, width и height"

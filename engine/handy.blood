@@ -1,0 +1,572 @@
+/// Small things games often need: notes on the screen, fading, music, JSON, more mathematics,
+/// and prefabs that are kept in files.
+namespace engine
+
+pub const PREFAB_DIR: str = "assets/prefabs"
+
+/// A note that goes away by itself.
+pub struct Toast {
+    pub text: str
+    pub left: f32
+    pub age: f32 = 0.0
+}
+
+/// A color over the whole picture, on its way from `now` to `to`.
+@derive(Copy)
+pub struct Veil {
+    pub color: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub now: f32 = 0.0
+    pub to: f32 = 0.0
+    /// How much changes in a second.
+    pub pace: f32 = 1.0
+}
+
+pub struct Handy {
+    pub toasts: Vec<Toast> = []
+    pub veil: Veil = Veil {}
+    pub flash: Veil = Veil {}
+    /// The scene that comes when the picture is dark.
+    pub next: str = ""
+    /// Music that plays over all scenes; empty is none.
+    pub tune: str = ""
+    pub tune_power: f32 = 1.0
+    pub tune_fade: f32 = 1.0
+    /// Pictures of `UI.Image`.
+    pub pictures: Vec<str> = []
+    pub frame: f32 = 0.0
+    /// The font of the game, and how wide its letters are for a size of 1.
+    pub font: str = ""
+    pub steps: Vec<f32> = []
+    /// A page to open in the browser.
+    pub link: str = ""
+    /// The language of the computer: ru-RU.
+    pub own_language: str = ""
+    pub real_time: f32 = 0.0
+    pub real_step: f32 = 0.0
+    pub wants_shot: bool = false
+    /// The place of the `UI.Field` that gets the letters.
+    pub typing: Option<(f32, f32)> = .None
+}
+
+/// The part that goes on while time stands still. `dt` is real.
+pub fn Game.handy_step(mut g: Game, dt: f32) {
+    g.handy.frame += 1.0
+    g.handy.real_step = dt
+    g.handy.real_time += dt
+    for t in mut g.handy.toasts {
+        t.left -= dt
+        t.age += dt
+    }
+    g.handy.toasts.retain { t => t.left > 0.0 }
+    let v = g.handy.veil
+    let step = v.pace * dt
+    g.handy.veil.now = if std.f32.abs(v.to - v.now) <= step { v.to } else if v.to > v.now { v.now + step } else { v.now - step }
+    g.handy.flash.now = std.f32.max(g.handy.flash.now - g.handy.flash.pace * dt, 0.0)
+    if !g.handy.next.is_empty() && g.handy.veil.now >= 1.0 {
+        g.next_scene = .Some(g.handy.next.clone())
+        g.handy.next = ""
+    }
+}
+
+/// Music and darkness go from the scene that ends to the next one.
+pub fn Game.take_over(mut g: Game, old: Game) {
+    g.handy.tune = old.handy.tune.clone()
+    g.handy.tune_power = old.handy.tune_power
+    g.handy.tune_fade = old.handy.tune_fade
+    g.handy.real_time = old.handy.real_time
+    if old.handy.veil.now > 0.0 {
+        g.handy.veil = old.handy.veil
+        g.handy.veil.to = 0.0
+    }
+    g.net_from(old)
+    g.handy.own_language = old.handy.own_language.clone()
+    g.saves.bag = old.saves.bag.clone()
+    g.saves.all = clone_slots(old.saves.all)
+    g.saves.played = old.saves.played
+    g.saves.every = old.saves.every
+    g.saves.left = old.saves.left
+}
+
+pub fn Game.toast(mut g: Game, text: str, seconds: f32) {
+    // The same note again only stays longer.
+    for t in mut g.handy.toasts {
+        if t.text == text {
+            t.left = seconds
+            return
+        }
+    }
+    if g.handy.toasts.len() >= 5 { let _ = try g.handy.toasts.remove(0) }
+    g.handy.toasts.push(Toast { text: text.clone(), left: seconds })
+}
+
+/// Drawn under the words of scripts.
+pub fn Game.draw_veil(g: Game, mut u: Ui) {
+    let v = g.handy.veil
+    if v.now > 0.0 { u.rect(0.0, 0.0, u.width, u.height, Rgba { r: v.color.x, g: v.color.y, b: v.color.z, a: v.now }) }
+    let x = g.handy.flash
+    if x.now > 0.0 { u.rect(0.0, 0.0, u.width, u.height, Rgba { r: x.color.x, g: x.color.y, b: x.color.z, a: x.now }) }
+}
+
+/// Drawn over everything.
+pub fn Game.draw_toasts(g: Game, mut u: Ui) {
+    let y = u.height - 90.0
+    let i = g.handy.toasts.len()
+    while i > 0 {
+        i -= 1
+        let k: f32 = 1.25
+        let a = std.f32.clamp(std.f32.min(g.handy.toasts[i].left * 3.0, g.handy.toasts[i].age * 6.0 + 0.2), 0.0, 1.0)
+        let wide = u.words_width(g.handy.font, g.handy.toasts[i].text, k * LETTER) + 36.0
+        let x = (u.width - wide) * 0.5
+        u.box(x, y, wide, 38.0, 10.0, Rgba { r: 0.05, g: 0.05, b: 0.052, a: 0.88 * a }, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.16 * a })
+        u.words(g.handy.font, x + 18.0, y + 7.0, g.handy.toasts[i].text, k * LETTER, Rgba { r: 0.95, g: 0.95, b: 0.95, a })
+        y -= 44.0
+    }
+}
+
+/// `Screen.Fade(color, seconds)`, `Screen.Clear(seconds)`, `Screen.Flash(color, seconds)`.
+pub fn Game.call_screen(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Clear" {
+        need_count(args, 0, 1, f, name)?
+        let s = if args.is_empty() { 0.5 } else { as_number(args[0], f)? }
+        g.handy.veil.to = 0.0
+        g.handy.veil.pace = 1.0 / std.f32.max(s, 0.001)
+        return .Null
+    }
+    if name != "Fade" && name != "Flash" { fail wrong(f, "у Screen нет $name. Есть Fade, Clear, Flash, width и height") }
+    need_count(args, 0, 2, f, name)?
+    let color = if args.is_empty() { if name == "Flash" { vec3(1.0, 1.0, 1.0) } else { vec3(0.0, 0.0, 0.0) } } else { finite(as_vector(args[0], f)?, f)? }
+    let s = if args.len() > 1 { as_number(args[1], f)? } else if name == "Flash" { 0.3 } else { 0.5 }
+    let pace = 1.0 / std.f32.max(s, 0.001)
+    if name == "Fade" { g.handy.veil = Veil { color, now: g.handy.veil.now, to: 1.0, pace } } else { g.handy.flash = Veil { color, now: 0.55, to: 0.0, pace: 0.55 * pace } }
+    .Null
+}
+
+/// `Sound.Play(name, power, pitch)`, `Sound.PlayAt(name, place, range, power)`, `Sound.Music(name, power, seconds)`, `Sound.StopMusic(seconds)`.
+pub fn Game.call_sound(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "StopMusic" {
+        need_count(args, 0, 1, f, name)?
+        g.handy.tune = ""
+        g.handy.tune_fade = if args.is_empty() { 1.0 } else { std.f32.clamp(as_number(args[0], f)?, 0.0, 60.0) }
+        return .Null
+    }
+    if name != "Play" && name != "PlayAt" && name != "Music" { fail wrong(f, "у Sound нет $name. Есть Play, PlayAt, Music и StopMusic") }
+    need_count(args, if name == "PlayAt" { 2 } else { 1 }, if name == "PlayAt" { 4 } else { 3 }, f, name)?
+    let sound = as_text(args[0], f)?
+    if name == "Music" {
+        g.handy.tune = sound
+        g.handy.tune_power = if args.len() > 1 { std.f32.clamp(as_number(args[1], f)?, 0.0, 1.0) } else { 1.0 }
+        g.handy.tune_fade = if args.len() > 2 { std.f32.clamp(as_number(args[2], f)?, 0.0, 60.0) } else { 1.0 }
+        return .Null
+    }
+    if g.shouts.len() + g.sounds.len() >= 16 { return .Null }
+    if name == "PlayAt" {
+        let place = finite(as_vector(args[1], f)?, f)?
+        let range = if args.len() > 2 { std.f32.max(as_number(args[2], f)?, 0.1) } else { 20.0 }
+        g.shouts.push(Shout { sound, place, range, power: if args.len() > 3 { std.f32.clamp(as_number(args[3], f)?, 0.0, 1.0) } else { 1.0 } })
+        return .Null
+    }
+    if args.len() == 1 {
+        g.sounds.push(sound)
+        return .Null
+    }
+    let pitch = if args.len() > 2 { std.f32.clamp(as_number(args[2], f)?, 0.1, 8.0) } else { 1.0 }
+    g.shouts.push(Shout { sound, place: vec3(0.0, 0.0, 0.0), range: 0.0, power: std.f32.clamp(as_number(args[1], f)?, 0.0, 1.0), pitch })
+    .Null
+}
+
+// --- Color, Random, Vector3 ----------------------------------------------------
+
+/// All three from 0 to 1.
+pub fn from_hsv(h: f32, s: f32, v: f32) -> Vec3 {
+    let turn = std.f32.rem_euclid(h, 1.0) * 6.0
+    let out: [f32; 3] = [0.0; 3]
+    let from: [f32; 3] = [5.0, 3.0, 1.0]
+    for k in 0..3 {
+        let x = std.f32.rem_euclid(from[k] + turn, 6.0)
+        out[k] = v - v * s * std.f32.clamp(std.f32.min(x, 4.0 - x), 0.0, 1.0)
+    }
+    vec3(out[0], out[1], out[2])
+}
+
+pub fn Game.call_color(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Lerp" {
+        need_count(args, 3, 3, f, name)?
+        let a = as_vector(args[0], f)?
+        return .Vector(a.add(as_vector(args[1], f)?.sub(a).scale(std.f32.clamp(as_number(args[2], f)?, 0.0, 1.0))))
+    }
+    if name == "HSV" || name == "HSVToRGB" {
+        need_count(args, 3, 3, f, name)?
+        return .Vector(from_hsv(as_number(args[0], f)?, std.f32.clamp(as_number(args[1], f)?, 0.0, 1.0), as_number(args[2], f)?))
+    }
+    if name == "Random" {
+        need_count(args, 0, 0, f, name)?
+        let h = g.dice()
+        return .Vector(from_hsv(h, 0.55 + g.dice() * 0.35, 0.95))
+    }
+    fail wrong(f, "у Color нет $name. Есть Lerp, HSV и Random")
+}
+
+/// `Pick`, `Shuffle`, `Chance`, `Seed`; `None` for the others.
+pub fn Game.call_random(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    if name != "Pick" && name != "Shuffle" && name != "Chance" && name != "Seed" && name != "InitState" { return .None }
+    need_count(args, 1, 1, f, name)?
+    if name == "Chance" { return .Some(.Flag(g.dice() < as_number(args[0], f)?)) }
+    if name == "Seed" || name == "InitState" {
+        let n = std.f32.abs(as_number(args[0], f)?)
+        g.random = std.f32.min(n, 1.0e9).to_u32().wrapping_mul(2654435761u32) ^ 2463534242u32
+        if g.random == 0 { g.random = 1 }
+        // The first ones of close numbers are alike.
+        for _k in 0..8 { let _ = g.dice() }
+        return .Some(.Null)
+    }
+    let items = g.all_of(args[0], f)?
+    if name == "Pick" {
+        if items.is_empty() { return .Some(.Null) }
+        let k = std.num.min((g.dice() * items.len().to_f32()).to_u64(), items.len() - 1)
+        return .Some(items[k].clone())
+    }
+    let n = items.len()
+    while n > 1 {
+        let k = std.num.min((g.dice() * n.to_f32()).to_u64(), n - 1)
+        n -= 1
+        let a = items[k].clone()
+        items[k] = items[n].clone()
+        items[n] = move a
+    }
+    .Some(g.loose_list(move items, false))
+}
+
+/// A direction anywhere, or in the plane of the screen.
+pub fn Game.any_way(mut g: Game, flat: bool) -> Vec3 {
+    let a = g.dice() * std.f32.TAU
+    let far = g.dice()
+    if flat { return vec3(std.f32.cos(a), std.f32.sin(a), 0.0).scale(std.f32.sqrt(far)) }
+    let z = g.dice() * 2.0 - 1.0
+    let r = std.f32.sqrt(std.f32.max(1.0 - z * z, 0.0))
+    vec3(std.f32.cos(a) * r, z, std.f32.sin(a) * r).scale(std.f32.pow(far, 0.3333))
+}
+
+/// The calls of `Vector3` that take other values than most.
+priv fn more_vectors(name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    if name == "Normalize" {
+        need_count(args, 1, 1, f, name)?
+        let v = as_vector(args[0], f)?
+        return .Some(.Vector(if v.length() > 0.00001 { v.normalized() } else { vec3(0.0, 0.0, 0.0) }))
+    }
+    if name == "ClampMagnitude" {
+        need_count(args, 2, 2, f, name)?
+        return .Some(.Vector(limited(as_vector(args[0], f)?, std.f32.max(as_number(args[1], f)?, 0.0))))
+    }
+    if name != "Angle" && name != "Reflect" && name != "Project" && name != "Scale" && name != "Min" && name != "Max" { return .None }
+    need_count(args, 2, 2, f, name)?
+    let a = as_vector(args[0], f)?
+    let b = as_vector(args[1], f)?
+    let long = a.length() * b.length()
+    .Some(match name {
+        "Angle" => .Number(if long < 0.00001 { 0.0 } else { (std.f32.PI * 0.5 - std.f32.asin(std.f32.clamp(a.dot(b) / long, -1.0, 1.0))) * 180.0 / std.f32.PI })
+        "Reflect" => {
+            let n = if b.length() > 0.00001 { b.normalized() } else { b }
+            .Vector(a.sub(n.scale(2.0 * a.dot(n))))
+        }
+        "Project" => .Vector(if b.dot(b) < 0.00001 { vec3(0.0, 0.0, 0.0) } else { b.scale(a.dot(b) / b.dot(b)) })
+        "Scale" => .Vector(vec3(a.x * b.x, a.y * b.y, a.z * b.z))
+        "Min" => .Vector(vec3(std.f32.min(a.x, b.x), std.f32.min(a.y, b.y), std.f32.min(a.z, b.z)))
+        _ => .Vector(vec3(std.f32.max(a.x, b.x), std.f32.max(a.y, b.y), std.f32.max(a.z, b.z)))
+    })
+}
+
+// --- Mathf ---------------------------------------------------------------------
+
+/// From -180 to 180.
+priv fn way_round(from: f32, to: f32) -> f32 { std.f32.rem_euclid(to - from + 180.0, 360.0) - 180.0 }
+
+priv fn grain(x: i64, y: i64) -> f32 {
+    // Whole numbers below zero wrap around.
+    let a = (((x % 1_000_000) + 1_000_000) % 1_000_000).to_u32()
+    let b = (((y % 1_000_000) + 1_000_000) % 1_000_000).to_u32()
+    let h = a.wrapping_mul(374761393u32).wrapping_add(b.wrapping_mul(668265263u32))
+    h = (h ^ (h >> 13)).wrapping_mul(1274126177u32)
+    h = h ^ (h >> 16)
+    h.to_f32() / 4294967295.0 * std.f32.TAU
+}
+
+/// Smooth hills from 0 to 1.
+pub fn hills(x: f32, y: f32) -> f32 {
+    let bx = std.f32.floor(x)
+    let by = std.f32.floor(y)
+    let ax = x - bx
+    let ay = y - by
+    let c: [f32; 4] = [0.0; 4]
+    for k in 0..4 {
+        let i = k % 2
+        let j = k / 2
+        let (s, o) = std.f32.sin_cos(grain(bx.to_i64() + i.to_i64(), by.to_i64() + j.to_i64()))
+        c[k] = o * (ax - i.to_f32()) + s * (ay - j.to_f32())
+    }
+    let u = ax * ax * ax * (ax * (ax * 6.0 - 15.0) + 10.0)
+    let v = ay * ay * ay * (ay * (ay * 6.0 - 15.0) + 10.0)
+    let low = c[0] + (c[1] - c[0]) * u
+    let high = c[2] + (c[3] - c[2]) * u
+    std.f32.clamp((low + (high - low) * v) * 0.72 + 0.5, 0.0, 1.0)
+}
+
+const MORE_MATHS: [(str, u64); 15] = [
+    ("InverseLerp", 3), ("SmoothStep", 3), ("LerpAngle", 3), ("Repeat", 2), ("PingPong", 2), ("DeltaAngle", 2), ("PerlinNoise", 2),
+    ("Approximately", 2), ("Tan", 1), ("Exp", 1), ("Log", 1), ("Asin", 1), ("Acos", 1), ("Atan", 1), ("Fract", 1),
+]
+
+priv fn more_maths(name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    let need: u64 = 0
+    for i in 0..15 { if MORE_MATHS[i].0 == name { need = MORE_MATHS[i].1 } }
+    if need == 0 { return .None }
+    need_count(args, need, need, f, name)?
+    let n: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..args.len() { n[k] = as_number(args[k], f)? }
+    if name == "Approximately" { return .Some(.Flag(std.f32.abs(n[0] - n[1]) <= std.f32.max(0.0001, 0.00001 * std.f32.max(std.f32.abs(n[0]), std.f32.abs(n[1]))))) }
+    let half = std.f32.PI * 0.5
+    .Some(.Number(match name {
+        "InverseLerp" => if n[0] == n[1] { 0.0 } else { std.f32.clamp((n[2] - n[0]) / (n[1] - n[0]), 0.0, 1.0) }
+        "SmoothStep" => {
+            let t = std.f32.clamp(n[2], 0.0, 1.0)
+            n[0] + (n[1] - n[0]) * t * t * (3.0 - 2.0 * t)
+        }
+        "LerpAngle" => n[0] + way_round(n[0], n[1]) * std.f32.clamp(n[2], 0.0, 1.0)
+        "Repeat" => if n[1] <= 0.0 { 0.0 } else { std.f32.rem_euclid(n[0], n[1]) }
+        "PingPong" => if n[1] <= 0.0 { 0.0 } else { n[1] - std.f32.abs(std.f32.rem_euclid(n[0], n[1] * 2.0) - n[1]) }
+        "DeltaAngle" => way_round(n[0], n[1])
+        "PerlinNoise" => if std.f32.abs(n[0]) > 1.0e8 || std.f32.abs(n[1]) > 1.0e8 { 0.5 } else { hills(n[0], n[1]) }
+        "Tan" => std.f32.sin(n[0]) / std.f32.cos(n[0])
+        "Exp" => std.f32.exp(n[0])
+        "Log" => std.f32.ln(std.f32.max(n[0], 0.000001))
+        "Asin" => std.f32.asin(std.f32.clamp(n[0], -1.0, 1.0))
+        "Acos" => half - std.f32.asin(std.f32.clamp(n[0], -1.0, 1.0))
+        "Atan" => std.f32.atan2(n[0], 1.0)
+        _ => n[0] - std.f32.floor(n[0])
+    }))
+}
+
+// --- JSON ----------------------------------------------------------------------
+
+priv fn push_quoted(mut b: std.bytes.Bytes, s: str) {
+    b.push_byte('"')
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '"' || c == '\\' {
+            b.push_byte('\\')
+            b.push_byte(c)
+        } else if c == '\n' { b.push_str("\\n") } else if c == '\t' { b.push_str("\\t") } else if c == '\r' { b.push_str("\\r") } else if c < 32 { b.push_byte(' ') } else { b.push_byte(c) }
+    }
+    b.push_byte('"')
+}
+
+priv fn Game.write_json(g: Game, v: Value, depth: u64, mut b: std.bytes.Bytes, f: Frame) fails { ScriptError } {
+    if depth > 30 || b.len() > 4_000_000 { fail wrong(f, "слишком большой или бесконечный объект для JSON") }
+    match v {
+        .Null | .Func(_) => b.push_str("null")
+        .Number(n) => b.push_str(number_text(n))
+        .Flag(x) => b.push_str(if x { "true" } else { "false" })
+        .Text(t) => push_quoted(mut b, t)
+        .Object(i) => push_quoted(mut b, g.scene.entities[i].name)
+        .Box(i) => g.write_json(g.piles[i].items[0], depth + 1, mut b, f)?
+        .Vector(p) => {
+            b.push_str("{\"x\":")
+            b.push_str(number_text(p.x))
+            b.push_str(",\"y\":")
+            b.push_str(number_text(p.y))
+            b.push_str(",\"z\":")
+            b.push_str(number_text(p.z))
+            b.push_str("}")
+        }
+        .List(i) => {
+            let map = g.piles[i].map
+            b.push_str(if map { "{" } else { "[" })
+            let first = true
+            for k in 0..g.piles[i].items.len() {
+                if map && g.piles[i].items[k] is .Func(_) { continue }
+                if !first { b.push_str(",") }
+                first = false
+                if map {
+                    push_quoted(mut b, g.piles[i].keys[k])
+                    b.push_str(":")
+                }
+                g.write_json(g.piles[i].items[k], depth + 1, mut b, f)?
+            }
+            b.push_str(if map { "}" } else { "]" })
+        }
+    }
+}
+
+priv struct Reader {
+    text: str
+    at: u64 = 0
+}
+
+priv fn Reader.next(mut r: Reader) -> u8 {
+    while r.at < r.text.len() {
+        let c = r.text.byte(r.at)
+        if c != ' ' && c != '\n' && c != '\t' && c != '\r' { return c }
+        r.at += 1
+    }
+    0
+}
+
+priv fn Reader.word(mut r: Reader, w: str) -> bool {
+    if r.at + w.len() > r.text.len() { return false }
+    for k in 0..w.len() { if r.text.byte(r.at + k) != w.byte(k) { return false } }
+    r.at += w.len()
+    true
+}
+
+priv fn hex_of(c: u8) -> u32 {
+    if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else if c >= 'A' && c <= 'F' { (c - 'A').to_u32() + 10 } else { 99 }
+}
+
+priv fn Reader.quoted(mut r: Reader, f: Frame) -> str fails { ScriptError } {
+    r.at += 1
+    let b = std.bytes.Bytes.new()
+    while r.at < r.text.len() {
+        let c = r.text.byte(r.at)
+        r.at += 1
+        if c == '"' { return b.to_str() ?? "" }
+        if c != '\\' || r.at >= r.text.len() {
+            b.push_byte(c)
+            continue
+        }
+        let e = r.text.byte(r.at)
+        r.at += 1
+        if e == 'n' { b.push_byte('\n') } else if e == 't' { b.push_byte('\t') } else if e == 'r' { b.push_byte('\r') } else if e == 'u' && r.at + 4 <= r.text.len() {
+            let n: u32 = 0
+            for k in 0..4 { n = n * 16 + std.num.min(hex_of(r.text.byte(r.at + k)), 15u32) }
+            r.at += 4
+            // Up to three bytes; pairs for rare signs become question marks.
+            if n < 128 { b.push_byte(n.to_u8()) } else if n < 2048 {
+                b.push_byte((192 + n / 64).to_u8())
+                b.push_byte((128 + n % 64).to_u8())
+            } else if n >= 0xD800 && n < 0xE000 { b.push_byte('?') } else {
+                b.push_byte((224 + n / 4096).to_u8())
+                b.push_byte((128 + n / 64 % 64).to_u8())
+                b.push_byte((128 + n % 64).to_u8())
+            }
+        } else { b.push_byte(e) }
+    }
+    fail wrong(f, "в JSON не закрыта кавычка")
+}
+
+priv fn Game.read_json(mut g: Game, mut r: Reader, depth: u64, f: Frame) -> Value fails { ScriptError } {
+    if depth > 30 { fail wrong(f, "в JSON слишком много вложенных скобок") }
+    let c = r.next()
+    if c == '"' { return .Text(r.quoted(f)?) }
+    if r.word("null") { return .Null }
+    if r.word("true") { return .Flag(true) }
+    if r.word("false") { return .Flag(false) }
+    if c == '[' {
+        r.at += 1
+        let items: Vec<Value> = []
+        if r.next() == ']' { r.at += 1 } else {
+            while true {
+                items.push(g.read_json(mut r, depth + 1, f)?)
+                if items.len() > MOST_ITEMS { fail wrong(f, "в JSON слишком длинный список") }
+                let n = r.next()
+                r.at += 1
+                if n == ']' { break }
+                if n != ',' { fail wrong(f, "ошибка в JSON: в списке нужна запятая") }
+            }
+        }
+        return g.loose_list(move items, false)
+    }
+    if c == '{' {
+        r.at += 1
+        let pairs: Vec<(str, Value)> = []
+        if r.next() == '}' { r.at += 1 } else {
+            while true {
+                if r.next() != '"' { fail wrong(f, "ошибка в JSON: имя должно быть в кавычках") }
+                let key = r.quoted(f)?
+                if r.next() != ':' { fail wrong(f, "ошибка в JSON: после имени $key нужно двоеточие") }
+                r.at += 1
+                pairs.push((move key, g.read_json(mut r, depth + 1, f)?))
+                if pairs.len() > 20_000 { fail wrong(f, "в JSON слишком большой объект") }
+                let n = r.next()
+                r.at += 1
+                if n == '}' { break }
+                if n != ',' { fail wrong(f, "ошибка в JSON: в объекте нужна запятая") }
+            }
+        }
+        return g.map_of(move pairs)
+    }
+    let from = r.at
+    while r.at < r.text.len() {
+        let d = r.text.byte(r.at)
+        if !((d >= '0' && d <= '9') || d == '-' || d == '+' || d == '.' || d == 'e' || d == 'E') { break }
+        r.at += 1
+    }
+    let n = std.num.parse_f64(r.text[from..r.at]) catch { _ => fail wrong(f, "ошибка в JSON на месте $from") }
+    .Number(n.to_f32())
+}
+
+pub fn Game.json_text(g: Game, v: Value, f: Frame) -> str fails { ScriptError } {
+    let b = std.bytes.Bytes.new()
+    g.write_json(v, 0, mut b, f)?
+    b.to_str() ?? ""
+}
+
+pub fn Game.json_value(mut g: Game, text: str, f: Frame) -> Value fails { ScriptError } {
+    let r = Reader { text: text.clone() }
+    let v = g.read_json(mut r, 0, f)?
+    if r.next() != 0 { fail wrong(f, "в JSON что-то лишнее в конце") }
+    v
+}
+
+pub fn Game.call_json(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name != "stringify" && name != "parse" && name != "Stringify" && name != "Parse" { fail wrong(f, "у JSON есть stringify и parse") }
+    need_count(args, 1, 3, f, name)?
+    if name == "parse" || name == "Parse" { g.json_value(as_text(args[0], f)?, f)? } else { .Text(g.json_text(args[0], f)?) }
+}
+
+// --- Prefabs in files --------------------------------------------------------
+
+/// An object with everything under it; parents are places in the list.
+@derive(Eq, Show, std.Json)
+pub struct Prefab {
+    pub entities: Vec<Entity>
+}
+
+pub fn prefab_names() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for f in files_in(PREFAB_DIR, [".json"]) { out.push(f[0..f.len() - 5].clone()) }
+    out
+}
+
+pub fn load_prefab(name: str) -> Option<Prefab> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$PREFAB_DIR/$name.json") ?? ""
+    if text.is_empty() { return .None }
+    let p = std.json.decode<Prefab>(text) catch { _ => return .None }
+    if p.entities.is_empty() { return .None }
+    for i in 0..p.entities.len() {
+        p.entities[i].scale = sane_scale(p.entities[i].scale)
+        // A parent always stands before its children, and the first one is the object itself.
+        if i == 0 { p.entities[i].parent = -1 } else if p.entities[i].parent < 0 || p.entities[i].parent >= i.to_i32() { p.entities[i].parent = 0 }
+    }
+    .Some(p)
+}
+
+/// Adds the prefabs of the project, so that scripts can make copies of them by name.
+pub fn Scene.add_prefabs(mut s: Scene) needs { std.sys.Fs } {
+    for name in prefab_names() {
+        // Scripts call it by its last name, wherever its file lies.
+        let short = name[folder_part(name).len()..name.len()].clone()
+        let known = false
+        for e in s.entities { if e.prefab && e.name == short { known = true } }
+        if known { continue }
+        let .Some(p) = load_prefab(name) else { continue }
+        let base = s.entities.len().to_i32()
+        if s.entities.len() + p.entities.len() > 20_000 { return }
+        for i in 0..p.entities.len() {
+            let e = p.entities[i].clone()
+            if i == 0 {
+                e.prefab = true
+                e.name = short.clone()
+            } else { e.parent += base }
+            s.entities.push(move e)
+        }
+    }
+}

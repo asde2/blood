@@ -1,0 +1,732 @@
+/// The sound studio: what is open in it, listening, and the editor of waves.
+namespace editor
+
+/// What the window has to do for the studio, because only it reaches the sound card.
+pub enum Heard {
+    Play { clip: sound.Clip, again: bool, from: u64 }
+    Stop
+    Open { name: str }
+    Listen
+}
+
+pub struct Studio {
+    pub mode: u64 = 0
+    pub wishes: Vec<Heard> = []
+    /// Which frame of the last played sound is heard now; -1 when it is quiet.
+    pub at: f64 = -1.0
+    /// Where that sound begins in what is shown, and its frames in a second.
+    from: u64 = 0
+    pub recording: bool = false
+    pub taken: Vec<i16> = []
+    // --- Waves
+    pub name: str = ""
+    pub tape: engine.Tape = engine.Tape {}
+    past: Vec<engine.Tape> = []
+    future: Vec<engine.Tape> = []
+    pocket: engine.Tape = engine.Tape {}
+    a: u64 = 0
+    b: u64 = 0
+    first: f64 = 0.0
+    wide: f64 = 0.0
+    unsaved: bool = false
+    effect: u64 = 0
+    numbers: [f32; 5] = [0.0; 5]
+    scroll: u64 = 0
+    side_scroll: f32 = 0.0
+    /// Loudest places for the whole sound, made again after a change.
+    tops: Vec<f32> = []
+    pan_x: f32 = 0.0
+    anchor: u64 = 0
+    pub panning: bool = false
+    pub synth: Synth = Synth {}
+    pub music: Music = Music {}
+    pub rack: Rack = Rack {}
+}
+
+/// Works on sound with up to five numbers: title, first value, least and most.
+priv const WORKS: [(str, [(str, f32, f32, f32); 5]); 26] = [
+    ("Громкость", [("Дб", 3.0, -40.0, 24.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Выровнять до верха", [("До, %", 95.0, 5.0, 100.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Плавное начало", [("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Плавный конец", [("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Задом наперёд", [("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Тишина", [("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Скорость", [("Во сколько раз", 1.25, 0.1, 8.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Длина, тон тот же", [("Во сколько раз", 1.5, 0.2, 6.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Высота тона", [("Полутонов", 4.0, -24.0, 24.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Эхо", [("Через, с", 0.25, 0.01, 2.0), ("Повторы", 0.45, 0.0, 0.95), ("Сила", 0.5, 0.0, 1.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Помещение", [("Размер", 0.7, 0.0, 1.0), ("Мягкость стен", 0.4, 0.0, 1.0), ("Сила", 0.4, 0.0, 1.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Срезать верх", [("Выше, Гц", 2000.0, 30.0, 18000.0), ("Звон", 0.7, 0.3, 12.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Срезать низ", [("Ниже, Гц", 200.0, 20.0, 12000.0), ("Звон", 0.7, 0.3, 12.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Эквалайзер, дб", [("80 Гц", 0.0, -24.0, 24.0), ("300 Гц", 0.0, -24.0, 24.0), ("1200 Гц", 0.0, -24.0, 24.0), ("4000 Гц", 0.0, -24.0, 24.0), ("10000 Гц", 0.0, -24.0, 24.0)])
+    ("Искажение", [("Сила", 0.4, 0.0, 1.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Старая приставка", [("Бит", 5.0, 1.0, 16.0), ("Гц", 8000.0, 500.0, 44100.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Хор", [("Сила", 0.5, 0.0, 1.0), ("Глубина", 0.4, 0.0, 1.0), ("Скорость", 0.8, 0.05, 8.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Флэнжер", [("Сила", 0.6, 0.0, 1.0), ("Глубина", 0.6, 0.0, 1.0), ("Скорость", 0.3, 0.05, 8.0), ("Звон", 0.6, 0.0, 0.95), ("", 0.0, 0.0, 0.0)])
+    ("Дрожит громкость", [("Раз в секунду", 6.0, 0.1, 40.0), ("Глубина", 0.6, 0.0, 1.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Дрожит тон", [("Раз в секунду", 5.5, 0.1, 40.0), ("Полутонов", 0.5, 0.0, 6.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Робот", [("Гц", 60.0, 1.0, 2000.0), ("Сила", 0.8, 0.0, 1.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Компрессор", [("Порог, дб", -20.0, -60.0, 0.0), ("Сжатие", 4.0, 1.0, 30.0), ("Подъём, дб", 6.0, 0.0, 30.0), ("Схватывает, с", 0.005, 0.0001, 0.5), ("Отпускает, с", 0.12, 0.005, 2.0)])
+    ("Убрать шум", [("Тише, дб", -45.0, -90.0, -5.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Шире в стерео", [("Ширина", 1.6, 0.0, 3.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Влево и вправо", [("Сторона", 0.5, -1.0, 1.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+    ("Обрезать тишину", [("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0), ("", 0.0, 0.0, 0.0)])
+]
+
+/// Does one of the works on a whole sound. `tail` lets echoes go on after the end.
+priv fn work_on(mut t: engine.Tape, k: u64, v: [f32; 5], tail: bool) {
+    match k {
+        0 => t.scale(std.f32.pow(10.0, v[0] / 20.0))
+        1 => t.normalize(v[0] / 100.0)
+        2 => t.fade(true)
+        3 => t.fade(false)
+        4 => t.reverse()
+        5 => t.scale(0.0)
+        6 => t.speed(v[0])
+        7 => t.stretch(v[0])
+        8 => t.pitch(v[0])
+        9 => t.echo(v[0], v[1], v[2], tail)
+        10 => t.room(v[0], v[1], v[2], tail)
+        11 => {
+            t.sieve(.Low, v[0], v[1], 0.0)
+            t.sieve(.Low, v[0], 0.7, 0.0)
+        }
+        12 => {
+            t.sieve(.High, v[0], v[1], 0.0)
+            t.sieve(.High, v[0], 0.7, 0.0)
+        }
+        13 => {
+            t.sieve(.LowShelf, 110.0, 0.7, v[0])
+            t.sieve(.Peak, 300.0, 0.9, v[1])
+            t.sieve(.Peak, 1200.0, 0.9, v[2])
+            t.sieve(.Peak, 4000.0, 0.9, v[3])
+            t.sieve(.HighShelf, 8000.0, 0.7, v[4])
+        }
+        14 => t.drive(v[0])
+        15 => t.crush(v[0], v[1])
+        16 => t.chorus(14.0, 2.0 + v[1] * 10.0, v[2], 0.0, v[0])
+        17 => t.chorus(0.6, 1.0 + v[1] * 6.0, v[2], v[3], v[0])
+        18 => t.tremble(v[0], v[1])
+        19 => t.vibrate(v[0], v[1])
+        20 => t.ring(v[0], v[1])
+        21 => t.press(v[0], v[1], v[3], v[4], v[2])
+        22 => t.gate(v[0])
+        23 => t.widen(v[0])
+        24 => t.pan(v[0])
+        _ => { t = t.trimmed() }
+    }
+}
+
+// --- What needs the window ---------------------------------------------------------------------
+
+/// Does what the studio has asked for. Called once in a frame.
+pub fn Editor.studio_work(mut e: Editor, mut audio: engine.Audio) needs { sound.Mixer, sound.Decoder, std.sys.Fs } {
+    for w in move std.mem.replace(mut e.studio.wishes, []) {
+        match move w {
+            .Play { clip, again, from } => { if !audio.sound_out(clip, again, from) { e.say("Звуковая карта не отвечает") } }
+            .Stop => audio.sound_stop()
+            .Open { name } => {
+                let clip: Option<sound.Clip> = try { .Some(sound.read_sound(std.sys.Fs.read(engine.sound_path(name))?)?) } catch { _ => .None }
+                if clip is .Some(c) { e.take_tape(name, engine.Tape.from_clip(c)) } else { e.say("Звук $name не читается") }
+            }
+            .Listen => {
+                if e.studio.recording {
+                    sound.Mixer.deaf()
+                    e.studio.recording = false
+                    let clip = sound.Clip { samples: std.mem.replace(mut e.studio.taken, []), channels: 1, rate: 44100 }
+                    if clip.samples.is_empty() { e.say("Микрофон ничего не записал") } else { e.take_tape(free_goods(.Sound, "Запись"), engine.Tape.from_clip(clip)) }
+                    e.studio.unsaved = true
+                } else if sound.Mixer.listen() != 0 {
+                    e.studio.recording = true
+                    e.studio.taken = []
+                } else { e.say("Микрофон не найден или Windows не разрешает его слушать") }
+            }
+        }
+    }
+    for name in std.mem.replace(mut e.studio.music.asks, []) {
+        let clip: Option<sound.Clip> = try { .Some(sound.read_sound(std.sys.Fs.read(engine.sound_path(name))?)?) } catch { _ => .None }
+        if clip is .Some(c) { e.studio.music.files.push((name.clone(), engine.Tape.from_clip(c))) } else {
+            e.studio.music.bad.push(name.clone())
+            e.say("Для дорожки нужен звук из файла, а $name не читается")
+        }
+    }
+    e.studio.at = audio.sound_at()
+    if e.studio.recording {
+        let space: [i16; 44100] = [0i16; 44100]
+        let n = sound.Mixer.heard(mut space)
+        for i in 0..n.to_u64() { e.studio.taken.push(space[i]) }
+        if e.studio.taken.len() > 44100 * 600 { e.studio.wishes.push(.Listen) }
+    }
+}
+
+pub fn Editor.take_tape(mut e: Editor, name: str, move t: engine.Tape) {
+    e.studio.name = name.clone()
+    e.studio.tape = move t
+    e.studio.past = []
+    e.studio.future = []
+    e.studio.unsaved = false
+    e.studio.mode = 0
+    e.studio.a = 0
+    e.studio.b = 0
+    e.studio.see_all()
+    e.studio.tops = []
+}
+
+pub fn Studio.see_all(mut s: Studio) {
+    s.first = 0.0
+    s.wide = std.num.max(s.tape.len(), 100).to_f64()
+}
+
+pub fn Studio.remember(mut s: Studio) {
+    if s.past.len() >= 30 { let _ = try s.past.remove(0) }
+    s.past.push(s.tape.twin())
+    s.future = []
+    s.unsaved = true
+    s.tops = []
+}
+
+priv fn Studio.undo(mut s: Studio, back: bool) {
+    let old = if back { s.past.pop() catch { NotFound { .. } => return } } else { s.future.pop() catch { NotFound { .. } => return } }
+    let now = std.mem.replace(mut s.tape, move old)
+    if back { s.future.push(move now) } else { s.past.push(move now) }
+    s.tops = []
+    s.unsaved = true
+    s.b = std.num.min(s.b, s.tape.len())
+    s.a = std.num.min(s.a, s.b)
+}
+
+/// The chosen part, or all of it.
+pub fn Studio.chosen(s: Studio) -> (u64, u64) { if s.b > s.a { (s.a, std.num.min(s.b, s.tape.len())) } else { (0, s.tape.len()) } }
+
+/// Plays a sound; `from` is where it begins in what is shown.
+pub fn Studio.play(mut s: Studio, t: engine.Tape, from: u64, again: bool) {
+    s.from = from
+    s.wishes.push(.Play { clip: t.to_clip(), again, from: 0 })
+}
+
+priv fn Studio.play_wave(mut s: Studio) {
+    if s.at >= 0.0 {
+        s.wishes.push(.Stop)
+        return
+    }
+    // From the mark to the end, or only the chosen part.
+    let a = if s.a < s.tape.len() { s.a } else { 0 }
+    let b = if s.b > s.a { s.b } else { s.tape.len() }
+    let t = s.tape.part(a, b)
+    s.play(t, a, false)
+}
+
+pub fn Editor.open_studio(mut e: Editor, name: str) {
+    e.panel = .Studio
+    e.menu = .Closed
+    e.brush = false
+    if !name.is_empty() {
+        e.studio.mode = 0
+        e.studio.wishes.push(.Open { name: name.clone() })
+    }
+}
+
+/// Before the studio is closed: nothing goes on sounding, and music is written.
+pub fn Editor.leave_studio(mut e: Editor) needs { std.sys.Fs } {
+    if e.studio.rack.writing { e.stop_writing() }
+    e.studio.rack.choosing = .None
+    e.studio.wishes.push(.Stop)
+    if e.studio.recording { e.studio.wishes.push(.Listen) }
+    e.keep_song()
+}
+
+const STUDIO_LEFT: f32 = 236.0
+const STUDIO_SIDE: f32 = 290.0
+
+/// One frame of the studio.
+pub fn Editor.studio_panel(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    let top: f32 = 55.0
+    let bottom = u.height - 32.0
+    u.rect(0.0, top, u.width, u.height - top, engine.BACK)
+    if e.studio.mode == 0 { e.wave_mode(mut u, keys, top + 40.0, bottom, wheel) } else if e.studio.mode == 1 { e.synth_mode(mut u, keys, top + 40.0, bottom, wheel) } else { e.music_mode(mut u, keys, top + 40.0, bottom, wheel, dt) }
+    // What went past the end of a side.
+    u.rect(0.0, bottom, u.width, u.height - bottom, engine.BACK)
+    u.rect(0.0, top, u.width, 40.0, engine.PANEL)
+    u.rect(0.0, top + 39.0, u.width, 1.0, engine.LINE)
+    let names: [str; 3] = ["Звуковой редактор", "Сделать звук", "Музыка"]
+    for k in 0..3 {
+        if u.button(12.0 + k.to_f32() * 164.0, top + 7.0, 160.0, names[k], e.studio.mode == k) && e.studio.mode != k {
+            if e.studio.rack.writing { e.stop_writing() }
+            e.studio.rack.choosing = .None
+            e.studio.wishes.push(.Stop)
+            e.studio.mode = k
+        }
+    }
+}
+
+// --- The editor of waves ---------------------------------------------------------------------------
+
+priv fn time_text(seconds: f32) -> str {
+    let m = std.f32.floor(seconds / 60.0)
+    let s = std.text.fmt_f32_fixed(seconds - m * 60.0, 2)
+    if m < 1.0 { "$s с" } else { "${m.to_i32()}:${if seconds - m * 60.0 < 10.0 { "0" } else { "" }}$s" }
+}
+
+priv fn Editor.wave_mode(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, top: f32, bottom: f32, wheel: i32) needs { std.sys.Fs } {
+    e.sound_list(mut u, top, bottom, wheel)
+    let x = STUDIO_LEFT
+    let w = u.width - STUDIO_LEFT - STUDIO_SIDE
+    if e.studio.recording {
+        let n = e.studio.taken.len()
+        u.title(x + 30.0, top + 40.0, "Идёт запись", 1.8, engine.RED)
+        u.text(x + 30.0, top + 84.0, time_text(n.to_f32() / 44100.0), engine.TEXT)
+        // The last three seconds.
+        let from = if n > 132300 { n - 132300 } else { 0 }
+        let last: Vec<i16> = []
+        for i in from..n { last.push(e.studio.taken[i]) }
+        let tops = tops_of(last, 1, 200)
+        for k in 0..tops.len() { u.rect(x + 30.0 + k.to_f32() * (w - 60.0) / 200.0, top + 220.0 - tops[k] * 100.0, 2.0, std.f32.max(tops[k] * 200.0, 1.0), engine.RED) }
+        if u.main_button(x + 30.0, top + 350.0, 160.0, "Остановить") { e.studio.wishes.push(.Listen) }
+        return
+    }
+    if e.plug_list(mut u, x, top, w, bottom - top, wheel) {
+        e.works_side(mut u, u.width - STUDIO_SIDE, top, bottom, wheel)
+        return
+    }
+    if e.studio.tape.len() == 0 {
+        u.text(x + 30.0, top + 30.0, "Выбери звук слева, запиши голос или сделай новый звук", engine.DIM)
+        e.works_side(mut u, u.width - STUDIO_SIDE, top, bottom, wheel)
+        return
+    }
+    e.wave_bar(mut u, x, top, w)
+    e.wave_view(mut u, keys, x, top + 74.0, w, bottom - top - 74.0 - 58.0, wheel)
+    e.wave_small(mut u, x, bottom - 54.0, w, 46.0)
+    e.works_side(mut u, u.width - STUDIO_SIDE, top, bottom, wheel)
+    if u.typing != 0 { return }
+    let ctrl = keys.held(gles.KEY_CONTROL)
+    if keys.hit(gles.KEY_SPACE) { e.studio.play_wave() }
+    if ctrl && keys.hit(gles.KEY_Z) { e.studio.undo(true) }
+    if ctrl && keys.hit(gles.KEY_Y) { e.studio.undo(false) }
+    if ctrl && keys.hit(gles.KEY_A) {
+        e.studio.a = 0
+        e.studio.b = e.studio.tape.len()
+    }
+    if ctrl && keys.hit(gles.KEY_C) { e.cut_wave(false) }
+    if ctrl && keys.hit(gles.KEY_X) { e.cut_wave(true) }
+    if ctrl && keys.hit(gles.KEY_V) { e.paste_wave(false) }
+    if ctrl && keys.hit(gles.KEY_S) { e.save_wave(e.studio.name.clone()) }
+    if keys.hit(gles.KEY_DELETE) && e.studio.b > e.studio.a {
+        e.studio.remember()
+        e.studio.tape.cut(e.studio.a, e.studio.b)
+        e.studio.b = e.studio.a
+    }
+}
+
+/// Sounds of the project with their waves.
+priv fn Editor.sound_list(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32, wheel: i32) needs { std.sys.Fs } {
+    u.rect(0.0, top, STUDIO_LEFT, bottom - top, engine.PANEL)
+    if e.browser.lists.is_empty() { e.browser.look() }
+    let all = e.browser.lists[Goods.Sound.number()].clone()
+    let y0 = top + 44.0
+    let row: f32 = 40.0
+    let fit = std.f32.max((bottom - y0) / row, 1.0).to_u64()
+    if u.over(0.0, y0, STUDIO_LEFT, bottom - y0) {
+        if wheel > 0 { e.studio.scroll -= std.num.min(e.studio.scroll, 2) }
+        if wheel < 0 { e.studio.scroll += 2 }
+    }
+    e.studio.scroll = std.num.min(e.studio.scroll, if all.len() > fit { all.len() - fit } else { 0 })
+    let half = (STUDIO_LEFT - 28.0) * 0.5
+    if u.button(12.0, top + 8.0, half, "Новый", false) {
+        let t = engine.Tape {}
+        for _i in 0..44100 { t.left.push(0.0) }
+        e.take_tape(free_goods(.Sound, "Звук"), move t)
+        e.studio.unsaved = true
+    }
+    if u.button(16.0 + half, top + 8.0, half, if e.studio.recording { "Стоп" } else { "Запись" }, e.studio.recording) { e.studio.wishes.push(.Listen) }
+    for r in 0..std.num.min(fit, all.len()) {
+        let name = all[r + e.studio.scroll].clone()
+        let y = y0 + r.to_f32() * row
+        let on = name == e.studio.name
+        let hot = u.active == 0 && u.over(8.0, y, STUDIO_LEFT - 16.0, row)
+        if on || hot { u.box(8.0, y, STUDIO_LEFT - 16.0, row - 2.0, 5.0, if on { engine.ACCENT } else { engine.HOVER }, if on { engine.BRIGHT_EDGE } else { engine.HOVER }) }
+        if e.thumbs.wave(name) is .Some(k) {
+            let c = Goods.Sound.color()
+            for i in 0..e.thumbs.waves[k].tops.len() {
+                let h = std.f32.max(e.thumbs.waves[k].tops[i] * 30.0, 1.0)
+                u.rect(14.0 + i.to_f32() * 1.3, y + 19.0 - h * 0.5, 1.0, h, c)
+            }
+            u.text(86.0, y + 18.0, time_text(e.thumbs.waves[k].seconds), engine.DIM)
+        }
+        u.text(86.0, y + 1.0, engine.shortened(name, STUDIO_LEFT - 104.0), engine.TEXT)
+        if hot && u.pressed {
+            u.active = 1
+            if e.studio.unsaved && e.sure <= 0.0 {
+                e.sure = 4.0
+                e.say("Звук ${e.studio.name} не сохранён. Нажми ещё раз, чтобы бросить его")
+            } else {
+                e.sure = 0.0
+                e.studio.wishes.push(.Open { name })
+            }
+        }
+    }
+    if all.is_empty() { u.text(14.0, y0, "В проекте нет звуков", engine.DIM) }
+    u.rect(STUDIO_LEFT - 1.0, top, 1.0, bottom - top, engine.LINE)
+}
+
+pub fn Editor.save_wave(mut e: Editor, name: str) needs { std.sys.Fs } {
+    if e.studio.tape.len() == 0 { return }
+    let (dir, last) = parted(name)
+    if !engine.good_name(last) {
+        e.say("Такое имя не подходит")
+        return
+    }
+    let _ = dir
+    let path = "${engine.SOUND_DIR}/$name.wav"
+    try {
+        std.sys.Fs.make_dir_all(engine.folder_of_file(path))?
+        std.sys.Fs.write_atomic(path, sound.write_wav(e.studio.tape.to_clip()))?
+        // A packed file of this name would never be heard again.
+        for k in 1..3 { let _ = try std.sys.Fs.remove("${engine.SOUND_DIR}/$name${sound.SOUND_ENDS[k]}") }
+    } catch { std.sys.IoError { .. } => {
+        e.say("Не удалось записать звук")
+        return
+    } }
+    e.studio.name = name.clone()
+    e.studio.unsaved = false
+    e.browser.sounds_changed = true
+    e.browser.stale = true
+    e.browser.look()
+    e.say("Сохранено: $name. В скрипте: Sound.Play(\"$name\")")
+}
+
+priv fn Editor.wave_bar(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32) needs { std.sys.Fs } {
+    u.rect(x, y, w, 74.0, engine.gray(0.05))
+    let at = x + 8.0
+    if u.main_button(at, y + 7.0, 84.0, if e.studio.at >= 0.0 { "Стоп" } else { "Играть" }) { e.studio.play_wave() }
+    at += 90.0
+    let acts: [(str, f32); 6] = [("Вырезать", 80.0), ("Копия", 62.0), ("Вставить", 78.0), ("Наложить", 82.0), ("Удалить", 72.0), ("Оставить", 80.0)]
+    for k in 0..6 {
+        if u.button(at, y + 7.0, acts[k].1, acts[k].0, false) {
+            if k == 0 { e.cut_wave(true) }
+            if k == 1 { e.cut_wave(false) }
+            if k == 2 { e.paste_wave(false) }
+            if k == 3 { e.paste_wave(true) }
+            if k >= 4 {
+                if e.studio.b <= e.studio.a { e.say("Сначала выдели кусок мышкой") } else {
+                    e.studio.remember()
+                    if k == 4 { e.studio.tape.cut(e.studio.a, e.studio.b) } else {
+                        e.studio.tape = e.studio.tape.part(e.studio.a, e.studio.b)
+                        e.studio.a = 0
+                    }
+                    e.studio.b = e.studio.a
+                    e.studio.see_all()
+                }
+            }
+        }
+        at += acts[k].1 + 4.0
+    }
+    let sr = e.studio.tape.rate.to_f32()
+    e.studio.name = u.long_field(991, x + 8.0, y + 41.0, 200.0, e.studio.name)
+    if u.main_button(x + 212.0, y + 41.0, 104.0, if e.studio.unsaved { "Сохранить *" } else { "Сохранить" }) { e.save_wave(e.studio.name.clone()) }
+    if u.button(x + 322.0, y + 41.0, 82.0, "Весь звук", false) { e.studio.see_all() }
+    if u.button(x + 408.0, y + 41.0, 70.0, if e.studio.tape.stereo() { "Стерео" } else { "Моно" }, false) {
+        e.studio.remember()
+        if e.studio.tape.stereo() { e.studio.tape.to_mono() } else { e.studio.tape.to_stereo() }
+    }
+    let info = if e.studio.b > e.studio.a { "Выделено ${time_text((e.studio.b - e.studio.a).to_f32() / sr)}" } else { "Всего ${time_text(e.studio.tape.seconds())}, ${e.studio.tape.rate} Гц" }
+    u.text(x + 490.0, y + 44.0, info, engine.DIM)
+    u.rect(x, y + 73.0, w, 1.0, engine.LINE)
+}
+
+priv fn Editor.cut_wave(mut e: Editor, out: bool) {
+    if e.studio.b <= e.studio.a {
+        e.say("Сначала выдели кусок мышкой")
+        return
+    }
+    e.studio.pocket = e.studio.tape.part(e.studio.a, e.studio.b)
+    if out {
+        e.studio.remember()
+        e.studio.tape.cut(e.studio.a, e.studio.b)
+        e.studio.b = e.studio.a
+    }
+}
+
+/// Puts the copied piece at the mark, or over what is there.
+priv fn Editor.paste_wave(mut e: Editor, over: bool) {
+    if e.studio.pocket.len() == 0 {
+        e.say("Сначала скопируй кусок")
+        return
+    }
+    e.studio.remember()
+    let p = e.studio.pocket.twin()
+    let before = e.studio.tape.len()
+    if over { e.studio.tape.lay(e.studio.a, p, 1.0) } else {
+        if e.studio.b > e.studio.a { e.studio.tape.cut(e.studio.a, e.studio.b) }
+        let cut = e.studio.tape.len()
+        e.studio.tape.insert(e.studio.a, p)
+        before = cut
+        e.studio.b = e.studio.a + (e.studio.tape.len() - cut)
+    }
+    if e.studio.tape.len() > before { e.studio.wide = std.f64.min(e.studio.wide + (e.studio.tape.len() - before).to_f64(), e.studio.tape.len().to_f64()) }
+}
+
+priv fn Studio.settle(mut s: Studio) {
+    let all = std.num.max(s.tape.len(), 100).to_f64()
+    s.wide = std.f64.max(std.f64.min(s.wide, all), 60.0)
+    s.first = std.f64.max(std.f64.min(s.first, all - s.wide), 0.0)
+}
+
+/// The wave itself: choosing a piece, moving and coming closer.
+priv fn Editor.wave_view(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, x: f32, y: f32, w: f32, h: f32, wheel: i32) {
+    e.studio.settle()
+    let n = e.studio.tape.len()
+    let unit = e.studio.wide / w.to_f64()
+    let inside = u.over(x, y, w, h)
+    let mouse = e.studio.first + (u.mouse_x - x).to_f64() * unit
+    if inside && wheel != 0 {
+        if keys.held(gles.KEY_SHIFT) { e.studio.first -= wheel.to_f64() * e.studio.wide * 0.12 } else {
+            let k = std.f32.exp(-0.18 * wheel.to_f32()).to_f64()
+            let wide = std.f64.max(std.f64.min(e.studio.wide * k, std.num.max(n, 100).to_f64()), 60.0)
+            e.studio.first = mouse - (u.mouse_x - x).to_f64() / w.to_f64() * wide
+            e.studio.wide = wide
+        }
+        e.studio.settle()
+        unit = e.studio.wide / w.to_f64()
+    }
+    if inside && u.right {
+        e.studio.panning = true
+        e.studio.pan_x = u.mouse_x
+    }
+    if e.studio.panning {
+        if !e.right_down { e.studio.panning = false }
+        e.studio.first -= (u.mouse_x - e.studio.pan_x).to_f64() * unit
+        e.studio.pan_x = u.mouse_x
+        e.studio.settle()
+    }
+    u.rect(x, y, w, h, engine.gray(0.03))
+    let first = e.studio.first
+    let place = std.num.min(std.f64.max(first + (u.mouse_x - x).to_f64() * unit, 0.0).to_u64(), n)
+    if inside && u.pressed && u.active == 0 {
+        u.active = 5040
+        if keys.held(gles.KEY_SHIFT) && e.studio.b >= e.studio.a {
+            // The nearer end follows the mouse.
+            if place < (e.studio.a + e.studio.b) / 2 { e.studio.a = place } else { e.studio.b = place }
+        } else {
+            e.studio.a = place
+            e.studio.b = place
+        }
+        e.studio.anchor = if place == e.studio.a { e.studio.b } else { e.studio.a }
+    }
+    if u.active == 5040 && u.down {
+        e.studio.a = std.num.min(place, e.studio.anchor)
+        e.studio.b = std.num.max(place, e.studio.anchor)
+    }
+    let sx = x + ((e.studio.a.to_f64() - first) / unit).to_f32()
+    let ex = x + ((e.studio.b.to_f64() - first) / unit).to_f32()
+    let left = std.f32.clamp(sx, x, x + w)
+    let right = std.f32.clamp(ex, x, x + w)
+    if right > left { u.rect(left, y, right - left, h, engine.gray(0.13)) }
+    // Lines of time.
+    let sr = e.studio.tape.rate.to_f64()
+    let seconds = e.studio.wide / sr
+    let steps: [f64; 14] = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0]
+    let step: f64 = 60.0
+    for k in 0..14 { if steps[13 - k] / seconds * w.to_f64() > 70.0 { step = steps[13 - k] } }
+    let t = std.f64.floor(first / sr / step) * step
+    while t * sr < first + e.studio.wide {
+        let px = x + ((t * sr - first) / unit).to_f32()
+        if px >= x {
+            u.rect(px, y, 1.0, h, engine.gray(0.08))
+            u.text(px + 4.0, y + 2.0, engine.number_text(t.to_f32()), engine.gray(0.35))
+        }
+        t += step
+    }
+    // The wave: for every point of the window the least and the most value.
+    let sides: u64 = if e.studio.tape.stereo() { 2 } else { 1 }
+    let c = Goods.Sound.color()
+    for side in 0..sides {
+        let high = (h - 24.0) / sides.to_f32()
+        let mid = y + 24.0 + high * (side.to_f32() + 0.5)
+        u.rect(x, mid, w, 1.0, engine.gray(0.16))
+        let amp = high * 0.47
+        if unit < 1.0 {
+            // So near that single numbers are seen.
+            let i = first.to_u64()
+            let was: Option<engine.Point> = .None
+            while i < n && i.to_f64() < first + e.studio.wide + 1.0 {
+                let v = if side == 0 { e.studio.tape.left[i] } else { e.studio.tape.right[i] }
+                let p = engine.Point { x: x + ((i.to_f64() - first) / unit).to_f32(), y: mid - std.f32.clamp(v, -1.0, 1.0) * amp }
+                if was is .Some(q) { if p.x <= x + w && q.x >= x { u.line(q, p, 1.5, c) } }
+                if unit < 0.12 && p.x >= x && p.x <= x + w { u.box(p.x - 2.0, p.y - 2.0, 4.0, 4.0, 2.0, c, c) }
+                was = .Some(p)
+                i += 1
+            }
+            continue
+        }
+        for px in 0..w.to_u64() {
+            let from = (first + px.to_f64() * unit).to_u64()
+            let to = std.num.min((first + (px + 1).to_f64() * unit).to_u64() + 1, n)
+            if from >= n { break }
+            let jump = std.num.max((to - from) / 60, 1)
+            let lo: f32 = 1.0
+            let hi: f32 = -1.0
+            let i = from
+            while i < to {
+                let v = if side == 0 { e.studio.tape.left[i] } else { e.studio.tape.right[i] }
+                lo = std.f32.min(lo, v)
+                hi = std.f32.max(hi, v)
+                i += jump
+            }
+            let a = mid - std.f32.clamp(hi, -1.0, 1.0) * amp
+            let b = mid - std.f32.clamp(lo, -1.0, 1.0) * amp
+            // What is louder than there can be is red.
+            u.rect(x + px.to_f32(), a, 1.0, std.f32.max(b - a, 1.0), if hi > 0.999 || lo < -0.999 { engine.RED } else { c })
+        }
+    }
+    if sx >= x && sx <= x + w { u.rect(sx, y, 1.0, h, engine.gray(0.85)) }
+    if e.studio.at >= 0.0 {
+        let px = x + ((e.studio.from.to_f64() + e.studio.at - first) / unit).to_f32()
+        if px >= x && px <= x + w { u.rect(px, y, 1.5, h, engine.RED) }
+    }
+}
+
+/// The whole sound at once and which part of it is shown.
+priv fn Editor.wave_small(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32, h: f32) {
+    if e.studio.tops.is_empty() {
+        let mono = e.studio.tape.to_clip()
+        e.studio.tops = tops_of(mono.samples, mono.channels.to_u64(), 400)
+    }
+    u.box(x + 8.0, y, w - 16.0, h, 4.0, engine.gray(0.03), engine.LINE)
+    let wide = w - 16.0
+    for k in 0..e.studio.tops.len() {
+        let v = std.f32.max(e.studio.tops[k] * (h - 8.0), 1.0)
+        u.rect(x + 8.0 + k.to_f32() * wide / 400.0, y + h * 0.5 - v * 0.5, std.f32.max(wide / 400.0, 1.0), v, engine.gray(0.4))
+    }
+    let all = std.num.max(e.studio.tape.len(), 100).to_f64()
+    let a = x + 8.0 + (e.studio.first / all).to_f32() * wide
+    let b = std.f32.max((e.studio.wide / all).to_f32() * wide, 3.0)
+    u.box(a, y, b, h, 3.0, engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.08 }, engine.BRIGHT_EDGE)
+    if u.over(x + 8.0, y, wide, h) && u.pressed && u.active == 0 { u.active = 5041 }
+    if u.active == 5041 && u.down {
+        e.studio.first = ((u.mouse_x - x - 8.0) / wide).to_f64() * all - e.studio.wide * 0.5
+        e.studio.settle()
+    }
+}
+
+/// Effects on the right.
+priv fn Editor.works_side(mut e: Editor, mut u: engine.Ui, x: f32, top: f32, bottom: f32, _wheel: i32) {
+    u.rect(x, top, STUDIO_SIDE, bottom - top, engine.PANEL)
+    u.rect(x, top, 1.0, bottom - top, engine.LINE)
+    let left = x + 14.0
+    u.wide = STUDIO_SIDE - 28.0
+    let y = top + 12.0
+    if e.studio.tape.len() == 0 { return }
+    u.text(left, y, if e.studio.b > e.studio.a { "Обработка куска" } else { "Обработка всего звука" }, engine.TEXT)
+    y += 28.0
+    let half = u.half()
+    let quick: [(str, u64); 6] = [("Плавное начало", 2), ("Плавный конец", 3), ("Громче", 0), ("Наоборот", 4), ("До верха", 1), ("Без тишины", 25)]
+    for k in 0..6 {
+        if u.button(left + (k % 2).to_f32() * (half + 4.0), y + (k / 2).to_f32() * 30.0, half, quick[k].0, false) {
+            let v: [f32; 5] = [0.0; 5]
+            for i in 0..5 { v[i] = WORKS[quick[k].1].1[i].1 }
+            e.do_work(quick[k].1, v, false)
+        }
+    }
+    y += 100.0
+    let names: Vec<str> = []
+    for k in 0..26 { names.push(WORKS[k].0.clone()) }
+    let turn = u.pick(left, y, u.wide, names, e.studio.effect)
+    if turn != 0 || (e.studio.numbers == [0.0; 5] && e.studio.effect == 0) {
+        e.studio.effect = (e.studio.effect.to_i32() + turn).to_u64()
+        for i in 0..5 { e.studio.numbers[i] = WORKS[e.studio.effect].1[i].1 }
+    }
+    y += 34.0
+    let k = e.studio.effect
+    for i in 0..5 {
+        let (title, start, least, most) = WORKS[k].1[i]
+        if title.is_empty() { continue }
+        let span = most - least
+        let step = if span > 1000.0 { std.f32.max(std.f32.abs(e.studio.numbers[i]) * 0.006, 1.0) } else if span > 10.0 { 0.05 } else { 0.004 }
+        let _ = start
+        e.studio.numbers[i] = row(mut u, 1700 + k * 5 + i, left, mut y, title, e.studio.numbers[i], step, least, most)
+    }
+    if u.main_button(left, y, half, "Применить") { e.do_work(k, e.studio.numbers, false) }
+    if u.button(left + half + 4.0, y, half, "Послушать", false) { e.do_work(k, e.studio.numbers, true) }
+    y += 44.0
+    u.rect(left, y - 6.0, u.wide, 1.0, engine.LINE)
+    u.text(left, y, "Готовые голоса", engine.TEXT)
+    y += 26.0
+    for v in 0..10 {
+        if u.button(left + (v % 2).to_f32() * (half + 4.0), y + (v / 2).to_f32() * 30.0, half, engine.VOICES[v], false) {
+            let (a, b) = e.studio.chosen()
+            let p = e.studio.tape.part(a, b)
+            p.disguise(v)
+            e.studio.remember()
+            let long = p.len()
+            e.studio.tape.put_back(a, b, move p)
+            if e.studio.b > e.studio.a { e.studio.b = a + long } else { e.studio.see_all() }
+            let heard = e.studio.tape.part(a, a + long)
+            e.studio.play(heard, a, false)
+        }
+    }
+    y += 158.0
+    u.rect(left, y - 4.0, u.wide, 1.0, engine.LINE)
+    let plug = e.studio.rack.wave.name.clone()
+    if u.button(left, y + 4.0, u.wide, if plug.is_empty() { "Плагин VST3 или CLAP..." } else { "Плагин: ${engine.shortened(plug, 180.0)}" }, false) { e.ask_plug(WAVE_SLOT) }
+    y += 36.0
+    if !plug.is_empty() {
+        if u.main_button(left, y, half, "Применить") { e.studio.rack.wave_act = 2 }
+        if u.button(left + half + 4.0, y, half, "Послушать", false) { e.studio.rack.wave_act = 1 }
+        y += 30.0
+        e.plug_rows(mut u, WAVE_SLOT, left, mut y)
+    }
+    if plug.is_empty() && y + 90.0 < bottom {
+        for t in ["Пробел: играть", "Колесо: ближе, правая кнопка: двигать", "Ctrl+Z: отмена, Ctrl+S: сохранить"] {
+            u.text(left, y, t, engine.gray(0.38))
+            y += 20.0
+        }
+    }
+}
+
+priv fn Editor.do_work(mut e: Editor, k: u64, v: [f32; 5], only_listen: bool) {
+    let (a, b) = e.studio.chosen()
+    let p = e.studio.tape.part(a, b)
+    let to_end = b == e.studio.tape.len()
+    work_on(mut p, k, v, to_end || only_listen)
+    if only_listen {
+        e.studio.play(p, a, false)
+        return
+    }
+    e.studio.remember()
+    let long = p.len()
+    e.studio.tape.put_back(a, b, move p)
+    if e.studio.b > e.studio.a { e.studio.b = a + long } else if long != b - a { e.studio.see_all() }
+    if long != b - a { e.studio.settle() }
+}
+
+test "a piece of a sound is worked on, undone and saved" {
+    provide { std.sys.MemFs } {
+        for g in GOODS { std.sys.Fs.make_dir_all(g.folder())? }
+        let e = Editor.new(engine.Scene.new_3d())
+        let t = engine.Tape {}
+        for i in 0..44100 { t.left.push(std.f32.sin(i.to_f32() * 0.05) * 0.5) }
+        e.take_tape("гудок", move t)
+        e.studio.a = 10000
+        e.studio.b = 20000
+        for k in 0..26 {
+            let v: [f32; 5] = [0.0; 5]
+            for i in 0..5 { v[i] = WORKS[k].1[i].1 }
+            let was = e.studio.tape.left[5000]
+            e.do_work(k, v, false)
+            // What is not chosen stays as it was.
+            assert e.studio.tape.left[5000] == was && e.studio.past.len() == 1
+            e.studio.undo(true)
+            assert e.studio.tape.len() == 44100 && !e.studio.tape.stereo()
+            e.studio.a = 10000
+            e.studio.b = 20000
+        }
+        e.cut_wave(true)
+        assert e.studio.tape.len() == 34100
+        e.paste_wave(false)
+        assert e.studio.tape.len() == 44100 && e.studio.b == 20000
+        e.save_wave("гудок")
+        assert goods_of(.Sound) == ["гудок"]
+        let back = sound.parse_wav(std.sys.Fs.read("assets/sounds/гудок.wav")?)?
+        assert back.samples.len() == 44100 && back.rate == 44100
+    }
+}

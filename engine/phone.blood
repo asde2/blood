@@ -1,0 +1,329 @@
+/// The game as an application for Android, signed here, without Android Studio.
+namespace engine
+
+pub const ANDROID_DIR: str = "my_game_android"
+/// The name and the key of the application. Phones take a new version only with the same two.
+pub const ANDROID_KEY: str = "android key.json"
+
+@derive(std.Json)
+pub struct AppKey {
+    pub package: str = ""
+    pub key: str = ""
+}
+
+const ANDROID_NOTE: str = """
+Игра для Android 7 и новее
+
+Поставить на телефон:
+1. Перекинь на него файл NAME.apk: по проводу, через облако или себе в Telegram.
+2. Открой файл на телефоне и разреши установку из этого места.
+3. Android может предупредить, что не знает автора. Это нормально для игры не из магазина.
+
+Стик и кнопки появляются на экране сами, геймпад тоже работает. Кнопка «Назад» работает как Esc.
+Положение экрана берётся из размера окна в настройках проекта: широкое окно даёт игру боком, высокое прямо.
+NET
+Магазины
+RuStore и itch.io принимают файлы .apk. Google Play просит другой формат (AAB), его движок не делает.
+
+Важно
+Рядом с проектом лежит файл «android key.json». В нём имя приложения (package) и ключ, которым подписана игра.
+Сохрани его копию и никому не показывай: без него обновление не встанет поверх старой версии.
+Имя можно поменять до первой публикации, потом уже нельзя.
+"""
+
+const NET_NOTE: str = "По сети телефон играет с компьютерами и другими телефонами в одном Wi-Fi или по адресу."
+
+/// Letters of the name that a package may have, Russian ones by sound.
+pub fn plain_name(title: str) -> str {
+    // From а to я, one after another.
+    let sounds = ["a", "b", "v", "g", "d", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f", "h", "c", "ch", "sh", "sch", "", "y", "", "e", "yu", "ya"]
+    let out = ""
+    for big in title.chars() {
+        let c = small_code(big)
+        if out.len() >= 24 { break }
+        if c >= 0x430 && c <= 0x44F { out = "$out${sounds[(c - 0x430).to_u64()]}" } else if c == 0x401 || c == 0x451 { out = "${out}e" } else if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9' && !out.is_empty()) {
+            let one: [u8; 1] = [c.to_u8()]
+            out = "$out${std.text.from_utf8_slice(one) ?? ""}"
+        }
+    }
+    if out.is_empty() { "game" } else { out }
+}
+
+/// Whether Android takes this name: two or more words with dots, letters first.
+pub fn good_package(name: str) -> bool {
+    let words: u64 = 0
+    for w in name.split(".") {
+        if w.is_empty() || w.byte(0) < 'a' || w.byte(0) > 'z' { return false }
+        for k in 0..w.len() {
+            let c = w.byte(k)
+            if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') { return false }
+        }
+        words += 1
+    }
+    words >= 2 && name.len() < 100
+}
+
+priv fn key_bytes(hex: str) -> Vec<u8> { std.enc.hex_decode_vec(hex) catch { _ => std.Vec.new<u8>() } }
+
+/// The key of this project, made when there is none.
+pub fn app_key(title: str) -> AppKey needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let was: AppKey = AppKey {}
+    if std.sys.Fs.exists(ANDROID_KEY)? {
+        was = std.json.decode<AppKey>(std.sys.Fs.read_text(ANDROID_KEY)?) catch { _ => AppKey {} }
+        if good_secret(key_bytes(was.key)) && good_package(was.package) { return was }
+    }
+    let draw: Vec<u8> = []
+    while !good_secret(draw) { draw = std.sys.Random.bytes(32)? }
+    let out = AppKey {
+        package: if good_package(was.package) { was.package.clone() } else { "blood.${plain_name(title)}.x${std.enc.hex_str(open_key(draw)[1..4])}" }
+        key: std.enc.hex_str(draw)
+    }
+    std.sys.Fs.write_atomic(ANDROID_KEY, std.json.encode_pretty(out))?
+    out
+}
+
+priv fn number_at(b: Vec<u8>, at: u64, size: u64) -> u64 {
+    let out: u64 = 0
+    for k in 0..size { if at + k < b.len() { out |= b[at + k].to_u64() << (k * 8) } }
+    out
+}
+
+priv fn same_word(units: Vec<u64>, word: str) -> bool {
+    if units.len() != word.len() { return false }
+    for i in 0..units.len() { if units[i] != word.byte(i).to_u64() { return false } }
+    true
+}
+
+/// Changes words and the number of the version in a packed AndroidManifest.xml.
+pub fn fill_manifest(from: Vec<u8>, old: Vec<str>, new: Vec<str>, version: u64) -> Vec<u8> {
+    // A list of words comes first: a header, where each word begins, then the words in UTF-16.
+    let head: u64 = 8
+    let count = number_at(from, head + 8, 4)
+    let base = head + number_at(from, head + 20, 4)
+    let end = head + number_at(from, head + 4, 4)
+    let places: Vec<u8> = []
+    let words: Vec<u8> = []
+    for k in 0..count {
+        little(mut places, words.len(), 4)
+        let at = base + number_at(from, head + 28 + k * 4, 4)
+        let n = number_at(from, at, 2)
+        let units: Vec<u64> = []
+        for i in 0..n { units.push(number_at(from, at + 2 + i * 2, 2)) }
+        for j in 0..old.len() {
+            if same_word(units, old[j]) {
+                units.clear()
+                for c in new[j].chars() {
+                    let u = c.to_u64()
+                    if u < 0x10000 { units.push(u) } else {
+                        units.push(0xD800 + ((u - 0x10000) >> 10))
+                        units.push(0xDC00 + ((u - 0x10000) & 1023))
+                    }
+                }
+                break
+            }
+        }
+        little(mut words, units.len(), 2)
+        for u in units { little(mut words, u, 2) }
+        little(mut words, 0, 2)
+    }
+    while words.len() % 4 != 0 { words.push(0u8) }
+    let out: Vec<u8> = []
+    little(mut out, 0x00080003, 4)
+    little(mut out, 8 + 28 + places.len() + words.len() + from.len() - end, 4)
+    little(mut out, 0x001C0001, 4)
+    little(mut out, 28 + places.len() + words.len(), 4)
+    little(mut out, count, 4)
+    little(mut out, 0, 8)
+    little(mut out, 28 + places.len(), 4)
+    little(mut out, 0, 4)
+    for b in places { out.push(b) }
+    for b in words { out.push(b) }
+    let at = end
+    while at < from.len() {
+        if at + 4 <= from.len() && number_at(from, at, 4) == 1_199_999_999 { little(mut out, version, 4) } else { for k in at..std.num.min(at + 4, from.len()) { out.push(from[k]) } }
+        at += 4
+    }
+    out
+}
+
+priv fn counted(b: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    little(mut out, b.len(), 4)
+    for x in b { out.push(x) }
+    out
+}
+
+priv fn glued(parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { for b in p { out.push(b) } }
+    out
+}
+
+/// Signs an archive the way Android 7 and newer check it (APK Signature Scheme v2).
+pub fn sign_apk(zip: Vec<u8>, secret: [u8]) -> Vec<u8> {
+    let tail = zip.len() - 22
+    let list = number_at(zip, tail + 16, 4)
+    // The sum of sums of pieces of a megabyte: of the files, of the list, and of the end.
+    let sums: Vec<u8> = []
+    let pieces: u64 = 0
+    let from: u64 = 0
+    for stop in [list, tail, zip.len()] {
+        while from < stop {
+            let to = std.num.min(from + 1_048_576, stop)
+            let piece: Vec<u8> = [0xA5]
+            piece.reserve(to - from + 5)
+            little(mut piece, to - from, 4)
+            for k in from..to { piece.push(zip[k]) }
+            for b in std.crypto.sha256(piece) { sums.push(b) }
+            pieces += 1
+            from = to
+        }
+    }
+    let all: Vec<u8> = [0x5A]
+    little(mut all, pieces, 4)
+    for b in sums { all.push(b) }
+    let total: Vec<u8> = []
+    for b in std.crypto.sha256(all) { total.push(b) }
+    let way: Vec<u8> = []
+    little(mut way, 0x0201, 4)
+    let said = glued([counted(counted(glued([way.clone(), counted(total)]))), counted(counted(own_certificate(secret))), [0, 0, 0, 0]])
+    let sign = sign_sum(secret, std.crypto.sha256(said))
+    // The open key goes with the names of the curve, as inside the certificate.
+    let bits: Vec<u8> = [0]
+    for b in open_key(secret) { bits.push(b) }
+    let key = der(0x30, glued([key_bytes("301306072a8648ce3d020106082a8648ce3d030107"), der(3, bits)]))
+    let signer = glued([counted(said), counted(counted(glued([way, counted(sign)]))), counted(key)])
+    let block = counted(counted(signer))
+    let out: Vec<u8> = []
+    out.reserve(zip.len() + block.len() + 100)
+    for k in 0..list { out.push(zip[k]) }
+    let size = 8 + 4 + block.len() + 8 + 16
+    little(mut out, size, 8)
+    little(mut out, block.len() + 4, 8)
+    little(mut out, 0x7109871A, 4)
+    for b in block { out.push(b) }
+    little(mut out, size, 8)
+    let word = "APK Sig Block 42"
+    for k in 0..word.len() { out.push(word.byte(k)) }
+    let moved = out.len()
+    for k in list..zip.len() { out.push(zip[k]) }
+    let place: Vec<u8> = []
+    little(mut place, moved, 4)
+    for k in 0..4 { out[out.len() - 6 + k] = place[k] }
+    out
+}
+
+/// The picture of the application as a PNG: that of the project, or a dark square with a drop.
+/// `full` leaves nothing clear, as phones of Apple want.
+pub fn app_picture(icon: str, side: u64, full: bool) -> Vec<u8> needs { std.sys.Fs } {
+    let dots: Vec<u8> = []
+    let half = side.to_f32() * 0.5
+    let own = square_icon(icon, side)
+    if own is .Some(p) {
+        dots = move p
+        if full {
+            for k in 0..side * side {
+                let a = dots[k * 4 + 3].to_u64()
+                for c in 0..3 { dots[k * 4 + c] = ((dots[k * 4 + c].to_u64() * a + 20 * (255 - a)) / 255).to_u8() }
+                dots[k * 4 + 3] = 255u8
+            }
+        }
+    } else {
+        for y in 0..side {
+            for x in 0..side {
+                let u = (x.to_f32() + 0.5) / half - 1.0
+                let v = (y.to_f32() + 0.5) / half - 1.0
+                // A round bottom, and two sides that touch it and meet at the top.
+                let low = std.f32.sqrt(u * u + (v - 0.2) * (v - 0.2)) - 0.42
+                let up = if v < 0.004 { std.f32.abs(u) - 0.527 * (v + 0.7) } else { 1.0 }
+                let d = std.num.clamp(0.5 - std.num.min(low, up) * half * 0.7, 0.0, 1.0)
+                dots.push((20.0 + d * 190.0).to_u8())
+                dots.push((20.0 + d * 12.0).to_u8())
+                dots.push((22.0 + d * 26.0).to_u8())
+                dots.push(255u8)
+            }
+        }
+    }
+    image.png.encode(image.Image { w: side.to_u32(), h: side.to_u32(), pixels: dots }) catch { _ => [] }
+}
+
+/// Puts the game into `my_game_android` as an application, and answers the name of the file.
+/// `minutes` since 1970 make the number of the version, so every next one is newer.
+pub fn pack_android(engine_dir: str, project: Project, minutes: u64) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let name = if good_name(project.name) { project.name.clone() } else { "game" }
+    let own = app_key(project.name)?
+    let secret = key_bytes(own.key)
+    let names: Vec<str> = []
+    let data: Vec<Vec<u8>> = []
+    let old: Vec<str> = ["blood.game", "BLOOD-LABEL", "BLOOD-VERSION"]
+    let new: Vec<str> = [own.package.clone(), project.name.clone(), project.version.clone()]
+    if !project.online() {
+        // A game for one asks for no network.
+        old.push("android.permission.INTERNET")
+        new.push("android.permission.VIBRATE")
+        old.push("android.permission.CHANGE_WIFI_MULTICAST_STATE")
+        new.push("android.permission.VIBRATE")
+    }
+    names.push("AndroidManifest.xml")
+    data.push(fill_manifest(std.sys.Fs.read("$engine_dir/web/android/AndroidManifest.xml")?, old, new, minutes))
+    for f in ["classes.dex", "resources.arsc"] {
+        names.push(f.clone())
+        data.push(std.sys.Fs.read("$engine_dir/web/android/$f")?)
+    }
+    names.push("res/drawable-nodpi-v4/icon.png")
+    data.push(app_picture(project.icon, 192, false))
+    if project.height > project.width {
+        names.push("assets/portrait")
+        data.push([49])
+    }
+    for f in web_files(engine_dir, project.name)? {
+        names.push("assets/${f.0}")
+        data.push(f.1.clone())
+    }
+    std.sys.Fs.make_dir_all(ANDROID_DIR)?
+    for f in std.sys.Fs.list(ANDROID_DIR)? { if f.name.ends_with(".apk") { std.sys.Fs.remove("$ANDROID_DIR/${f.name}")? } }
+    std.sys.Fs.write("$ANDROID_DIR/$name.apk", sign_apk(zip_of(names, data), secret))?
+    std.sys.write_text("$ANDROID_DIR/Как поставить.txt", ANDROID_NOTE.trim().replace("NAME", name).replace("NET\n", if project.online() { "$NET_NOTE\n\n" } else { "\n" }))?
+    "$name.apk"
+}
+
+test "a game for Android is one signed file" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        for d in ["bin/web/android", "levels", "my_game_android"] { std.sys.Fs.make_dir_all(d)? }
+        for f in ["index.html", "player.css", "player.js", "code.js", "sw.js", "android/classes.dex", "android/resources.arsc"] { std.sys.write_text("bin/web/$f", "<$f>")? }
+        std.sys.write_text("levels/a.json", "{}")?
+        // A manifest with three words and the number of the version.
+        let m: Vec<u8> = []
+        for v in [0x00080003u64, 108, 0x001C0001, 96, 3, 0, 0, 40, 0, 0, 24, 30] { little(mut m, v, 4) }
+        for w in ["blood.game", "x", "BLOOD-LABEL"] {
+            little(mut m, w.len(), 2)
+            for k in 0..w.len() { little(mut m, w.byte(k).to_u64(), 2) }
+            little(mut m, 0, 2)
+        }
+        while m.len() < 104 { m.push(0u8) }
+        little(mut m, 1_199_999_999, 4)
+        std.sys.Fs.write("bin/web/android/AndroidManifest.xml", m)?
+        let p = Project { name: "Гонка" }
+        assert pack_android("bin", p, 77)? == "Гонка.apk"
+        let own = app_key("Другая")?
+        assert own.package.starts_with("blood.gonka.x") && good_package(own.package)
+        let z = std.sys.Fs.read("my_game_android/Гонка.apk")?
+        let tail = z.len() - 22
+        let list = number_at(z, tail + 16, 4)
+        assert z[0] == 80u8 && z[list] == 80u8 && z[list + 2] == 1u8 && z[list - 16] == 65u8
+        let said = std.sys.Fs.read_text("my_game_android/Как поставить.txt")?
+        assert said.contains("Гонка.apk") && !said.contains("NET") && !said.contains("Wi-Fi")
+        // The words and the number are the new ones.
+        let f = fill_manifest(m, ["blood.game", "BLOOD-LABEL"], ["a.b", "Я"], 77)
+        assert number_at(f, 4, 4) == f.len() && number_at(f, f.len() - 4, 4) == 77
+        let base = 8 + number_at(f, 28, 4)
+        assert number_at(f, base, 2) == 3 && number_at(f, base + 2, 2) == 97
+        let third = base + number_at(f, 44, 4)
+        assert number_at(f, third, 2) == 1 && number_at(f, third + 2, 2) == 0x42F
+    }
+}
+
+test "names of applications" {
+    assert good_package("com.kolya.game") && !good_package("game") && !good_package("com.1a.b") && !good_package("com..b") && !good_package("com.Игра")
+    assert plain_name("Моя игра 2!") == "moyaigra2" && plain_name("123") == "game" && plain_name("Щи") == "schi"
+}

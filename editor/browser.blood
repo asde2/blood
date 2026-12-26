@@ -1,0 +1,737 @@
+/// The panel with all files of the project: folders, small pictures, search, and dragging into the scene.
+namespace editor
+
+pub struct Browser {
+    pub open: bool = false
+    /// The kind that is shown; all of them when there is none.
+    pub kind: Option<Goods> = .None
+    /// The folder inside the kind, with a slash at the end.
+    dir: str = ""
+    search: str = ""
+    lists: Vec<Vec<str>> = []
+    folders: Vec<Vec<str>> = []
+    age: f32 = 0.0
+    scroll: f32 = 0.0
+    left_scroll: f32 = 0.0
+    pub size: f32 = 84.0
+    pub picked: Option<(Goods, str)> = .None
+    /// Pressed with the mouse and where, before it becomes dragging.
+    pressed: Option<(Goods, str)> = .None
+    from_x: f32 = 0.0
+    from_y: f32 = 0.0
+    clicked_at: f32 = -10.0
+    /// The name while it is typed.
+    title: str = ""
+    titled: str = ""
+    doomed: f32 = 0.0
+    uses: Vec<str> = []
+    used_of: str = ""
+    /// What the window has to do: these need more than the editor has.
+    pub play: str = ""
+    pub hush: bool = false
+    pub asks_files: bool = false
+    pub reload: bool = false
+    /// Something was written: its small picture is made again.
+    pub stale: bool = false
+    pub sounds_changed: bool = false
+}
+
+/// One place in the grid: a folder or a file.
+priv struct Spot {
+    kind: Goods
+    name: str
+    folder: bool
+}
+
+const CARRY: u64 = 5010
+const SIDE: f32 = 172.0
+const HEAD: f32 = 38.0
+
+pub fn Editor.toggle_files(mut e: Editor) needs { std.sys.Fs } {
+    e.files_on(!e.browser.open)
+}
+
+pub fn Editor.files_on(mut e: Editor, on: bool) needs { std.sys.Fs } {
+    e.browser.open = on
+    if !on { return }
+    if e.desk.open { e.toggle_desk() }
+    e.reel.open = false
+    e.browser.look()
+    e.read_materials()
+}
+
+/// Reads the folders again.
+pub fn Browser.look(mut b: Browser) needs { std.sys.Fs } {
+    b.age = 0.0
+    b.lists = []
+    b.folders = []
+    for g in GOODS {
+        b.lists.push(goods_of(g))
+        b.folders.push(folders_of(g))
+    }
+    if b.picked is .Some((g, name)) { if !b.lists[g.number()].contains(name) { b.picked = .None } }
+    if b.kind is .Some(g) { if !b.dir.is_empty() && !b.folders[g.number()].contains(b.dir[0..b.dir.len() - 1]) { b.dir = "" } }
+}
+
+priv fn Browser.spots(b: Browser) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    if b.lists.is_empty() { return out }
+    let find = engine.recased(b.search, false)
+    if b.kind is .Some(g) {
+        if find.is_empty() {
+            for f in b.folders[g.number()] {
+                if !f.starts_with(b.dir) { continue }
+                let rest = f[b.dir.len()..f.len()]
+                if !rest.contains("/") { out.push(Spot { kind: g, name: f.clone(), folder: true }) }
+            }
+        }
+        for n in b.lists[g.number()] {
+            if !find.is_empty() {
+                if engine.recased(n, false).contains(find) { out.push(Spot { kind: g, name: n.clone(), folder: false }) }
+                continue
+            }
+            if !n.starts_with(b.dir) || n[b.dir.len()..n.len()].contains("/") { continue }
+            out.push(Spot { kind: g, name: n.clone(), folder: false })
+        }
+        return out
+    }
+    for g in GOODS {
+        for n in b.lists[g.number()] {
+            let title = if g is .Scene { engine.level_title(n) } else { n.clone() }
+            if find.is_empty() || engine.recased(title, false).contains(find) { out.push(Spot { kind: g, name: n.clone(), folder: false }) }
+        }
+    }
+    out
+}
+
+/// The object of the scene and the place a file is dropped at.
+pub fn Editor.drop_goods(mut e: Editor, g: Goods, name: str, under: Option<u64>, at: engine.Vec3) needs { std.sys.Fs } {
+    if g is .Scene {
+        e.go(name)
+        return
+    }
+    let before = e.scene.clone()
+    let got: Option<u64> = .None
+    match g {
+        .Material => {
+            let .Some(i) = under else {
+                e.say("Брось материал на объект")
+                return
+            }
+            e.read_materials()
+            if e.scene.entities[i].shape is .Land {
+                if engine.load_material(name) is .Some(m) { let _ = e.add_ground_like(i, m) }
+                e.selected = .Some(i)
+                e.also = []
+                e.brush = true
+                e.commit(move before)
+                return
+            }
+            if e.scene.entities[i].shape.is_device() || e.scene.entities[i].shape is .Tiles | .Sprite {
+                e.say("На такой объект материал не надеть")
+                return
+            }
+            e.scene.entities[i].material = name.clone()
+            e.scene.dress(e.lab.all)
+            got = under
+        }
+        .Clip => {
+            let .Some(i) = under else {
+                e.say("Брось анимацию на объект")
+                return
+            }
+            e.scene.entities[i].clip = name.clone()
+            got = under
+        }
+        .Prefab => {
+            let .Some(p) = engine.load_prefab(name) else {
+                e.say("Заготовка не читается")
+                return
+            }
+            e.put_family(p.entities, at.sub(p.entities[0].position), [])
+            got = e.selected
+            if e.selected is .Some(i) {
+                e.scene.entities[i].name = "${g.plain(name)} ${e.next_number()}"
+                if !e.scene.flat() {
+                    let (least, _) = e.reach(i)
+                    e.shift_family(i, engine.vec3(0.0, at.y - 0.5 - least.y, 0.0))
+                }
+            }
+        }
+        _ => {
+            let sort: Sort = match g {
+                .Picture => .Picture
+                .Model => .Model
+                .Sound => .Sound
+                .Script => .Script
+                .Effect => .Effect
+                _ => .Shader
+            }
+            if sort is .Script | .Shader && under is .None {
+                e.say("Брось это на объект")
+                return
+            }
+            got = e.put_file(sort, "$name${g.hidden_end()}", under, at)
+        }
+    }
+    if got is .Some(i) {
+        e.selected = .Some(i)
+        if !(g is .Prefab) { e.also = [] }
+        e.brush = e.scene.entities[i].shape is .Land && g is .Picture
+    }
+    e.commit(move before)
+}
+
+/// What a double click does.
+priv fn Editor.open_goods(mut e: Editor, g: Goods, name: str) needs { std.sys.Fs } {
+    match g {
+        .Material => e.open_lab(name)
+        .Scene => e.go(name)
+        .Script => e.open_script(name)
+        .Shader | .Picture => { e.wants = .Some(Wanted { path: g.path(name), folder: false }) }
+        .Sound => { e.browser.play = name.clone() }
+        .Clip => {
+            e.files_on(false)
+            if !e.desk.open { e.toggle_desk() }
+            e.open_clip(name)
+        }
+        .Model | .Prefab | .Effect => e.drop_goods(g, name, .None, e.place())
+    }
+}
+
+priv fn Editor.rename_picked(mut e: Editor, to: str) needs { std.sys.Fs } {
+    let .Some((g, old)) = e.browser.picked.clone() else { return }
+    let (dir, last) = parted(old)
+    if !engine.good_name(to) {
+        e.say("Такое имя не подходит")
+        return
+    }
+    let end = last.len()
+    if g.hidden_end().is_empty() { for k in 1..last.len() { if last.byte(k) == '.' { end = k } } }
+    e.move_goods(g, old, "$dir$to${last[end..last.len()]}")
+}
+
+/// Gives a file a new name or folder everywhere, also in the scene that is open.
+pub fn Editor.move_goods(mut e: Editor, g: Goods, old: str, new: str) needs { std.sys.Fs } {
+    if new == old { return }
+    // Windows does not tell big letters from small ones.
+    if engine.recased(new, false) != engine.recased(old, false) && (std.sys.Fs.exists(g.path(new)) ?? true) {
+        e.say("Такой файл уже есть")
+        return
+    }
+    if g is .Material { e.keep_material() }
+    let n = rename_goods(g, old, new) catch { std.sys.IoError { .. } => {
+        e.say("Не получилось: файл занят другой программой?")
+        return
+    } }
+    if g is .Scene {
+        if e.file == old {
+            e.file = new.clone()
+            e.title = engine.level_title(new)
+        }
+        e.scenes = engine.level_files()
+    } else {
+        let text = e.scene.to_text() ?? ""
+        let next = g.swapped(text, old, new)
+        if next != text { if (try engine.Scene.from_text(next)) is .Ok(s) {
+            e.scene = move s
+            e.history = History.new()
+        } }
+    }
+    e.project = engine.load_project()
+    e.after_files(g)
+    if e.lab.name == old && g is .Material { e.lab.name = new.clone() }
+    e.browser.picked = .Some((g, new.clone()))
+    let shown = g.plain(new)
+    e.say(if n == 0 { "Готово: $shown" } else { "Готово: $shown. Исправлено файлов, где он был нужен: $n" })
+}
+
+/// Everybody who keeps lists of files reads them again.
+priv fn Editor.after_files(mut e: Editor, g: Goods) needs { std.sys.Fs } {
+    e.refresh_files()
+    e.browser.look()
+    e.browser.used_of = ""
+    if g is .Material { e.read_materials() }
+    if g is .Effect { e.load_effects() }
+    if g is .Clip { e.desk.names = engine.clip_names() }
+    if g is .Sound { e.browser.sounds_changed = true }
+}
+
+priv fn Editor.make_folder(mut e: Editor) needs { std.sys.Fs } {
+    let .Some(g) = e.browser.kind else {
+        e.say("Сначала выбери слева, где сделать папку")
+        return
+    }
+    if g is .Scene {
+        e.say("Сцены лежат без папок")
+        return
+    }
+    let base = "${g.folder()}/${e.browser.dir}"
+    let name = "Новая папка"
+    let n: u64 = 1
+    while std.sys.Fs.exists("$base$name") ?? false {
+        n += 1
+        name = "Новая папка $n"
+    }
+    std.sys.Fs.make_dir_all("$base$name") catch { std.sys.IoError { .. } => e.say("Папка не создалась") }
+    e.browser.look()
+    e.browser.titled = "/$base$name"
+    e.browser.title = name
+}
+
+/// Gives a folder another name; its files are renamed one by one, so scenes stay whole.
+priv fn Editor.rename_folder(mut e: Editor, path: str, to: str) needs { std.sys.Fs } {
+    let .Some(g) = e.browser.kind else { return }
+    let root = "${g.folder()}/"
+    let old = path[root.len()..path.len()].clone()
+    let (up, last) = parted(old)
+    if last == to { return }
+    if !engine.good_name(to) || (std.sys.Fs.exists("$root$up$to") ?? true) {
+        e.say("Такое имя не подходит или уже есть")
+        return
+    }
+    std.sys.Fs.make_dir_all("$root$up$to") catch { std.sys.IoError { .. } => {} }
+    for n in goods_of(g) { if n.starts_with("$old/") { e.move_goods(g, n, "$up$to/${n[old.len() + 1..n.len()]}") } }
+    // Other files, such as the colors of a model, stay behind; an empty folder goes.
+    if (std.sys.Fs.list("$root$old") ?? []).is_empty() { std.sys.Fs.remove_tree("$root$old") catch { std.sys.IoError { .. } => {} } }
+    e.after_files(g)
+    e.browser.picked = .None
+}
+
+priv fn Editor.copy_picked(mut e: Editor) needs { std.sys.Fs } {
+    let .Some((g, name)) = e.browser.picked.clone() else { return }
+    let to = if g is .Scene { engine.new_level_file() } else { free_goods(g, name) }
+    try { std.sys.Fs.write(g.path(to), std.sys.Fs.read(g.path(name))?)? } catch { std.sys.IoError { .. } => {
+        e.say("Копия не записалась")
+        return
+    } }
+    e.after_files(g)
+    e.browser.picked = .Some((g, to.clone()))
+    e.say("Копия: ${g.plain(to)}")
+}
+
+priv fn Editor.discard_picked(mut e: Editor) needs { std.sys.Fs } {
+    let .Some((g, name)) = e.browser.picked.clone() else { return }
+    if g is .Scene && name == e.file {
+        e.say("Эта сцена открыта. Сначала открой другую")
+        return
+    }
+    if g is .Material && e.lab.name == name { e.lab.name = "" }
+    discard_goods(g, name) catch { std.sys.IoError { .. } => {
+        e.say("Не удалился: файл занят другой программой?")
+        return
+    } }
+    e.browser.picked = .None
+    e.after_files(g)
+    e.say("Файл убран в папку $TRASH_FILES")
+}
+
+priv fn Editor.make_goods(mut e: Editor, what: i32) needs { std.sys.Fs } {
+    if what == 1 { e.make_folder() }
+    if what == 2 {
+        e.read_materials()
+        let name = free_material("Материал")
+        if e.make_material(name, engine.Material {}) {
+            e.after_files(.Material)
+            e.open_lab(name)
+        }
+    }
+    if what == 3 {
+        let name = engine.new_script_file(e.project.language) catch { std.sys.IoError { .. } => {
+            e.say("Не удалось создать файл скрипта")
+            return
+        } }
+        e.after_files(.Script)
+        e.browser.picked = .Some((.Script, name.clone()))
+        e.open_script(name)
+    }
+    if what == 4 { e.new_scene(false) }
+    if what == 5 { e.new_scene(true) }
+}
+
+priv fn Goods.badge(g: Goods, name: str) -> str {
+    if !(g is .Script) { return "" }
+    let end: u64 = 0
+    for k in 0..name.len() { if name.byte(k) == '.' { end = k + 1 } }
+    engine.recased(name[end..name.len()], true)
+}
+
+/// Draws what a file looks like into a square.
+priv fn Editor.face(mut e: Editor, mut u: engine.Ui, assets: engine.Assets, g: Goods, name: str, x: f32, y: f32, s: f32) needs { std.sys.Fs } {
+    u.box(x, y, s, s, 6.0, engine.gray(0.045), engine.LINE)
+    let c = g.color()
+    let m = s * 0.5
+    match g {
+        .Picture => {
+            if assets.texture(name) is .Some(t) {
+                let (w, h) = assets.picture_size(name) ?? (1.0, 1.0)
+                let k = (s - 10.0) / std.f32.max(w, h)
+                u.picture(t, x + m - w * k * 0.5, y + m - h * k * 0.5, w * k, h * k, [0.0, 0.0, 1.0, 1.0], engine.gray(1.0))
+            } else if e.thumbs.pictures.len() < 2 { e.thumbs.pictures.push(name.clone()) }
+        }
+        .Model | .Material | .Prefab | .Shader | .Scene => {
+            if e.thumbs.find(g, name) is .Some(t) { u.picture(t, x + 2.0, y + 2.0, s - 4.0, s - 4.0, [0.0, 1.0, 1.0, -1.0], engine.gray(1.0)) }
+        }
+        .Sound => {
+            if e.thumbs.wave(name) is .Some(k) {
+                let n = e.thumbs.waves[k].tops.len()
+                for i in 0..n {
+                    let h = std.f32.max(e.thumbs.waves[k].tops[i] * (s - 20.0), 1.5)
+                    u.rect(x + 8.0 + i.to_f32() * (s - 16.0) / n.to_f32(), y + m - h * 0.5, std.f32.max((s - 16.0) / n.to_f32() - 0.6, 1.0), h, c)
+                }
+            }
+        }
+        .Script => {
+            let badge = g.badge(name)
+            let k: f32 = if s > 70.0 { 1.6 } else { 1.0 }
+            u.title(x + m - engine.text_width(badge) * k * 0.5, y + m - 11.0 * k, badge, k, c)
+        }
+        .Effect => {
+            let shown = false
+            if e.dust.find(name) is .Some(k) {
+                for l in e.dust.book[k].effect.layers {
+                    if shown || l.texture.is_empty() { continue }
+                    if assets.texture(l.texture) is .Some(t) {
+                        u.picture(t, x + s * 0.15, y + s * 0.15, s * 0.7, s * 0.7, [0.0, 0.0, 1.0 / std.num.max(l.cols, 1).to_f32(), 1.0 / std.num.max(l.rows, 1).to_f32()], engine.Rgba { r: std.f32.min(l.color.x, 1.0), g: std.f32.min(l.color.y, 1.0), b: std.f32.min(l.color.z, 1.0), a: 1.0 })
+                    } else if e.thumbs.pictures.len() < 2 { e.thumbs.pictures.push(l.texture.clone()) }
+                    shown = true
+                }
+            }
+            if !shown { for k in 0..8 {
+                let a = k.to_f32() * 0.785
+                u.line(engine.Point { x: x + m + std.f32.cos(a) * s * 0.10, y: y + m + std.f32.sin(a) * s * 0.10 }, engine.Point { x: x + m + std.f32.cos(a) * s * 0.28, y: y + m + std.f32.sin(a) * s * 0.28 }, 2.5, c)
+            } }
+        }
+        .Clip => {
+            for k in 0..3 {
+                let ly = y + s * (0.32 + 0.18 * k.to_f32())
+                u.line(engine.Point { x: x + s * 0.18, y: ly }, engine.Point { x: x + s * 0.82, y: ly }, 1.5, engine.gray(0.3))
+                for d in 0..2 { u.box(x + s * (0.24 + 0.15 * k.to_f32() + 0.26 * d.to_f32()) - 4.0, ly - 4.0, 8.0, 8.0, 2.0, c, c) }
+            }
+        }
+    }
+    u.rect(x + 6.0, y + s - 3.0, s - 12.0, 2.0, c)
+}
+
+/// The kinds on the left.
+priv fn Editor.shelf_list(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32, wheel: i32) {
+    u.rect(0.0, top, SIDE, bottom - top, engine.PANEL)
+    let row: f32 = 23.0
+    let room = bottom - top - 8.0
+    if u.over(0.0, top, SIDE, bottom - top) && wheel != 0 { e.browser.left_scroll -= wheel.to_f32() * row }
+    e.browser.left_scroll = std.f32.clamp(e.browser.left_scroll, 0.0, std.f32.max(row * 11.0 - room, 0.0))
+    u.clip = top
+    u.floor = bottom
+    for k in 0..11 {
+        let y = top + 4.0 + k.to_f32() * row - e.browser.left_scroll
+        if y + row < top || y > bottom { continue }
+        let kind: Option<Goods> = if k == 0 { .None } else { .Some(GOODS[k - 1]) }
+        let on = e.browser.kind == kind
+        let hot = u.active == 0 && u.over(4.0, y, SIDE - 8.0, row - 1.0)
+        if on || hot { u.box(4.0, y, SIDE - 8.0, row - 1.0, 5.0, if on { engine.ACCENT } else { engine.RAISED }, if on { engine.BRIGHT_EDGE } else { engine.RAISED }) }
+        let n: u64 = 0
+        for g in GOODS { if (kind is .None || kind == .Some(g)) && !e.browser.lists.is_empty() { n += e.browser.lists[g.number()].len() } }
+        if kind is .Some(g) { u.box(12.0, y + 7.0, 8.0, 8.0, 2.0, g.color(), g.color()) }
+        u.text(28.0, y + 0.5, if kind is .Some(g) { g.title() } else { "Всё" }, engine.TEXT)
+        let count = "$n"
+        u.text(SIDE - 14.0 - engine.text_width(count), y + 0.5, count, engine.DIM)
+        if hot && u.pressed {
+            u.active = 1
+            e.browser.kind = kind
+            e.browser.dir = ""
+            e.browser.scroll = 0.0
+        }
+    }
+    u.clip = 0.0
+    u.floor = 1.0e9
+    u.rect(SIDE - 1.0, top, 1.0, bottom - top, engine.LINE)
+}
+
+priv fn size_text(path: str) -> str needs { std.sys.Fs } {
+    let n = try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+    if n > 1_500_000 { "${std.text.fmt_f32_fixed(n.to_f32() / 1_048_576.0, 1)} МБ" } else { "${(n + 1023) / 1024} КБ" }
+}
+
+/// Everything about the chosen file, on the right.
+priv fn Editor.goods_card(mut e: Editor, mut u: engine.Ui, assets: engine.Assets, x: f32, top: f32, bottom: f32) needs { std.sys.Fs } {
+    let .Some((g, name)) = e.browser.picked.clone() else { return }
+    let w: f32 = 268.0
+    u.rect(x, top, w, bottom - top, engine.PANEL)
+    u.rect(x, top, 1.0, bottom - top, engine.LINE)
+    let y = top + 8.0
+    let left = x + 12.0
+    let inside = w - 24.0
+    e.face(mut u, assets, g, name, left, y, 92.0)
+    let path = g.path(name)
+    if e.browser.titled != path {
+        e.browser.titled = path.clone()
+        e.browser.title = g.plain(name)
+        e.browser.doomed = 0.0
+    }
+    let enter = u.typing == 977 && was_typed(u.typed, 13)
+    e.browser.title = u.long_field(977, left + 100.0, y, inside - 100.0, e.browser.title)
+    let changed = e.browser.title != g.plain(name)
+    if changed { if u.main_button(left + 100.0, y + 30.0, inside - 100.0, "Переименовать") || enter { e.rename_picked(e.browser.title.clone()) } } else {
+        u.text(left + 100.0, y + 30.0, "${g.word()}, ${size_text(path)}", engine.DIM)
+        let more = ""
+        if g is .Picture { if assets.picture_size(name) is .Some((a, b)) { more = "${a.to_i32()} x ${b.to_i32()}" } }
+        if g is .Sound { if e.thumbs.wave(name) is .Some(k) { more = "${std.text.fmt_f32_fixed(e.thumbs.waves[k].seconds, 2)} с" } }
+        if g is .Model { if assets.model_index(name) is .Some(k) { more = "вершин: ${assets.models[k].data.vertices.len() / 8}" } }
+        u.text(left + 100.0, y + 50.0, more, engine.DIM)
+    }
+    if g is .Sound {
+        let k = (inside - 104.0) * 0.5
+        if u.button(left + 100.0, y + 68.0, k, "Слушать", false) { e.browser.play = name.clone() }
+        if u.button(left + 104.0 + k, y + 68.0, k, "Править", false) { e.open_studio(name) }
+    }
+    y += 100.0
+    let half = (inside - 4.0) * 0.5
+    let word = if g is .Material { "Править" } else if g is .Script | .Shader | .Picture | .Scene | .Clip { "Открыть" } else { "В сцену" }
+    if u.button(left, y, half, word, false) {
+        if g is .Sound { e.drop_goods(g, name, .None, e.place()) } else { e.open_goods(g, name) }
+    }
+    let can = !(e.selected is .None) && !(g is .Model | .Prefab | .Sound | .Effect | .Scene)
+    if can { if u.button(left + half + 4.0, y, half, "На объект", false) { for i in e.chosen() { e.drop_goods(g, name, .Some(i), e.place()) } } } else if u.button(left + half + 4.0, y, half, "Папка", false) {
+        e.wants = .Some(Wanted { path: engine.folder_of_file(path), folder: true })
+    }
+    y += 30.0
+    if u.button(left, y, half, "Копия", false) { e.copy_picked() }
+    if u.button(left + half + 4.0, y, half, if e.browser.doomed > 0.0 { "Точно?" } else { "Удалить" }, e.browser.doomed > 0.0) {
+        if e.browser.doomed > 0.0 { e.discard_picked() } else { e.browser.doomed = 4.0 }
+    }
+    y += 32.0
+    if y + 20.0 > bottom { return }
+    if e.browser.used_of != path {
+        if u.button(left, y, inside, "Где используется", false) {
+            e.browser.used_of = path.clone()
+            e.browser.uses = uses_of(g, name)
+            if e.dirty { e.browser.uses.push("(открытая сцена не сохранена)") }
+        }
+        return
+    }
+    if e.browser.uses.is_empty() { u.text(left, y, "Нигде не используется", engine.DIM) }
+    for k in 0..e.browser.uses.len() {
+        if y + 22.0 > bottom { break }
+        u.text(left, y, engine.shortened(e.browser.uses[k], inside), if k == 0 { engine.TEXT } else { engine.DIM })
+        y += 20.0
+    }
+}
+
+/// One frame of the panel; draws over everything that lies under it.
+pub fn Editor.browser_panel(mut e: Editor, mut u: engine.Ui, assets: engine.Assets, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    if !e.browser.open { return }
+    e.browser.age += dt
+    e.browser.doomed -= dt
+    if e.browser.lists.is_empty() || e.browser.age > 4.0 { e.browser.look() }
+    let y0 = e.bottom(u)
+    let bottom = u.height - if e.prefs.layout.tips { TIPS } else { 0.0 }
+    let top = y0 + HEAD
+    u.rect(0.0, y0, u.width, bottom - y0, engine.BACK)
+    let card = if !(e.browser.picked is .None) && u.width > 760.0 { 268.0 } else { 0.0 }
+    let x0 = SIDE + 8.0
+    let wide = u.width - x0 - card - 6.0
+    // The grid.
+    let s = e.browser.size
+    let cell = s + 12.0
+    let row = s + 32.0
+    let columns = std.num.max((wide / cell).to_u64(), 1)
+    let spots = e.browser.spots()
+    let rows = (spots.len() + columns - 1) / columns
+    let high = rows.to_f32() * row + 12.0
+    if u.over(x0 - 8.0, top, wide + 8.0, bottom - top) && wheel != 0 { e.browser.scroll -= wheel.to_f32() * 60.0 }
+    e.browser.scroll = std.f32.clamp(e.browser.scroll, 0.0, std.f32.max(high - (bottom - top), 0.0))
+    u.clip = top
+    u.floor = bottom
+    let into: Option<str> = .None
+    for i in 0..spots.len() {
+        let x = x0 + (i % columns).to_f32() * cell
+        let y = top + 6.0 + (i / columns).to_f32() * row - e.browser.scroll
+        if y + row < top || y > bottom { continue }
+        let g = spots[i].kind
+        let name = spots[i].name.clone()
+        let over = u.over(x - 3.0, y - 3.0, s + 6.0, row - 2.0)
+        let hot = over && (u.active == 0 || u.active == CARRY)
+        let on = e.browser.picked == .Some((g, name.clone())) && !spots[i].folder
+        let taking = spots[i].folder && hot && e.carries(g)
+        if on || hot { u.box(x - 3.0, y - 3.0, s + 6.0, row - 2.0, 7.0, if on || taking { engine.ACCENT } else { engine.RAISED }, if on || taking { engine.BRIGHT_EDGE } else { engine.RAISED }) }
+        if spots[i].folder {
+            let c = engine.Rgba { r: 0.62, g: 0.54, b: 0.36, a: 1.0 }
+            u.box(x + s * 0.14, y + s * 0.22, s * 0.34, s * 0.2, 4.0, c, c)
+            u.box(x + s * 0.14, y + s * 0.3, s * 0.72, s * 0.48, 5.0, c, c)
+            let (_, last) = parted(name)
+            let path = "/${g.folder()}/$name"
+            if e.browser.titled == path {
+                let enter = u.typing == 978 && was_typed(u.typed, 13)
+                e.browser.title = u.field(978, x - 2.0, y + s + 1.0, s + 4.0, e.browser.title)
+                if enter || (u.pressed && !over) {
+                    e.browser.titled = ""
+                    e.rename_folder(path[1..path.len()].clone(), e.browser.title.clone())
+                }
+            } else {
+                let t = engine.shortened(last, s + 2.0)
+                u.text(x + (s - engine.text_width(t)) * 0.5, y + s + 3.0, t, engine.TEXT)
+                if hot && u.right && u.active == 0 {
+                    e.browser.titled = path
+                    e.browser.title = last
+                }
+                if hot && u.pressed && u.active == 0 {
+                    u.active = 1
+                    if e.clock - e.browser.clicked_at < 0.45 && e.browser.pressed is .None { e.browser.dir = "$name/" }
+                    e.browser.clicked_at = e.clock
+                    e.browser.pressed = .None
+                }
+            }
+            if taking && u.released { into = .Some("$name/") }
+            continue
+        }
+        e.face(mut u, assets, g, name, x, y, s)
+        let t = engine.shortened(g.plain(name), s + 4.0)
+        u.text(x + (s - engine.text_width(t)) * 0.5, y + s + 3.0, t, if on { engine.TEXT } else { engine.gray(0.75) })
+        if hot && u.pressed && u.active == 0 {
+            u.active = CARRY
+            let again = e.browser.picked == .Some((g, name.clone())) && e.clock - e.browser.clicked_at < 0.45
+            e.browser.picked = .Some((g, name.clone()))
+            e.browser.clicked_at = e.clock
+            e.browser.pressed = .Some((g, name.clone()))
+            e.browser.from_x = u.mouse_x
+            e.browser.from_y = u.mouse_y
+            if again {
+                e.browser.pressed = .None
+                e.open_goods(g, name)
+            }
+        }
+    }
+    if spots.is_empty() {
+        u.text(x0, top + 14.0, if !e.browser.search.is_empty() { "Ничего не нашлось" } else { "Здесь пусто. Перетащи сюда файлы из Windows или нажми «Добавить файлы»" }, engine.DIM)
+    }
+    if high > bottom - top {
+        let part = (bottom - top) / high
+        u.box(x0 + wide - 2.0, top + e.browser.scroll * part, 5.0, (bottom - top) * part, 2.5, engine.gray(0.3), engine.gray(0.3))
+    }
+    u.clip = 0.0
+    u.floor = 1.0e9
+    e.shelf_list(mut u, top, bottom, wheel)
+    if card > 0.0 { e.goods_card(mut u, assets, u.width - card, top, bottom) }
+    // The head, over cells that have been scrolled under it.
+    u.rect(0.0, y0, u.width, HEAD, engine.PANEL)
+    u.rect(0.0, y0, u.width, 1.0, engine.LINE)
+    u.rect(0.0, top - 1.0, u.width, 1.0, engine.LINE)
+    let y = y0 + 6.0
+    let act = u.pick(8.0, y, SIDE - 16.0, ["Создать", "Папка", "Материал", "Скрипт", "Сцена 3D", "Сцена 2D"], 0)
+    if act != 0 { e.make_goods(act) }
+    if u.button(x0, y, 130.0, "Добавить файлы", false) { e.browser.asks_files = true }
+    let x = x0 + 138.0
+    if !e.browser.dir.is_empty() {
+        let up = u.active == CARRY && u.over(x, y, 60.0, 26.0) && !(e.carry is .None)
+        if u.button(x, y, 60.0, "Назад", up) {
+            let (_, _) = parted(e.browser.dir)
+            let d = e.browser.dir[0..e.browser.dir.len() - 1].clone()
+            let (before, _) = parted(d)
+            e.browser.dir = before
+        }
+        if up && u.released {
+            let d = e.browser.dir[0..e.browser.dir.len() - 1].clone()
+            let (before, _) = parted(d)
+            into = .Some(before)
+        }
+        x += 68.0
+        let here = e.browser.dir[0..e.browser.dir.len() - 1].clone()
+        let where = engine.shortened(here, 160.0)
+        u.text(x, y + 3.0, where, engine.TEXT)
+        x += engine.text_width(where) + 14.0
+    }
+    let right = u.width - 34.0
+    if u.button(right, y, 26.0, "x", false) { e.browser.open = false }
+    if u.button(right - 88.0, y, 82.0, "Обновить", false) {
+        e.browser.reload = true
+        e.browser.look()
+    }
+    e.browser.size = 52.0 + 98.0 * u.slider(979, right - 214.0, y, 118.0, "Размер", (e.browser.size - 52.0) / 98.0)
+    let room = std.f32.min(right - 226.0 - x, 260.0)
+    if room > 80.0 {
+        e.browser.search = u.field(976, right - 222.0 - room, y, room, e.browser.search)
+        if e.browser.search.is_empty() && u.typing != 976 { u.text(right - 212.0 - room, y + 3.0, "Поиск", engine.DIM) }
+    }
+    if into is .Some(dir) {
+        if e.carry.clone() is .Some((g, name)) {
+            e.carry = .None
+            let (_, last) = parted(name)
+            e.move_goods(g, name, "$dir$last")
+        }
+    }
+}
+
+pub fn Editor.carries(e: Editor, g: Goods) -> bool { if e.carry is .Some((k, _)) { k == g } else { false } }
+
+/// Before the panels: a pressed file that is moved begins to be dragged.
+pub fn Editor.start_carry(mut e: Editor, u: engine.Ui) {
+    if e.browser.pressed.clone() is .Some(p) {
+        if !u.down { e.browser.pressed = .None } else if std.f32.hypot(u.mouse_x - e.browser.from_x, u.mouse_y - e.browser.from_y) > 6.0 {
+            e.carry = .Some(p)
+            e.browser.pressed = .None
+        }
+    }
+}
+
+/// After the panels: what is dragged follows the mouse, and falls into the scene where it is let go.
+pub fn Editor.finish_carry(mut e: Editor, mut u: engine.Ui, assets: engine.Assets, ray: engine.Ray) needs { std.sys.Fs } {
+    if e.tow is .Some(i) {
+        if u.down && i < e.scene.entities.len() {
+            u.box(u.mouse_x + 12.0, u.mouse_y + 14.0, 170.0, 24.0, 5.0, engine.HOVER, engine.BRIGHT_EDGE)
+            u.text(u.mouse_x + 18.0, u.mouse_y + 16.0, short_name(e.scene.entities[i].name, 19), engine.TEXT)
+        }
+    }
+    let .Some((g, name)) = e.carry.clone() else { return }
+    let over = e.in_view(u)
+    if u.released || !u.down {
+        e.carry = .None
+        if over && u.released { e.drop_goods(g, name, e.scene.pick(assets, ray), e.point_under(ray)) }
+        return
+    }
+    if over {
+        if e.scene.pick(assets, ray) is .Some(i) {
+            let wants = !(g is .Model | .Prefab | .Sound | .Effect | .Scene)
+            if wants { u.text(u.mouse_x + 54.0, u.mouse_y + 2.0, "На «${e.scene.entities[i].name}»", engine.TEXT) }
+        }
+    }
+    e.face(mut u, assets, g, name, u.mouse_x + 6.0, u.mouse_y + 6.0, 42.0)
+    u.text(u.mouse_x + 54.0, u.mouse_y + 24.0, g.plain(name), engine.TEXT)
+}
+
+test "files are found by folder and by words, dropped and moved" {
+    provide { std.sys.MemFs } {
+        for g in GOODS { std.sys.Fs.make_dir_all(g.folder())? }
+        for f in ["cat.png", "walls/brick.png", "walls/old/moss.png"] {
+            std.sys.Fs.make_dir_all(engine.folder_of_file(Goods.Picture.path(f)))?
+            std.sys.write_text(Goods.Picture.path(f), "x")?
+        }
+        std.sys.write_text(Goods.Script.path("Door.js"), "function Start() {}")?
+        let e = Editor.new(engine.Scene.new_3d())
+        e.files_on(true)
+        assert e.browser.spots().len() == 4
+        e.browser.kind = .Some(.Picture)
+        let top = e.browser.spots()
+        assert top.len() == 2 && top[0].folder && top[0].name == "walls" && top[1].name == "cat.png"
+        e.browser.dir = "walls/"
+        let inside = e.browser.spots()
+        assert inside.len() == 2 && inside[0].name == "walls/old" && inside[1].name == "walls/brick.png"
+        e.browser.search = "МОСС"
+        assert e.browser.spots().is_empty()
+        e.browser.search = "MOSS"
+        assert e.browser.spots().len() == 1
+        // A picture on the ground is a sprite; a script needs an object.
+        let n = e.scene.entities.len()
+        let at = engine.vec3(1.0, 0.0, 2.0)
+        e.drop_goods(.Picture, "walls/brick.png", .None, at)
+        assert e.scene.entities.len() == n + 1 && e.scene.entities[n].name == "brick" && e.scene.entities[n].texture == "walls/brick.png"
+        e.drop_goods(.Script, "Door.js", .None, at)
+        assert e.scene.entities.len() == n + 1
+        e.drop_goods(.Script, "Door.js", .Some(n), at)
+        assert e.scene.entities[n].script == "Door.js"
+        e.move_goods(.Picture, "walls/brick.png", "brick.png")
+        assert e.scene.entities[n].texture == "brick.png" && std.sys.Fs.exists(Goods.Picture.path("brick.png"))?
+        e.browser.kind = .Some(.Picture)
+        e.rename_folder("assets/textures/walls", "Стены")
+        assert goods_of(.Picture) == ["brick.png", "cat.png", "Стены/old/moss.png"]
+    }
+}

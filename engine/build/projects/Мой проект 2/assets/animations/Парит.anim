@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "length": 1.6,
+  "loops": true,
+  "tracks": [
+    {
+      "target": "",
+      "what": "Position",
+      "keys": [
+        {
+          "time": 0,
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 0.8,
+          "value": {
+            "x": 0,
+            "y": 0.18,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 1.6,
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        }
+      ]
+    }
+  ],
+  "calls": []
+}

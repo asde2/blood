@@ -1,0 +1,420 @@
+/// C: what it has and C++ does not. After this its words go the way of C++ in `read_typed.blood`.
+namespace engine
+
+priv struct CReader {
+    all: Vec<Token>
+    out: Vec<Token>
+    /// Items of enums with their enum.
+    items: Vec<(str, str)> = []
+    /// Tables with two sizes.
+    tables: Vec<str> = []
+    /// The names of structs before `typedef`.
+    others: Vec<(str, str)> = []
+    structs: Vec<str> = []
+}
+
+priv fn CReader.at(c: CReader, k: u64) -> str { text_at(c.all, k) }
+
+priv fn CReader.put(mut c: CReader, text: str, line: u64) {
+    for x in text.split(" ") {
+        if x.is_empty() { continue }
+        if is_digit(x.byte(0)) { c.out.push(Token { mark: .Number, text: x.clone(), number: (std.num.parse_f64(x) ?? 0.0).to_f32(), line, whole: true }) } else { c.out.push(Token { mark: if is_letter(x.byte(0)) { .Name } else { .Sign }, text: x.clone(), line }) }
+    }
+}
+
+/// `#define NAME value` of a C or C++ file.
+priv fn defines(text: str) -> Vec<(str, Vec<Token>)> fails { ScriptError } {
+    let out: Vec<(str, Vec<Token>)> = []
+    let line: u64 = 0
+    for row in text.lines() {
+        line += 1
+        let x = row.trim().clone()
+        if !x.starts_with("#define") { continue }
+        let all = tokenize(x[7..x.len()], line, true)?
+        // `#define MAX(a, b)` is not a value.
+        if all.len() < 3 || !(all[0].mark is .Name) || x.contains("${all[0].text}(") { continue }
+        let name = all[0].text.clone()
+        let value: Vec<Token> = []
+        for k in 1..all.len() - 1 { value.push(all[k].clone()) }
+        out.push((name, move value))
+    }
+    out
+}
+
+/// Puts values in the place of their names, also inside other values.
+pub fn defined(text: str, all: Vec<Token>) -> Vec<Token> fails { ScriptError } {
+    let out = all.clone()
+    for _k in 0..5 {
+        let next = defined_once(text, out)?
+        if next.len() == out.len() { break }
+        out = move next
+    }
+    out
+}
+
+priv fn defined_once(text: str, all: Vec<Token>) -> Vec<Token> fails { ScriptError } {
+    let known = defines(text)?
+    if known.is_empty() { return all.clone() }
+    let out: Vec<Token> = []
+    for t in all {
+        let hit = false
+        if t.mark is .Name { for d in known { if d.0 == t.text && !hit {
+            hit = true
+            out.push(Token { mark: .Sign, text: "(", line: t.line })
+            for v in d.1 { out.push(Token { mark: v.mark, text: v.text.clone(), number: v.number, line: t.line, whole: v.whole }) }
+            out.push(Token { mark: .Sign, text: ")", line: t.line })
+        } } }
+        if !hit { out.push(t.clone()) }
+    }
+    out
+}
+
+priv fn is_c_type(w: str) -> bool { is_one_of("int float double char bool long short unsigned signed size_t void GameObject Vector3 Vector2 Color uint8_t int32_t uint32_t", w) }
+
+pub fn c_words(raw: Vec<Token>) -> Vec<Token> fails { ScriptError } {
+    let c = CReader { all: raw.clone(), out: [] }
+    c.shapes()
+    c.lines()?
+    c.out
+}
+
+/// First pass: `typedef`, enums and structs get plain names.
+priv fn CReader.shapes(mut c: CReader) {
+    let count: u64 = 0
+    let k: u64 = 0
+    let next: Vec<Token> = []
+    while k < c.all.len() {
+        let x = c.at(k)
+        let line = c.all[k].line
+        let typedef = x == "typedef"
+        let from = if typedef { k + 1 } else { k }
+        let what = c.at(from)
+        if what == "struct" || what == "enum" || what == "union" {
+            let open = if c.at(from + 1) == "{" { from + 1 } else { from + 2 }
+            if c.at(open) == "{" {
+                let end = closing(c.all, open)
+                let tag = if open == from + 2 { c.at(from + 1) } else { "" }
+                let name = if typedef { c.at(end + 1) } else { tag.clone() }
+                if name.is_empty() {
+                    count += 1
+                    name = "Names$count"
+                }
+                if !tag.is_empty() && tag != name { c.others.push((tag, name.clone())) }
+                if what == "enum" {
+                    for q in open + 1..end { if c.all[q].mark is .Name && (c.at(q - 1) == "{" || c.at(q - 1) == ",") { c.items.push((c.at(q), name.clone())) } }
+                } else { c.structs.push(name.clone()) }
+                next.push(new_word(if what == "enum" { "enum" } else { "struct" }, line))
+                next.push(new_word(name, line))
+                for q in open..end + 1 { next.push(c.all[q].clone()) }
+                next.push(new_sign(";", c.all[end].line))
+                k = end + (if typedef { 3 } else { 2 })
+                continue
+            }
+            if typedef {
+                // `typedef struct Item Item;`
+                if c.at(from + 1) != c.at(from + 2) { c.others.push((c.at(from + 1), c.at(from + 2))) }
+                k = from + 4
+                continue
+            }
+            // `struct Item x`
+            k += 1
+            continue
+        }
+        if typedef {
+            while k < c.all.len() && c.at(k) != ";" { k += 1 }
+            k += 1
+            continue
+        }
+        next.push(c.all[k].clone())
+        k += 1
+    }
+    for t in mut next { if t.mark is .Name { for o in c.others { if o.0 == t.text { t.text = o.1.clone() } } } }
+    c.all = move next
+}
+
+priv fn CReader.is_type(c: CReader, k: u64) -> bool {
+    if k >= c.all.len() || !(c.all[k].mark is .Name) { return false }
+    let x = c.at(k)
+    if is_c_type(x) { return true }
+    for s in c.structs { if s == x { return true } }
+    for i in c.items { if i.1 == x { return true } }
+    false
+}
+
+priv fn CReader.lines(mut c: CReader) fails { ScriptError } {
+    let depth: u64 = 0
+    let k: u64 = 0
+    // Inside the brackets of an enum its items stay as they are.
+    let enum_end: u64 = 0
+    while k < c.all.len() {
+        let x = c.at(k)
+        let line = c.all[k].line
+        let last = if k > 0 { c.at(k - 1) } else { ";" }
+        let begins = last == ";" || last == "{" || last == "}" || k == 0
+        if c.all[k].mark is .Sign {
+            if x == "{" { depth += 1 }
+            if x == "}" { depth -= std.num.min(depth, 1) }
+            if x == "[" && k > 0 && c.tables.contains(last) && c.at(closing(c.all, k) + 1) == "[" {
+                // `grid[1][2]`
+                let end = closing(c.all, k)
+                let second = closing(c.all, end + 1)
+                c.put("[", line)
+                c.piece(k + 1, end)?
+                c.put(",", line)
+                c.piece(end + 2, second)?
+                c.put("]", line)
+                k = second + 1
+                continue
+            }
+            if x == "(" && c.at(k + 2) == ")" && c.structs.contains(c.at(k + 1)) && c.at(k + 3) == "{" {
+                // `(Item){3, "x"}`
+                c.put("new", line)
+                c.out.push(c.all[k + 1].clone())
+                k += 3
+                continue
+            }
+            c.out.push(c.all[k].clone())
+            k += 1
+            continue
+        }
+        if !(c.all[k].mark is .Name) {
+            c.out.push(c.all[k].clone())
+            k += 1
+            continue
+        }
+        if x == "enum" { enum_end = closing(c.all, k + 2) }
+        if x == "void" && last == "(" && c.at(k + 1) == ")" {
+            k += 1
+            continue
+        }
+        if is_one_of("long short unsigned signed", x) && c.is_type(k + 1) {
+            k += 1
+            continue
+        }
+        if begins && (x == "static" || x == "extern" || x == "const" || x == "inline") {
+            if x == "static" && depth > 0 { fail ScriptError { line, text: "static внутри функции пока не поддерживается: заведи переменную снаружи" } }
+            // What stands next begins the line now.
+            let q = k + 1
+            while is_one_of("static extern const inline", c.at(q)) { q += 1 }
+            k = q
+            if c.is_type(k) { k = c.declaration(k, depth, true)? }
+            continue
+        }
+        if (begins || last == "(" || last == ",") && (x == "const" || x == "register") {
+            k += 1
+            if c.is_type(k) { k = c.declaration(k, depth, true)? }
+            continue
+        }
+        if (begins || last == "(" || last == ",") && c.is_type(k) {
+            k = c.declaration(k, depth, false)?
+            continue
+        }
+        if x == "sizeof" && c.at(k + 1) == "(" {
+            // sizeof(list) / sizeof(list[0])
+            let end = closing(c.all, k + 1)
+            if c.at(end + 1) == "/" && c.at(end + 2) == "sizeof" {
+                c.piece(k + 2, end)?
+                c.put(". Length", line)
+                k = closing(c.all, end + 3) + 1
+            } else {
+                c.put("1", line)
+                k = end + 1
+            }
+            continue
+        }
+        if (x == "malloc" || x == "calloc" || x == "realloc") && c.at(k + 1) == "(" {
+            let end = closing(c.all, k + 1)
+            let kind = ""
+            let many: (u64, u64) = (0, 0)
+            for q in k + 2..end { if c.at(q) == "sizeof" {
+                kind = c.at(q + 2)
+                if c.at(q - 1) == "*" || c.at(q - 1) == "," { many = (k + 2, q - 1) } else if c.at(closing(c.all, q + 1) + 1) == "*" { many = (closing(c.all, q + 1) + 2, end) }
+            } }
+            if kind.is_empty() || x == "realloc" { fail ScriptError { line, text: "$x понимаю только так: malloc(sizeof(Item)) или malloc(5 * sizeof(int))" } }
+            c.put("new", line)
+            c.out.push(new_word(kind, line))
+            if many.1 > many.0 {
+                c.put("[", line)
+                c.piece(many.0, many.1)?
+                c.put("]", line)
+            } else { c.put("( )", line) }
+            k = end + 1
+            continue
+        }
+        if (x == "strcpy" || x == "strcat" || x == "sprintf" || x == "strncpy" || x == "snprintf") && begins && c.at(k + 1) == "(" {
+            // Texts are values here.
+            let end = closing(c.all, k + 1)
+            let parts = c.pieces(k + 2, end)
+            if parts.len() < 2 { fail ScriptError { line, text: "у $x не хватает значений" } }
+            c.piece(parts[0].0, parts[0].1)?
+            c.put(if x == "strcat" { "+=" } else { "=" }, line)
+            if x.ends_with("printf") {
+                c.put("strfmt (", line)
+                let shape = if x == "snprintf" { parts[2].0 } else { parts[1].0 }
+                c.piece(shape, end)?
+                c.put(")", line)
+            } else { c.piece(parts[1].0, parts[1].1)? }
+            k = end + 1
+            continue
+        }
+        if k > enum_end || enum_end == 0 {
+            let of = ""
+            for i in c.items { if i.0 == x { of = i.1.clone() } }
+            if !of.is_empty() && last != "." && c.at(k + 1) != "(" {
+                c.out.push(new_word(of, line))
+                c.put(".", line)
+            }
+        }
+        if x.ends_with("f") && c.at(k + 1) == "(" && among(FREE_MATH, x[0..x.len() - 1]) {
+            let short = x[0..x.len() - 1].clone()
+            c.out.push(new_word(short, line))
+            k += 1
+            continue
+        }
+        c.out.push(c.all[k].clone())
+        k += 1
+    }
+}
+
+priv fn CReader.pieces(c: CReader, from: u64, to: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let a = from
+    let k = from
+    while k < to {
+        let x = c.at(k)
+        if c.all[k].mark is .Sign && (x == "(" || x == "[" || x == "{") { k = closing(c.all, k) } else if x == "," && c.all[k].mark is .Sign {
+            out.push((a, k))
+            a = k + 1
+        }
+        k += 1
+    }
+    if to > a { out.push((a, to)) }
+    out
+}
+
+/// Words from..to turned by themselves.
+priv fn CReader.piece(mut c: CReader, from: u64, to: u64) fails { ScriptError } {
+    let part: Vec<Token> = []
+    // Something harmless goes first, so that nothing here begins a line.
+    part.push(new_sign("+", 0))
+    for k in from..to { part.push(c.all[k].clone()) }
+    let inner = CReader { all: move part, out: [], items: c.items.clone(), tables: c.tables.clone(), structs: c.structs.clone() }
+    inner.lines()?
+    for k in 1..inner.out.len() { c.out.push(inner.out[k].clone()) }
+}
+
+/// `Type *name[5] = { ... }`: the type stands at `k`. Answers where to go on.
+priv fn CReader.declaration(mut c: CReader, from: u64, depth: u64, hidden: bool) -> u64 fails { ScriptError } {
+    let k = from
+    while is_one_of("long short unsigned signed", c.at(k)) && c.is_type(k + 1) { k += 1 }
+    let line = c.all[k].line
+    let kind = c.all[k].clone()
+    let q = k + 1
+    let pointer = false
+    while c.at(q) == "*" || c.at(q) == "const" {
+        pointer = true
+        q += 1
+    }
+    let last = if from > 0 { c.at(from - 1) } else { ";" }
+    let begins = last != "(" && last != ","
+    if q >= c.all.len() || !(c.all[q].mark is .Name) {
+        // A cast `(float)x` and the like.
+        c.out.push(move kind)
+        return k + 1
+    }
+    let name = c.all[q].clone()
+    if kind.text == "char" { kind.text = "string" }
+    if depth == 0 && begins && !hidden && c.at(q + 1) != "(" { c.put("public", line) }
+    if depth == 0 && begins && c.at(q + 1) == "(" {
+        c.out.push(move kind)
+        c.out.push(move name)
+        return q + 1
+    }
+    if c.at(q + 1) != "[" {
+        // `int *list` may be many numbers.
+        if pointer && begins && is_one_of("int float double bool", kind.text) { kind.text = "var" }
+        c.out.push(move kind)
+        c.out.push(move name)
+        return q + 1
+    }
+    let end = closing(c.all, q + 1)
+    if kind.text == "string" && !pointer {
+        // `char name[20]` is a text.
+        c.out.push(move kind)
+        c.out.push(move name)
+        return end + 1
+    }
+    let table = c.at(end + 1) == "["
+    let second = if table { closing(c.all, end + 1) } else { end }
+    let of = kind.text.clone()
+    c.out.push(move kind)
+    c.put(if table { "[ , ]" } else { "[ ]" }, line)
+    let known = name.text.clone()
+    c.out.push(move name)
+    if table { c.tables.push(known) }
+    let next = second + 1
+    if !begins { return next }
+    let size: u64 = if end == q + 3 && c.all[q + 2].mark is .Number { c.all[q + 2].number.to_u64() } else { 0 }
+    if c.at(next) == "=" && c.at(next + 1) == "{" {
+        let stop = closing(c.all, next + 1)
+        let parts = c.pieces(next + 2, stop)
+        let zeros = parts.len() == 1 && c.at(parts[0].0) == "0" && c.at(parts[0].0 + 1) == "}"
+        if !zeros && !(size > parts.len()) { return next }
+        if !zeros && !table {
+            // The rest is zeros.
+            c.put("= {", line)
+            c.piece(next + 2, stop)?
+            for _z in parts.len()..std.num.min(size, 2000) { c.put(if of == "bool" { ", false" } else { ", 0" }, line) }
+            c.put("}", line)
+            return stop + 1
+        }
+        next = stop + 1
+    } else if c.at(next) == "=" { return next }
+    c.put("= new", line)
+    c.out.push(new_word(of, line))
+    c.put("[", line)
+    c.piece(q + 2, end)?
+    if table {
+        c.put(",", line)
+        c.piece(end + 2, second)?
+    }
+    c.put("]", line)
+    next
+}
+
+/// Functions every C program has.
+pub fn Game.call_c(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    let n = args.len()
+    if name == "printf" || name == "puts" || name == "strfmt" {
+        if n == 0 { fail wrong(f, "у $name не хватает значений") }
+        let said = if name == "puts" { g.text_of(args[0]) } else { g.percent(.C, as_text(args[0], f)?, args[1..n].to_vec(), f)? }
+        if name == "strfmt" { return .Some(.Text(said)) }
+        while said.ends_with("\n") { said = said[0..said.len() - 1].clone() }
+        g.write_log(said, false)
+        return .Some(.Null)
+    }
+    if name == "strlen" && n == 1 { return .Some(.Number(text_length(as_text(args[0], f)?).to_f32())) }
+    if name == "strcmp" && n == 2 {
+        let a = as_text(args[0], f)?
+        let b = as_text(args[1], f)?
+        return .Some(.Number(if a < b { -1.0 } else if a == b { 0.0 } else { 1.0 }))
+    }
+    if (name == "atoi" || name == "atof" || name == "stoi" || name == "stof") && n == 1 {
+        let v = number_at_start(as_text(args[0], f)?) ?? 0.0
+        return .Some(.Number(if name.ends_with("i") { std.f32.trunc(v) } else { v }))
+    }
+    if name == "rand" && n == 0 { return .Some(.Number(std.f32.floor(g.dice() * 32767.0))) }
+    if name == "srand" || name == "free" { return .Some(.Null) }
+    if (name == "fmin" || name == "fmax") && n == 2 {
+        let a = as_number(args[0], f)?
+        let b = as_number(args[1], f)?
+        return .Some(.Number(if name == "fmin" { std.f32.min(a, b) } else { std.f32.max(a, b) }))
+    }
+    if name == "fmod" && n == 2 {
+        let a = as_number(args[0], f)?
+        let b = as_number(args[1], f)?
+        if b == 0.0 { fail wrong(f, "деление на ноль") }
+        return .Some(.Number(a - std.f32.trunc(a / b) * b))
+    }
+    .None
+}

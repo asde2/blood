@@ -1,0 +1,141 @@
+/// Between a running level and the sockets.
+namespace engine
+
+const NO_NET: str = "В браузере игра по сети не работает"
+
+/// Does what scripts have asked of the network and brings what has come. Call it in every frame
+/// before `update`, also while the game is paused: others must not wait.
+pub fn Game.exchange(mut g: Game, l: Library, input: Input, project: Project, dt: f32) needs { net.Wire } {
+    if !project.online() {
+        g.no_network(l, input, dt)
+        return
+    }
+    g.net.name = project.name.clone()
+    if !g.net.ruled {
+        g.net.rules = project.net.clone()
+        g.net.ruled = true
+    }
+    for w in std.mem.replace(mut g.net.wishes, []) {
+        match w {
+            // A server is open already and stays open.
+            .Host(_) if g.net.dedicated => {}
+            .Leave if g.net.dedicated => {}
+            .Host(port) => {
+                g.net_over("")
+                let wrong = net.host(port)
+                if wrong != 0 {
+                    g.net.note = if wrong == -2 { NO_NET } else { "Порт $port занят: игра уже запущена на этом компьютере?" }
+                    g.net.news.push(("OnDisconnected", .Text(g.net.note.clone())))
+                } else {
+                    g.net_open()
+                    let all = net.addresses()
+                    g.net.address = if all.is_empty() { "127.0.0.1" } else { all[0].clone() }
+                }
+            }
+            .Join(address, port) => {
+                g.net_connecting()
+                let wrong = net.join(address.trim(), port)
+                if wrong != 0 { g.net_over(if wrong == -2 { NO_NET } else { "Нет такого адреса: $address" }) }
+            }
+            .Leave => {
+                net.close()
+                g.net_over("")
+            }
+            .Look(port) => {
+                if !(g.net.mode is .Off) { continue }
+                // Asking in every frame would shout the network down.
+                if g.net.looked <= 0.0 {
+                    net.look(port)
+                    g.net.looked = 1.0
+                }
+            }
+        }
+    }
+    g.net.looked -= dt
+    for x in mut g.net.games { x.age += dt }
+    g.net.games.retain { x => x.age < 4.0 }
+    while net.next() is .Some(e) {
+        match e {
+            .Came(s) => {
+                g.net_came(s)
+                if g.net.mode is .Host {
+                    // The word that opens the way for quick messages.
+                    let word = net.door(s)
+                    if !word.is_empty() {
+                        let p = parcel(SAY_DOOR)
+                        for b in word { p.bytes.push(b) }
+                        let _ = net.send(s, p.bytes)
+                    }
+                }
+            }
+            .Left(s) => {
+                // The last words come before the parting: they say why.
+                for (socket, bytes) in std.mem.replace(mut g.net.inbox, []) { g.hear(l, input, socket, bytes) }
+                g.net_gone(s)
+            }
+            .Said(s, bytes) if bytes.len() == 9 && bytes[0] == SAY_DOOR => { if g.net.mode is .Client { net.knock(bytes[1..9]) } }
+            .Said(s, bytes) => { if g.net.inbox.len() < 20_000 { g.net.inbox.push((s, bytes.clone())) } }
+            .Failed => { if g.net.mode is .Client { g.net_over("Не получилось подключиться") } }
+            .Nearby(address, title) => g.found_game(address, title)
+        }
+    }
+    g.net_read(l, input, dt)
+}
+
+/// The project is for one player: scripts that ask for the network hear why there is none.
+priv fn Game.no_network(mut g: Game, l: Library, input: Input, dt: f32) {
+    let asked = false
+    for w in std.mem.replace(mut g.net.wishes, []) { if w is .Host(_) | .Join(_, _) { asked = true } }
+    if !asked { return }
+    g.net.note = "Мультиплеер выключен. Включи его: Проект, Настройки проекта"
+    g.write_log("Network: мультиплеер выключен. Его включают в настройках проекта", true)
+    g.net.news.push(("OnDisconnected", .Text(g.net.note.clone())))
+    g.net_read(l, input, dt)
+}
+
+/// Sends what is new; after `think`.
+pub fn Game.send_news(mut g: Game, l: Library, dt: f32) needs { net.Wire } {
+    g.net_write(l, dt)
+    let most: i32 = 0
+    for (socket, bytes) in std.mem.replace(mut g.net.outbox, []) {
+        if bytes.is_empty() { net.kick(socket) } else if bytes[0] == SAY_FAST { let _ = net.send_fast(socket, bytes) } else { most = std.num.max(most, net.send(socket, bytes)) }
+    }
+    g.net.waiting = most
+    if g.net.mode is .Host { net.title("${g.net.name}|${g.net.players.len()}|${g.net.title}") }
+}
+
+/// A game in the local network has answered: "name|players".
+pub fn Game.found_game(mut g: Game, address: str, title: str) {
+    let name = title.clone()
+    let players = "1"
+    let called = ""
+    if spot(title, "|") is .Some(at) {
+        name = title[0..at].clone()
+        players = title[at + 1..title.len()].clone()
+        if spot(players, "|") is .Some(next) {
+            called = players[next + 1..players.len()].clone()
+            players = players[0..next].clone()
+        }
+    }
+    if name != g.net.name { return }
+    // The same computer answers twice.
+    if address == "127.0.0.1" { for x in g.net.games { if x.address != address { return } } } else { g.net.games.retain { x => x.address != "127.0.0.1" } }
+    for x in mut g.net.games {
+        if x.address == address {
+            x.age = 0.0
+            x.title = called.clone()
+            x.players = (std.num.parse_f64(players) ?? 1.0).to_f32()
+            return
+        }
+    }
+    g.net.games.push(NearGame { address: address.clone(), name, players: (std.num.parse_f64(players) ?? 1.0).to_f32(), title: called })
+}
+
+test "games nearby are kept by address" {
+    let g = Game.new(Scene.sample())
+    g.net.name = "Танки"
+    g.found_game("192.168.0.5", "Танки|2")
+    g.found_game("192.168.0.5", "Танки|3|Новички")
+    g.found_game("192.168.0.7", "Другая|1")
+    assert g.net.games.len() == 1 && g.net.games[0].players == 3.0 && g.net.games[0].title == "Новички"
+}

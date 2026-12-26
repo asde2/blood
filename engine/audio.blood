@@ -1,0 +1,440 @@
+/// Sounds of the game. A .wav file in assets/sounds replaces a built-in sound of the same name:
+/// jump, land, step, coin, key, door, hurt, stomp, spring, win, lose, click and music.
+namespace engine
+
+pub const SOUND_DIR: str = "assets/sounds"
+const RATE: u32 = 22050
+
+priv struct Extra {
+    name: str
+    id: i32
+}
+
+priv struct Loop {
+    object: u64
+    sound: str
+    voice: i32
+}
+
+pub struct Audio {
+    /// Other .wav files, for Sound.Play.
+    priv extra: Vec<Extra>
+    priv effects: Vec<i32>
+    priv music: i32 = -1
+    /// Sounds of the scene that go round and round.
+    priv loops: Vec<Loop>
+    priv trying: i32 = -1
+    priv slot: i32 = -1
+    priv slot_voice: i32 = -1
+    /// Notes ready to be played by hand: a key and its sample, and samples nobody needs any more.
+    priv tones: Vec<(i32, i32)> = []
+    priv spare: Vec<i32> = []
+    /// Sound.Music: its name, voice and how loud it is now; the one before it fades away.
+    priv tune: str = ""
+    priv tune_voice: i32 = -1
+    priv tune_now: f32 = 0.0
+    priv old_voice: i32 = -1
+    priv old_now: f32 = 0.0
+    pub effect_volume: f32 = 0.7
+    pub music_volume: f32 = 0.4
+    /// Files that could not be used.
+    pub problems: Vec<str>
+}
+
+const NAMES: [str; 12] = ["jump", "land", "step", "coin", "key", "door", "hurt", "stomp", "spring", "win", "lose", "click"]
+
+/// Adds a note gliding between two pitches. `noise` 0 is a soft tone, 1 a hiss.
+priv fn add_note(mut out: Vec<f32>, start: f32, seconds: f32, from: f32, to: f32, loud: f32, noise: f32) {
+    let rate = RATE.to_f32()
+    let first = (start * rate).to_u64()
+    let count = (seconds * rate).to_u64()
+    while out.len() < first + count { out.push(0.0) }
+    let phase: f32 = 0.0
+    let seed: u32 = 12345
+    let hiss: f32 = 0.0
+    for i in 0..count {
+        let t = i.to_f32() / count.to_f32()
+        phase += (from + (to - from) * t) / rate
+        phase -= std.f32.floor(phase)
+        let tone = std.f32.sin(phase * std.f32.TAU) + 0.3 * std.f32.sin(phase * 2.0 * std.f32.TAU)
+        seed = (seed ^ (seed << 13)) & 0xFFFF_FFFF
+        seed = seed ^ (seed >> 17)
+        seed = (seed ^ (seed << 5)) & 0xFFFF_FFFF
+        hiss = hiss * 0.7 + ((seed % 2001).to_f32() / 1000.0 - 1.0) * 0.3
+        let rise = std.f32.min(i.to_f32() / (0.004 * rate), 1.0)
+        let shape = rise * (1.0 - t) * (1.0 - t)
+        out[first + i] += (tone * (1.0 - noise) + hiss * 2.0 * noise) * loud * shape
+    }
+}
+
+priv fn to_samples(wave: Vec<f32>) -> Vec<i16> {
+    let out: Vec<i16> = []
+    for v in wave { out.push((std.f32.clamp(v, -1.0, 1.0) * 30000.0).to_i16()) }
+    out
+}
+
+pub fn built_in(index: u64) -> Vec<i16> {
+    let w: Vec<f32> = []
+    match index {
+        0 => add_note(mut w, 0.0, 0.18, 260.0, 520.0, 0.35, 0.0)
+        1 => add_note(mut w, 0.0, 0.12, 110.0, 60.0, 0.5, 0.4)
+        2 => add_note(mut w, 0.0, 0.06, 120.0, 80.0, 0.18, 0.7)
+        3 => {
+            add_note(mut w, 0.0, 0.10, 988.0, 988.0, 0.30, 0.0)
+            add_note(mut w, 0.07, 0.28, 1319.0, 1319.0, 0.30, 0.0)
+        }
+        4 => {
+            for i in 0..3 { add_note(mut w, i.to_f32() * 0.08, 0.25, 660.0 + i.to_f32() * 220.0, 660.0 + i.to_f32() * 220.0, 0.25, 0.0) }
+        }
+        5 => add_note(mut w, 0.0, 0.7, 70.0, 95.0, 0.5, 0.45)
+        6 => add_note(mut w, 0.0, 0.28, 300.0, 110.0, 0.5, 0.25)
+        7 => add_note(mut w, 0.0, 0.16, 420.0, 120.0, 0.5, 0.3)
+        8 => add_note(mut w, 0.0, 0.32, 180.0, 900.0, 0.35, 0.0)
+        9 => {
+            let tune: [f32; 5] = [523.0, 659.0, 784.0, 1047.0, 1319.0]
+            for i in 0..5 { add_note(mut w, i.to_f32() * 0.13, 0.5, tune[i], tune[i], 0.25, 0.0) }
+        }
+        10 => {
+            let tune: [f32; 4] = [440.0, 370.0, 311.0, 220.0]
+            for i in 0..4 { add_note(mut w, i.to_f32() * 0.2, 0.5, tune[i], tune[i] * 0.97, 0.28, 0.0) }
+        }
+        _ => add_note(mut w, 0.0, 0.05, 700.0, 500.0, 0.25, 0.0)
+    }
+    to_samples(w)
+}
+
+/// A calm loop: four chords, each as a slow arpeggio over a bass note.
+pub fn built_in_music() -> Vec<i16> {
+    let w: Vec<f32> = []
+    let chords: [[f32; 4]; 4] = [
+        [220.0, 261.6, 329.6, 440.0],
+        [174.6, 220.0, 261.6, 349.2],
+        [261.6, 329.6, 392.0, 523.3],
+        [196.0, 246.9, 293.7, 392.0],
+    ]
+    let order: [u64; 8] = [0, 1, 2, 3, 2, 1, 2, 1]
+    for bar in 0..8 {
+        let at = bar.to_f32() * 2.4
+        add_note(mut w, at, 2.4, chords[bar % 4][0] * 0.5, chords[bar % 4][0] * 0.5, 0.22, 0.0)
+        for i in 0..8 {
+            let up: f32 = if bar >= 4 && i % 4 == 3 { 2.0 } else { 1.0 }
+            let f = chords[bar % 4][order[i]] * up
+            // The last notes must end inside the loop.
+            add_note(mut w, at + i.to_f32() * 0.3, if i < 7 { 0.6 } else { 0.3 }, f, f, 0.11, 0.0)
+        }
+    }
+    to_samples(w)
+}
+
+/// Where a sound lies: a name goes without its ending.
+pub fn sound_path(name: str) -> str needs { std.sys.Fs } {
+    for k in 0..3 {
+        let path = "$SOUND_DIR/$name${sound.SOUND_ENDS[k]}"
+        if std.sys.Fs.exists(path) ?? false { return path }
+    }
+    "$SOUND_DIR/$name.wav"
+}
+
+priv fn load_file(name: str, mut problems: Vec<str>) -> Option<i32> needs { sound.Mixer, sound.Decoder, std.sys.Fs } {
+    let path = sound_path(name)
+    let there = std.sys.Fs.exists(path) ?? false
+    if !there { return .None }
+    let clip = try {
+        let bytes = std.sys.Fs.read(path)?
+        sound.read_sound(bytes)?
+    } catch {
+        std.sys.IoError { .. } => sound.Clip { samples: [], channels: 1, rate: 22050 }
+        sound.WavError.NotWav | sound.WavError.Unsupported => sound.Clip { samples: [], channels: 1, rate: 22050 }
+    }
+    if clip.samples.is_empty() {
+        problems.push("Не читается звук $name")
+        return .None
+    }
+    .Some(sound.Mixer.load(clip.samples, clip.channels.to_i32(), clip.rate.to_i32()))
+}
+
+pub fn Audio.create() -> Audio needs { sound.Mixer, sound.Decoder, std.sys.Fs } {
+    let a = Audio { extra: [], effects: [], loops: [], problems: [] }
+    if sound.Mixer.open() == 0 { return a }
+    for i in 0..12 {
+        let id = load_file(NAMES[i], mut a.problems) ?? sound.Mixer.load(built_in(i), 1, RATE.to_i32())
+        a.effects.push(id)
+    }
+    for file in files_in(SOUND_DIR, sound.SOUND_ENDS) {
+        let name = file[0..file.len() - 4].clone()
+        let known = name == "music"
+        for i in 0..12 { known = known || NAMES[i] == name }
+        if known { continue }
+        if load_file(name, mut a.problems) is .Some(id) { a.extra.push(Extra { name, id }) }
+    }
+    a.music = load_file("music", mut a.problems) ?? sound.Mixer.load(built_in_music(), 1, RATE.to_i32())
+    a
+}
+
+/// The sample of a sound by its name.
+priv fn Audio.find(a: Audio, name: str) -> Option<i32> {
+    if a.effects.is_empty() { return .None }
+    if name == "music" { return .Some(a.music) }
+    for i in 0..a.effects.len() {
+        if NAMES[i] == name { return .Some(a.effects[i]) }
+    }
+    for x in a.extra {
+        if x.name == name { return .Some(x.id) }
+    }
+    for x in a.extra { if same_name(x.name, name) { return .Some(x.id) } }
+    .None
+}
+
+/// Loads sounds that came into the folder since the start; answers all names.
+pub fn Audio.look_again(mut a: Audio) -> Vec<str> needs { sound.Mixer, sound.Decoder, std.sys.Fs } {
+    if !a.effects.is_empty() {
+        for file in files_in(SOUND_DIR, sound.SOUND_ENDS) {
+            let name = file[0..file.len() - 4].clone()
+            if a.names().contains(name) { continue }
+            if load_file(name, mut a.problems) is .Some(id) { a.extra.push(Extra { name, id }) }
+        }
+    }
+    a.names()
+}
+
+/// Plays a sound by itself, for listening to it; the one before it stops.
+pub fn Audio.try_out(mut a: Audio, name: str) -> f32 needs { sound.Mixer } {
+    if a.trying >= 0 { sound.Mixer.stop(a.trying) }
+    a.trying = -1
+    if a.find(name) is .Some(id) { a.trying = sound.Mixer.play(id, 0.8, 0) }
+    0.0
+}
+
+/// One place for sounds that are being made: the new one takes the place of the last.
+pub fn Audio.sound_out(mut a: Audio, c: sound.Clip, again: bool, from: u64) -> bool needs { sound.Mixer } {
+    if a.effects.is_empty() || c.samples.is_empty() { return false }
+    a.sound_stop()
+    if a.slot < 0 { a.slot = sound.Mixer.load(c.samples, c.channels.to_i32(), c.rate.to_i32()) } else { sound.Mixer.change(a.slot, c.samples, c.channels.to_i32(), c.rate.to_i32()) }
+    if a.slot < 0 { return false }
+    a.slot_voice = sound.Mixer.play(a.slot, 0.8, if again { 1 } else { 0 })
+    if from > 0 { sound.Mixer.seek(a.slot_voice, from.to_f64()) }
+    true
+}
+
+pub fn Audio.sound_stop(mut a: Audio) needs { sound.Mixer } {
+    if a.slot_voice >= 0 { sound.Mixer.stop(a.slot_voice) }
+    a.slot_voice = -1
+}
+
+/// Whether the note of a key is ready.
+pub fn Audio.has_tone(a: Audio, key: i32) -> bool {
+    for t in a.tones { if t.0 == key { return true } }
+    false
+}
+
+/// Keeps the note of a key to be struck at once.
+pub fn Audio.put_tone(mut a: Audio, key: i32, c: sound.Clip) needs { sound.Mixer } {
+    if a.effects.is_empty() || a.has_tone(key) { return }
+    if c.samples.is_empty() {
+        a.tones.push((key, -1))
+        return
+    }
+    let id = a.spare.pop() catch { NotFound { .. } => -1 }
+    if id >= 0 { sound.Mixer.change(id, c.samples, c.channels.to_i32(), c.rate.to_i32()) } else { id = sound.Mixer.load(c.samples, c.channels.to_i32(), c.rate.to_i32()) }
+    a.tones.push((key, id))
+}
+
+/// Another instrument: the old notes are of no use.
+pub fn Audio.drop_tones(mut a: Audio) {
+    for t in std.mem.replace(mut a.tones, []) { if t.1 >= 0 { a.spare.push(t.1) } }
+}
+
+/// Strikes a key; answers the voice, or -1.
+pub fn Audio.strike(a: Audio, key: i32, loud: f32) -> i32 needs { sound.Mixer } {
+    for t in a.tones { if t.0 == key && t.1 >= 0 { return sound.Mixer.play(t.1, loud, 0) } }
+    -1
+}
+
+/// The frame that is heard now, -1 after the end.
+pub fn Audio.sound_at(mut a: Audio) -> f64 needs { sound.Mixer } {
+    if a.slot_voice < 0 { return -1.0 }
+    let at = sound.Mixer.at(a.slot_voice)
+    if at < 0.0 { a.slot_voice = -1 }
+    at
+}
+
+/// Forgets all sounds and reads them again.
+pub fn Audio.reload(mut a: Audio) needs { sound.Mixer, sound.Decoder, std.sys.Fs } {
+    let effects = a.effect_volume
+    let music = a.music_volume
+    sound.Mixer.close()
+    a = Audio.create()
+    a.effect_volume = effects
+    a.music_volume = music
+}
+
+/// Names a sound object can have: built in, and from assets/sounds.
+pub fn Audio.names(a: Audio) -> Vec<str> {
+    let out: Vec<str> = ["music"]
+    for i in 0..12 { out.push(NAMES[i].clone()) }
+    for x in a.extra { out.push(x.name.clone()) }
+    out
+}
+
+/// How loud something is from a distance.
+pub fn loudness(power: f32, range: f32, distance: f32) -> f32 {
+    if range <= 0.0 { return std.f32.clamp(power, 0.0, 1.0) }
+    let k = std.f32.clamp(1.0 - distance / range, 0.0, 1.0)
+    std.f32.clamp(power * k * k, 0.0, 1.0)
+}
+
+/// Plays the sounds scripts asked for, and the sounds that stand in the level.
+pub fn Audio.hear(mut a: Audio, mut g: Game) needs { sound.Mixer } {
+    let camera = g.camera()
+    let ear = camera.position
+    let flat = g.world.flat
+    sound.Mixer.space(g.scene.reverb, g.scene.reverb_size, 0.4, std.f32.pow(0.02, std.f32.clamp(g.scene.muffle, 0.0, 1.0)))
+    let shouts = std.mem.replace(mut g.shouts, [])
+    for name in g.sounds { shouts.push(Shout { sound: name.clone(), place: ear, power: 1.0, range: 0.0 }) }
+    g.sounds.clear()
+    for s in shouts {
+        if s.sound.is_empty() || a.effects.is_empty() { continue }
+        if a.find(s.sound) is .Some(id) {
+            let v = a.effect_volume * loudness(s.power, s.range, distance_to(g.world.flat, ear, s.place))
+            if v > 0.0 {
+                let voice = sound.Mixer.play(id, v, 0)
+                if voice >= 0 && s.pitch != 1.0 { sound.Mixer.pitch(voice, s.pitch) }
+                if voice >= 0 && s.range > 0.0 {
+                    let (pan, low) = heard_from(camera, flat, s.place, s.range)
+                    sound.Mixer.pan(voice, pan, low)
+                }
+            }
+        } else {
+            let name = s.sound.clone()
+            g.write_log("Нет звука $name (положи $name.wav, .ogg или .mp3 в assets/sounds)", true)
+        }
+    }
+    // Loops: start the new ones, set how loud they are, stop the rest.
+    let kept: Vec<Loop> = []
+    for i in 0..g.scene.entities.len() {
+        if !(g.scene.entities[i].shape is .Speaker) || !g.scene.entities[i].loops || !g.scene.entities[i].visible || g.gone[i] { continue }
+        let .Some(id) = a.find(g.scene.entities[i].sound) else { continue }
+        let v = a.music_volume * loudness(g.scene.entities[i].power, g.scene.entities[i].range, distance_to(g.world.flat, ear, g.world.colliders[i].position))
+        let voice: i32 = -1
+        for l in a.loops {
+            if l.object == i && l.sound == g.scene.entities[i].sound { voice = l.voice }
+        }
+        if voice < 0 { voice = sound.Mixer.play(id, v, 1) } else { sound.Mixer.volume(voice, v) }
+        if voice >= 0 && g.scene.entities[i].range > 0.0 {
+            let (pan, low) = heard_from(camera, flat, g.world.colliders[i].position, g.scene.entities[i].range)
+            sound.Mixer.pan(voice, pan, low)
+        }
+        if voice >= 0 { kept.push(Loop { object: i, sound: g.scene.entities[i].sound.clone(), voice }) }
+    }
+    for l in a.loops {
+        let stays = false
+        for k in kept { stays = stays || k.voice == l.voice }
+        if !stays { sound.Mixer.stop(l.voice) }
+    }
+    a.loops = move kept
+    a.hear_tune(mut g)
+}
+
+/// On which side something is heard, and how dull it is far away.
+pub fn heard_from(c: Camera, flat: bool, place: Vec3, range: f32) -> (f32, f32) {
+    let d = place.sub(c.position)
+    if flat { return (std.f32.clamp(d.x / std.f32.max(c.flat, 1.0), -0.8, 0.8), 1.0) }
+    let long = d.length()
+    if long < 0.01 { return (0.0, 1.0) }
+    let (s, k) = std.f32.sin_cos(c.yaw)
+    // Very near sounds are in both ears.
+    let side = (d.x * k + d.z * s) / long * std.f32.min(long * 0.5, 1.0)
+    (std.f32.clamp(side * 0.8, -0.8, 0.8), std.f32.clamp(1.0 - 0.75 * std.f32.min(long / range, 1.0), 0.1, 1.0))
+}
+
+priv fn Audio.hear_tune(mut a: Audio, mut g: Game) needs { sound.Mixer } {
+    let step = if g.handy.tune_fade <= 0.0 { 1.0 } else { g.handy.real_step / g.handy.tune_fade }
+    if a.tune != g.handy.tune {
+        if a.old_voice >= 0 { sound.Mixer.stop(a.old_voice) }
+        a.old_voice = a.tune_voice
+        a.old_now = a.tune_now
+        a.tune = g.handy.tune.clone()
+        a.tune_voice = -1
+        a.tune_now = 0.0
+        if !a.tune.is_empty() {
+            if a.find(a.tune) is .Some(id) { a.tune_voice = sound.Mixer.play(id, 0.0, 1) } else {
+                let name = a.tune.clone()
+                if !a.effects.is_empty() { g.write_log("Нет музыки $name (положи $name.wav, .ogg или .mp3 в assets/sounds)", true) }
+            }
+        }
+    }
+    if a.old_voice >= 0 {
+        a.old_now -= step
+        if a.old_now <= 0.0 {
+            sound.Mixer.stop(a.old_voice)
+            a.old_voice = -1
+        } else { sound.Mixer.volume(a.old_voice, a.old_now * a.music_volume) }
+    }
+    if a.tune_voice >= 0 {
+        a.tune_now = if a.tune_now < g.handy.tune_power { std.f32.min(a.tune_now + step, g.handy.tune_power) } else { std.f32.max(a.tune_now - step, g.handy.tune_power) }
+        sound.Mixer.volume(a.tune_voice, a.tune_now * a.music_volume)
+    }
+}
+
+/// Nothing of a game is heard any more.
+pub fn Audio.hush(mut a: Audio) needs { sound.Mixer } {
+    a.quiet()
+    if a.tune_voice >= 0 { sound.Mixer.stop(a.tune_voice) }
+    if a.old_voice >= 0 { sound.Mixer.stop(a.old_voice) }
+    a.tune_voice = -1
+    a.old_voice = -1
+    a.tune = ""
+}
+
+priv fn distance_to(flat: bool, ear: Vec3, p: Vec3) -> f32 {
+    let d = p.sub(ear)
+    if flat { d.z = 0.0 }
+    d.length()
+}
+
+/// Stops the sounds of a level that is over or paused.
+pub fn Audio.quiet(mut a: Audio) needs { sound.Mixer } {
+    for l in a.loops { sound.Mixer.stop(l.voice) }
+    a.loops.clear()
+    // Music goes on unheard, so it does not begin again.
+    if a.tune_voice >= 0 { sound.Mixer.volume(a.tune_voice, 0.0) }
+    if a.old_voice >= 0 { sound.Mixer.volume(a.old_voice, 0.0) }
+}
+
+pub fn Audio.set_volumes(mut a: Audio, effects: f32, music: f32) {
+    a.effect_volume = effects
+    a.music_volume = music
+}
+
+pub fn Audio.destroy(_a: Audio) needs { sound.Mixer } { sound.Mixer.close() }
+
+test "built-in sounds are audible and never clipped" {
+    for i in 0..12 {
+        let s = built_in(i)
+        let top: i64 = 0
+        for v in s { top = std.num.max(top, if v < 0 { -v.to_i64() } else { v.to_i64() }) }
+        assert top > 2000 && top < 30000
+        assert s.len() > 500
+    }
+    let m = built_in_music()
+    assert m.len() > 400000
+}
+
+test "sounds fade with distance" {
+    assert loudness(1.0, 10.0, 0.0) == 1.0
+    assert loudness(1.0, 10.0, 5.0) == 0.25
+    assert loudness(1.0, 10.0, 20.0) == 0.0
+    assert loudness(0.5, 0.0, 900.0) == 0.5
+}
+
+test "sounds come from their side" {
+    let c = Camera { position: vec3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0 }
+    let (right, near) = heard_from(c, false, vec3(5.0, 0.0, 0.0), 20.0)
+    let (left, far) = heard_from(c, false, vec3(-18.0, 0.0, -0.1), 20.0)
+    assert right > 0.7 && left < -0.7 && far < near
+    let (ahead, _) = heard_from(c, false, vec3(0.0, 0.0, -5.0), 20.0)
+    assert std.f32.abs(ahead) < 0.01
+    // Turned to the right, the same thing is ahead.
+    let (turned, _) = heard_from(Camera { position: vec3(0.0, 0.0, 0.0), yaw: 1.5708, pitch: 0.0 }, false, vec3(5.0, 0.0, 0.0), 20.0)
+    assert std.f32.abs(turned) < 0.01
+}

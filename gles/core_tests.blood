@@ -1,0 +1,69 @@
+namespace gles
+
+test "enum raw values match GLES constants" {
+    assert Primitive.Triangles.raw() == 0x0004u32
+    assert Primitive.TriangleStrip.raw() == GL_TRIANGLE_STRIP
+    assert ShaderKind.Vertex.raw() == GL_VERTEX_SHADER
+    assert CompareFunc.Less.raw() == GL_LESS
+    assert BlendFactor.SrcAlpha.raw() == GL_SRC_ALPHA
+    assert BlendEquation.Add.raw() == GL_FUNC_ADD
+    assert BufferTarget.Uniform.raw() == GL_UNIFORM_BUFFER
+    assert BufferUsage.DynamicDraw.raw() == GL_DYNAMIC_DRAW
+    assert IndexType.U16.raw() == GL_UNSIGNED_SHORT
+    assert VertexType.Float.raw() == GL_FLOAT
+    assert TextureTarget.CubeMap.raw() == GL_TEXTURE_CUBE_MAP
+    assert CubeFace.PositiveX.target() == GL_TEXTURE_CUBE_MAP_POSITIVE_X
+    assert PixelFormat.Rgba.raw() == GL_RGBA
+    assert PixelType.UInt24_8.raw() == GL_UNSIGNED_INT_24_8
+    assert InternalFormat.Rgba8.raw() == GL_RGBA8
+    assert InternalFormat.Depth24Stencil8.raw() == GL_DEPTH24_STENCIL8
+    assert SamplerFilter.LinearMipmapLinear.raw() == GL_LINEAR_MIPMAP_LINEAR
+    assert SamplerWrap.ClampToEdge.raw() == GL_CLAMP_TO_EDGE
+}
+
+test "attachment and target raw values" {
+    assert FramebufferTarget.Draw.raw() == GL_DRAW_FRAMEBUFFER
+    assert Attachment.Color(0u32).raw() == GL_COLOR_ATTACHMENT0
+    assert Attachment.Color(2u32).raw() == GL_COLOR_ATTACHMENT0 + 2u32
+    assert Attachment.Depth.raw() == GL_DEPTH_ATTACHMENT
+    assert Attachment.DepthStencil.raw() == GL_DEPTH_STENCIL_ATTACHMENT
+    assert QueryTarget.AnySamplesPassed.raw() == GL_ANY_SAMPLES_PASSED
+}
+
+test "framebuffer status mapping" {
+    assert FramebufferStatus.from_raw(GL_FRAMEBUFFER_COMPLETE).is_complete()
+    assert !FramebufferStatus.from_raw(GL_FRAMEBUFFER_UNSUPPORTED).is_complete()
+    let specific = FramebufferStatus.from_raw(GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT)
+    assert specific is .IncompleteAttachment
+    let unknown = FramebufferStatus.from_raw(0x1234u32)
+    match unknown {
+        .Unknown(raw) => assert raw == 0x1234u32,
+        _ => assert false,
+    }
+}
+
+test "fence status mapping" {
+    let signaled = FenceStatus.from_raw(GL_ALREADY_SIGNALED)
+    assert signaled.is_signaled()
+    assert FenceStatus.from_raw(GL_TIMEOUT_EXPIRED) is .TimeoutExpired
+    assert !FenceStatus.from_raw(GL_WAIT_FAILED).is_signaled()
+}
+
+test "GL error names" {
+    assert Error.name(Error { code: GL_INVALID_ENUM }) == "GL_INVALID_ENUM"
+    assert Error.name(Error { code: GL_OUT_OF_MEMORY }) == "GL_OUT_OF_MEMORY"
+    assert Error.name(Error { code: GL_INVALID_INDEX }) == "GL_INVALID_INDEX"
+    assert Error.name(Error { code: 0x9999u32 }) == "GL_UNKNOWN_ERROR"
+}
+
+test "Color and ColorMask helpers" {
+    let c = Color.rgb(0.25, 0.5, 0.75)
+    assert c.r == 0.25
+    assert c.a == 1.0
+    let c2 = Color.rgba(0.1, 0.2, 0.3, 0.4)
+    assert c2.a == 0.4
+    let m = ColorMask.rgb()
+    assert m.r && m.g && m.b && !m.a
+    let flipped = ColorMask.flipped(m)
+    assert !flipped.r && flipped.a
+}

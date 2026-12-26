@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "length": 0.7,
+  "loops": false,
+  "tracks": [
+    {
+      "target": "Крышка",
+      "what": "Rotation",
+      "keys": [
+        {
+          "time": 0,
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 0.5,
+          "value": {
+            "x": -125,
+            "y": 0,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 0.7,
+          "value": {
+            "x": -110,
+            "y": 0,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        }
+      ]
+    },
+    {
+      "target": "Монеты",
+      "what": "Size",
+      "keys": [
+        {
+          "time": 0,
+          "value": {
+            "x": 0.05,
+            "y": 0.05,
+            "z": 0.05
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 0.35,
+          "value": {
+            "x": 0.05,
+            "y": 0.05,
+            "z": 0.05
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 0.7,
+          "value": {
+            "x": 1,
+            "y": 1,
+            "z": 1
+          },
+          "ease": "Smooth",
+          "text": ""
+        }
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "time": 0.1,
+      "method": "Creak"
+    }
+  ]
+}

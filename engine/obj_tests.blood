@@ -1,0 +1,40 @@
+namespace engine
+
+const PYRAMID: str = """
+mtllib some.mtl
+v 0 0 0
+v 4 0 0
+v 4 0 2
+v 0 0 2 1 0 0
+v 2 1 1
+vt 0.25 0.75
+usemtl red
+f 1 2 3 4
+f 1/1 5/1 2/1
+f -1 -2 -3
+"""
+
+test "an obj file becomes a unit-sized mesh with its proportions" {
+    let colors = mtl_colors("newmtl blue\nKd 0 0 1\nnewmtl red\nKd 0.5 0.25 0\n")
+    let s = parse_obj(PYRAMID, colors)?
+    assert s.data.indices.len() == 12
+    assert s.proportions == vec3(1.0, 0.25, 0.5)
+    let far: f32 = 0.0
+    for i in 0..12 {
+        let p = s.data.position(i.to_u32())
+        far = std.f32.max(far, std.f32.max(std.f32.abs(p.x), std.f32.max(std.f32.abs(p.y), std.f32.abs(p.z))))
+    }
+    assert far == 0.5
+    assert s.data.vertices[8] == 0.5
+    assert s.data.vertices[6 * VERTEX_FLOATS + 6] == 0.25
+}
+
+test "broken obj files are refused" {
+    let texts: [str; 4] = ["", "v 1 2", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 9", "v 0 0 0\nv 0 0 0\nv 0 0 0\nf 1 2 3"]
+    for i in 0..4 {
+        let refused = false
+        let _ = parse_obj(texts[i], []) catch { BadObj { .. } => { refused = true
+            ObjShape.missing() } }
+        assert refused
+    }
+}

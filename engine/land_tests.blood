@@ -1,0 +1,161 @@
+namespace engine
+
+priv fn hilly() -> Entity {
+    let e = Entity.fresh("Земля", .Land, vec3(0.0, 0.0, 0.0), false)
+    e.scale = vec3(60.0, 1.0, 60.0)
+    e.land = Land.new(60)
+    e.shape_land(.Hills, 8.0, 1.0, 3.0)
+    e
+}
+
+test "a land is where its picture is" {
+    let e = hilly()
+    let c = e.collider()
+    let d = e.land.mesh_data()
+    assert d.indices.len() == 60 * 60 * 6 && c.half.y >= e.land.reach()
+    // Every point of the mesh lies on the ground of the physics, and rays find it.
+    for i in [70u64, 900, 1811, 3000] {
+        let p = d.position(i.to_u32())
+        let q = vec3(p.x * 60.0, p.y, p.z * 60.0)
+        assert std.f32.abs(c.surface(q).distance) < 0.02
+        let t = c.meets(vec3(q.x, 40.0, q.z), vec3(0.0, -1.0, 0.0)) ?? -1.0
+        assert std.f32.abs(40.0 - t - q.y) < 0.02
+        assert std.f32.abs((e.ground_at(q.x, q.z) ?? 99.0) - q.y) < 0.02
+    }
+    assert e.ground_at(31.0, 0.0) is .None && c.meets(vec3(0.0, 40.0, 0.0), vec3(0.0, 1.0, 0.0)) is .None
+    // Along the ground a ray meets the side of a hill, and the place is on the surface.
+    let from = vec3(-29.0, (e.ground_at(-29.0, 5.0) ?? 0.0) + 0.5, 5.0)
+    if c.meets(from, vec3(1.0, 0.0, 0.0)) is .Some(t) { assert std.f32.abs(c.surface(from.add(vec3(t, 0.0, 0.0))).distance) < 0.05 }
+    assert c.surface(vec3(0.0, -30.0, 0.0)).normal.y == -1.0 && c.surface(vec3(35.0, 0.0, 0.0)).distance >= 4.9
+}
+
+test "balls lie and people walk on a land" {
+    let s = Scene.new()
+    s.entities.push(hilly())
+    for k in 0..6 {
+        let b = thing(if k % 2 == 0 { .Sphere } else { .Cube }, vec3(k.to_f32() * 4.0 - 10.0, 14.0, 3.0), vec3(1.0, 1.0, 1.0), .Dynamic)
+        s.entities.push(move b)
+    }
+    let man = thing(.Cube, vec3(-20.0, 12.0, -20.0), vec3(0.7, 1.8, 0.7), .Walker)
+    s.entities.push(move man)
+    let g = Game.new(move s)
+    for _k in 0..240 { g.update(STAY, 1.0 / 60.0) }
+    for i in 1..7 {
+        let p = g.world.colliders[i].position
+        let y = g.scene.entities[0].ground_at(p.x, p.z) ?? -99.0
+        assert p.y - y > 0.3 && p.y - y < 1.0
+    }
+    // Over hill and dale without falling through or hanging in the air.
+    let far: f32 = 0.0
+    for k in 0..600 {
+        let was = g.world.colliders[7].position
+        g.legs[0].wish = vec3(4.0, 0.0, 3.0)
+        g.update(STAY, 1.0 / 60.0)
+        let p = g.world.colliders[7].position
+        far += p.sub(was).length()
+        if k > 60 && std.f32.abs(p.x) < 28.0 && std.f32.abs(p.z) < 28.0 {
+            let y = g.scene.entities[0].ground_at(p.x, p.z) ?? -99.0
+            assert p.y - y > 0.6 && p.y - y < 1.7
+        }
+    }
+    assert far > 15.0
+}
+
+test "brushes change only what is under them" {
+    let e = Entity.fresh("Земля", .Land, vec3(0.0, 0.0, 0.0), false)
+    e.scale = vec3(64.0, 1.0, 64.0)
+    e.land = Land.new(64)
+    e.dig(.Raise, vec3(10.0, 0.0, 0.0), 5.0, 3.0, 0.0)
+    assert std.f32.abs((e.ground_at(10.0, 0.0) ?? 0.0) - 3.0) < 0.02 && e.ground_at(16.0, 0.0) == .Some(0.0)
+    let top = e.ground_at(10.0, 0.0) ?? 0.0
+    for _k in 0..20 { e.dig(.Smooth, vec3(10.0, 0.0, 0.0), 6.0, 1.0, 0.0) }
+    assert (e.ground_at(10.0, 0.0) ?? 9.0) < top - 0.5
+    for _k in 0..40 { e.dig(.Level, vec3(10.0, 0.0, 0.0), 6.0, 0.5, 2.0) }
+    assert std.f32.abs((e.ground_at(10.0, 0.0) ?? 0.0) - 2.0) < 0.03
+    e.dig(.Lower, vec3(-20.0, 0.0, 0.0), 3.0, 2.0, 0.0)
+    assert (e.ground_at(-20.0, 0.0) ?? 0.0) < -1.9
+    for _k in 0..60 { e.paint_ground(2, vec3(0.0, 0.0, 10.0), 4.0, 0.5) }
+    let i = e.land.at(32, 42)
+    assert e.land.shares(i)[2] > 0.95 && e.land.shares(0) == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    // More squares, the same form.
+    e.land.resample(128)
+    assert e.land.heights.len() == 129 * 129 && std.f32.abs((e.ground_at(10.0, 0.0) ?? 0.0) - 2.0) < 0.1
+    let back = std.json.decode<Entity>(std.json.encode(e))?
+    assert back == e
+    for k in [Relief.Hills, .Mountains, .Island, .Canyon] {
+        e.shape_land(k, 20.0, 1.0, 2.0)
+        assert e.land.reach() > 6.0 && e.land.reach() < 40.0
+        e.paint_itself(14.0)
+    }
+}
+
+test "scripts know and dig the land" {
+    let s = Scene.new()
+    let e = Entity.fresh("Земля", .Land, vec3(0.0, 1.0, 0.0), false)
+    e.script = "t.js"
+    s.entities.push(move e)
+    let l = Library { scripts: [parse_script("t.js", "function Start() { console.log(transform.GetHeight(5, 5)); transform.Dig(new Vector3(5, 0, 5), 4, 2); console.log(Math.round(transform.GetHeight(new Vector3(5, 0, 5)))); transform.PaintGround(Vector3.zero, 3, 2); console.log(transform.GetHeight(900, 0)) }")] }
+    let g = start_game(move s, "a.json", [], l)
+    g.think(l, Input.none(), 0.02)
+    // The first line says that there is no camera.
+    assert g.log.len() == 4 && g.log[1].text == "1" && g.log[2].text == "-1" && g.log[3].text == "null"
+    assert g.world.colliders[0].surface(vec3(5.0, 0.0, 5.0)).distance > 0.5 && g.scene.entities[0].land.shares(g.scene.entities[0].land.at(64, 64))[1] > 0.9
+}
+
+test "a land takes grounds of its own" {
+    let e = Entity.fresh("Земля", .Land, vec3(0.0, 0.0, 0.0), false)
+    e.scale = vec3(64.0, 1.0, 64.0)
+    e.land = Land.new(64)
+    assert e.land.shader() == "@land/0000"
+    assert e.land.add_ground("mine.png", GroundLook { tile: 0.5, normal: "mine_n.png" }) == .Some(4) && e.land.add_ground("b.png", GroundLook {}) == .Some(5)
+    assert e.land.add_ground("c.png", GroundLook {}) is .None && e.land.shader() == "@land/000010" && e.land.has_room()
+    for _k in 0..60 { e.paint_ground(5, vec3(0.0, 0.0, 10.0), 4.0, 0.5) }
+    for _k in 0..60 { e.paint_ground(4, vec3(-20.0, 0.0, -20.0), 4.0, 0.5) }
+    let i = e.land.at(32, 42)
+    assert e.land.shares(i)[5] > 0.95 && e.ground_kind(vec3(0.0, 0.0, 10.0)) == .Some(5) && e.ground_kind(vec3(-20.0, 9.0, -20.0)) == .Some(4) && e.ground_kind(vec3(90.0, 0.0, 0.0)) is .None
+    // The shares reach the picture card where the shader looks for them.
+    let d = e.land.mesh_data()
+    assert d.vertices[i * 12 + 7] < 0.05 && d.vertices[12 + 7] == 1.0
+    assert std.json.decode<Entity>(std.json.encode(e))? == e
+    e.land.resample(128)
+    assert e.ground_kind(vec3(0.0, 0.0, 10.0)) == .Some(5)
+    // Without the fifth the sixth moves up, and its place falls to the first.
+    e.land.drop_ground(4)
+    assert e.land.grounds.len() == 5 && e.land.grounds[4] == "b.png" && e.land.looks.len() == 5
+    assert e.ground_kind(vec3(0.0, 0.0, 10.0)) == .Some(4) && e.ground_kind(vec3(-20.0, 0.0, -20.0)) == .Some(0)
+    e.land.drop_ground(4)
+    assert e.land.more.is_empty() && e.land.shares(e.land.at(64, 84))[0] == 1.0
+    while e.land.grounds.len() > 1 { e.land.drop_ground(0) }
+    e.land.drop_ground(0)
+    e.paint_itself(5.0)
+    assert e.land.grounds == ["snow.png"] && e.land.shares(0)[0] == 1.0 && e.land.shader() == "@land/0"
+    // A normal map more than fits is left out.
+    let many = Land.new(8)
+    let _ = many.add_ground("e.png", GroundLook {})
+    let _ = many.add_ground("f.png", GroundLook {})
+    for k in 0..3 { many.looks[k].normal = "n.png" }
+    assert many.shader() == "@land/110000" && !many.has_room()
+}
+
+test "an old land keeps its look" {
+    let l = std.json.decode<Land>("{\"side\":2,\"heights\":[0,0,0,0,0,0,0,0,0],\"paint\":[0,0,0,0,0,0,0,0,0],\"grounds\":[\"a.png\",\"b.png\"],\"tile\":0.7}")?
+    l.mend()
+    assert l.grounds == ["a.png", "b.png", "", ""] && l.looks.len() == 4 && l.looks[0].tile == 0.7 && l.looks[0].relief == 0.0 && l.looks[3].shine == 0.3
+    let s = parse_shader(land_text(l.shader()))
+    assert s.has_surface && s.knobs.len() == 24
+    for k in s.knobs { assert k.name.starts_with("bend") || l.knobs().len() == 24 }
+}
+
+test "scripts change the grounds" {
+    let s = Scene.new()
+    let e = Entity.fresh("Земля", .Land, vec3(0.0, 0.0, 0.0), false)
+    e.script = "t.js"
+    s.entities.push(move e)
+    let l = Library { scripts: [parse_script("t.js", "function Start() { transform.SetGround(5, 'road.png', 0.5); transform.SetGround(1, 'moss.png'); transform.PaintGround(Vector3.zero, 3, 5); console.log(transform.GetGround(Vector3.zero), transform.GetGround(new Vector3(20, 0, 20)), transform.GetGround(new Vector3(9000, 0, 0))); transform.SetGround(8, 'x.png') }")] }
+    let g = start_game(move s, "a.json", [], l)
+    g.think(l, Input.none(), 0.02)
+    assert g.scene.entities[0].land.grounds == ["moss.png", "dirt.png", "rock.png", "snow.png", "road.png"] && g.scene.entities[0].land.looks[4].tile == 0.5
+    let text = ""
+    for x in g.log { text = "$text${x.text}|" }
+    assert text.contains("5 1 null|") && text.contains("Можно от 1 до 6")
+}

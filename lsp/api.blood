@@ -1,0 +1,85 @@
+/// Everything scripts can use, for hints and for the reference page of the documentation.
+namespace lsp
+
+/// Words after `KeyCode.`
+pub const KEY_WORDS: str = "Space LeftShift LeftControl LeftAlt Tab Return Backspace Delete Insert Home End CapsLock Escape LeftArrow RightArrow UpArrow DownArrow A B C D E F G H I J K L M N O P Q R S T U V W X Y Z Alpha0 Alpha1 Alpha2 Alpha3 Alpha4 Alpha5 Alpha6 Alpha7 Alpha8 Alpha9"
+
+/// Names of the keys as texts.
+pub const KEY_TEXTS: str = "space,left shift,left ctrl,left alt,tab,return,backspace,delete,insert,home,end,caps lock,escape,left,right,up,down,w,a,s,d,e,q,r,f,1,2,3,4"
+
+pub struct Param {
+    pub text: str
+    pub doc: str
+}
+
+pub struct Entry {
+    pub owner: str
+    pub name: str
+    /// The type of the value or of the answer.
+    pub gives: str
+    pub signature: str
+    pub doc: str
+    pub call: bool
+    pub params: Vec<Param>
+    pub changes: bool
+}
+
+/// A type in the words of JavaScript.
+pub fn type_word(kind: str) -> str {
+    if kind.ends_with("[]") { return "${type_word(kind[0..kind.len() - 2].clone())}[]" }
+    if kind == "int" || kind == "float" || kind == "double" { return "number" }
+    if kind == "bool" { return "boolean" }
+    if kind == "object" { return "any" }
+    if kind.starts_with("#") { return kind[1..kind.len()].clone() }
+    kind.clone()
+}
+
+/// Reads one line of `engine.COMMANDS`.
+priv fn entry(line: str) -> Option<Entry> {
+    let part = line.split("|")
+    if part.len() < 3 { return .None }
+    let signature = part[1].clone()
+    let changes = signature.starts_with("*")
+    if changes { signature = signature[1..signature.len()].clone() }
+    let open = engine.spot(signature, "(")
+    let head = if open is .Some(at) { signature[0..at].clone() } else { signature.clone() }
+    let words = head.split(" ")
+    let name = words[words.len() - 1].clone()
+    let e = Entry {
+        owner: part[0].clone(), name, gives: if words.len() > 1 { words[0].clone() } else { "" }
+        signature, doc: part[2].clone(), call: !(open is .None), params: [], changes
+    }
+    if open is .Some(at) {
+        let inside = e.signature[at + 1..e.signature.len() - 1].clone()
+        if !inside.is_empty() {
+            for p in inside.split(", ") {
+                let words2 = p.split(" ")
+                let key = words2[words2.len() - 1].clone()
+                let doc = ""
+                if part.len() > 3 { for d in part[3].split(";") { if d.starts_with("$key=") { doc = d[key.len() + 1..d.len()].clone() } } }
+                let maybe = if doc.contains("можно не писать") { "?" } else { "" }
+                e.params.push(Param { text: "$key$maybe: ${type_word(words2[0].clone())}", doc })
+            }
+        }
+    }
+    let list = ""
+    for p in e.params { list = if list.is_empty() { p.text.clone() } else { "$list, ${p.text}" } }
+    let gives = type_word(e.gives)
+    e.signature = if e.owner == "word" { e.signature.clone() } else if e.call { "${e.name}($list): $gives" } else { "${e.name}: $gives" }
+    .Some(e)
+}
+
+pub fn read_api() -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for line in engine.COMMANDS.lines() { if entry(line) is .Some(e) { out.push(e) } }
+    out
+}
+
+test "the list of commands is well formed" {
+    let all = read_api()
+    assert all.len() > 200
+    for e in all {
+        assert !e.name.is_empty() && !e.doc.is_empty()
+        for p in e.params { assert !p.doc.is_empty() || p.text == e.signature }
+    }
+}

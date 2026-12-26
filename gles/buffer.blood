@@ -1,0 +1,229 @@
+/// Buffers, vertex arrays and draw calls.
+namespace gles
+
+@derive(Copy, Eq, Show)
+pub struct Buffer {
+    priv id: u32
+}
+
+pub fn Buffer.create() -> Buffer needs { Gles } {
+    let ids: [u32; 1] = [0u32]
+    Gles.gen_buffers(1i32, mut ids)
+    Buffer { id: ids[0] }
+}
+
+pub fn Buffer.id(b: Buffer) -> u32 {
+    b.id
+}
+
+pub fn Buffer.bind(b: Buffer, target: BufferTarget) needs { Gles } {
+    Gles.bind_buffer(target.raw(), b.id)
+}
+
+pub fn Buffer.unbind(target: BufferTarget) needs { Gles } {
+    Gles.bind_buffer(target.raw(), 0u32)
+}
+
+pub fn Buffer.destroy(b: Buffer) needs { Gles } {
+    let ids: [u32; 1] = [b.id]
+    Gles.delete_buffers(1i32, ids)
+}
+
+/// Allocate bytes in a buffer without uploading data.
+pub fn Buffer.allocate(b: Buffer, target: BufferTarget, size_bytes: u64, usage: BufferUsage) needs { Gles } {
+    Buffer.bind(b, target)
+    Gles.buffer_data(target.raw(), size_bytes.to_i64(), .None, usage.raw())
+}
+
+/// Binds this buffer to an indexed target (e.g. a uniform block point).
+pub fn Buffer.bind_base(b: Buffer, target: BufferTarget, index: u32) needs { Gles } {
+    Gles.bind_buffer_base(target.raw(), index, b.id)
+}
+
+/// Binds a byte range of this buffer to an indexed target.
+pub fn Buffer.bind_range(
+    b: Buffer,
+    target: BufferTarget,
+    index: u32,
+    offset_bytes: u64,
+    size_bytes: u64,
+) needs { Gles } {
+    Gles.bind_buffer_range(target.raw(), index, b.id, offset_bytes.to_i64(), size_bytes.to_i64())
+}
+
+pub fn Buffer.upload_bytes(b: Buffer, target: BufferTarget, data: [u8], usage: BufferUsage) needs { Gles } {
+    Buffer.bind(b, target)
+    Gles.buffer_data(target.raw(), data.len().to_i64(), .Some(data), usage.raw())
+}
+
+pub fn Buffer.upload_f32(b: Buffer, target: BufferTarget, data: [f32], usage: BufferUsage) needs { Gles, Shim } {
+    Buffer.bind(b, target)
+    Shim.buffer_data_f32(target.raw(), data.len().to_i64() * 4i64, data, usage.raw())
+}
+
+pub fn Buffer.upload_u16(b: Buffer, target: BufferTarget, data: [u16], usage: BufferUsage) needs { Gles, Shim } {
+    Buffer.bind(b, target)
+    Shim.buffer_data_u16(target.raw(), data.len().to_i64() * 2i64, data, usage.raw())
+}
+
+pub fn Buffer.upload_u32(b: Buffer, target: BufferTarget, data: [u32], usage: BufferUsage) needs { Gles, Shim } {
+    Buffer.bind(b, target)
+    Shim.buffer_data_u32(target.raw(), data.len().to_i64() * 4i64, data, usage.raw())
+}
+
+pub fn Buffer.upload_i16(b: Buffer, target: BufferTarget, data: [i16], usage: BufferUsage) needs { Gles, Shim } {
+    Buffer.bind(b, target)
+    Shim.buffer_data_i16(target.raw(), data.len().to_i64() * 2i64, data, usage.raw())
+}
+
+pub fn Buffer.upload_i32(b: Buffer, target: BufferTarget, data: [i32], usage: BufferUsage) needs { Gles, Shim } {
+    Buffer.bind(b, target)
+    Shim.buffer_data_i32(target.raw(), data.len().to_i64() * 4i64, data, usage.raw())
+}
+
+pub fn Buffer.update_bytes(b: Buffer, target: BufferTarget, offset_bytes: u64, data: [u8]) needs { Gles } {
+    Buffer.bind(b, target)
+    Gles.buffer_sub_data(target.raw(), offset_bytes.to_i64(), data.len().to_i64(), .Some(data))
+}
+
+pub fn Buffer.update_f32(b: Buffer, target: BufferTarget, offset_bytes: u64, data: [f32]) needs { Gles, Shim } {
+    Buffer.bind(b, target)
+    Shim.buffer_sub_data_f32(
+        target.raw(),
+        offset_bytes.to_i64(),
+        data.len().to_i64() * 4i64,
+        data,
+    )
+}
+
+pub fn Buffer.update_u16(b: Buffer, target: BufferTarget, offset_bytes: u64, data: [u16]) needs { Gles, Shim } {
+    Buffer.bind(b, target)
+    Shim.buffer_sub_data_u16(
+        target.raw(),
+        offset_bytes.to_i64(),
+        data.len().to_i64() * 2i64,
+        data,
+    )
+}
+
+pub fn Buffer.update_u32(b: Buffer, target: BufferTarget, offset_bytes: u64, data: [u32]) needs { Gles, Shim } {
+    Buffer.bind(b, target)
+    Shim.buffer_sub_data_u32(
+        target.raw(),
+        offset_bytes.to_i64(),
+        data.len().to_i64() * 4i64,
+        data,
+    )
+}
+
+// --- Vertex arrays ---------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub struct VertexArray {
+    priv id: u32
+}
+
+pub fn VertexArray.create() -> VertexArray needs { Gles } {
+    let ids: [u32; 1] = [0u32]
+    Gles.gen_vertex_arrays(1i32, mut ids)
+    VertexArray { id: ids[0] }
+}
+
+pub fn VertexArray.id(va: VertexArray) -> u32 {
+    va.id
+}
+
+pub fn VertexArray.bind(va: VertexArray) needs { Gles } {
+    Gles.bind_vertex_array(va.id)
+}
+
+pub fn VertexArray.unbind() needs { Gles } {
+    Gles.bind_vertex_array(0u32)
+}
+
+pub fn VertexArray.destroy(va: VertexArray) needs { Gles } {
+    let ids: [u32; 1] = [va.id]
+    Gles.delete_vertex_arrays(1i32, ids)
+}
+
+pub fn VertexArray.enable_attribute(va: VertexArray, index: u32) needs { Gles } {
+    VertexArray.bind(va)
+    Gles.enable_vertex_attrib_array(index)
+}
+
+pub fn VertexArray.disable_attribute(va: VertexArray, index: u32) needs { Gles } {
+    VertexArray.bind(va)
+    Gles.disable_vertex_attrib_array(index)
+}
+
+pub fn VertexArray.attribute(
+    va: VertexArray,
+    index: u32,
+    size: i32,
+    kind: VertexType,
+    normalized: bool,
+    stride: i32,
+    offset: u64,
+) needs { Gles } {
+    VertexArray.bind(va)
+    Gles.enable_vertex_attrib_array(index)
+    let norm: u8 = if normalized { 1u8 } else { 0u8 }
+    Gles.vertex_attrib_pointer(index, size, kind.raw(), norm, stride, offset)
+}
+
+pub fn VertexArray.attribute_integer(
+    va: VertexArray,
+    index: u32,
+    size: i32,
+    kind: VertexType,
+    stride: i32,
+    offset: u64,
+) needs { Gles } {
+    VertexArray.bind(va)
+    Gles.enable_vertex_attrib_array(index)
+    Gles.vertex_attrib_i_pointer(index, size, kind.raw(), stride, offset)
+}
+
+pub fn VertexArray.instancing(va: VertexArray, index: u32, divisor: u32) needs { Gles } {
+    VertexArray.bind(va)
+    Gles.vertex_attrib_divisor(index, divisor)
+}
+
+// --- Draw calls ------------------------------------------------------------
+
+pub fn draw_arrays(mode: Primitive, first: i32, count: i32) needs { Gles } {
+    Gles.draw_arrays(mode.raw(), first, count)
+}
+
+pub fn draw_arrays_instanced(mode: Primitive, first: i32, count: i32, instances: i32) needs { Gles } {
+    Gles.draw_arrays_instanced(mode.raw(), first, count, instances)
+}
+
+pub fn draw_elements(
+    mode: Primitive,
+    count: i32,
+    index_type: IndexType,
+    offset_bytes: u64,
+) needs { Gles } {
+    Gles.draw_elements(mode.raw(), count, index_type.raw(), offset_bytes)
+}
+
+pub fn draw_elements_instanced(
+    mode: Primitive,
+    count: i32,
+    index_type: IndexType,
+    offset_bytes: u64,
+    instances: i32,
+) needs { Gles } {
+    Gles.draw_elements_instanced(mode.raw(), count, index_type.raw(), offset_bytes, instances)
+}
+
+pub fn draw_elements_base_vertex(
+    mode: Primitive,
+    count: i32,
+    index_type: IndexType,
+    offset_bytes: u64,
+    base_vertex: i32,
+) needs { Gles } {
+    Gles.draw_elements_base_vertex(mode.raw(), count, index_type.raw(), offset_bytes, base_vertex)
+}

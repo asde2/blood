@@ -1,0 +1,105 @@
+namespace editor
+
+priv fn three_cubes() -> Editor {
+    let e = Editor.new(engine.Scene.new())
+    for i in 0..3 {
+        e.add(.Cube)
+        e.scene.entities[i].position = engine.vec3(i.to_f32() * 2.0, 0.0, 0.0)
+    }
+    e
+}
+
+test "grouping, moving together, and ungrouping" {
+    let e = three_cubes()
+    e.selected = .Some(0)
+    e.choose_more(1)
+    assert e.chosen().len() == 2
+    e.group()
+    assert e.scene.entities.len() == 4
+    assert e.scene.entities[0].parent == 3 && e.scene.entities[1].parent == 3 && e.scene.entities[2].parent == -1
+    assert e.scene.entities[3].position == engine.vec3(1.0, 0.0, 0.0)
+    let was = e.scene.entities[3].pose()
+    e.scene.entities[3].position = engine.vec3(1.0, 5.0, 0.0)
+    e.spread(3, was)
+    assert e.scene.entities[0].position == engine.vec3(0.0, 5.0, 0.0)
+    assert e.scene.entities[2].position.y == 0.0
+    // The view gives the group first, then what was clicked.
+    e.choose_none()
+    assert e.group_first(0) == 3
+    e.selected = .Some(3)
+    assert e.group_first(0) == 0
+    e.duplicate()
+    assert e.scene.entities.len() == 7
+    assert e.scene.children(e.selected ?? 0).len() == 2
+    e.undo()
+    e.selected = .Some(3)
+    e.also = []
+    e.ungroup()
+    assert e.scene.entities[0].parent == -1
+    for x in e.scene.entities { assert x.parent != 3 || x.shape is .Cube }
+}
+
+test "several move together and are deleted together" {
+    let e = three_cubes()
+    e.choose_all()
+    let was = e.scene.entities[0].pose()
+    e.scene.entities[0].position = engine.vec3(0.0, 0.0, 3.0)
+    e.spread(0, was)
+    assert e.scene.entities[2].position == engine.vec3(4.0, 0.0, 3.0)
+    e.delete()
+    assert e.scene.entities.is_empty()
+}
+
+test "copies go to another scene with their parts" {
+    let e = three_cubes()
+    e.choose_all()
+    e.group()
+    e.take_copy()
+    e.scene = engine.Scene.new()
+    e.choose_none()
+    e.paste()
+    assert e.scene.entities.len() == 4
+    assert e.scene.entities[1].parent == 0
+}
+
+test "moving into a group and out of it" {
+    let e = three_cubes()
+    e.selected = .Some(0)
+    e.move_under(.Some(1))
+    assert e.scene.entities[0].parent == 1
+    e.selected = .Some(1)
+    e.move_under(.Some(0))
+    assert e.scene.entities[1].parent == -1
+    e.selected = .Some(0)
+    e.move_under(.None)
+    assert e.scene.entities[0].parent == -1
+}
+
+test "an animation is made, changed, undone and renamed" {
+    provide { std.sys.MemFs } {
+        let e = three_cubes()
+        e.selected = .Some(1)
+        e.move_under(.Some(0))
+        e.selected = .Some(0)
+        e.toggle_desk()
+        e.desk.owner = .Some(0)
+        e.new_clip()
+        assert e.scene.entities[0].clip == "Анимация 1"
+        e.desk.time = 0.5
+        e.tool = .Rotate
+        let now = e.scene.entities[1].pose()
+        now.axes = engine.turn_axes(engine.vec3(0.0, 0.0, 90.0))
+        e.key_from_pose(1, now)
+        assert e.desk.clip.tracks.len() == 1
+        let v = e.desk.clip.tracks[0].value(0.5)
+        assert std.f32.abs(v.z - 90.0) < 0.01
+        assert e.desk.clip.tracks[0].value(0.0).z == 0.0
+        // The scene keeps its own pose, only the preview turns.
+        assert e.scene.entities[1].rotation.z == 0.0
+        assert std.f32.abs(e.posed().entities[1].rotation.z - 90.0) < 0.01
+        e.desk.clip.save("Анимация 1")?
+        let read = engine.load_clip("Анимация 1") ?? engine.Clip {}
+        assert read == e.desk.clip
+        assert engine.clip_names() == ["Анимация 1"]
+    }
+}

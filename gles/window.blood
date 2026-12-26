@@ -1,0 +1,547 @@
+/// Native Win32 window + input state, and the C shim service declaration.
+namespace gles
+
+/// Win32 window shim implemented in `win32_window.c`.
+pub extern service Win {
+    pub fn window_create(title: [u8], width: u32, height: u32, resizable: u32) -> u64 = "gles_window_create";
+    pub fn window_hwnd(handle: u64) -> u64 = "gles_window_hwnd";
+    pub fn window_width(handle: u64) -> i32 = "gles_window_width";
+    pub fn window_height(handle: u64) -> i32 = "gles_window_height";
+    pub fn window_poll(handle: u64) -> i32 = "gles_window_poll";
+    pub fn window_request_close(handle: u64) = "gles_window_request_close";
+    pub fn window_take_resized(handle: u64) -> i32 = "gles_window_take_resized";
+    pub fn window_focused(handle: u64) -> i32 = "gles_window_focused";
+    pub fn window_key_down(handle: u64, vk: i32) -> i32 = "gles_window_key_down";
+    pub fn window_mouse_x(handle: u64) -> i32 = "gles_window_mouse_x";
+    pub fn window_mouse_y(handle: u64) -> i32 = "gles_window_mouse_y";
+    pub fn window_mouse_down(handle: u64, button: i32) -> i32 = "gles_window_mouse_down";
+    pub fn window_take_wheel(handle: u64) -> i32 = "gles_window_take_wheel";
+    pub fn window_take_char(handle: u64) -> i32 = "gles_window_take_char";
+    pub fn window_refresh_rate(handle: u64) -> i32 = "gles_window_refresh_rate";
+    pub fn window_minimized(handle: u64) -> i32 = "gles_window_minimized";
+    pub fn window_fullscreen(handle: u64, on: i32) = "gles_window_fullscreen";
+    pub fn window_center(handle: u64) = "gles_window_center";
+    pub fn window_resize(handle: u64, width: i32, height: i32) = "gles_window_resize";
+    pub fn window_icon(handle: u64, rgba: [u8]) = "gles_window_icon";
+    pub fn exe_icon(path: [u8], rgba: [u8]) -> i32 = "gles_exe_icon";
+    pub fn rest(microseconds: i64) = "gles_rest";
+    pub fn drop_console() = "gles_drop_console";
+    pub fn complain(title: [u8], text: [u8]) = "gles_complain";
+    pub fn window_accept_files(handle: u64, on: i32) = "gles_window_accept_files";
+    pub fn window_take_file(handle: u64, @ptr mut out: [u8], cap: u64) -> u64 = "gles_window_take_file";
+    pub fn pad_state(mut buttons: u32, mut lx: f32, mut ly: f32, mut rx: f32, mut ry: f32, mut lt: f32, mut rt: f32) -> i32 = "gles_pad_state";
+    pub fn pad_at(which: i32, mut buttons: u32, mut lx: f32, mut ly: f32, mut rx: f32, mut ry: f32, mut lt: f32, mut rt: f32) -> i32 = "gles_pad_at";
+    pub fn pad_buzz(power: f32) = "gles_pad_buzz";
+    pub fn on_deck() -> i32 = "gles_on_deck";
+    pub fn has_program(path: [u8]) -> i32 = "gles_has_program";
+    pub fn open_with(program: [u8], path: [u8], folder: [u8]) -> i32 = "gles_open_with";
+    pub fn full_path(path: [u8], @ptr mut out: [u8], cap: u64) -> u64 = "gles_full_path";
+    pub fn choose_program(@ptr mut out: [u8], cap: u64) -> u64 = "gles_choose_program";
+    pub fn choose_files(@ptr mut out: [u8], cap: u64) -> u64 = "gles_choose_files";
+    pub fn local_clock() -> i64 = "gles_local_clock";
+    pub fn open_link(link: [u8]) -> i32 = "gles_open_link";
+    pub fn keyboard(on: i32) = "gles_keyboard";
+    pub fn user_language(@ptr mut out: [u8], cap: u64) -> u64 = "gles_user_language";
+    pub fn run_start(words: [u8], folder: [u8]) -> i32 = "gles_run_start";
+    pub fn run_state(mut code: i32) -> i64 = "gles_run_state";
+    pub fn run_take(@ptr mut out: [u8], cap: u64) -> u64 = "gles_run_take";
+    pub fn native_display() -> u64 = "gles_native_display";
+    pub fn native_visual() -> i32 = "gles_native_visual";
+    pub fn bring_vulkan() -> i32 = "gles_bring_vulkan";
+    pub fn fast_adapter(mut high: i32, mut low: i32) -> i32 = "gles_fast_adapter";
+    pub fn enter_folder(path: [u8]) -> i32 = "gles_enter_folder";
+    pub fn open_external(path: [u8], text: i32) -> i32 = "gles_open_external";
+    pub fn window_capture_mouse(handle: u64, on: i32) = "gles_window_capture_mouse";
+    pub fn window_mouse_delta(handle: u64, mut dx: i32, mut dy: i32) = "gles_window_mouse_delta";
+    pub fn window_set_title(handle: u64, title: [u8]) = "gles_window_set_title";
+    pub fn window_destroy(handle: u64) = "gles_window_destroy";
+}
+
+/// C glue exported by `gl_shim.c` (logs, names, reflection, typed uploads).
+pub extern service Shim {
+    pub fn up_start(kind: i32, w: i32, h: i32, bw: i32, bh: i32, @ptr mut out: [u32]) -> i32 = "gles_up_start";
+    pub fn up_run(jx: f32, jy: f32, ms: f32, fresh: i32, near: f32, far: f32, fov: f32) -> i32 = "gles_up_run";
+    pub fn up_stop() = "gles_up_stop";
+    pub fn up_close() = "gles_up_close";
+    pub fn up_note(@ptr mut out: [u8], cap: i32) -> i32 = "gles_up_note";
+    pub fn shader_source(shader: u32, source: [u8]) = "gles_shader_source";
+    pub fn shader_log(shader: u32, @ptr mut out: [u8], cap: u64) -> u64 = "gles_shader_log";
+    pub fn program_log(program: u32, @ptr mut out: [u8], cap: u64) -> u64 = "gles_program_log";
+    pub fn uniform_location(program: u32, name: [u8]) -> i32 = "gles_get_uniform_location";
+    pub fn attrib_location(program: u32, name: [u8]) -> i32 = "gles_get_attrib_location";
+    pub fn uniform_block_index(program: u32, name: [u8]) -> u32 = "gles_get_uniform_block_index";
+    pub fn bind_attrib_location(program: u32, index: u32, name: [u8]) = "gles_bind_attrib_location";
+    pub fn active_uniform(
+        program: u32,
+        index: u32,
+        mut size: i32,
+        mut kind: u32,
+        @ptr mut name: [u8],
+        cap: u64,
+    ) -> i32 = "gles_active_uniform";
+    pub fn active_attrib(
+        program: u32,
+        index: u32,
+        mut size: i32,
+        mut kind: u32,
+        @ptr mut name: [u8],
+        cap: u64,
+    ) -> i32 = "gles_active_attrib";
+    pub fn info_string(name: u32, @ptr mut out: [u8], cap: u64) -> u64 = "gles_info_string";
+    pub fn info_string_i(name: u32, index: u32, @ptr mut out: [u8], cap: u64) -> u64 = "gles_info_string_i";
+    pub fn extension_count() -> u64 = "gles_extension_count";
+    pub fn has_extension(name: [u8]) -> u32 = "gles_has_extension";
+
+    pub fn buffer_data_f32(target: u32, size: i64, @ptr data: [f32], usage: u32) = "gles_buffer_data_f32";
+    pub fn buffer_data_u16(target: u32, size: i64, @ptr data: [u16], usage: u32) = "gles_buffer_data_u16";
+    pub fn buffer_data_u32(target: u32, size: i64, @ptr data: [u32], usage: u32) = "gles_buffer_data_u32";
+    pub fn buffer_data_i16(target: u32, size: i64, @ptr data: [i16], usage: u32) = "gles_buffer_data_i16";
+    pub fn buffer_data_i32(target: u32, size: i64, @ptr data: [i32], usage: u32) = "gles_buffer_data_i32";
+
+    pub fn buffer_sub_data_f32(target: u32, offset: i64, size: i64, @ptr data: [f32]) = "gles_buffer_sub_data_f32";
+    pub fn buffer_sub_data_u16(target: u32, offset: i64, size: i64, @ptr data: [u16]) = "gles_buffer_sub_data_u16";
+    pub fn buffer_sub_data_u32(target: u32, offset: i64, size: i64, @ptr data: [u32]) = "gles_buffer_sub_data_u32";
+    pub fn buffer_sub_data_i16(target: u32, offset: i64, size: i64, @ptr data: [i16]) = "gles_buffer_sub_data_i16";
+    pub fn buffer_sub_data_i32(target: u32, offset: i64, size: i64, @ptr data: [i32]) = "gles_buffer_sub_data_i32";
+
+    pub fn tex_image2d_f32(
+        target: u32,
+        level: i32,
+        internalformat: i32,
+        width: i32,
+        height: i32,
+        border: i32,
+        format: u32,
+        pixel_type: u32,
+        @ptr pixels: [f32],
+    ) = "gles_tex_image_2d_f32";
+    pub fn tex_sub_image2d_f32(
+        target: u32,
+        level: i32,
+        xoffset: i32,
+        yoffset: i32,
+        width: i32,
+        height: i32,
+        format: u32,
+        pixel_type: u32,
+        @ptr pixels: [f32],
+    ) = "gles_tex_sub_image_2d_f32";
+    pub fn tex_image3d_f32(
+        target: u32,
+        level: i32,
+        internalformat: i32,
+        width: i32,
+        height: i32,
+        depth: i32,
+        border: i32,
+        format: u32,
+        pixel_type: u32,
+        @ptr pixels: [f32],
+    ) = "gles_tex_image_3d_f32";
+    pub fn tex_sub_image3d_f32(
+        target: u32,
+        level: i32,
+        xoffset: i32,
+        yoffset: i32,
+        zoffset: i32,
+        width: i32,
+        height: i32,
+        depth: i32,
+        format: u32,
+        pixel_type: u32,
+        @ptr pixels: [f32],
+    ) = "gles_tex_sub_image_3d_f32";
+
+    pub fn read_pixels_u8(
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        format: u32,
+        pixel_type: u32,
+        @ptr mut pixels: [u8],
+    ) = "gles_read_pixels_u8";
+    pub fn read_pixels_f32(
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        format: u32,
+        @ptr mut pixels: [f32],
+    ) = "gles_read_pixels_f32";
+}
+
+// --- Window ----------------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub enum WindowError {
+    CreateFailed,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Window {
+    priv handle: u64
+}
+
+pub fn Window.open(title: str, width: u32, height: u32) -> Window needs { Win } fails { WindowError } {
+    Window.open_with(title, width, height, true)?
+}
+
+pub fn Window.open_with(
+    title: str,
+    width: u32,
+    height: u32,
+    resizable: bool,
+) -> Window needs { Win } fails { WindowError } {
+    let flag: u32 = if resizable { 1u32 } else { 0u32 }
+    let handle = Win.window_create(title, width, height, flag)
+    if (handle == 0u64) {
+        fail WindowError.CreateFailed
+    }
+    Window { handle }
+}
+
+pub fn Window.hwnd(w: Window) -> u64 needs { Win } {
+    Win.window_hwnd(w.handle)
+}
+
+pub fn Window.width(w: Window) -> i32 needs { Win } {
+    Win.window_width(w.handle)
+}
+
+pub fn Window.height(w: Window) -> i32 needs { Win } {
+    Win.window_height(w.handle)
+}
+
+/// Pumps pending Win32 messages (non-blocking). Returns `true` while open.
+pub fn Window.poll(w: Window) -> bool needs { Win } {
+    Win.window_poll(w.handle) != 0i32
+}
+
+pub fn Window.request_close(w: Window) needs { Win } {
+    Win.window_request_close(w.handle)
+}
+
+/// True once if the client area changed size since the previous call.
+pub fn Window.take_resized(w: Window) -> bool needs { Win } {
+    Win.window_take_resized(w.handle) != 0i32
+}
+
+pub fn Window.focused(w: Window) -> bool needs { Win } {
+    Win.window_focused(w.handle) != 0i32
+}
+
+pub fn Window.key_down(w: Window, key: Key) -> bool needs { Win } {
+    Win.window_key_down(w.handle, key.vk) != 0i32
+}
+
+pub fn Window.mouse_down(w: Window, button: MouseButton) -> bool needs { Win } {
+    Win.window_mouse_down(w.handle, button.index()) != 0i32
+}
+
+pub fn Window.mouse_x(w: Window) -> i32 needs { Win } {
+    Win.window_mouse_x(w.handle)
+}
+
+pub fn Window.mouse_y(w: Window) -> i32 needs { Win } {
+    Win.window_mouse_y(w.handle)
+}
+
+/// Scroll wheel delta accumulated since the last call (1 = one notch).
+pub fn Window.take_wheel(w: Window) -> i32 needs { Win } {
+    Win.window_take_wheel(w.handle)
+}
+
+/// The next typed character as UTF-16, or 0.
+pub fn Window.take_char(w: Window) -> i32 needs { Win } { Win.window_take_char(w.handle) }
+
+/// How many pictures its monitor shows in a second; 0 when unknown.
+pub fn Window.refresh_rate(w: Window) -> i32 needs { Win } { Win.window_refresh_rate(w.handle) }
+
+pub fn Window.minimized(w: Window) -> bool needs { Win } { Win.window_minimized(w.handle) != 0i32 }
+
+/// Covers the whole screen, or puts the window back.
+pub fn Window.fullscreen(w: Window, on: bool) needs { Win } { Win.window_fullscreen(w.handle, if on { 1i32 } else { 0i32 }) }
+
+/// Gives the picture inside the window a size.
+pub fn Window.resize(w: Window, width: i32, height: i32) needs { Win } { Win.window_resize(w.handle, width, height) }
+
+/// Puts the window into the middle of the screen.
+pub fn Window.center(w: Window) needs { Win } { Win.window_center(w.handle) }
+
+/// Widths of the pictures in an icon. Their pixels follow each other, four bytes each.
+pub const ICON_SIZES: [u64; 6] = [16, 32, 48, 64, 128, 256]
+
+pub fn Window.set_icon(w: Window, rgba: [u8]) needs { Win } { Win.window_icon(w.handle, rgba) }
+
+/// Writes an icon into an .exe file.
+pub fn set_exe_icon(path: str, rgba: [u8]) -> bool needs { Win } { Win.exe_icon(path, rgba) != 0i32 }
+
+/// Closes the console that Windows opens for a program started with the mouse.
+pub fn drop_console() needs { Win } { Win.drop_console() }
+
+/// Shows why a program cannot go on.
+pub fn complain(title: str, text: str) needs { Win } { Win.complain(title, text) }
+
+/// Sleeps for some microseconds.
+pub fn rest(microseconds: i64) needs { Win } { Win.rest(microseconds) }
+
+/// Whether a program exists; the path may contain %VARIABLES%.
+pub fn has_program(path: str) -> bool needs { Win } { Win.has_program(path) != 0i32 }
+
+/// A path from the root of its disk.
+pub fn full_path(path: str) -> str needs { Win } {
+    let out: [u8; 4096] = [0u8; 4096]
+    let n = Win.full_path(path, mut out, 4096u64)
+    let b = std.bytes.Bytes.new()
+    for i in 0..n { b.push_byte(out[i]) }
+    b.to_str() ?? ""
+}
+
+/// Opens a file in a certain program, together with a folder; the folder can be empty.
+pub fn open_with(program: str, path: str, folder: str) -> bool needs { Win } { Win.open_with(program, path, folder) != 0i32 }
+
+/// Asks the person for a program; empty when nothing was chosen.
+pub fn choose_program() -> str needs { Win } {
+    let out: [u8; 4096] = [0u8; 4096]
+    let n = Win.choose_program(mut out, 4096u64)
+    let b = std.bytes.Bytes.new()
+    for i in 0..n { b.push_byte(out[i]) }
+    b.to_str() ?? ""
+}
+
+/// Opens a page in the browser of the person.
+pub fn open_link(link: str) -> bool needs { Win } {
+    if !link.starts_with("https://") && !link.starts_with("http://") { return false }
+    Win.open_link(link) != 0i32
+}
+
+/// Whether a field waits for letters: phones show their keyboard then.
+pub fn show_keyboard(on: bool) needs { Win } { Win.keyboard(if on { 1i32 } else { 0i32 }) }
+
+/// The language of the computer, as in `ru-RU`.
+pub fn user_language() -> str needs { Win } {
+    let out: [u8; 64] = [0u8; 64]
+    let n = Win.user_language(mut out, 64u64)
+    let b = std.bytes.Bytes.new()
+    for i in 0..n { b.push_byte(out[i]) }
+    b.to_str() ?? ""
+}
+
+/// Seconds since 1970 by the clock on the wall.
+pub fn local_clock() -> i64 needs { Win } { Win.local_clock() }
+
+/// Starts a program without a window: its name, then its arguments. One at a time; the answer comes from `run_answer`.
+pub fn run_program(words: Vec<str>, folder: str) -> bool needs { Win } {
+    let b = std.bytes.Bytes.new()
+    for k in 0..words.len() {
+        if k > 0 { b.push_byte(31) }
+        b.push_str(words[k])
+    }
+    Win.run_start(b.view_of(), std.bytes.of_str(folder)) != 0
+}
+
+/// The exit code and the text of the program once it is done.
+pub fn run_answer() -> Option<(i32, str)> needs { Win } {
+    let code: i32 = 0
+    let n = Win.run_state(mut code)
+    if n < 0 { return .None }
+    let space: Vec<u8> = []
+    for _k in 0..n + 1 { space.push(0) }
+    let got = Win.run_take(mut space, n.to_u64())
+    space.truncate(got)
+    let b = std.bytes.Bytes.new()
+    for x in space { if x != 13 { b.push_byte(x) } }
+    .Some((code, b.to_str() ?? "(ответ не читается)"))
+}
+
+/// Asks the person for files; an empty list when nothing was chosen.
+pub fn choose_files() -> Vec<str> needs { Win } {
+    let space: Vec<u8> = Vec.with_capacity(65536)
+    for _k in 0..65536 { space.push(0) }
+    let n = Win.choose_files(mut space, 65536u64)
+    let b = std.bytes.Bytes.new()
+    for i in 0..n { b.push_byte(space[i]) }
+    let out: Vec<str> = []
+    for line in (b.to_str() ?? "").split("\n") { if !line.is_empty() { out.push(line.clone()) } }
+    out
+}
+
+/// Makes a folder the current one, so relative paths start there.
+pub fn enter_folder(path: str) -> bool needs { Win } { Win.enter_folder(path) != 0i32 }
+
+/// Opens a file for editing in its usual program or Notepad.
+pub fn edit_file(path: str) -> bool needs { Win } { Win.open_external(path, 1i32) != 0i32 }
+
+/// Shows a folder in Explorer.
+pub fn open_folder(path: str) -> bool needs { Win } { Win.open_external(path, 0i32) != 0i32 }
+
+/// Hides the cursor and holds it in the window so the mouse can turn a camera.
+pub fn Window.capture_mouse(w: Window, on: bool) needs { Win } {
+    Win.window_capture_mouse(w.handle, if on { 1i32 } else { 0i32 })
+}
+
+/// Mouse movement in pixels since the last call; zero unless captured.
+/// Lets files be dropped on the window.
+pub fn Window.accept_files(w: Window) needs { Win } { Win.window_accept_files(w.handle, 1i32) }
+
+/// The full path of the next file dropped on the window, or an empty text.
+pub fn Window.take_file(w: Window) -> str needs { Win } {
+    let out: [u8; 4096] = [0u8; 4096]
+    let n = Win.window_take_file(w.handle, mut out, 4096u64)
+    let b = std.bytes.Bytes.new()
+    for i in 0..n { b.push_byte(out[i]) }
+    b.to_str() ?? ""
+}
+
+/// A gamepad in this moment.
+@derive(Copy)
+pub struct Pad {
+    pub on: bool = false
+    pub buttons: u32 = 0
+    pub lx: f32 = 0.0
+    pub ly: f32 = 0.0
+    pub rx: f32 = 0.0
+    pub ry: f32 = 0.0
+    pub lt: f32 = 0.0
+    pub rt: f32 = 0.0
+}
+
+pub fn read_pad() -> Pad needs { Win } {
+    let p = Pad {}
+    let there = Win.pad_state(mut p.buttons, mut p.lx, mut p.ly, mut p.rx, mut p.ry, mut p.lt, mut p.rt)
+    p.on = there != 0i32
+    p
+}
+
+/// One of up to four gamepads, from 0.
+pub fn read_pad_at(which: i32) -> Pad needs { Win } {
+    let p = Pad {}
+    let there = Win.pad_at(which, mut p.buttons, mut p.lx, mut p.ly, mut p.rx, mut p.ry, mut p.lt, mut p.rt)
+    p.on = there != 0i32
+    p
+}
+
+/// Whether the program runs on a Steam Deck.
+pub fn on_steam_deck() -> bool needs { Win } { Win.on_deck() != 0i32 }
+
+/// How strongly the gamepad trembles, from 0 to 1.
+pub fn buzz_pad(power: f32) needs { Win } { Win.pad_buzz(power) }
+
+pub fn Window.mouse_delta(w: Window) -> (i32, i32) needs { Win } {
+    let dx: i32 = 0i32
+    let dy: i32 = 0i32
+    Win.window_mouse_delta(w.handle, mut dx, mut dy)
+    (dx, dy)
+}
+
+pub fn Window.set_title(w: Window, title: str) needs { Win } {
+    Win.window_set_title(w.handle, title)
+}
+
+pub fn Window.destroy(w: Window) needs { Win } {
+    Win.window_destroy(w.handle)
+}
+
+// --- Keyboard / mouse ------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub struct Key {
+    priv vk: i32
+}
+
+pub fn Key.from_vk(vk: i32) -> Key {
+    Key { vk }
+}
+
+pub fn Key.vk(k: Key) -> i32 {
+    k.vk
+}
+
+pub const KEY_ESCAPE: Key = Key { vk: 0x1Bi32 }
+pub const KEY_ENTER: Key = Key { vk: 0x0Di32 }
+pub const KEY_TAB: Key = Key { vk: 0x09i32 }
+pub const KEY_BACKSPACE: Key = Key { vk: 0x08i32 }
+pub const KEY_SPACE: Key = Key { vk: 0x20i32 }
+pub const KEY_SHIFT: Key = Key { vk: 0x10i32 }
+pub const KEY_CONTROL: Key = Key { vk: 0x11i32 }
+pub const KEY_ALT: Key = Key { vk: 0x12i32 }
+pub const KEY_LEFT: Key = Key { vk: 0x25i32 }
+pub const KEY_UP: Key = Key { vk: 0x26i32 }
+pub const KEY_RIGHT: Key = Key { vk: 0x27i32 }
+pub const KEY_DOWN: Key = Key { vk: 0x28i32 }
+pub const KEY_HOME: Key = Key { vk: 0x24i32 }
+pub const KEY_END: Key = Key { vk: 0x23i32 }
+pub const KEY_PAGE_UP: Key = Key { vk: 0x21i32 }
+pub const KEY_PAGE_DOWN: Key = Key { vk: 0x22i32 }
+pub const KEY_INSERT: Key = Key { vk: 0x2Di32 }
+pub const KEY_DELETE: Key = Key { vk: 0x2Ei32 }
+
+/// Any key by its number in Windows.
+pub fn key_of(vk: i32) -> Key { Key { vk } }
+
+pub const KEY_A: Key = Key { vk: 0x41i32 }
+pub const KEY_B: Key = Key { vk: 0x42i32 }
+pub const KEY_C: Key = Key { vk: 0x43i32 }
+pub const KEY_D: Key = Key { vk: 0x44i32 }
+pub const KEY_E: Key = Key { vk: 0x45i32 }
+pub const KEY_F: Key = Key { vk: 0x46i32 }
+pub const KEY_G: Key = Key { vk: 0x47i32 }
+pub const KEY_H: Key = Key { vk: 0x48i32 }
+pub const KEY_I: Key = Key { vk: 0x49i32 }
+pub const KEY_J: Key = Key { vk: 0x4Ai32 }
+pub const KEY_K: Key = Key { vk: 0x4Bi32 }
+pub const KEY_L: Key = Key { vk: 0x4Ci32 }
+pub const KEY_M: Key = Key { vk: 0x4Di32 }
+pub const KEY_N: Key = Key { vk: 0x4Ei32 }
+pub const KEY_O: Key = Key { vk: 0x4Fi32 }
+pub const KEY_P: Key = Key { vk: 0x50i32 }
+pub const KEY_Q: Key = Key { vk: 0x51i32 }
+pub const KEY_R: Key = Key { vk: 0x52i32 }
+pub const KEY_S: Key = Key { vk: 0x53i32 }
+pub const KEY_T: Key = Key { vk: 0x54i32 }
+pub const KEY_U: Key = Key { vk: 0x55i32 }
+pub const KEY_V: Key = Key { vk: 0x56i32 }
+pub const KEY_W: Key = Key { vk: 0x57i32 }
+pub const KEY_X: Key = Key { vk: 0x58i32 }
+pub const KEY_Y: Key = Key { vk: 0x59i32 }
+pub const KEY_Z: Key = Key { vk: 0x5Ai32 }
+
+pub const KEY_0: Key = Key { vk: 0x30i32 }
+pub const KEY_1: Key = Key { vk: 0x31i32 }
+pub const KEY_2: Key = Key { vk: 0x32i32 }
+pub const KEY_3: Key = Key { vk: 0x33i32 }
+pub const KEY_4: Key = Key { vk: 0x34i32 }
+pub const KEY_5: Key = Key { vk: 0x35i32 }
+pub const KEY_6: Key = Key { vk: 0x36i32 }
+pub const KEY_7: Key = Key { vk: 0x37i32 }
+pub const KEY_8: Key = Key { vk: 0x38i32 }
+pub const KEY_9: Key = Key { vk: 0x39i32 }
+
+pub const KEY_F1: Key = Key { vk: 0x70i32 }
+pub const KEY_F2: Key = Key { vk: 0x71i32 }
+pub const KEY_F3: Key = Key { vk: 0x72i32 }
+pub const KEY_F4: Key = Key { vk: 0x73i32 }
+pub const KEY_F5: Key = Key { vk: 0x74i32 }
+pub const KEY_F6: Key = Key { vk: 0x75i32 }
+pub const KEY_F7: Key = Key { vk: 0x76i32 }
+pub const KEY_F8: Key = Key { vk: 0x77i32 }
+pub const KEY_F9: Key = Key { vk: 0x78i32 }
+pub const KEY_F10: Key = Key { vk: 0x79i32 }
+pub const KEY_F11: Key = Key { vk: 0x7Ai32 }
+pub const KEY_F12: Key = Key { vk: 0x7Bi32 }
+
+@derive(Copy, Eq, Show)
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
+pub fn MouseButton.index(b: MouseButton) -> i32 {
+    match b {
+        .Left => 0i32,
+        .Right => 1i32,
+        .Middle => 2i32,
+    }
+}

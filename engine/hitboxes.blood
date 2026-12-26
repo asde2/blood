@@ -1,0 +1,233 @@
+/// Hitboxes: a body that differs from the look, and named zones such as «Голова» or «Меч».
+///
+/// The body is what other things bump into. Zones never push anything: rays and scripts feel them.
+/// All sizes are parts of the object, so they grow together with it.
+namespace engine
+
+@derive(Eq, Show, std.Json)
+pub struct HitBox {
+    pub name: str = "Хитбокс"
+    /// `Cube`, `Sphere` or `Cylinder`.
+    pub kind: Shape = .Cube
+    pub shift: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub size: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// Turned against the object, in degrees.
+    pub turn: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub on: bool = true
+    /// Rays meet it. Off for swords and other things that only strike.
+    pub rays: bool = true
+}
+
+priv fn times(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x * b.x, a.y * b.y, a.z * b.z) }
+
+/// The object as big as its hitbox: for drawing it, for its handles and for its collider.
+pub fn Entity.box_entity(e: Entity, h: HitBox) -> Entity {
+    let plain = e.clone()
+    plain.own_body = false
+    let full = plain.collider().half.scale(2.0)
+    let o = e.orientation()
+    let s = times(h.shift, full)
+    let out = Entity.new(h.name, h.kind, e.position.add(o.axis(0).scale(s.x)).add(o.axis(1).scale(s.y)).add(o.axis(2).scale(s.z)))
+    out.rotation = e.rotation
+    if h.turn.dot(h.turn) > 0.0 {
+        out.rotation = h.turn
+        let t = o.mul(out.orientation())
+        out.rotation = angles_of([t.axis(0), t.axis(1), t.axis(2)])
+    }
+    out.scale = sane_scale(times(h.size, full))
+    out
+}
+
+/// Takes the place and size of `b` back into the hitbox.
+pub fn Entity.box_back(e: Entity, mut h: HitBox, b: Entity) {
+    let plain = e.clone()
+    plain.own_body = false
+    let full = plain.collider().half.scale(2.0)
+    let o = e.orientation()
+    let d = b.position.sub(e.position)
+    let x = std.f32.max(full.x, 0.0001)
+    let y = std.f32.max(full.y, 0.0001)
+    let z = std.f32.max(full.z, 0.0001)
+    h.shift = vec3(d.dot(o.axis(0)) / x, d.dot(o.axis(1)) / y, d.dot(o.axis(2)) / z)
+    h.size = vec3(b.scale.x / x, b.scale.y / y, b.scale.z / z)
+    // The turn against the object: its axes seen from the object.
+    let t = b.orientation()
+    let near = vec3(0.0, 0.0, 0.0)
+    let axes: [Vec3; 3] = [near; 3]
+    let same = true
+    for k in 0..3 {
+        let a = t.axis(k)
+        axes[k] = vec3(a.dot(o.axis(0)), a.dot(o.axis(1)), a.dot(o.axis(2)))
+        same = same && a.dot(o.axis(k)) > 0.99999
+    }
+    h.turn = if same { near } else { angles_of(axes) }
+}
+
+/// Angles in degrees for `Entity.rotation`.
+pub fn angles_of(axes: [Vec3; 3]) -> Vec3 {
+    let a = angles(axes)
+    // Without the noise of rounding.
+    vec3(tidy(a.x), tidy(a.y), tidy(a.z))
+}
+
+priv fn tidy(x: f32) -> f32 { std.f32.round(x * 1000.0) / 1000.0 }
+
+/// Gives every zone an invisible child before a level starts.
+pub fn Scene.add_zones(mut s: Scene) {
+    for i in 0..s.entities.len() {
+        for h in s.entities[i].zones.clone() {
+            let z = s.entities[i].box_entity(h)
+            z.tag = s.entities[i].tag.clone()
+            z.body = .Ghost
+            z.block = true
+            z.zone = h.name.clone()
+            z.visible = h.on
+            z.zone_rays = h.rays
+            z.parent = i.to_i32()
+            s.entities.push(move z)
+        }
+    }
+}
+
+/// Head, body and legs of a figure that stands upright.
+pub fn figure_zones() -> Vec<HitBox> {
+    [
+        HitBox { name: "Голова", kind: .Sphere, shift: vec3(0.0, 0.39, 0.0), size: vec3(0.5, 0.24, 0.5) },
+        HitBox { name: "Тело", shift: vec3(0.0, 0.08, 0.0), size: vec3(0.8, 0.40, 0.6) },
+        HitBox { name: "Ноги", shift: vec3(0.0, -0.31, 0.0), size: vec3(0.7, 0.38, 0.55) },
+    ]
+}
+
+/// Whether a zone is switched on and its object is there.
+priv fn Game.zone_works(g: Game, z: u64) -> bool { !g.gone[z] && g.scene.entities[z].visible && !g.scene.entities[z].zone.is_empty() }
+
+/// The working zones of an object.
+pub fn Game.zones_of(g: Game, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if g.scene.entities[i].zones.is_empty() { return out }
+    for k in g.kids[i] { if g.zone_works(k) { out.push(k) } }
+    out
+}
+
+/// What the zone `z` touches: pairs of an object and its zone, if it has zones.
+pub fn Game.zone_touches(g: Game, z: u64) -> Vec<(u64, Option<u64>)> {
+    let out: Vec<(u64, Option<u64>)> = []
+    if !g.zone_works(z) { return out }
+    let own = g.real(z)
+    for near in g.world.near(g.world.colliders[z].position, g.world.colliders[z].radius() + 0.1) {
+        let k = near.to_u64()
+        if k == z || g.gone[k] || g.scene.entities[k].shape.is_device() || g.scene.entities[k].shape is .Tiles { continue }
+        let who = g.real(k)
+        if who == own || g.belongs(who, own) || g.belongs(own, who) { continue }
+        let is_zone = !g.scene.entities[k].zone.is_empty()
+        if is_zone { if !g.scene.entities[k].visible { continue } } else if !g.zones_of(k).is_empty() { continue }
+        if g.touch(z, k) { out.push((who, if is_zone { .Some(k) } else { .None })) }
+    }
+    out
+}
+
+/// Calls `OnHitboxEnter` and `OnHitboxExit` for the zones of an object.
+pub fn Game.feel_zones(mut g: Game, l: Library, m: u64, input: Input) {
+    let i = g.minds[m].object
+    if g.gone[i] || g.scene.entities[i].zones.is_empty() { return }
+    let s = g.minds[m].script
+    if l.scripts[s].method("OnHitboxEnter") is .None && l.scripts[s].method("OnHitboxExit") is .None { return }
+    let now: Vec<(u64, u64, Option<u64>)> = []
+    for z in g.zones_of(i) { for (who, k) in g.zone_touches(z) { now.push((z, who, k)) } }
+    let before = std.mem.replace(mut g.minds[m].zones, now.clone())
+    for t in now { if !before.contains(t) { g.zone_event(l, m, input, "OnHitboxEnter", t) } }
+    for t in before { if !now.contains(t) && !g.gone[t.1] { g.zone_event(l, m, input, "OnHitboxExit", t) } }
+}
+
+priv fn Game.zone_event(mut g: Game, l: Library, m: u64, input: Input, name: str, t: (u64, u64, Option<u64>)) {
+    let other = if t.2 is .Some(k) { g.scene.entities[k].zone.clone() } else { "" }
+    let v = g.map_of([
+        ("hitbox", .Text(g.scene.entities[t.0].zone.clone())), ("gameObject", .Object(t.1)), ("transform", .Object(t.1)), ("otherHitbox", .Text(other)),
+        ("point", .Vector(g.world.colliders[t.0].middle())),
+    ])
+    g.call_with(l, m, input, name, [v])
+}
+
+/// `SetHitbox`, `HitboxTouches`, `HitboxPosition` of an object.
+pub fn Game.call_hitbox(mut g: Game, i: u64, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if args.is_empty() || args.len() > 2 { fail wrong(f, "нужно имя хитбокса: $name(\"Голова\")") }
+    let which = as_text(args[0], f)?
+    let found: Vec<u64> = []
+    for k in g.kids[i] { if !g.gone[k] && g.scene.entities[k].zone == which { found.push(k) } }
+    if found.is_empty() {
+        let who = g.scene.entities[i].name.clone()
+        fail wrong(f, "у «$who» нет хитбокса «$which»")
+    }
+    if name == "SetHitbox" {
+        if args.len() != 2 { fail wrong(f, "нужно включить или выключить: SetHitbox(\"$which\", true)") }
+        let on = as_flag(args[1], f)?
+        for k in found { g.scene.entities[k].visible = on }
+        return .Null
+    }
+    if name == "HitboxPosition" { return .Vector(g.world.colliders[found[0]].middle()) }
+    let tag = if args.len() == 2 { as_text(args[1], f)? } else { "" }
+    let who: Vec<u64> = []
+    for k in found { for (o, _z) in g.zone_touches(k) { if !who.contains(o) && (tag.is_empty() || g.scene.entities[o].tag == tag) { who.push(o) } } }
+    let items: Vec<Value> = []
+    for o in who { items.push(.Object(o)) }
+    g.loose_list(move items, false)
+}
+
+/// The edges that show a collider, as pairs of points.
+pub fn Collider.wires(c: Collider) -> Vec<(Vec3, Vec3)> {
+    let out: Vec<(Vec3, Vec3)> = []
+    if !c.parts.is_empty() {
+        for f in c.parts {
+            let one = Collider { shape: f.shape, half: f.half, position: c.position.add(c.to_world(f.shift)), axes: [c.to_world(f.axes[0]), c.to_world(f.axes[1]), c.to_world(f.axes[2])] }
+            for w in one.wires() { out.push(w) }
+        }
+        return out
+    }
+    let m = c.middle()
+    let h = c.half
+    let round = c.shape is .Sphere | .Cylinder | .Cone
+    if !round {
+        for a in [-1.0f32, 1.0] {
+            for b in [-1.0f32, 1.0] {
+                out.push((m.add(c.to_world(vec3(-h.x, a * h.y, b * h.z))), m.add(c.to_world(vec3(h.x, a * h.y, b * h.z)))))
+                out.push((m.add(c.to_world(vec3(a * h.x, -h.y, b * h.z))), m.add(c.to_world(vec3(a * h.x, h.y, b * h.z)))))
+                out.push((m.add(c.to_world(vec3(a * h.x, b * h.y, -h.z))), m.add(c.to_world(vec3(a * h.x, b * h.y, h.z)))))
+            }
+        }
+        return out
+    }
+    let steps: u64 = 20
+    for k in 0..steps {
+        let (s, t) = std.f32.sin_cos(std.f32.TAU * k.to_f32() / steps.to_f32())
+        let (s2, t2) = std.f32.sin_cos(std.f32.TAU * (k + 1).to_f32() / steps.to_f32())
+        if c.shape is .Sphere {
+            out.push((m.add(c.to_world(vec3(s * h.x, 0.0, t * h.z))), m.add(c.to_world(vec3(s2 * h.x, 0.0, t2 * h.z)))))
+            out.push((m.add(c.to_world(vec3(s * h.x, t * h.y, 0.0))), m.add(c.to_world(vec3(s2 * h.x, t2 * h.y, 0.0)))))
+            out.push((m.add(c.to_world(vec3(0.0, s * h.y, t * h.z))), m.add(c.to_world(vec3(0.0, s2 * h.y, t2 * h.z)))))
+            continue
+        }
+        out.push((m.add(c.to_world(vec3(s * h.x, -h.y, t * h.z))), m.add(c.to_world(vec3(s2 * h.x, -h.y, t2 * h.z)))))
+        if c.shape is .Cylinder { out.push((m.add(c.to_world(vec3(s * h.x, h.y, t * h.z))), m.add(c.to_world(vec3(s2 * h.x, h.y, t2 * h.z))))) }
+        if k % 5 == 0 {
+            let top = if c.shape is .Cone { vec3(0.0, h.y, 0.0) } else { vec3(s * h.x, h.y, t * h.z) }
+            out.push((m.add(c.to_world(vec3(s * h.x, -h.y, t * h.z))), m.add(c.to_world(top))))
+        }
+    }
+    out
+}
+
+/// Lines around everything that can be touched: green bodies, yellow passable ones, red zones.
+pub fn Game.hitbox_lines(g: Game) -> Vec<DrawnLine> {
+    let out: Vec<DrawnLine> = []
+    let eye = g.camera().position
+    for i in 0..g.scene.entities.len() {
+        if g.gone[i] || g.scene.entities[i].shape.is_device() || g.scene.entities[i].shape is .Tiles { continue }
+        let zone = !g.scene.entities[i].zone.is_empty()
+        if zone && !g.scene.entities[i].visible { continue }
+        if out.len() > 6000 { break }
+        if !g.world.flat && g.world.colliders[i].position.sub(eye).length() > 60.0 + g.world.colliders[i].radius() { continue }
+        let color = if zone { vec3(1.0, 0.25, 0.25) } else if g.world.colliders[i].solid { vec3(0.35, 1.0, 0.45) } else { vec3(1.0, 0.85, 0.25) }
+        for (a, b) in g.world.colliders[i].wires() { out.push(DrawnLine { a, b, color, left: 0.0 }) }
+    }
+    out
+}

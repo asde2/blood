@@ -1,0 +1,77 @@
+/// Keyboard and gamepad state with "just pressed" detection.
+namespace engine
+
+pub struct Keys {
+    priv now: [bool; 256]
+    priv before: [bool; 256]
+    pub pad: gles.Pad
+    priv pad_now: [bool; 16]
+    priv pad_before: [bool; 16]
+    /// The middle button of the mouse now and before, and the wheel in this frame.
+    pub middle: bool = false
+    pub was_middle: bool = false
+    pub wheel: i32 = 0
+    /// The keyboard without gamepads, and all four gamepads, now and before.
+    pub raw_now: [bool; 256] = [false; 256]
+    pub raw_before: [bool; 256] = [false; 256]
+    pub pads: [gles.Pad; 4]
+    pub pads_before: [gles.Pad; 4]
+}
+
+pub fn Keys.new() -> Keys { Keys { now: [false; 256], before: [false; 256], pad: gles.Pad {}, pad_now: [false; 16], pad_before: [false; 16], pads: [gles.Pad {}; 4], pads_before: [gles.Pad {}; 4] } }
+
+/// Names of the buttons for scripts, and their bits; the last two are the triggers.
+pub const PAD_NAMES: [str; 16] = ["pad up", "pad down", "pad left", "pad right", "pad start", "pad back", "pad ls", "pad rs", "pad lb", "pad rb", "pad a", "pad b", "pad x", "pad y", "pad lt", "pad rt"]
+const PAD_BITS: [u32; 14] = [0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80, 0x100, 0x200, 0x1000, 0x2000, 0x4000, 0x8000]
+/// Keys that the buttons press too, so games made for a keyboard can be played with a gamepad.
+const PAD_KEYS: [u64; 14] = [38, 40, 37, 39, 27, 9, 16, 0, 81, 69, 32, 17, 82, 70]
+
+/// `pads`: the gamepad counts as well.
+pub fn Keys.update(mut k: Keys, window: gles.Window, pads: bool) needs { gles.Win } {
+    k.before = k.now
+    k.was_middle = k.middle
+    k.middle = window.mouse_down(.Middle)
+    k.pad_before = k.pad_now
+    for i in 0..256 { k.now[i] = window.key_down(gles.Key.from_vk(i.to_i32())) }
+    k.raw_before = k.raw_now
+    k.raw_now = k.now
+    k.pads_before = k.pads
+    for n in 0..4 { k.pads[n] = if pads && window.focused() { gles.read_pad_at(n.to_i32()) } else { gles.Pad {} } }
+    k.pad = if pads && window.focused() { gles.read_pad() } else { gles.Pad {} }
+    for i in 0..14 {
+        k.pad_now[i] = k.pad.buttons & PAD_BITS[i] != 0
+        if k.pad_now[i] && PAD_KEYS[i] != 0 { k.now[PAD_KEYS[i]] = true }
+    }
+    k.pad_now[14] = k.pad.lt > 0.4
+    k.pad_now[15] = k.pad.rt > 0.4
+}
+
+/// Pretends that one button of a gamepad is held, for tests.
+pub fn Keys.feign(mut k: Keys, button: Option<u64>) {
+    k.pad_before = k.pad_now
+    k.pad_now = [false; 16]
+    k.pad.on = true
+    if button is .Some(i) { k.pad_now[i] = true }
+}
+
+pub fn Keys.held(k: Keys, key: gles.Key) -> bool { k.now[key.vk().to_u64()] }
+
+pub fn Keys.hit(k: Keys, key: gles.Key) -> bool {
+    let i = key.vk().to_u64()
+    k.now[i] && !k.before[i]
+}
+
+/// Let go in this frame.
+pub fn Keys.freed(k: Keys, key: gles.Key) -> bool {
+    let i = key.vk().to_u64()
+    !k.now[i] && k.before[i]
+}
+
+pub fn Keys.pad_freed(k: Keys, i: u64) -> bool { !k.pad_now[i] && k.pad_before[i] }
+
+/// One of the sixteen buttons of a gamepad.
+pub fn Keys.pad_bit(_k: Keys, p: gles.Pad, i: u64) -> bool { if i == 14 { p.lt > 0.4 } else if i == 15 { p.rt > 0.4 } else { p.buttons & PAD_BITS[i] != 0 } }
+
+pub fn Keys.pad_held(k: Keys, i: u64) -> bool { k.pad_now[i] }
+
+pub fn Keys.pad_hit(k: Keys, i: u64) -> bool { k.pad_now[i] && !k.pad_before[i] }

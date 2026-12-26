@@ -1,0 +1,495 @@
+/// Textures (2D, cube, 3D, 2D array) and sampler objects.
+namespace gles
+
+@derive(Copy, Eq, Show)
+pub struct Texture {
+    priv id: u32
+}
+
+pub fn Texture.id(t: Texture) -> u32 {
+    t.id
+}
+
+/// A texture made elsewhere, by its number.
+pub fn Texture.from_id(id: u32) -> Texture { Texture { id } }
+
+pub fn Texture.create() -> Texture needs { Gles } {
+    let ids: [u32; 1] = [0u32]
+    Gles.gen_textures(1i32, mut ids)
+    Texture { id: ids[0] }
+}
+
+pub fn Texture.destroy(t: Texture) needs { Gles } {
+    let ids: [u32; 1] = [t.id]
+    Gles.delete_textures(1i32, ids)
+}
+
+pub fn Texture.bind(t: Texture, target: TextureTarget) needs { Gles } {
+    Gles.bind_texture(target.raw(), t.id)
+}
+
+pub fn Texture.unbind(target: TextureTarget) needs { Gles } {
+    Gles.bind_texture(target.raw(), 0u32)
+}
+
+pub fn Texture.active(unit: u32) needs { Gles } {
+    Gles.active_texture(GL_TEXTURE0 + unit)
+}
+
+pub fn Texture.bind_unit(t: Texture, unit: u32, target: TextureTarget) needs { Gles } {
+    Texture.active(unit)
+    Texture.bind(t, target)
+}
+
+pub fn Texture.parameter_i(t: Texture, target: TextureTarget, pname: u32, value: i32) needs { Gles } {
+    Texture.bind(t, target)
+    Gles.tex_parameteri(target.raw(), pname, value)
+}
+
+pub fn Texture.parameter_f(t: Texture, target: TextureTarget, pname: u32, value: f32) needs { Gles } {
+    Texture.bind(t, target)
+    Gles.tex_parameterf(target.raw(), pname, value)
+}
+
+pub fn Texture.set_wrap(t: Texture, target: TextureTarget, s: SamplerWrap, tt: SamplerWrap) needs { Gles } {
+    Texture.bind(t, target)
+    Gles.tex_parameteri(target.raw(), GL_TEXTURE_WRAP_S, s.raw().to_i32())
+    Gles.tex_parameteri(target.raw(), GL_TEXTURE_WRAP_T, tt.raw().to_i32())
+}
+
+pub fn Texture.set_wrap_r(
+    t: Texture,
+    target: TextureTarget,
+    s: SamplerWrap,
+    tt: SamplerWrap,
+    r: SamplerWrap,
+) needs { Gles } {
+    Texture.bind(t, target)
+    Gles.tex_parameteri(target.raw(), GL_TEXTURE_WRAP_S, s.raw().to_i32())
+    Gles.tex_parameteri(target.raw(), GL_TEXTURE_WRAP_T, tt.raw().to_i32())
+    Gles.tex_parameteri(target.raw(), GL_TEXTURE_WRAP_R, r.raw().to_i32())
+}
+
+pub fn Texture.set_filter(
+    t: Texture,
+    target: TextureTarget,
+    min_filter: SamplerFilter,
+    mag_filter: SamplerFilter,
+) needs { Gles } {
+    Texture.bind(t, target)
+    Gles.tex_parameteri(target.raw(), GL_TEXTURE_MIN_FILTER, min_filter.raw().to_i32())
+    Gles.tex_parameteri(target.raw(), GL_TEXTURE_MAG_FILTER, mag_filter.raw().to_i32())
+}
+
+pub fn Texture.generate_mipmap(t: Texture, target: TextureTarget) needs { Gles } {
+    Texture.bind(t, target)
+    Gles.generate_mipmap(target.raw())
+}
+
+// --- 2D uploads ------------------------------------------------------------
+
+pub fn Texture.allocate_2d(
+    t: Texture,
+    level: i32,
+    internal: InternalFormat,
+    width: i32,
+    height: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+) needs { Gles } {
+    Texture.bind(t, TextureTarget.Texture2D)
+    Gles.tex_image2d(
+        GL_TEXTURE_2D,
+        level,
+        internal.raw().to_i32(),
+        width,
+        height,
+        0i32,
+        format.raw(),
+        pixel_type.raw(),
+        .None,
+    )
+}
+
+pub fn Texture.upload_2d(
+    t: Texture,
+    level: i32,
+    internal: InternalFormat,
+    width: i32,
+    height: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+    data: [u8],
+) needs { Gles } {
+    Texture.bind(t, TextureTarget.Texture2D)
+    Gles.tex_image2d(
+        GL_TEXTURE_2D,
+        level,
+        internal.raw().to_i32(),
+        width,
+        height,
+        0i32,
+        format.raw(),
+        pixel_type.raw(),
+        .Some(data),
+    )
+}
+
+pub fn Texture.upload_2d_f32(
+    t: Texture,
+    level: i32,
+    internal: InternalFormat,
+    width: i32,
+    height: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+    data: [f32],
+) needs { Gles, Shim } {
+    Texture.bind(t, TextureTarget.Texture2D)
+    Shim.tex_image2d_f32(
+        GL_TEXTURE_2D,
+        level,
+        internal.raw().to_i32(),
+        width,
+        height,
+        0i32,
+        format.raw(),
+        pixel_type.raw(),
+        data,
+    )
+}
+
+pub fn Texture.storage_2d(
+    t: Texture,
+    levels: i32,
+    internal: InternalFormat,
+    width: i32,
+    height: i32,
+) needs { Gles } {
+    Texture.bind(t, TextureTarget.Texture2D)
+    Gles.tex_storage2d(GL_TEXTURE_2D, levels, internal.raw(), width, height)
+}
+
+pub fn Texture.storage_2d_multisample(
+    t: Texture,
+    samples: i32,
+    internal: InternalFormat,
+    width: i32,
+    height: i32,
+    fixed_sample_locations: bool,
+) needs { Gles } {
+    Texture.bind(t, TextureTarget.Texture2DMultisample)
+    let fixed: u8 = if fixed_sample_locations { 1u8 } else { 0u8 }
+    Gles.tex_storage2d_multisample(GL_TEXTURE_2D_MULTISAMPLE, samples, internal.raw(), width, height, fixed)
+}
+
+pub fn Texture.sub_upload_2d(
+    t: Texture,
+    level: i32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+    data: [u8],
+) needs { Gles } {
+    Texture.bind(t, TextureTarget.Texture2D)
+    Gles.tex_sub_image2d(
+        GL_TEXTURE_2D,
+        level,
+        x,
+        y,
+        width,
+        height,
+        format.raw(),
+        pixel_type.raw(),
+        .Some(data),
+    )
+}
+
+pub fn Texture.sub_upload_2d_f32(
+    t: Texture,
+    level: i32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+    data: [f32],
+) needs { Gles, Shim } {
+    Texture.bind(t, TextureTarget.Texture2D)
+    Shim.tex_sub_image2d_f32(
+        GL_TEXTURE_2D,
+        level,
+        x,
+        y,
+        width,
+        height,
+        format.raw(),
+        pixel_type.raw(),
+        data,
+    )
+}
+
+// --- Cube map uploads ------------------------------------------------------
+
+pub fn Texture.storage_cube(
+    t: Texture,
+    levels: i32,
+    internal: InternalFormat,
+    size: i32,
+) needs { Gles } {
+    Texture.bind(t, TextureTarget.CubeMap)
+    Gles.tex_storage2d(GL_TEXTURE_CUBE_MAP, levels, internal.raw(), size, size)
+}
+
+pub fn Texture.allocate_cube_face(
+    t: Texture,
+    face: CubeFace,
+    level: i32,
+    internal: InternalFormat,
+    size: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+) needs { Gles } {
+    Texture.bind(t, TextureTarget.CubeMap)
+    Gles.tex_image2d(
+        face.target(),
+        level,
+        internal.raw().to_i32(),
+        size,
+        size,
+        0i32,
+        format.raw(),
+        pixel_type.raw(),
+        .None,
+    )
+}
+
+pub fn Texture.upload_cube_face(
+    t: Texture,
+    face: CubeFace,
+    level: i32,
+    internal: InternalFormat,
+    size: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+    data: [u8],
+) needs { Gles } {
+    Texture.bind(t, TextureTarget.CubeMap)
+    Gles.tex_image2d(
+        face.target(),
+        level,
+        internal.raw().to_i32(),
+        size,
+        size,
+        0i32,
+        format.raw(),
+        pixel_type.raw(),
+        .Some(data),
+    )
+}
+
+pub fn Texture.upload_cube_face_f32(
+    t: Texture,
+    face: CubeFace,
+    level: i32,
+    internal: InternalFormat,
+    size: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+    data: [f32],
+) needs { Gles, Shim } {
+    Texture.bind(t, TextureTarget.CubeMap)
+    Shim.tex_image2d_f32(
+        face.target(),
+        level,
+        internal.raw().to_i32(),
+        size,
+        size,
+        0i32,
+        format.raw(),
+        pixel_type.raw(),
+        data,
+    )
+}
+
+// --- 3D / 2D array uploads -------------------------------------------------
+
+pub fn Texture.storage_3d(
+    t: Texture,
+    target: TextureTarget,
+    levels: i32,
+    internal: InternalFormat,
+    width: i32,
+    height: i32,
+    depth: i32,
+) needs { Gles } {
+    Texture.bind(t, target)
+    Gles.tex_storage3d(target.raw(), levels, internal.raw(), width, height, depth)
+}
+
+pub fn Texture.upload_3d(
+    t: Texture,
+    target: TextureTarget,
+    level: i32,
+    internal: InternalFormat,
+    width: i32,
+    height: i32,
+    depth: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+    data: [u8],
+) needs { Gles } {
+    Texture.bind(t, target)
+    Gles.tex_image3d(
+        target.raw(),
+        level,
+        internal.raw().to_i32(),
+        width,
+        height,
+        depth,
+        0i32,
+        format.raw(),
+        pixel_type.raw(),
+        .Some(data),
+    )
+}
+
+pub fn Texture.upload_3d_f32(
+    t: Texture,
+    target: TextureTarget,
+    level: i32,
+    internal: InternalFormat,
+    width: i32,
+    height: i32,
+    depth: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+    data: [f32],
+) needs { Gles, Shim } {
+    Texture.bind(t, target)
+    Shim.tex_image3d_f32(
+        target.raw(),
+        level,
+        internal.raw().to_i32(),
+        width,
+        height,
+        depth,
+        0i32,
+        format.raw(),
+        pixel_type.raw(),
+        data,
+    )
+}
+
+pub fn Texture.sub_upload_3d(
+    t: Texture,
+    target: TextureTarget,
+    level: i32,
+    x: i32,
+    y: i32,
+    z: i32,
+    width: i32,
+    height: i32,
+    depth: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+    data: [u8],
+) needs { Gles } {
+    Texture.bind(t, target)
+    Gles.tex_sub_image3d(
+        target.raw(),
+        level,
+        x,
+        y,
+        z,
+        width,
+        height,
+        depth,
+        format.raw(),
+        pixel_type.raw(),
+        .Some(data),
+    )
+}
+
+pub fn Texture.sub_upload_3d_f32(
+    t: Texture,
+    target: TextureTarget,
+    level: i32,
+    x: i32,
+    y: i32,
+    z: i32,
+    width: i32,
+    height: i32,
+    depth: i32,
+    format: PixelFormat,
+    pixel_type: PixelType,
+    data: [f32],
+) needs { Gles, Shim } {
+    Texture.bind(t, target)
+    Shim.tex_sub_image3d_f32(
+        target.raw(),
+        level,
+        x,
+        y,
+        z,
+        width,
+        height,
+        depth,
+        format.raw(),
+        pixel_type.raw(),
+        data,
+    )
+}
+
+// --- Sampler objects -------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub struct Sampler {
+    priv id: u32
+}
+
+pub fn Sampler.id(s: Sampler) -> u32 {
+    s.id
+}
+
+pub fn Sampler.create() -> Sampler needs { Gles } {
+    let ids: [u32; 1] = [0u32]
+    Gles.gen_samplers(1i32, mut ids)
+    Sampler { id: ids[0] }
+}
+
+pub fn Sampler.destroy(s: Sampler) needs { Gles } {
+    let ids: [u32; 1] = [s.id]
+    Gles.delete_samplers(1i32, ids)
+}
+
+pub fn Sampler.bind(s: Sampler, unit: u32) needs { Gles } {
+    Gles.bind_sampler(unit, s.id)
+}
+
+pub fn Sampler.unbind(unit: u32) needs { Gles } {
+    Gles.bind_sampler(unit, 0u32)
+}
+
+pub fn Sampler.parameter_i(s: Sampler, pname: u32, value: i32) needs { Gles } {
+    Gles.sampler_parameteri(s.id, pname, value)
+}
+
+pub fn Sampler.parameter_f(s: Sampler, pname: u32, value: f32) needs { Gles } {
+    Gles.sampler_parameterf(s.id, pname, value)
+}
+
+pub fn Sampler.set_wrap(s: Sampler, s_wrap: SamplerWrap, t_wrap: SamplerWrap, r_wrap: SamplerWrap) needs { Gles } {
+    Gles.sampler_parameteri(s.id, GL_TEXTURE_WRAP_S, s_wrap.raw().to_i32())
+    Gles.sampler_parameteri(s.id, GL_TEXTURE_WRAP_T, t_wrap.raw().to_i32())
+    Gles.sampler_parameteri(s.id, GL_TEXTURE_WRAP_R, r_wrap.raw().to_i32())
+}
+
+pub fn Sampler.set_filter(s: Sampler, min_filter: SamplerFilter, mag_filter: SamplerFilter) needs { Gles } {
+    Gles.sampler_parameteri(s.id, GL_TEXTURE_MIN_FILTER, min_filter.raw().to_i32())
+    Gles.sampler_parameteri(s.id, GL_TEXTURE_MAG_FILTER, mag_filter.raw().to_i32())
+}

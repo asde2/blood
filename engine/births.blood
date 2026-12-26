@@ -1,0 +1,638 @@
+/// Objects that scripts make and take away: kinds, settings in one call, stocks, and places used again.
+namespace engine
+
+/// What became of an object since the level began.
+@derive(Copy)
+pub struct Fate {
+    /// Taken out by `Destroy`.
+    pub dead: bool = false
+    /// Its place may be given to a new object.
+    pub vacant: bool = false
+    /// Its script has not heard `OnSpawn` yet.
+    pub born: bool = false
+    /// What it is a copy of, or -1.
+    pub from: i32 = -1
+}
+
+/// Copies of one template that wait to be used again. The first of each family is the object itself.
+pub struct Stock {
+    pub template: u64
+    pub ready: Vec<Vec<u64>>
+}
+
+const MOST_CLONES: u64 = 20_000
+
+/// An object and all below it.
+pub fn Game.family_of(g: Game, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = [i]
+    let at: u64 = 0
+    while at < out.len() {
+        for k in g.kids[out[at]] { out.push(k) }
+        at += 1
+    }
+    out
+}
+
+/// Takes an object out of the game together with its children. Their scripts hear `OnDestroy` first.
+pub fn Game.destroy(mut g: Game, l: Library, input: Input, i: u64) {
+    if g.fates[i].dead { return }
+    let family = g.family_of(i)
+    for k in family { g.fates[k].dead = true }
+    let caller = g.thinking
+    for n in 0..family.len() {
+        let k = family[family.len() - 1 - n]
+        for m in 0..g.minds.len() {
+            if g.minds[m].object == k && g.minds[m].started { g.call_event(l, m, input, "OnDestroy", .None) }
+        }
+    }
+    g.thinking = caller
+    g.set_active(i, false)
+    for k in family {
+        g.fates[k].dead = true
+        if k >= g.first_count { g.lost += 1 }
+    }
+}
+
+/// Finds the places of destroyed copies that nobody remembers, so that new ones do not make the level longer.
+/// Runs between frames.
+pub fn Game.recycle(mut g: Game) {
+    if g.lost < 32 || g.net.id != 0 { return }
+    let used: Vec<bool> = []
+    for _i in 0..g.scene.entities.len() { used.push(false) }
+    for p in g.piles {
+        if p.free { continue }
+        if p.is_code { used[p.owner] = true }
+        for v in p.items { if v is .Object(k) { used[k] = true } }
+    }
+    for m in g.minds {
+        used[m.object] = true
+        for s in m.slots { if s.value is .Object(k) { used[k] = true } }
+        for t in m.glides { if t.object is .Some(k) { used[k] = true } }
+        for k in m.touched { used[k] = true }
+        for z in m.zones { used[z.1] = true }
+    }
+    for e in g.news { if e.1 is .Object(k) { used[k] = true } }
+    for r in g.routes { used[r.object] = true }
+    for s in g.pools {
+        used[s.template] = true
+        for family in s.ready { for k in family { used[k] = true } }
+    }
+    g.lost = 0
+    for i in g.first_count..g.scene.entities.len() {
+        if !g.fates[i].dead || g.fates[i].vacant { continue }
+        if used[i] || !g.gone[i] || g.dust.holds(i) || g.scene.entities[i].shape is .Camera | .Tiles | .Land {
+            g.lost += 1
+            continue
+        }
+        g.forget_object(i)
+        g.fates[i].vacant = true
+        g.vacant.push(i)
+    }
+    // Those that are still remembered are looked at again only after as many new ones.
+    g.lost = 0
+}
+
+/// How many copies there are now.
+priv fn Game.clones(g: Game) -> u64 { g.scene.entities.len() - g.first_count - g.vacant.len() }
+
+/// Wakes the scripts and clips of new objects.
+priv fn Game.wake_family(mut g: Game, l: Library, made: Vec<u64>) {
+    for k in made {
+        g.add_mind(l, k)
+        g.wake_clip(l, k)
+    }
+}
+
+/// A copy of an object, with settings of its own.
+pub fn Game.make_copy(mut g: Game, l: Library, i: u64, args: Vec<Value>, first: u64, f: Frame) -> u64 fails { ScriptError } {
+    if g.clones() > MOST_CLONES { fail wrong(f, "создано слишком много объектов: лишние убирай через Destroy") }
+    let at = g.world.colliders[i].position
+    if args.len() > first { if args[first] is .Vector(p) { at = finite(p, f)? } }
+    let made = g.spawn_family(i, at)
+    g.wake_family(l, made)
+    g.set_up(l, made[0], args, first, f)?
+    g.net_made(made[0], i, g.net.id, false)
+    made[0]
+}
+
+/// What stands after the name: a place, a turn, a parent, and `{ }` with anything else.
+priv fn Game.set_up(mut g: Game, l: Library, i: u64, args: Vec<Value>, first: u64, f: Frame) fails { ScriptError } {
+    let placed = false
+    for k in first..args.len() {
+        match args[k] {
+            .Vector(p) => {
+                if !placed { g.place(i, finite(p, f)?) } else if p != vec3(0.0, 0.0, 0.0) { g.set_turn(i, finite(p, f)?) }
+                placed = true
+            }
+            .Object(p) => g.adopt(i, .Some(p))
+            .List(p) if g.piles[p].map => g.dress_up(l, i, p, f)?
+            .Null => {}
+            _ => fail wrong(f, "после имени можно дать место (Vector3), поворот, родителя и настройки в { }")
+        }
+    }
+}
+
+/// `{ color: ..., body: ..., script: ... }`
+priv fn Game.dress_up(mut g: Game, l: Library, i: u64, p: u64, f: Frame) fails { ScriptError } {
+    let keys = g.piles[p].keys.clone()
+    let items = g.piles[p].items.clone()
+    // The size and the physics come before the speed, the script before its variables.
+    for step in 0..3 {
+        for k in 0..keys.len() {
+            let name = keys[k].clone()
+            let when = if name == "script" || name == "body" || name == "physics" || name == "scale" || name == "size" || name == "localScale" { 0 } else if name == "fields" || name == "velocity" || name == "parent" { 2 } else { 1 }
+            if when != step { continue }
+            let v = items[k].clone()
+            if name == "script" { g.add_script(l, i, as_text(v, f)?, f)? } else if name == "fields" {
+                let .List(q) = v else { fail wrong(f, "fields это { имя: значение }") }
+                let names = g.piles[q].keys.clone()
+                let values = g.piles[q].items.clone()
+                for n in 0..names.len() {
+                    if g.field_of(i, names[n]) is .None { fail wrong(f, "в скрипте объекта нет переменной ${names[n]}${hinted(names[n], g.field_names(i))}") }
+                    g.write_object(i, names[n], values[n].clone(), f)?
+                }
+            } else { g.write_object(i, name, move v, f)? }
+        }
+    }
+}
+
+/// The variables of all scripts of an object.
+pub fn Game.field_names(g: Game, i: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in g.minds { if m.object == i { for s in m.slots { out.push(s.name.clone()) } } }
+    out
+}
+
+/// The name of a script without its folder and ending.
+pub fn script_stem(name: str) -> str {
+    let from = folder_part(name).len()
+    let end = name.len()
+    for k in from..name.len() { if name.byte(k) == '.' { end = k } }
+    name[from..end].clone()
+}
+
+/// A script by its file name, with or without the ending.
+pub fn Library.script_named(l: Library, name: str) -> Option<u64> {
+    if l.find(name) is .Some(k) { return .Some(k) }
+    let i = l.scripts.len()
+    while i > 0 {
+        i -= 1
+        if script_stem(l.scripts[i].name) == name || same_name(l.scripts[i].name, name) { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Library.script_names(l: Library) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in l.scripts { if !out.contains(script_stem(s.name)) { out.push(script_stem(s.name)) } }
+    out
+}
+
+/// Gives an object one more script.
+pub fn Game.add_script(mut g: Game, l: Library, i: u64, name: str, f: Frame) fails { ScriptError } {
+    let .Some(k) = l.script_named(name) else {
+        fail wrong(f, "нет скрипта $name${hinted(name, l.script_names())}")
+    }
+    if l.scripts[k].error is .Some(e) { fail wrong(f, "в скрипте ${l.scripts[k].name} ошибка, строка ${e.line}: ${e.text}") }
+    if g.scene.entities[i].script.is_empty() { g.scene.entities[i].script = l.scripts[k].name.clone() }
+    g.minds.push(Mind { object: i, script: k, file: l.scripts[k].name.clone(), slots: [], timers: [], touched: [] })
+    g.fill_mind(l, g.minds.len() - 1)
+}
+
+/// The object with this script. Ours comes before those of other players.
+pub fn Game.with_script(g: Game, l: Library, name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for own in 0..2 {
+        for m in g.minds {
+            if g.gone[m.object] || g.fates[m.object].dead || g.foreign(m.object) != (own == 1) || out.contains(m.object) { continue }
+            let file = l.scripts[m.script].name.clone()
+            if script_stem(file) == name || file == name { out.push(m.object) }
+        }
+    }
+    out
+}
+
+const PARTS: str = " Transform Rigidbody Rigidbody2D Collider Collider2D BoxCollider BoxCollider2D SphereCollider CapsuleCollider MeshCollider CharacterController Renderer MeshRenderer SpriteRenderer Light Camera Animator Animation AudioSource ParticleSystem Text TextMesh Image GameObject "
+
+/// `GetComponent("Player")`: the object when it has this script, otherwise null.
+pub fn Game.component(g: Game, l: Library, i: u64, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if args.is_empty() { return .Object(i) }
+    let name = as_text(args[0], f)?
+    if PARTS.contains(" $name ") { return .Object(i) }
+    if l.script_named(name) is .None { fail wrong(f, "нет скрипта $name${hinted(name, l.script_names())}") }
+    if g.with_script(l, name).contains(i) { .Object(i) } else { .Null }
+}
+
+/// Kinds of new objects in the words of scripts.
+priv fn shape_named(name: str) -> Option<Shape> {
+    let w = recased(name, false)
+    for (s, words) in [(Shape.Cube, " cube box куб "), (.Sphere, " sphere ball шар "), (.Cylinder, " cylinder capsule цилиндр "), (.Cone, " cone конус "), (.Sprite, " sprite quad спрайт "), (.Text, " text надпись текст "), (.Lamp, " light lamp pointlight лампа свет "), (.Spot, " spot spotlight прожектор "), (.Sun, " sun directionallight солнце "), (.Particles, " particles effect эффект частицы "), (.Speaker, " sound speaker audio звук "), (.Model, " model модель "), (.Group, " group группа "), (.Empty, " empty пустой ")] {
+        if words.contains(" $w ") { return .Some(s) }
+    }
+    .None
+}
+
+const KINDS: str = "Cube, Sphere, Cylinder, Cone, Plane, Model, Sprite, Text, Light, Spot, Particles, Sound, Group, Empty"
+
+/// `GameObject.Create("Cube", place, { ... })`
+pub fn Game.create(mut g: Game, l: Library, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if g.clones() > MOST_CLONES { fail wrong(f, "создано слишком много объектов: лишние убирай через Destroy") }
+    let kind = "Empty"
+    let first: u64 = 0
+    if !args.is_empty() {
+        if args[0] is .Text(t) {
+            kind = t.clone()
+            first = 1
+        }
+    }
+    let flat_floor = recased(kind, false) == "plane" || recased(kind, false) == "плоскость"
+    let shape: Shape = if flat_floor { .Cube } else {
+        let .Some(s) = shape_named(kind) else { fail wrong(f, "нет вида $kind. Есть: $KINDS") }
+        s
+    }
+    let e = Entity.fresh(kind, shape, vec3(0.0, 0.0, 0.0), g.world.flat)
+    if flat_floor { e.scale = vec3(10.0, 0.1, 10.0) }
+    if shape is .Empty | .Group { e.name = "Объект" }
+    // A model has to be known before the object gets its body.
+    for k in first..args.len() {
+        if args[k] is .List(p) {
+            if g.piles[p].map { if g.map_value(p, "model") is .Some(v) {
+                e.shape = .Model
+                e.model = as_text(v, f)?
+            } }
+        }
+    }
+    let i = g.spawn_copy(e, vec3(0.0, 0.0, 0.0))
+    g.fates[i].born = true
+    g.set_up(l, i, args, first, f)?
+    g.follow()
+    .Object(i)
+}
+
+/// `new GameObject("Имя", place, { ... })`: an empty object with a name.
+pub fn Game.create_named(mut g: Game, l: Library, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    let all: Vec<Value> = [.Text("Empty")]
+    let named = false
+    for v in args {
+        if !named && v is .Text(_) { named = true } else { all.push(v.clone()) }
+    }
+    let made = g.create(l, all, f)?
+    if named { if made is .Object(i) { g.call_it(i, "name", args[0], f)? } }
+    made
+}
+
+priv fn body_named(name: str, f: Frame) -> Body fails { ScriptError } {
+    let w = recased(name, false)
+    if w == "static" || w == "стоит" { return .Static }
+    if w == "dynamic" || w == "падает" { return .Dynamic }
+    if w == "walker" || w == "ходит" { return .Walker }
+    if w == "ghost" || w == "trigger" || w == "none" || w == "сквозной" { return .Ghost }
+    fail wrong(f, "нет физики $name. Есть: Static (стоит), Dynamic (падает), Walker (ходит), Ghost (сквозной)")
+}
+
+/// Changes one thing of an object, as `thing.name = v` does.
+pub fn Game.write_object(mut g: Game, i: u64, name: str, move v: Value, f: Frame) fails { ScriptError } {
+    if name == "position" || name == "localPosition" {
+        let p = finite(as_vector(v, f)?, f)?
+        if name == "position" { g.place(i, p) } else { g.set_local_position(i, p) }
+        return
+    }
+    if name == "animationSpeed" {
+        if g.act_of(i) is .Some(k) { g.acts[k].speed = std.f32.clamp(as_number(v, f)?, 0.0, 100.0) }
+        return
+    }
+    if name == "parent" {
+        g.adopt(i, if v is .Null { .None } else { .Some(g.as_object(v, f)?) })
+        return
+    }
+    if name == "velocity" {
+        let p = limited(finite(as_vector(v, f)?, f)?, 60.0)
+        if g.legs_of(i) is .Some(k) {
+            g.legs[k].body.velocity = p
+            if p.y > 0.0 { g.legs[k].body.grounded = false }
+        } else if !g.world.set_speed(i, p) {
+            g.drift[i] = p
+        }
+        return
+    }
+    if g.field_of(i, name) is .Some((x, k)) {
+        if g.minds[x].slots[k].fixed { fail wrong(f, "$name в том скрипте объявлена через const, её нельзя менять: нужно let") }
+        let v2 = fitted(g.minds[x].slots[k], move v, f)?
+        g.net_field(i, name, v2)
+        g.minds[x].slots[k].value = v2
+        return
+    }
+    if name == "localEulerAngles" || name == "localRotation" {
+        g.set_local_angles(i, finite(as_vector(v, f)?, f)?)
+    } else if name == "eulerAngles" || name == "rotation" {
+        g.set_turn(i, finite(as_vector(v, f)?, f)?)
+    } else if name == "localScale" || name == "scale" || name == "size" {
+        let s = if v is .Number(n) { vec3(n, n, n) } else { as_vector(v, f)? }
+        g.resize(i, sane_scale(finite(s, f)?))
+    } else if name == "name" || name == "tag" {
+        g.call_it(i, name, v, f)?
+    } else if name == "body" || name == "physics" {
+        g.set_body(i, body_named(as_text(v, f)?, f)?)
+    } else if name == "eyesOf" {
+        g.eyes_of.retain { e => e.0 != i }
+        if v is .Object(t) { g.eyes_of.push((i, t)) }
+    } else if name == "device" {
+        g.take_hand(i, as_text(v, f)?, f)?
+    } else if name == "material" {
+        g.wear(i, as_text(v, f)?, f)?
+    } else if !g.scene.entities[i].write_part(name, v, f)? {
+        let all = g.field_names(i)
+        for n in names_of("object") { all.push(n.clone()) }
+        fail wrong(f, "у объекта «${g.object_name(i)}» нет $name, который можно менять${hinted(name, all)}")
+    } else if name == "text" {
+        // The place to click grows with the text.
+        g.world.colliders[i].fit(g.scene.entities[i])
+    }
+}
+
+/// Which keys or gamepad the script of an object gets: `Input.device = "arrows"`.
+pub fn Game.take_hand(mut g: Game, i: u64, word: str, f: Frame) fails { ScriptError } {
+    let all: Vec<str> = []
+    for n in 0..HAND_WORDS.len() {
+        if HAND_WORDS[n] == word {
+            g.scene.entities[i].hand = Hand.of(n)
+            return
+        }
+        all.push(HAND_WORDS[n].clone())
+    }
+    fail wrong(f, "нет устройства $word. Есть: ${some_of(all, 9)}")
+}
+
+/// Puts a material of the project on an object.
+pub fn Game.wear(mut g: Game, i: u64, name: str, f: Frame) fails { ScriptError } {
+    let all: Vec<str> = []
+    for m in g.materials {
+        if m.name == name {
+            g.scene.entities[i].material = name.clone()
+            g.scene.entities[i].dress(m.material)
+            return
+        }
+        all.push(m.name.clone())
+    }
+    fail wrong(f, "нет материала $name${hinted(name, all)}")
+}
+
+// --- Stocks ------------------------------------------------------------------
+
+priv fn Game.stock_of(mut g: Game, template: u64) -> u64 {
+    for k in 0..g.pools.len() { if g.pools[k].template == template { return k } }
+    g.pools.push(Stock { template, ready: [] })
+    g.pools.len() - 1
+}
+
+/// The template a value means.
+pub fn Game.template_of(g: Game, v: Value, f: Frame) -> u64 fails { ScriptError } {
+    if v is .Object(i) { return i }
+    let .Text(t) = v else { fail wrong(f, "нужно имя заготовки в кавычках или сам объект") }
+    // A template, not one of its copies.
+    for i in 0..g.first_count { if g.scene.entities[i].prefab && g.scene.entities[i].name == t { return i } }
+    if g.find_named(t) is .Some(i) { return i }
+    let all: Vec<str> = []
+    for e in g.scene.entities { if !all.contains(e.name) { all.push(e.name.clone()) } }
+    fail wrong(f, "нет объекта с именем $t${hinted(t, all)}")
+}
+
+/// `Pool.Warm`, `Pool.Get`, `Pool.Return`, `Pool.Count` and `Pool.Clear`.
+pub fn Game.call_pool(mut g: Game, l: Library, input: Input, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Get" {
+        need_count(args, 1, 5, f, name)?
+        let i = g.template_of(args[0], f)?
+        if g.fates[i].from >= 0 { i = g.fates[i].from.to_u64() }
+        let k = g.stock_of(i)
+        if g.pools[k].ready.is_empty() { return .Object(g.make_copy(l, i, args, 1, f)?) }
+        let family = g.pools[k].ready.pop() catch { NotFound { .. } => [] }
+        // The same places, everything else as in a new copy.
+        let kept = std.mem.replace(mut g.vacant, [])
+        g.net.instead = g.net_number(family[0])
+        g.clear_places(family)
+        let made = g.make_copy(l, i, args, 1, f) catch { ScriptError { line, text } => {
+            g.vacant = move kept
+            g.net.instead = 0
+            fail ScriptError { line, text }
+        } }
+        g.net.instead = 0
+        for n in g.vacant { kept.push(n) }
+        g.vacant = move kept
+        return .Object(made)
+    }
+    if name == "Return" {
+        need_count(args, 1, 2, f, name)?
+        let i = g.as_object(args[0], f)?
+        if args.len() == 2 {
+            g.doomed.retain { d => d.0 != i }
+            g.doomed.push((i, std.f32.max(as_number(args[1], f)?, 0.0), true))
+            return .Null
+        }
+        g.put_back(l, input, i)
+        return .Null
+    }
+    if name == "Warm" {
+        need_count(args, 2, 2, f, name)?
+        let i = g.template_of(args[0], f)?
+        let count = std.f32.clamp(as_number(args[1], f)?, 0.0, 5000.0).to_u64()
+        let k = g.stock_of(i)
+        while g.pools[k].ready.len() < count {
+            if g.clones() > MOST_CLONES { fail wrong(f, "создано слишком много объектов") }
+            let made = g.spawn_family(i, vec3(0.0, -1000.0, 0.0))
+            for n in made {
+                g.fates[n].dead = true
+                g.fates[n].born = false
+            }
+            g.off[made[0]] = true
+            for n in made { if !g.gone[n] { g.erase(n) } }
+            g.pools[k].ready.push(made)
+        }
+        return .Null
+    }
+    if name == "Count" {
+        need_count(args, 1, 1, f, name)?
+        let i = g.template_of(args[0], f)?
+        let k = g.stock_of(i)
+        return .Number(g.pools[k].ready.len().to_f32())
+    }
+    if name == "Clear" {
+        for s in mut g.pools { s.ready.clear() }
+        g.lost = 1000
+        return .Null
+    }
+    fail wrong(f, "у Pool нет $name. Есть Get, Return, Warm, Count и Clear")
+}
+
+/// The places of a family that is gone are taken by the next copy.
+pub fn Game.clear_places(mut g: Game, family: Vec<u64>) {
+    for m in mut g.minds { if family.contains(m.object) { m.over = true } }
+    for n in 0..family.len() { g.vacant.push(family[family.len() - 1 - n]) }
+}
+
+/// Destroys an object, but keeps its place for the next `Pool.Get`.
+pub fn Game.put_back(mut g: Game, l: Library, input: Input, i: u64) {
+    if g.fates[i].dead { return }
+    let family = g.family_of(i)
+    let from = g.fates[i].from
+    let ours = !g.foreign(i)
+    g.destroy(l, input, i)
+    if from < 0 || i < g.first_count || !ours { return }
+    // Something else hung on it, or lost a part: such a family is not kept.
+    let want = g.family_of(from.to_u64())
+    let same = want.len() == family.len()
+    if same { for n in 0..want.len() { if g.fates[family[n]].from != want[n].to_i32() { same = false } } }
+    if !same { return }
+    let k = g.stock_of(from.to_u64())
+    g.pools[k].ready.push(family)
+}
+
+// --- Finding other scripts, and saying what is wrong --------------------------
+
+/// `AddComponent("Bullet")` and `AddComponent("Rigidbody")`
+pub fn Game.add_part(mut g: Game, l: Library, i: u64, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    need_count(args, 1, 2, f, "AddComponent")?
+    let name = as_text(args[0], f)?
+    if name.starts_with("Rigidbody") {
+        g.set_body(i, .Dynamic)
+        return .Object(i)
+    }
+    if PARTS.contains(" $name ") { return .Object(i) }
+    g.add_script(l, i, name, f)?
+    if args.len() == 2 { if args[1] is .List(p) { g.dress_up(l, i, p, f)? } }
+    .Object(i)
+}
+
+pub fn Game.of_type(g: Game, l: Library, name: str, f: Frame) -> Vec<u64> fails { ScriptError } {
+    if l.script_named(name) is .None { fail wrong(f, "нет скрипта $name${hinted(name, l.script_names())}") }
+    g.with_script(l, name)
+}
+
+/// `ShoulderCam` in the code of another script.
+pub fn Game.script_here(g: Game, l: Library, name: str, f: Frame) -> Option<Value> fails { ScriptError } {
+    if !is_big(name) || l.script_named(name) is .None { return .None }
+    let all = g.with_script(l, name)
+    if all.is_empty() { fail wrong(f, "скрипт $name есть, но в сцене сейчас нет объекта с ним") }
+    .Some(.Object(all[0]))
+}
+
+/// What to add to a message about an unknown name.
+pub fn Game.lost_name(g: Game, l: Library, m: u64, f: Frame, name: str) -> str {
+    let s = g.minds[m].script
+    let near: Vec<str> = []
+    for v in f.locals { near.push(v.name.clone()) }
+    for v in g.minds[m].slots { near.push(v.name.clone()) }
+    for x in l.scripts[s].methods { if !x.name.is_empty() { near.push(x.name.clone()) } }
+    for n in ["transform", "gameObject", "rigidbody", "position", "name", "tag"] { near.push(n.clone()) }
+    let like = nearest_word(name, near)
+    if !like.is_empty() { return hinted(name, near) }
+    for k in 0..l.scripts.len() {
+        if k == s { continue }
+        for x in l.scripts[k].fields { if x.name == name { return ". Такая переменная есть в скрипте ${l.scripts[k].name}: ${script_stem(l.scripts[k].name)}.$name" } }
+    }
+    let own = home_of(name)
+    if !own.is_empty() { return ". Пиши: $own" }
+    for i in 0..g.scene.entities.len() { if g.scene.entities[i].name == name { return ". Это имя объекта? Тогда GameObject.Find(\"$name\")" } }
+    let far = owner_names()
+    for n in l.script_names() { far.push(n.clone()) }
+    hinted(name, far)
+}
+
+/// `deltaTime` is `Time.deltaTime`.
+priv fn home_of(name: str) -> str {
+    if names_of("object").contains(name) { return "transform.$name" }
+    for o in owner_names() { if names_of(o).contains(name) { return "$o.$name" } }
+    ""
+}
+
+/// The same for functions.
+pub fn Game.lost_function(g: Game, l: Library, m: u64, name: str) -> str {
+    let near: Vec<str> = names_of("free")
+    for x in l.scripts[g.minds[m].script].methods { if !x.name.is_empty() { near.push(x.name.clone()) } }
+    let own = home_of(name)
+    if !own.is_empty() { return ". Пиши: $own(...)" }
+    for k in 0..l.scripts.len() {
+        for x in l.scripts[k].methods { if x.name == name { return ". Такая функция есть в скрипте ${l.scripts[k].name}: ${script_stem(l.scripts[k].name)}.$name(...)" } }
+    }
+    for n in names_of("object") { near.push(n.clone()) }
+    hinted(name, near)
+}
+
+/// A piece of a script as it was written, for messages.
+pub fn Script.code_of(s: Script, at: u64) -> str {
+    match s.nodes[at].op {
+        .Name => s.nodes[at].text.clone()
+        .Member => {
+            let before = s.code_of(s.nodes[at].a)
+            if before.is_empty() { "" } else { "$before.${s.nodes[at].text}" }
+        }
+        .Call => {
+            let before = s.code_of(s.nodes[at].a)
+            if before.is_empty() { "" } else { "$before(${if s.nodes[at].list.is_empty() { "" } else { "..." }})" }
+        }
+        .Index => {
+            let before = s.code_of(s.nodes[at].a)
+            if before.is_empty() { "" } else { "$before[...]" }
+        }
+        _ => ""
+    }
+}
+
+/// Says why `.name` cannot stand after a value.
+pub fn Game.explain(g: Game, s: Script, at: u64, name: str, of: Value, f: Frame) fails { ScriptError } {
+    let code = s.code_of(at)
+    let who = if code.is_empty() { "перед .$name" } else { code.clone() }
+    match of {
+        .Null => {
+            let way = ""
+            if s.nodes[at].op is .Name {
+                for x in s.fields { if x.name == code && x.shown { way = ". Перетащи объект в поле $code справа в редакторе" } }
+            }
+            if code.ends_with("Find(...)") || code.ends_with("FindWithTag(...)") { way = ": такой объект не нашёлся" }
+            if code.contains("GetComponent(") { way = ": на этом объекте нет такого скрипта" }
+            fail wrong(f, "$who сейчас пусто (null), поэтому .$name взять неоткуда$way")
+        }
+        .Number(n) => fail wrong(f, "$who это число ${number_text(n)}, у него нет .$name. Координаты есть у Vector3: transform.position.x")
+        .Flag(b) => fail wrong(f, "$who это ${if b { "true" } else { "false" }}, у него нет .$name")
+        .Func(_) => fail wrong(f, "$who это функция: чтобы взять её ответ, нужны скобки $code().$name")
+        _ => {}
+    }
+}
+
+/// The object before a dot, or a message that names it.
+pub fn Game.known_object(g: Game, v: Value, s: Script, at: u64, name: str, f: Frame) -> u64 fails { ScriptError } {
+    if v is .Object(i) { return i }
+    g.explain(s, at, name, v, f)?
+    if v is .List(_) { fail wrong(f, "${s.code_of(at)} это список: у него нет $name${hinted(name, names_of("list"))}") }
+    g.as_object(v, f)?
+}
+
+/// What clips there are instead of the one asked for.
+pub fn Game.other_clips(g: Game, l: Library, i: u64, name: str) -> str {
+    let all: Vec<str> = []
+    for c in l.clips { all.push(c.name.clone()) }
+    for m in l.models { if m.model == g.scene.entities[i].model { for n in m.names { all.push(n.clone()) } } }
+    if all.is_empty() { return ": в проекте и в модели нет ни одной" }
+    let like = hinted(name, all)
+    if like.is_empty() { ". Есть: ${some_of(all, 8)}" } else { like }
+}
+
+/// The line itself, for the end of a message.
+pub fn Script.shown_line(s: Script, line: u64) -> str {
+    if line == 0 || line > s.lines.len() || s.lines[line - 1].is_empty() { return "" }
+    let code = s.lines[line - 1].clone()
+    let short = ""
+    let n: u64 = 0
+    for c in code.chars() {
+        n += 1
+        if n > 70 { break }
+        short = typed_into(short, c + 0, 1000)
+    }
+    "   →   $short${if n > 70 { "..." } else { "" }}"
+}
+
+/// `new GameObject("Имя", ...)`
+pub fn Parser.new_thing(mut p: Parser, line: u64, move list: Vec<u64>) -> u64 {
+    let owner = p.add(Node { op: .Name, text: "GameObject", line, list: [] })
+    let call = p.add(Node { op: .Member, text: "Named", a: owner, line, list: [] })
+    p.add(Node { op: .Call, a: call, line, list: move list })
+}

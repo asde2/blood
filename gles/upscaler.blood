@@ -1,0 +1,46 @@
+/// NVIDIA DLSS and AMD FSR through blood_upscale.dll. Works only on Direct3D 11.
+namespace gles
+
+/// Pictures shared with the upscaler: draw into the first two, read the last one.
+@derive(Copy)
+pub struct Upscaler {
+    pub color: Texture
+    /// How far every point was one frame ago, in parts of the picture, and its depth.
+    pub moves: Texture
+    pub result: Texture
+}
+
+@derive(Copy, Eq, Show)
+pub enum UpscalerKind {
+    Dlss
+    Fsr
+    /// Only copies; for tests.
+    Check
+}
+
+/// Gets ready to make `big` pictures out of `small` ones; `None` when this computer cannot,
+/// and `upscaler_note` tells why.
+pub fn Upscaler.start(kind: UpscalerKind, small: (i32, i32), big: (i32, i32)) -> Option<Upscaler> needs { Shim } {
+    let ids: [u32; 3] = [0u32; 3]
+    let k: i32 = match kind { .Dlss => 1, .Fsr => 2, .Check => 3 }
+    if Shim.up_start(k, small.0, small.1, big.0, big.1, mut ids) == 0i32 { return .None }
+    .Some(Upscaler { color: Texture.from_id(ids[0]), moves: Texture.from_id(ids[1]), result: Texture.from_id(ids[2]) })
+}
+
+/// Makes the big picture. The shift inside a pixel is in pixels of the small picture.
+pub fn Upscaler.run(u: Upscaler, jitter: (f32, f32), ms: f32, fresh: bool, near: f32, far: f32, fov: f32) -> bool needs { Shim } {
+    Shim.up_run(jitter.0, jitter.1, ms, if fresh { 1 } else { 0 }, near, far, fov) != 0i32
+}
+
+/// Frees the pictures.
+pub fn Upscaler.stop(u: Upscaler) needs { Shim } { Shim.up_stop() }
+
+/// Must be called before the context goes away.
+pub fn close_upscaler() needs { Shim } { Shim.up_close() }
+
+/// What went well or wrong, in words.
+pub fn upscaler_note() -> str needs { Shim } {
+    let out: [u8; 600] = [0u8; 600]
+    let n = Shim.up_note(mut out, 600)
+    std.text.from_utf8_slice(out[0..n.to_u64()]) ?? ""
+}

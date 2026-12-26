@@ -1,0 +1,571 @@
+/// Saved games: everything in a level goes to a file and comes back from it.
+namespace engine
+
+pub const SAVES_DIR: str = "saves"
+
+/// A thing of the level that is not as the file of the scene has it.
+@derive(std.Json)
+pub struct SavedThing {
+    pub i: u64
+    pub entity: Entity
+    pub gone: bool = false
+    pub off: bool = false
+    pub speed: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// The template it is a copy of, or -1.
+    pub from: i32 = -1
+    /// Its tiles or its heights were changed and are here too.
+    pub maps: bool = false
+    pub clip: str = ""
+    pub clip_time: f32 = 0.0
+}
+
+@derive(std.Json)
+pub struct SavedTimer {
+    pub method: str
+    pub left: f32
+    pub every: f32
+}
+
+@derive(std.Json)
+pub struct SavedMind {
+    pub i: u64
+    pub script: str
+    pub slots: Vec<Setting>
+    pub timers: Vec<SavedTimer>
+}
+
+@derive(std.Json)
+pub struct SavedPile {
+    pub id: u64
+    pub items: Vec<str>
+    pub keys: Vec<str>
+    pub map: bool = false
+    pub loose: bool = false
+    pub fixed: bool = false
+    pub whole: bool = false
+    pub kind: i32 = 0
+    pub wide: u64 = 0
+}
+
+@derive(std.Json)
+pub struct SavedDoom {
+    pub i: u64
+    pub left: f32
+    pub keep: bool
+}
+
+@derive(std.Json)
+pub struct SavedGame {
+    pub version: u32 = 1
+    pub scene: str
+    pub note: str = ""
+    pub date: str = ""
+    /// Grows with every save of the project: the newest has the largest.
+    pub stamp: u64 = 0
+    /// Seconds of the whole game.
+    pub played: f32 = 0.0
+    /// 160 by 90 points, red, green and blue, as base64.
+    pub picture: str = ""
+    pub time: f32 = 0.0
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    /// Names of the objects of the scene, to find them again when the scene was changed.
+    pub names: Vec<str>
+    pub world: Scene
+    pub things: Vec<SavedThing>
+    pub minds: Vec<SavedMind>
+    pub piles: Vec<SavedPile>
+    pub doomed: Vec<SavedDoom>
+    pub bag: Vec<Setting>
+}
+
+/// What scripts know about a saved game.
+pub struct SaveSlot {
+    pub name: str
+    pub note: str
+    pub scene: str
+    pub date: str
+    pub played: f32
+    pub stamp: u64
+}
+
+/// What scripts want from the program.
+pub struct SaveBox {
+    pub all: Vec<SaveSlot> = []
+    pub wants: Vec<(str, str)> = []
+    pub load: Option<str> = .None
+    pub drop: Vec<str> = []
+    /// Values that belong to the saved game.
+    pub bag: Vec<Setting> = []
+    pub played: f32 = 0.0
+    pub every: f32 = 0.0
+    pub left: f32 = 0.0
+    /// Called with OnLoad in the next frame.
+    pub loaded: bool = false
+}
+
+// --- Values as words ---------------------------------------------------------
+
+priv fn Game.value_word(g: Game, v: Value, mut piles: Vec<u64>) -> str {
+    match v {
+        .Null => "0"
+        .Number(n) => "n$n"
+        .Flag(b) => if b { "b1" } else { "b0" }
+        .Text(t) => "t$t"
+        .Vector(p) => "v${p.x} ${p.y} ${p.z}"
+        .Object(i) => if g.fates[i].dead { "0" } else { "o$i" }
+        .List(i) => {
+            if !piles.contains(i) { piles.push(i) }
+            "l$i"
+        }
+        .Func(_) => "f"
+        .Box(q) => g.value_word(g.piles[q].items[0], mut piles)
+    }
+}
+
+/// Finds things and lists of a saved game by the places they have now.
+priv struct Places {
+    things: Vec<(u64, u64)>
+    piles: Vec<(u64, u64)>
+}
+
+priv fn Places.of(list: Vec<(u64, u64)>, i: u64) -> Option<u64> {
+    for p in list { if p.0 == i { return .Some(p.1) } }
+    .None
+}
+
+/// `None` for functions, which stay as they are.
+priv fn Places.value(p: Places, word: str) -> Option<Value> {
+    if word.is_empty() || word == "f" { return .None }
+    let rest = word[1..word.len()].clone()
+    match word.byte(0) {
+        'n' => .Some(.Number((std.num.parse_f64(rest) ?? 0.0).to_f32()))
+        'b' => .Some(.Flag(rest == "1"))
+        't' => .Some(.Text(rest))
+        'v' => .Some(.Vector(numbers_in(rest)))
+        'o' => .Some(if Places.of(p.things, (std.num.parse_f64(rest) ?? 0.0).to_u64()) is .Some(i) { .Object(i) } else { .Null })
+        'l' => .Some(if Places.of(p.piles, (std.num.parse_f64(rest) ?? 0.0).to_u64()) is .Some(i) { .List(i) } else { .Null })
+        _ => .Some(.Null)
+    }
+}
+
+// --- Saving ------------------------------------------------------------------
+
+/// An object as it is now, for the file.
+priv fn Game.thing_now(g: Game, i: u64) -> Entity {
+    let e = g.scene.entities[i].clone()
+    e.position = g.world.colliders[i].position
+    e.rotation = angles(g.world.colliders[i].axes)
+    e.scale = g.sizes[i]
+    e
+}
+
+pub fn Game.speed_now(g: Game, i: u64) -> Vec3 {
+    if g.legs_of(i) is .Some(k) { return g.legs[k].body.velocity }
+    g.world.speed_of(i) ?? g.drift[i]
+}
+
+/// The state of the level. `fresh` is the same scene just opened: what is as there is left out.
+pub fn Game.capture(g: Game, fresh: Game) -> SavedGame {
+    let world = g.scene.without_things()
+    let out = SavedGame { scene: g.name.clone(), played: g.saves.played, time: g.time, yaw: g.yaw, pitch: g.pitch, names: [], world, things: [], minds: [], piles: [], doomed: [], bag: g.saves.bag.clone() }
+    for i in 0..g.first_count { out.names.push(g.scene.entities[i].name.clone()) }
+    for i in 0..g.scene.entities.len() {
+        let old = i < g.first_count
+        if g.scene.entities[i].block || g.scene.is_template(i) { continue }
+        if !old && (g.fates[i].dead || g.fates[i].vacant) { continue }
+        let e = g.thing_now(i)
+        let speed = g.speed_now(i)
+        let maps = false
+        if old && i < fresh.first_count {
+            let was = fresh.thing_now(i)
+            maps = e.tiles != was.tiles || e.land != was.land
+            let still = e == was && g.gone[i] == fresh.gone[i] && g.off[i] == fresh.off[i] && speed.length() < 0.001
+            if still && g.act_of(i) is .None { continue }
+        } else { maps = true }
+        if !maps {
+            e.tiles = TileMap {}
+            e.land = Land {}
+        }
+        let t = SavedThing { i, entity: move e, gone: g.gone[i], off: g.off[i], speed, from: g.fates[i].from, maps }
+        if g.act_of(i) is .Some(k) {
+            t.clip = g.acts[k].clip.clone()
+            t.clip_time = g.acts[k].time
+        }
+        out.things.push(move t)
+    }
+    let piles: Vec<u64> = []
+    for m in g.minds {
+        if m.over || g.fates[m.object].dead { continue }
+        let x = SavedMind { i: m.object, script: "", slots: [], timers: [] }
+        x.script = m.file.clone()
+        for s in m.slots { x.slots.push(Setting { name: s.name.clone(), value: g.value_word(s.value, mut piles) }) }
+        for t in m.timers { if t.call is .None { x.timers.push(SavedTimer { method: t.method.clone(), left: t.left, every: t.every }) } }
+        out.minds.push(move x)
+    }
+    let at: u64 = 0
+    while at < piles.len() && at < 20_000 {
+        let q = piles[at]
+        let items: Vec<str> = []
+        for v in g.piles[q].items { items.push(g.value_word(v, mut piles)) }
+        out.piles.push(SavedPile { id: q, items, keys: g.piles[q].keys.clone(), map: g.piles[q].map, loose: g.piles[q].loose, fixed: g.piles[q].fixed, whole: g.piles[q].whole, kind: g.piles[q].kind.to_i32(), wide: g.piles[q].wide })
+        at += 1
+    }
+    for d in g.doomed { out.doomed.push(SavedDoom { i: d.0, left: d.1, keep: d.2 }) }
+    out
+}
+
+// --- Coming back -------------------------------------------------------------
+
+/// Makes a level that has just been opened as it was when it was saved.
+pub fn Game.restore(mut g: Game, l: Library, s: SavedGame) {
+    let input = Input.none()
+    // Scripts begin as always, so that their signals and timers work; what they change is put right after that.
+    g.begin_all(l, input)
+    for i in g.first_count..g.scene.entities.len() { g.wipe(i) }
+    g.vacant = []
+    for i in g.first_count..g.scene.entities.len() { g.vacant.push(g.scene.entities.len() - 1 - (i - g.first_count)) }
+    for i in g.first_count..g.scene.entities.len() { g.fates[i].vacant = true }
+    g.pools = []
+    g.doomed = []
+    g.shouts.clear()
+    let p = Places { things: [], piles: [] }
+    // Objects of the scene by their places, or by names when the scene was changed since.
+    let same = s.names.len() == g.first_count
+    if same { for k in 0..s.names.len() { if s.names[k] != g.scene.entities[k].name { same = false } } }
+    for k in 0..s.names.len() {
+        if same {
+            p.things.push((k, k))
+            continue
+        }
+        let nth: u64 = 0
+        for n in 0..k { if s.names[n] == s.names[k] { nth += 1 } }
+        for i in 0..g.first_count {
+            if g.scene.entities[i].name != s.names[k] { continue }
+            if nth == 0 {
+                p.things.push((k, i))
+                break
+            }
+            nth -= 1
+        }
+    }
+    let made: Vec<u64> = []
+    for t in s.things {
+        if t.i < s.names.len() { continue }
+        let i = g.spawn_copy(t.entity, t.entity.position)
+        if t.from >= 0 { if Places.of(p.things, t.from.to_u64()) is .Some(k) { g.fates[i].from = k.to_i32() } }
+        p.things.push((t.i, i))
+        made.push(i)
+    }
+    for i in made { g.add_mind(l, i) }
+    g.begin_all(l, input)
+    // Copies made by the scripts of copies are here already.
+    for i in g.first_count..g.scene.entities.len() { if !made.contains(i) && !g.fates[i].vacant { g.wipe(i) } }
+    for t in s.things {
+        let .Some(i) = Places.of(p.things, t.i) else { continue }
+        g.put_thing(i, t)
+    }
+    for t in s.things {
+        let .Some(i) = Places.of(p.things, t.i) else { continue }
+        let up: Option<u64> = if t.entity.parent >= 0 { Places.of(p.things, t.entity.parent.to_u64()) } else { .None }
+        if g.scene.entities[i].parent_index() != up { g.adopt(i, up) }
+    }
+    for t in s.things {
+        let .Some(i) = Places.of(p.things, t.i) else { continue }
+        g.off[i] = t.off
+        if t.gone && !g.gone[i] { g.erase(i) } else if !t.gone { g.world.colliders[i].solid = g.is_solid(i) }
+        g.fates[i].dead = t.gone && i >= g.first_count
+        if !t.clip.is_empty() {
+            let _ = g.play_clip(l, i, t.clip, 0.0, false)
+            if g.act_of(i) is .Some(k) { g.acts[k].time = t.clip_time }
+        }
+    }
+    for i in 0..g.scene.entities.len() { g.past[i] = g.pose(i) }
+    // Lists first, then what is in them: they can hold each other.
+    for q in s.piles {
+        let v = g.keep(Pile { items: [], keys: q.keys.clone(), map: q.map, loose: q.loose, fixed: q.fixed, whole: q.whole, kind: q.kind.to_u8(), wide: q.wide })
+        if v is .List(n) { p.piles.push((q.id, n)) }
+    }
+    for q in s.piles {
+        let .Some(n) = Places.of(p.piles, q.id) else { continue }
+        let items: Vec<Value> = []
+        for w in q.items { items.push(p.value(w) ?? .Null) }
+        g.piles[n].items = move items
+    }
+    let taken: Vec<u64> = []
+    for x in s.minds {
+        let .Some(i) = Places.of(p.things, x.i) else { continue }
+        let at: Option<u64> = .None
+        for m in 0..g.minds.len() { if at is .None && g.minds[m].object == i && g.minds[m].file == x.script && !taken.contains(m) { at = .Some(m) } }
+        if at is .None {
+            // It was hung on the object by another script.
+            let f = Frame { locals: [], answer: .Null }
+            try { g.add_script(l, i, x.script, f)? } catch { _ => continue }
+            at = .Some(g.minds.len() - 1)
+            g.begin_all(l, input)
+        }
+        let .Some(m) = at else { continue }
+        taken.push(m)
+        g.minds[m].broken = false
+        for w in x.slots {
+            let .Some(v) = p.value(w.value) else { continue }
+            for k in 0..g.minds[m].slots.len() {
+                if g.minds[m].slots[k].name != w.name { continue }
+                if g.minds[m].slots[k].value is .Box(q) { g.piles[q].items[0] = v.clone() } else { g.minds[m].slots[k].value = v.clone() }
+            }
+        }
+        let timers = std.mem.replace(mut g.minds[m].timers, [])
+        timers.retain { t => !(t.call is .None) }
+        g.minds[m].timers = move timers
+        for t in x.timers { g.minds[m].timers.push(Timer { method: t.method.clone(), left: t.left, every: t.every }) }
+    }
+    g.doomed = []
+    for d in s.doomed { if Places.of(p.things, d.i) is .Some(i) { g.doomed.push((i, d.left, d.keep)) } }
+    let things = std.mem.replace(mut g.scene.entities, [])
+    g.scene = s.world.clone()
+    g.scene.entities = move things
+    g.world.gravity = g.scene.gravity
+    g.time = s.time
+    g.yaw = s.yaw
+    g.pitch = s.pitch
+    g.saves.bag = s.bag.clone()
+    g.saves.played = s.played
+    g.saves.loaded = true
+    g.minds.retain { x => !x.over }
+}
+
+/// Runs the beginning of every script that has not begun.
+priv fn Game.begin_all(mut g: Game, l: Library, input: Input) {
+    let m: u64 = 0
+    while m < g.minds.len() {
+        let i = g.minds[m].object
+        if !g.minds[m].started && !g.gone[i] && !g.minds[m].broken && !g.minds[m].over {
+            g.minds[m].started = true
+            for name in [TOP_NAME, "Awake", "Start"] { g.call_event(l, m, input, name, .None) }
+        }
+        g.fates[i].born = false
+        m += 1
+    }
+}
+
+/// An object made by a script goes away without a trace.
+priv fn Game.wipe(mut g: Game, i: u64) {
+    for m in mut g.minds { if m.object == i { m.over = true } }
+    if !g.gone[i] { g.erase(i) }
+    g.forget_object(i)
+    g.fates[i].dead = true
+}
+
+/// Everything about one object, except its family.
+priv fn Game.put_thing(mut g: Game, i: u64, t: SavedThing) {
+    let e = t.entity.clone()
+    let now = g.scene.entities[i].parent
+    e.parent = now
+    e.prefab = false
+    if !t.maps {
+        e.tiles = g.scene.entities[i].tiles.clone()
+        e.land = g.scene.entities[i].land.clone()
+    }
+    g.drop_legs(i)
+    g.sizes[i] = e.scale
+    g.carried[i] = false
+    g.sway[i] = vec3(0.0, 0.0, 0.0)
+    g.drift[i] = vec3(0.0, 0.0, 0.0)
+    if e.body is .Walker {
+        let w = walker_of(e, e.position, i)
+        g.leg_of[i] = g.legs.len().to_i32()
+        g.legs.push(Legs { index: i, body: w, lift: e.position.y - w.position.y })
+    }
+    g.world.renew(i, e.collider(), e.body is .Dynamic && !t.gone)
+    let tiles = e.shape is .Tiles
+    g.scene.entities[i] = move e
+    g.gone[i] = false
+    if tiles && t.maps && !g.new_maps.contains(i) { g.new_maps.push(i) }
+    if t.gone { return }
+    if g.legs_of(i) is .Some(k) { g.legs[k].body.velocity = t.speed } else if !g.world.set_speed(i, t.speed) { g.drift[i] = t.speed }
+}
+
+/// The settings of a scene without its objects.
+pub fn Scene.without_things(s: Scene) -> Scene {
+    let c = s.clone()
+    c.entities = []
+    c
+}
+
+// --- Files -------------------------------------------------------------------
+
+/// A name for a file out of whatever a script gives.
+pub fn slot_name(v: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..v.len() {
+        let c = v.byte(i)
+        out.push_byte(if c < 32 || c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' || c == '#' { '_' } else { c })
+    }
+    let s = (out.to_str() ?? "").trim().clone()
+    if s.is_empty() { "1" } else { s }
+}
+
+pub fn read_save(name: str) -> Option<SavedGame> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$SAVES_DIR/${slot_name(name)}.json") ?? ""
+    if text.is_empty() { return .None }
+    let s = std.json.decode<SavedGame>(text) catch { _ => return .None }
+    .Some(s)
+}
+
+/// All saved games of the project, the newest first.
+pub fn saved_games() -> Vec<SaveSlot> needs { std.sys.Fs } {
+    let out: Vec<SaveSlot> = []
+    for f in files_in(SAVES_DIR, [".json"]) {
+        let name = f[0..f.len() - 5].clone()
+        let .Some(s) = read_save(name) else { continue }
+        let at: u64 = 0
+        while at < out.len() && out[at].stamp > s.stamp { at += 1 }
+        out.insert(at, SaveSlot { name, note: s.note.clone(), scene: s.scene.clone(), date: s.date.clone(), played: s.played, stamp: s.stamp }) catch { _ => {} }
+    }
+    out
+}
+
+/// Day, month, year, hours and minutes of a moment in seconds since 1970.
+pub fn date_text(seconds: i64) -> str {
+    let days = seconds / 86400
+    let rest = seconds - days * 86400
+    // From the first of March of year 0, so that the odd day is the last of its year.
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400 + (if m <= 2 { 1i64 } else { 0 })
+    "${two(d)}.${two(m)}.$y ${two(rest / 3600)}:${two(rest / 60 % 60)}"
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Makes the scene of a game anew, only to compare with it.
+priv fn fresh_scene(name: str) -> Option<Game> needs { std.sys.Fs } {
+    let scene = Scene.load(level_path("$name.json")) catch { _ => return .None }
+    scene.add_prefabs()
+    scene.dress(load_materials())
+    .Some(Game.new(move scene))
+}
+
+/// Writes one saved game; answers whether it worked.
+pub fn Game.write_save(mut g: Game, slot: str, note: str, picture: str) -> bool needs { gles.Win, std.sys.Fs } {
+    let .Some(fresh) = fresh_scene(g.name) else { return false }
+    let s = g.capture(fresh)
+    s.note = note.clone()
+    s.date = date_text(gles.local_clock())
+    s.picture = picture.clone()
+    let newest: u64 = 0
+    for x in g.saves.all { newest = std.num.max(newest, x.stamp) }
+    s.stamp = newest + 1
+    let name = slot_name(slot)
+    try {
+        std.sys.Fs.make_dir_all(SAVES_DIR)?
+        std.sys.Fs.write_atomic("$SAVES_DIR/$name.json", std.bytes.of_str(std.json.encode(s)))?
+    } catch { std.sys.IoError { .. } => return false }
+    g.saves.all.retain { x => x.name != name }
+    g.saves.all.insert(0, SaveSlot { name, note: s.note.clone(), scene: s.scene.clone(), date: s.date.clone(), played: s.played, stamp: s.stamp }) catch { _ => {} }
+    true
+}
+
+/// Does what scripts asked: saves and forgets. Loading is for the program, because it opens a scene.
+pub fn Game.tend_saves(mut g: Game, l: Library, picture: str) needs { gles.Win, std.sys.Fs } {
+    if !g.saves.wants.is_empty() {
+        // Scripts put in order what must be kept.
+        for m in 0..g.minds.len() { g.call_event(l, m, Input.none(), "OnSave", .None) }
+    }
+    for (slot, note) in std.mem.replace(mut g.saves.wants, []) {
+        if g.net.id != 0 {
+            g.write_log("По сети игра не сохраняется: каждый игрок видит свою часть", true)
+            continue
+        }
+        if !g.write_save(slot, note, picture) { g.write_log("Игра не сохранилась в «$slot»: диск полон или папка закрыта", true) }
+    }
+    for slot in std.mem.replace(mut g.saves.drop, []) {
+        let name = slot_name(slot)
+        std.sys.Fs.remove("$SAVES_DIR/$name.json") catch { _ => {} }
+        g.saves.all.retain { x => x.name != name }
+    }
+}
+
+// --- What scripts call -------------------------------------------------------
+
+pub fn Game.call_saves(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Game" || name == "Load" || name == "Has" || name == "Delete" || name == "HasKey" || name == "Get" || name == "Set" { need_count(args, 1, 2, f, name)? }
+    let slot = if args.is_empty() { "" } else { slot_name(g.text_of(args[0])) }
+    if name == "Game" {
+        g.saves.wants.push((slot, if args.len() > 1 { g.text_of(args[1]) } else { "" }))
+        return .Null
+    }
+    if name == "Load" {
+        let known = false
+        for x in g.saves.all { if x.name == slot { known = true } }
+        if !known { fail wrong(f, "нет сохранения $slot. Проверить можно так: if (Save.Has(\"$slot\"))") }
+        g.saves.load = .Some(slot)
+        return .Null
+    }
+    if name == "Has" {
+        for x in g.saves.all { if x.name == slot { return .Flag(true) } }
+        return .Flag(false)
+    }
+    if name == "Delete" {
+        g.saves.drop.push(slot.clone())
+        g.saves.all.retain { x => x.name != slot }
+        return .Null
+    }
+    if name == "List" {
+        let items: Vec<Value> = []
+        for x in clone_slots(g.saves.all) {
+            items.push(g.map_of([("name", .Text(x.name.clone())), ("note", .Text(x.note.clone())), ("scene", .Text(x.scene.clone())), ("date", .Text(x.date.clone())), ("time", .Number(x.played)), ("picture", .Text("save:${x.name}#${x.stamp}"))]))
+        }
+        return g.loose_list(move items, false)
+    }
+    if name == "Auto" {
+        need_count(args, 1, 1, f, name)?
+        let every = as_number(args[0], f)?
+        g.saves.every = if every <= 0.0 { 0.0 } else { std.f32.max(every, 5.0) }
+        g.saves.left = g.saves.every
+        return .Null
+    }
+    if name == "Set" {
+        need_count(args, 2, 2, f, name)?
+        let key = as_text(args[0], f)?
+        put_knob(mut g.saves.bag, key, g.json_text(args[1], f)?)
+        return .Null
+    }
+    if name == "Get" || name == "HasKey" {
+        let key = as_text(args[0], f)?
+        for x in g.saves.bag { if x.name == key { return if name == "HasKey" { .Flag(true) } else { g.json_value(x.value.clone(), f)? } } }
+        return if name == "HasKey" { .Flag(false) } else if args.len() == 2 { args[1].clone() } else { .Null }
+    }
+    fail wrong(f, "у Save нет $name${hinted(name, names_of("Save"))}")
+}
+
+pub fn clone_slots(v: Vec<SaveSlot>) -> Vec<SaveSlot> {
+    let out: Vec<SaveSlot> = []
+    for x in v { out.push(SaveSlot { name: x.name.clone(), note: x.note.clone(), scene: x.scene.clone(), date: x.date.clone(), played: x.played, stamp: x.stamp }) }
+    out
+}
+
+/// Time of the whole game, saving by itself, and `OnLoad` after a saved game has come back.
+pub fn Game.count_time(mut g: Game, l: Library, input: Input, dt: f32) {
+    g.saves.played += dt
+    if g.saves.loaded {
+        g.saves.loaded = false
+        for m in 0..g.minds.len() { g.call_event(l, m, input, "OnLoad", .None) }
+    }
+    if g.saves.every > 0.0 && g.net.id == 0 {
+        g.saves.left -= dt
+        if g.saves.left <= 0.0 {
+            g.saves.left = g.saves.every
+            g.saves.wants.push(("auto", "Сама сохранилась"))
+        }
+    }
+}
+
+/// Whether scripts asked for something that needs files.
+pub fn Game.has_saves_to_tend(g: Game) -> bool { !g.saves.wants.is_empty() || !g.saves.drop.is_empty() }

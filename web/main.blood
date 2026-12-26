@@ -1,0 +1,197 @@
+/// The game in a browser: files belong to the page, time comes from the page.
+namespace web
+
+/// Functions of `page/player.js`.
+pub shareable extern service Page {
+    pub fn now() -> f64 = "page_now";
+    pub fn wall() -> f64 = "page_wall";
+    /// -1 when there is no such file, -2 for a folder.
+    pub fn size(path: [u8]) -> i32 = "page_size";
+    pub fn read(path: [u8], @ptr mut out: [u8]) = "page_read";
+    pub fn write(path: [u8], bytes: [u8], more: i32) -> i32 = "page_write";
+    pub fn entry(dir: [u8], k: i32, @ptr mut out: [u8], cap: i32) -> i32 = "page_entry";
+    pub fn remove(path: [u8]) -> i32 = "page_remove";
+    pub fn rename(from: [u8], to: [u8]) -> i32 = "page_rename";
+    pub fn open(path: [u8]) -> i32 = "page_open";
+    /// To the file opened last.
+    pub fn append(bytes: [u8]) = "page_append";
+    pub fn close(fd: i32) = "page_close";
+    /// Where the stack of the program waits between frames.
+    pub fn room(mut place: [u8]) = "page_room";
+}
+
+layer PageClock: std.sys.Clock needs { Page } {
+    fn now() -> u64 { (Page.now() * 1000000.0).to_u64() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: (Page.wall() * 1000000.0).to_i64() } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+/// Files in the memory of the page. What the engine does not need says no.
+layer PageFs: std.sys.Fs needs { Page } {
+    fn native_fd(_fd: std.os.Fd) -> std.Option<std.sys.NativeFileFd> {
+        std.Option.None
+    }
+    fn read(path: str) -> std.Vec<u8> fails { std.sys.IoError } {
+        let out = std.Vec.with_capacity<u8>(0)
+        let n = Page.size(path)
+        if n < 0 { fail std.sys.io(.NotFound, path) }
+        out.reserve(n.to_u64())
+        for _i in 0..n { out.push(0u8) }
+        Page.read(path, mut out)
+        out
+    }
+    fn read_into(path: str, mut into: std.bytes.Bytes) fails { std.sys.IoError } {
+        let got = std.Vec.with_capacity<u8>(0)
+        let n = Page.size(path)
+        if n < 0 { fail std.sys.io(.NotFound, path) }
+        for _i in 0..n { got.push(0u8) }
+        Page.read(path, mut got)
+        for b in got { into.push_byte(b) }
+    }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } {
+        let got = std.Vec.with_capacity<u8>(0)
+        let n = Page.size(path)
+        if n < 0 { fail std.sys.io(.NotFound, path) }
+        for _i in 0..n { got.push(0u8) }
+        Page.read(path, mut got)
+        std.text.from_utf8_slice(got)?
+    }
+    fn write(path: str, bytes: std.Vec<u8>) fails { std.sys.IoError } {
+        let _ = Page.write(path, bytes, 0)
+    }
+    fn list(dir: str) -> std.Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        let out: Vec<std.sys.DirEntry> = []
+        let name: [u8; 1024] = [0u8; 1024]
+        let k: i32 = 0
+        while true {
+            let n = Page.entry(dir, k, mut name, 1024)
+            if n <= 0 { break }
+            // A folder has a slash in front.
+            let folder = name[0] == 47u8
+            let text = std.text.from_utf8_slice(name[(if folder { 1u64 } else { 0u64 })..n.to_u64()]) ?? ""
+            out.push(std.sys.DirEntry { name: text, kind: if folder { std.sys.FileKind.Dir } else { std.sys.FileKind.File } })
+            k += 1
+        }
+        out
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        if Page.remove(path) == 0 { fail std.sys.io(.NotFound, path) }
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if Page.rename(from, to) == 0 { fail std.sys.io(.NotFound, from) }
+    }
+    fn create_dir_mode(path: str, _mode: u32) fails { std.sys.IoError } {
+        ()
+    }
+    fn read_link(path: str) -> str fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        path.clone()
+    }
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        Page.size(path) != -1
+    }
+    fn make_dir_all(path: str) fails { std.sys.IoError } {
+        ()
+    }
+    fn remove_tree(path: str) fails { std.sys.IoError } {
+        let _ = Page.remove(path)
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        std.os.from_raw(Page.open(path))
+    }
+    fn read_some(fd: std.os.Fd, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        Page.append(bytes)
+    }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        ()
+    }
+    fn lock(fd: std.os.Fd, how: std.os.FlockMode) fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn size(fd: std.os.Fd) -> u64 fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn temp_seed(_leaf: str) -> (i32, u64) {
+        (0, 0u64)
+    }
+    fn copy_file_with(_from: str, to: str, _opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        Page.close(std.os.into_raw(move fd))
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, _mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        std.os.from_raw(Page.open(path.display_safe()))
+    }
+    fn read_into_os(path: std.path.OsPath, mut _into: std.bytes.Bytes) fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn write_os(path: std.path.OsPath, _bytes: std.Vec<u8>) fails { std.sys.IoError } {
+        let _ = Page.write(path.display_safe(), _bytes, 0)
+    }
+    fn stat_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn exists_os(path: std.path.OsPath) -> bool fails { std.sys.IoError } {
+        Page.size(path.display_safe()) != -1
+    }
+    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } {
+        if Page.remove(path.display_safe()) == 0 { fail std.sys.io(.NotFound, path.display_safe()) }
+    }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if Page.rename(from.display_safe(), to.display_safe()) == 0 { fail std.sys.io(.NotFound, from.display_safe()) }
+    }
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn create_dir_mode_os(path: std.path.OsPath, _mode: u32) fails { std.sys.IoError } {
+        ()
+    }
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        ()
+    }
+    fn mmap_ro_os(path: std.path.OsPath) -> std.ReadMap fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn mmap_ro_fd(_fd: std.os.Fd) -> std.ReadMap fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+    fn mmap_shm_ro_fd(_fd: std.os.Fd) -> std.SharedReadMap fails { std.sys.IoError } {
+        fail std.sys.io(.Invalid, "")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { Page, PageClock, PageFs, gles.Win, gles.Egl, gles.Gles, gles.Shim, sound.Mixer, sound.Decoder, net.Wire } {
+        let place = std.Vec.with_capacity<u8>(1_000_000)
+        for _i in 0..1_000_000 { place.push(0u8) }
+        Page.room(mut place)
+        let status = engine.play()
+        // Kept until here.
+        if place[0] == 255u8 { status } else { status }
+    }
+}

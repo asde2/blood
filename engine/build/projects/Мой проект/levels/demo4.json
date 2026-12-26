@@ -1,0 +1,702 @@
+{
+ "version": 4,
+ "view": "FirstPerson",
+ "bloom": 0.6,
+ "vignette": 0.25,
+ "entities": [
+  {
+   "name": "Пол",
+   "shape": "Cube",
+   "position": {
+    "x": 0,
+    "y": -0.25,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 40,
+    "y": 0.5,
+    "z": 30
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "texture": "tiles.png",
+   "tile": 0.4,
+   "shine": 0.55
+  },
+  {
+   "name": "Подставка",
+   "shape": "Cylinder",
+   "position": {
+    "x": -10,
+    "y": 0.4,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2.2,
+    "y": 0.8,
+    "z": 2.2
+   },
+   "color": {
+    "x": 0.35,
+    "y": 0.36,
+    "z": 0.42
+   },
+   "shine": 0.6
+  },
+  {
+   "name": "Hologram",
+   "shape": "Sphere",
+   "position": {
+    "x": -10,
+    "y": 2,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2,
+    "y": 2,
+    "z": 2
+   },
+   "color": {
+    "x": 0.9,
+    "y": 0.55,
+    "z": 0.35
+   },
+   "shader": "Hologram.glsl",
+   "texture": ""
+  },
+  {
+   "name": "Подпись",
+   "shape": "Text",
+   "position": {
+    "x": -10,
+    "y": 3.6,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 0.4,
+    "z": 0.1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "body": "Ghost",
+   "text": "Hologram"
+  },
+  {
+   "name": "Подставка",
+   "shape": "Cylinder",
+   "position": {
+    "x": -6,
+    "y": 0.4,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2.2,
+    "y": 0.8,
+    "z": 2.2
+   },
+   "color": {
+    "x": 0.35,
+    "y": 0.36,
+    "z": 0.42
+   },
+   "shine": 0.6
+  },
+  {
+   "name": "Dissolve",
+   "shape": "Sphere",
+   "position": {
+    "x": -6,
+    "y": 2,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2,
+    "y": 2,
+    "z": 2
+   },
+   "color": {
+    "x": 0.9,
+    "y": 0.55,
+    "z": 0.35
+   },
+   "shader": "Dissolve.glsl",
+   "texture": "stone.png"
+  },
+  {
+   "name": "Подпись",
+   "shape": "Text",
+   "position": {
+    "x": -6,
+    "y": 3.6,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 0.4,
+    "z": 0.1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "body": "Ghost",
+   "text": "Dissolve"
+  },
+  {
+   "name": "Подставка",
+   "shape": "Cylinder",
+   "position": {
+    "x": -2,
+    "y": 0.4,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2.2,
+    "y": 0.8,
+    "z": 2.2
+   },
+   "color": {
+    "x": 0.35,
+    "y": 0.36,
+    "z": 0.42
+   },
+   "shine": 0.6
+  },
+  {
+   "name": "Toon",
+   "shape": "Sphere",
+   "position": {
+    "x": -2,
+    "y": 2,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2,
+    "y": 2,
+    "z": 2
+   },
+   "color": {
+    "x": 0.9,
+    "y": 0.55,
+    "z": 0.35
+   },
+   "shader": "Toon.glsl",
+   "texture": ""
+  },
+  {
+   "name": "Подпись",
+   "shape": "Text",
+   "position": {
+    "x": -2,
+    "y": 3.6,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 0.4,
+    "z": 0.1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "body": "Ghost",
+   "text": "Toon"
+  },
+  {
+   "name": "Подставка",
+   "shape": "Cylinder",
+   "position": {
+    "x": 2,
+    "y": 0.4,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2.2,
+    "y": 0.8,
+    "z": 2.2
+   },
+   "color": {
+    "x": 0.35,
+    "y": 0.36,
+    "z": 0.42
+   },
+   "shine": 0.6
+  },
+  {
+   "name": "Shield",
+   "shape": "Sphere",
+   "position": {
+    "x": 2,
+    "y": 2,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2,
+    "y": 2,
+    "z": 2
+   },
+   "color": {
+    "x": 0.9,
+    "y": 0.55,
+    "z": 0.35
+   },
+   "shader": "Shield.glsl",
+   "texture": ""
+  },
+  {
+   "name": "Подпись",
+   "shape": "Text",
+   "position": {
+    "x": 2,
+    "y": 3.6,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 0.4,
+    "z": 0.1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "body": "Ghost",
+   "text": "Shield"
+  },
+  {
+   "name": "Подставка",
+   "shape": "Cylinder",
+   "position": {
+    "x": 6,
+    "y": 0.4,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2.2,
+    "y": 0.8,
+    "z": 2.2
+   },
+   "color": {
+    "x": 0.35,
+    "y": 0.36,
+    "z": 0.42
+   },
+   "shine": 0.6
+  },
+  {
+   "name": "Rainbow",
+   "shape": "Sphere",
+   "position": {
+    "x": 6,
+    "y": 2,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2,
+    "y": 2,
+    "z": 2
+   },
+   "color": {
+    "x": 0.9,
+    "y": 0.55,
+    "z": 0.35
+   },
+   "shader": "Rainbow.glsl",
+   "texture": ""
+  },
+  {
+   "name": "Подпись",
+   "shape": "Text",
+   "position": {
+    "x": 6,
+    "y": 3.6,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 0.4,
+    "z": 0.1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "body": "Ghost",
+   "text": "Rainbow"
+  },
+  {
+   "name": "Подставка",
+   "shape": "Cylinder",
+   "position": {
+    "x": 10,
+    "y": 0.4,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2.2,
+    "y": 0.8,
+    "z": 2.2
+   },
+   "color": {
+    "x": 0.35,
+    "y": 0.36,
+    "z": 0.42
+   },
+   "shine": 0.6
+  },
+  {
+   "name": "Lava",
+   "shape": "Sphere",
+   "position": {
+    "x": 10,
+    "y": 2,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2,
+    "y": 2,
+    "z": 2
+   },
+   "color": {
+    "x": 0.9,
+    "y": 0.55,
+    "z": 0.35
+   },
+   "shader": "Lava.glsl",
+   "texture": ""
+  },
+  {
+   "name": "Подпись",
+   "shape": "Text",
+   "position": {
+    "x": 10,
+    "y": 3.6,
+    "z": -3
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 1,
+    "y": 0.4,
+    "z": 0.1
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "body": "Ghost",
+   "text": "Lava"
+  },
+  {
+   "name": "Вода",
+   "shape": "Cube",
+   "position": {
+    "x": 0,
+    "y": 0.1,
+    "z": 6
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 16,
+    "y": 0.4,
+    "z": 7
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "shader": "Water.glsl",
+   "body": "Ghost"
+  },
+  {
+   "name": "Хром",
+   "shape": "Sphere",
+   "position": {
+    "x": -6,
+    "y": 1,
+    "z": 1
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2,
+    "y": 2,
+    "z": 2
+   },
+   "color": {
+    "x": 0.95,
+    "y": 0.95,
+    "z": 0.95
+   },
+   "shine": 1.0,
+   "metal": 1.0
+  },
+  {
+   "name": "Золото",
+   "shape": "Sphere",
+   "position": {
+    "x": -3,
+    "y": 1,
+    "z": 1
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2,
+    "y": 2,
+    "z": 2
+   },
+   "color": {
+    "x": 1,
+    "y": 0.72,
+    "z": 0.25
+   },
+   "shine": 0.85,
+   "metal": 1.0
+  },
+  {
+   "name": "Пластик",
+   "shape": "Sphere",
+   "position": {
+    "x": 0,
+    "y": 1,
+    "z": 1
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2,
+    "y": 2,
+    "z": 2
+   },
+   "color": {
+    "x": 0.85,
+    "y": 0.15,
+    "z": 0.15
+   },
+   "shine": 0.8
+  },
+  {
+   "name": "Мел",
+   "shape": "Sphere",
+   "position": {
+    "x": 3,
+    "y": 1,
+    "z": 1
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2,
+    "y": 2,
+    "z": 2
+   },
+   "color": {
+    "x": 0.85,
+    "y": 0.85,
+    "z": 0.85
+   },
+   "shine": 0.0
+  },
+  {
+   "name": "Неон",
+   "shape": "Sphere",
+   "position": {
+    "x": 6,
+    "y": 1,
+    "z": 1
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 2,
+    "y": 2,
+    "z": 2
+   },
+   "color": {
+    "x": 0.3,
+    "y": 1,
+    "z": 0.5
+   },
+   "light": 2.5
+  },
+  {
+   "name": "Камера",
+   "shape": "Camera",
+   "position": {
+    "x": 0,
+    "y": 5,
+    "z": 14
+   },
+   "rotation": {
+    "x": -18,
+    "y": 0,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.5,
+    "y": 0.5,
+    "z": 0.5
+   },
+   "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+   },
+   "body": "Ghost",
+   "angle": 60.0
+  },
+  {
+   "name": "Солнце",
+   "shape": "Sun",
+   "position": {
+    "x": 4,
+    "y": 7,
+    "z": 4
+   },
+   "rotation": {
+    "x": -50,
+    "y": 40,
+    "z": 0
+   },
+   "scale": {
+    "x": 0.5,
+    "y": 0.5,
+    "z": 0.5
+   },
+   "color": {
+    "x": 1,
+    "y": 0.96,
+    "z": 0.88
+   },
+   "body": "Ghost",
+   "power": 1.0
+  }
+ ]
+}

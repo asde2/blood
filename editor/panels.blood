@@ -1,0 +1,714 @@
+/// Windows over the scene: settings of the project, and the lists of scripts and shaders.
+namespace editor
+
+@derive(Copy, Eq, Show)
+pub enum Panel {
+    Closed
+    Settings
+    Scripts
+    Shaders
+    /// Scripts of the engine that can be added.
+    Stock
+    Materials
+    Studio
+    Git
+    Screens
+    Talks
+    Speech
+    Build
+    /// What the engine does over the network.
+    Net
+}
+
+/// A script or a shader in the list.
+pub struct CodeFile {
+    pub name: str
+    /// How many objects use it, and in which scenes.
+    pub uses: u64
+    pub places: str
+    pub error: str
+}
+
+pub struct Files {
+    pub list: Vec<CodeFile>
+    pub scroll: u64 = 0
+    pub renaming: str = ""
+    pub typed: str = ""
+    pub doomed: str = ""
+    pub sure: f32 = 0.0
+    pub fresh: str = ""
+}
+
+pub fn Files.new() -> Files { Files { list: [] } }
+
+priv fn folder_of(p: Panel) -> str { if p is .Shaders { engine.SHADER_DIR.clone() } else { engine.SCRIPT_DIR.clone() } }
+
+/// The ending a file has, or that of the language for a new one.
+priv fn Editor.ending(e: Editor, name: str) -> str {
+    if e.panel is .Shaders { return ".glsl" }
+    if engine.is_script(name) { engine.tongue_of(name).ending() } else { e.project.language.ending() }
+}
+
+/// Counts uses in a scene.
+priv fn uses_in(s: engine.Scene, name: str, shaders: bool) -> u64 {
+    let n: u64 = 0
+    for x in s.entities { if (if shaders { x.shader == name } else { x.scripts().contains(name) }) { n += 1 } }
+    if shaders && s.screen == name { n += 1 }
+    n
+}
+
+pub fn Editor.open_panel(mut e: Editor, p: Panel) needs { std.sys.Fs } {
+    e.panel = p
+    e.menu = .Closed
+    e.brush = false
+    if p is .Scripts | .Shaders { e.read_code_files() }
+}
+
+/// Lists the files with where they are used and whether they are right.
+pub fn Editor.read_code_files(mut e: Editor) needs { std.sys.Fs } {
+    let shaders = e.panel is .Shaders
+    e.refresh_files()
+    let scenes: Vec<(str, engine.Scene)> = []
+    for f in engine.level_files() {
+        if f == e.file { continue }
+        let s = engine.Scene.load(engine.level_path(f)) ?? engine.Scene.new()
+        scenes.push((engine.level_title(f), move s))
+    }
+    let names = if shaders { e.shader_files.clone() } else { e.script_files.clone() }
+    let out: Vec<CodeFile> = []
+    for name in names {
+        let uses = uses_in(e.scene, name, shaders)
+        let places = if uses > 0 { engine.level_title(e.file) } else { "" }
+        for i in 0..scenes.len() {
+            let n = uses_in(scenes[i].1, name, shaders)
+            if n == 0 { continue }
+            uses += n
+            let title = scenes[i].0.clone()
+            places = if places.is_empty() { title } else { "$places, $title" }
+        }
+        let error = ""
+        if !shaders {
+            if engine.load_script(name).error is .Some(bad) {
+                let line = bad.line
+                let text = bad.text.clone()
+                error = "строка $line: $text"
+            }
+        }
+        out.push(CodeFile { name: name.clone(), uses, places, error })
+    }
+    e.files.list = move out
+}
+
+/// Changes every use of a file in all scenes; an empty `to` takes it away.
+priv fn Editor.replace_uses(mut e: Editor, from: str, to: str, shaders: bool) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let before = e.scene.clone()
+    if swap_name(mut e.scene, from, to, shaders) { e.commit(move before) }
+    for f in engine.level_files() {
+        for path in [engine.level_path(f), autosave_of(f)] {
+            // The open scene is saved by hand, as always.
+            if f == e.file && path == engine.level_path(f) { continue }
+            if !std.sys.Fs.exists(path)? { continue }
+            let s = engine.Scene.load(path) ?? engine.Scene.new()
+            if swap_name(mut s, from, to, shaders) { s.save(path)? }
+        }
+    }
+}
+
+priv fn autosave_of(file: str) -> str {
+    let path = engine.level_path(file)
+    "$path.autosave"
+}
+
+priv fn swap_name(mut s: engine.Scene, from: str, to: str, shaders: bool) -> bool {
+    let found = false
+    for x in mut s.entities {
+        if shaders && x.shader == from {
+            x.shader = to.clone()
+            if to.is_empty() { x.knobs = [] }
+            found = true
+        }
+        if !shaders && x.script == from {
+            x.script = to.clone()
+            if to.is_empty() { x.settings = [] }
+            found = true
+        }
+        if !shaders { for m in mut x.more { if m.script == from {
+            m.script = to.clone()
+            found = true
+        } } }
+        if !shaders && to.is_empty() {
+            let rest = std.mem.replace(mut x.more, [])
+            rest.retain { m => !m.script.is_empty() }
+            x.more = move rest
+        }
+    }
+    if shaders && s.screen == from {
+        s.screen = to.clone()
+        found = true
+    }
+    found
+}
+
+/// The name of a file as typed, with its ending.
+priv fn full_name(typed: str, ending: str) -> str {
+    if typed.ends_with(ending) || (ending != ".glsl" && engine.is_script(typed)) { typed.clone() } else { "$typed$ending" }
+}
+
+pub fn Editor.make_code_file(mut e: Editor, typed: str) needs { std.sys.Fs } {
+    let name = full_name(typed, e.ending(""))
+    let dir = folder_of(e.panel)
+    if !engine.good_name(name) || typed.is_empty() {
+        e.say("Такое имя не подходит")
+        return
+    }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        if std.sys.Fs.exists("$dir/$name")? {
+            e.say("Файл $name уже есть")
+            return
+        }
+        engine.write_code("$dir/$name", if e.panel is .Shaders { engine.SHADER_TEMPLATE.clone() } else { engine.script_template(engine.tongue_of(name)) })?
+        e.files.fresh = ""
+        e.wants = .Some(Wanted { path: "$dir/$name", folder: false })
+        e.say("Создан $name")
+    } catch { std.sys.IoError { .. } => e.say("Не удалось создать файл") }
+    e.read_code_files()
+}
+
+/// Turns every script in C# into JavaScript; the old files go to `deleted_files/`.
+pub fn Editor.turn_scripts(mut e: Editor) needs { std.sys.Fs } {
+    let dir = engine.SCRIPT_DIR
+    let count: u64 = 0
+    let bad = ""
+    try {
+        std.sys.Fs.make_dir_all("deleted_files")?
+        for old in engine.files_in(engine.SCRIPT_DIR, [".cs"]) {
+            let base = old[0..old.len() - 3].clone()
+            let name = "$base.js"
+            if std.sys.Fs.exists("$dir/$name")? { continue }
+            let text = std.sys.Fs.read_text("$dir/$old") ?? ""
+            let fresh = engine.cs_to_js(text)
+            // A script that worked must not stop working.
+            if text.is_empty() || (!(engine.parse_script(name, fresh).error is .None) && engine.parse_script(old, text).error is .None) {
+                bad = old.clone()
+                continue
+            }
+            engine.write_code("$dir/$name", fresh)?
+            std.sys.Fs.write_atomic("deleted_files/$old", std.sys.Fs.read("$dir/$old")?)?
+            std.sys.Fs.remove("$dir/$old")?
+            e.replace_uses(old, name, false)?
+            count += 1
+        }
+        e.say(if bad.is_empty() { "Переведено на JavaScript: $count. Старые файлы в папке deleted_files" } else { "Переведено: $count, а $bad не получилось, он остался на C#" })
+    } catch {
+        std.sys.IoError { .. } => e.say("Не удалось записать файлы: возможно, они открыты в другой программе")
+        std.json.Bad { .. } => e.say("Не удалось поправить сцены")
+    }
+    e.read_code_files()
+}
+
+pub fn Editor.rename_code_file(mut e: Editor, old: str, typed: str) needs { std.sys.Fs } {
+    // The language of a file stays.
+    let name = full_name(typed, e.ending(old))
+    if e.ending(name) != e.ending(old) {
+        e.say("Другое окончание это другой язык: создай новый скрипт")
+        return
+    }
+    let dir = folder_of(e.panel)
+    if name == old { return }
+    if !engine.good_name(name) || typed.is_empty() {
+        e.say("Такое имя не подходит")
+        return
+    }
+    try {
+        if std.sys.Fs.exists("$dir/$name")? {
+            e.say("Файл $name уже есть")
+            return
+        }
+        std.sys.Fs.write_atomic("$dir/$name", std.sys.Fs.read("$dir/$old")?)?
+        std.sys.Fs.remove("$dir/$old")?
+        e.replace_uses(old, name, e.panel is .Shaders)?
+        e.say("Теперь это $name, объекты во всех сценах поправлены")
+    } catch {
+        std.sys.IoError { .. } => e.say("Не удалось переименовать: файл занят другой программой")
+        std.json.Bad { .. } => e.say("Не удалось поправить сцены")
+    }
+    e.read_code_files()
+}
+
+pub fn Editor.copy_code_file(mut e: Editor, old: str) needs { std.sys.Fs } {
+    let dir = folder_of(e.panel)
+    let ending = e.ending(old)
+    let base = old[0..old.len() - ending.len()].clone()
+    try {
+        for n in 2..1000 {
+            let path = "$dir/$base $n$ending"
+            if std.sys.Fs.exists(path)? { continue }
+            std.sys.Fs.write_atomic(path, std.sys.Fs.read("$dir/$old")?)?
+            e.say("Копия: $base $n$ending")
+            break
+        }
+    } catch { std.sys.IoError { .. } => e.say("Не удалось скопировать файл") }
+    e.read_code_files()
+}
+
+/// Moves a file to `deleted_files/` and takes it off all objects.
+pub fn Editor.delete_code_file(mut e: Editor, name: str) needs { std.sys.Fs } {
+    let dir = folder_of(e.panel)
+    try {
+        std.sys.Fs.make_dir_all("deleted_files")?
+        std.sys.Fs.write_atomic("deleted_files/$name", std.sys.Fs.read("$dir/$name")?)?
+        std.sys.Fs.remove("$dir/$name")?
+        e.replace_uses(name, "", e.panel is .Shaders)?
+        e.say("$name удалён. Если передумаешь, он в папке deleted_files проекта")
+    } catch {
+        std.sys.IoError { .. } => e.say("Не удалось удалить: файл занят другой программой")
+        std.json.Bad { .. } => e.say("Не удалось поправить сцены")
+    }
+    e.read_code_files()
+}
+
+const FILE_ROW: f32 = 34.0
+
+/// One frame of an open window; the scene behind it waits.
+pub fn Editor.panel_frame(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, assets: engine.Assets, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    // What scrolls in this window goes under the head, so it is drawn first.
+    let first = e.panel is .Materials | .Studio | .Screens | .Talks
+    if e.panel is .Screens { e.screens_panel(mut u, keys, assets, wheel, dt) }
+    if e.panel is .Talks { e.talks_panel(mut u, keys, assets, wheel, dt) }
+    if e.panel is .Materials { e.lab_panel(mut u, keys, assets, wheel, dt) }
+    if e.panel is .Studio { e.studio_panel(mut u, keys, wheel, dt) }
+    // Behind materials the shape that wears them is seen.
+    u.rect(0.0, 0.0, u.width, if first { 54.0 } else { u.height }, engine.BACK)
+    e.files.sure -= dt
+    if e.files.sure <= 0.0 { e.files.doomed = "" }
+    let tabs: [(Panel, str); 11] = [(.Settings, "Настройки"), (.Scripts, "Скрипты"), (.Screens, "Интерфейс"), (.Talks, "Диалоги"), (.Speech, "Переводы"), (.Materials, "Материалы"), (.Shaders, "Шейдеры"), (.Studio, "Звук"), (.Git, "Git"), (.Build, "Сборка"), (.Net, "Сеть")]
+    let x: f32 = 30.0
+    for i in 0..11 {
+        let (p, title) = tabs[i]
+        if p is .Net && !e.project.online() { continue }
+        let w = engine.text_width(title) + 32.0
+        if u.button(x, 18.0, w, title, e.panel == p || (e.panel is .Stock && p is .Scripts)) && e.panel != p {
+            e.keep_material()
+            e.keep_windows()
+            if e.panel is .Studio { e.leave_studio() }
+            if p is .Screens { e.open_screens("") } else if p is .Talks { e.open_talks("") } else if p is .Speech { e.open_speech() } else if p is .Git { e.open_git() } else if p is .Studio { e.open_studio("") } else if p is .Materials { e.open_lab(e.lab.name.clone()) } else { e.open_panel(p) }
+        }
+        x += w + 6.0
+    }
+    if u.button(u.width - 180.0, 18.0, 150.0, "Закрыть (Esc)", false) || (keys.hit(gles.KEY_ESCAPE) && u.typing == 0 && !(e.panel is .Materials && e.lab.canvas.adding) && !(e.panel is .Talks && e.talks.in_trial())) {
+        e.keep_material()
+        e.keep_windows()
+        if e.panel is .Studio { e.leave_studio() }
+        e.panel = .Closed
+        e.refresh_files()
+        return
+    }
+    u.rect(if first { 0.0 } else { 30.0 }, 54.0, if first { u.width } else { u.width - 60.0 }, 1.0, engine.LINE)
+    if e.panel is .Settings { e.settings_panel(mut u) } else if first {} else if e.panel is .Stock { e.stock_panel(mut u, wheel) } else if e.panel is .Git { e.git_panel(mut u, keys, wheel, dt) } else if e.panel is .Speech { e.speech_panel(mut u, wheel, dt) } else if e.panel is .Build { e.build_panel(mut u) } else if e.panel is .Net { e.net_panel(mut u) } else { e.files_panel(mut u, wheel) }
+    if e.message_time > 0.0 {
+        e.message_time -= dt
+        u.text(if e.panel is .Materials | .Screens | .Talks { 256.0 } else { 30.0 }, u.height - 30.0, e.message, engine.TEXT)
+    }
+}
+
+/// Writes what is being changed in the windows.
+pub fn Editor.keep_windows(mut e: Editor) needs { std.sys.Fs } {
+    if e.panel is .Screens { e.keep_screen() }
+    if e.panel is .Talks { e.keep_talk() }
+    if e.panel is .Speech { e.keep_speech() }
+}
+
+priv fn was_typed(typed: Vec<u32>, code: u32) -> bool {
+    for c in typed { if c == code { return true } }
+    false
+}
+
+/// The next language for new scripts.
+priv fn Editor.turn_language(mut e: Editor, turn: i32) needs { std.sys.Fs } {
+    e.project.language = next_tongue(e.project.language, turn)
+    e.project.save() catch { std.sys.IoError { .. } => e.say("Не удалось записать project.json") }
+}
+
+/// The language that stands `turn` places from this one in the list.
+pub fn next_tongue(t: engine.Tongue, turn: i32) -> engine.Tongue {
+    let count = engine.TONGUE_COUNT.to_i32()
+    engine.TONGUES[((t.index().to_i32() + turn + count) % count).to_u64()]
+}
+
+test "every language can be chosen" {
+    for from in 0..engine.TONGUE_COUNT { for to in 0..engine.TONGUE_COUNT { assert next_tongue(engine.TONGUES[from], to.to_i32() - from.to_i32()) == engine.TONGUES[to] } }
+}
+
+priv fn Editor.files_panel(mut e: Editor, mut u: engine.Ui, wheel: i32) needs { std.sys.Fs } {
+    let what = if e.panel is .Shaders { "шейдер" } else { "скрипт" }
+    u.text(30.0, 71.0, "Новый $what:", engine.DIM)
+    let enter = u.typing == 960 && was_typed(u.typed, 13)
+    e.files.fresh = u.field(960, 150.0, 69.0, 260.0, e.files.fresh)
+    if !(e.panel is .Shaders) {
+        // The language of new scripts.
+        let tongues: Vec<str> = []
+        for k in 0..engine.TONGUE_COUNT { tongues.push(engine.TONGUES[k].title()) }
+        let turn = u.pick(150.0, 100.0, 260.0, tongues, e.project.language.index())
+        u.text(30.0, 103.0, "Язык:", engine.DIM)
+        if turn != 0 { e.turn_language(turn) }
+        u.text(420.0, 103.0, "Языки можно мешать, их видно по окончанию файла", engine.DIM)
+        if u.button(u.width - 230.0, 100.0, 200.0, "Взять стандартные", false) {
+            e.open_stock()
+            return
+        }
+    }
+    if u.main_button(416.0, 68.0, 100.0, "Создать") || enter { e.make_code_file(e.files.fresh.clone()) }
+    if u.button(536.0, 68.0, 110.0, "Обновить", false) { e.read_code_files() }
+    if u.button(652.0, 68.0, 140.0, "Открыть папку", false) { e.wants = .Some(Wanted { path: folder_of(e.panel), folder: true }) }
+    let page = if e.panel is .Shaders { "shaders" } else if e.project.language is .JavaScript { "scripts" } else { "languages" }
+    if u.button(798.0, 68.0, 150.0, "Документация", false) { e.wants = .Some(Wanted { path: "$ENGINE_DIR/docs/$page.html", folder: true }) }
+    let old: u64 = 0
+    for f in e.files.list { if f.name.ends_with(".cs") && e.project.language is .JavaScript { old += 1 } }
+    if old > 0 && u.width > 1190.0 {
+        if u.button(954.0, 68.0, 230.0, "Перевести C# в JavaScript", false) {
+            e.turn_scripts()
+            return
+        }
+    }
+    let top: f32 = if e.panel is .Shaders { 112.0 } else { 140.0 }
+    let fit = std.f32.max((u.height - top - 44.0) / FILE_ROW, 1.0).to_u64()
+    let count = e.files.list.len()
+    let last = if count > fit { count - fit } else { 0 }
+    if wheel > 0 { e.files.scroll -= std.num.min(e.files.scroll, 3) }
+    if wheel < 0 { e.files.scroll += 3 }
+    e.files.scroll = std.num.min(e.files.scroll, last)
+    let bx = u.width - 30.0 - 384.0
+    for row in 0..std.num.min(fit, count) {
+        let i = row + e.files.scroll
+        // The list can change while its buttons are pressed.
+        if i >= e.files.list.len() { return }
+        let name = e.files.list[i].name.clone()
+        let y = top + row.to_f32() * FILE_ROW
+        u.box(30.0, y, u.width - 60.0, FILE_ROW - 3.0, 6.0, engine.RAISED, engine.LINE)
+        if e.files.renaming == name {
+            let enter = u.typing == 961 && was_typed(u.typed, 13)
+            e.files.typed = u.field(961, 36.0, y + 4.0, 420.0, e.files.typed)
+            if u.main_button(bx + 200.0, y + 3.0, 86.0, "Готово") || enter {
+                e.files.renaming = ""
+                e.rename_code_file(name, e.files.typed.clone())
+                return
+            }
+            if u.button(bx + 290.0, y + 3.0, 86.0, "Отмена", false) { e.files.renaming = "" }
+            continue
+        }
+        u.text(40.0, y + 6.0, short_name(name, 26), engine.TEXT)
+        let uses = e.files.list[i].uses
+        let room = std.f32.max((bx - 300.0) / 8.0, 4.0).to_u64()
+        if !e.files.list[i].error.is_empty() {
+            u.text(290.0, y + 6.0, short_name(e.files.list[i].error, room), engine.RED)
+        } else if uses == 0 {
+            u.text(290.0, y + 6.0, "нигде не используется", engine.DIM)
+        } else {
+            let places = e.files.list[i].places.clone()
+            u.text(290.0, y + 6.0, short_name("объектов $uses: $places", room), engine.DIM)
+        }
+        if u.button(bx, y + 3.0, 90.0, "Открыть", true) {
+            let dir = folder_of(e.panel)
+            e.wants = .Some(Wanted { path: "$dir/$name", folder: false })
+        }
+        if u.button(bx + 94.0, y + 3.0, 60.0, "Имя", false) {
+            e.files.renaming = name.clone()
+            u.typing = 961
+            e.files.typed = name[0..name.len() - e.ending(name).len()].clone()
+        }
+        if u.button(bx + 158.0, y + 3.0, 70.0, "Копия", false) {
+            e.copy_code_file(name)
+            return
+        }
+        let sure = e.files.doomed == name
+        let line = if !sure { "Удалить" } else { "Точно удалить?" }
+        if u.button(bx + 232.0, y + 3.0, 144.0, short_name(line, 15), sure) {
+            if sure {
+                e.files.doomed = ""
+                e.delete_code_file(name)
+                return
+            }
+            e.files.doomed = name.clone()
+            e.files.sure = 4.0
+        }
+    }
+    if count == 0 { u.text(40.0, top + 6.0, "Пока пусто", engine.DIM) }
+}
+
+// --- Settings of the project --------------------------------------------------
+
+const SIZES: [(i32, i32); 10] = [(800, 600), (1024, 768), (1280, 720), (1280, 800), (1366, 768), (1600, 900), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)]
+const LIMITS: [i32; 9] = [0, 30, 60, 75, 120, 144, 165, 240, 360]
+const EDGES: [str; 7] = ["нет", "MSAA 2x", "MSAA 4x", "MSAA 8x", "FXAA", "SMAA", "TAA"]
+const ENLARGERS: [str; 5] = ["обычное", "чёткое (FSR 1)", "по кадрам (TAAU)", "DLSS (GeForce RTX)", "FSR 4 (Radeon)"]
+const SHADOWS: [i32; 4] = [0, 1024, 2048, 4096]
+const SCALES: [f32; 9] = [0.33, 0.5, 0.58, 0.67, 0.75, 1.0, 1.25, 1.5, 2.0]
+
+/// The neighbour of a number in a list.
+priv fn next_of(list: [i32], now: i32, by: i32) -> i32 {
+    let at: i64 = 0
+    for i in 0..list.len() { if list[i] <= now { at = i.to_i64() } }
+    let n = list.len().to_i64()
+    list[((at + by.to_i64() + n) % n).to_u64()]
+}
+
+priv fn setting(mut u: engine.Ui, x: f32, mut y: f32, title: str, value: str) -> i32 {
+    u.text(x, y + 3.0, title, engine.DIM)
+    let turn = u.choice(x + 220.0, y, 240.0, value)
+    y += 32.0
+    turn
+}
+
+/// The same with a list; `now` is the row that is chosen.
+priv fn setting_list(mut u: engine.Ui, x: f32, mut y: f32, title: str, names: [str], now: u64) -> i32 {
+    u.text(x, y + 3.0, title, engine.DIM)
+    let turn = u.pick(x + 220.0, y, 240.0, names, now)
+    y += 32.0
+    turn
+}
+
+/// Rows for numbers, and the last of them that is not above `now`.
+priv fn number_rows(list: [i32], now: i32, zero: str) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    for k in 0..list.len() {
+        if list[k] <= now { at = k }
+        out.push(if list[k] == 0 { zero.clone() } else { engine.number_text(list[k].to_f32()) })
+    }
+    (move out, at)
+}
+
+priv fn yes_no(mut u: engine.Ui, x: f32, mut y: f32, title: str, on: bool) -> bool {
+    u.text(x, y + 3.0, title, engine.DIM)
+    let hit = u.button(x + 220.0, y, 240.0, if on { "да" } else { "нет" }, on)
+    y += 32.0
+    if hit { !on } else { on }
+}
+
+priv fn Editor.settings_panel(mut e: Editor, mut u: engine.Ui) needs { std.sys.Fs } {
+    let p = e.project.clone()
+    let x: f32 = 40.0
+    let y: f32 = 70.0
+    u.text(x, y, "Игра", engine.TEXT)
+    y += 30.0
+    u.text(x, y + 3.0, "Название", engine.DIM)
+    p.name = u.field(970, x + 220.0, y, 240.0, p.name)
+    y += 32.0
+    u.text(x, y + 3.0, "Версия", engine.DIM)
+    p.version = u.field(971, x + 220.0, y, 240.0, p.version)
+    y += 32.0
+    u.text(x, y + 3.0, "Иконка", engine.DIM)
+    if e.take_from(mut u, x + 220.0, y, 240.0, .Pictures, p.icon) is .Some(next) { p.icon = next }
+    y += 32.0
+    let turn = 0i32
+    let files = engine.level_files()
+    let titles: Vec<str> = []
+    let at: u64 = 0
+    for k in 0..files.len() {
+        if files[k] == p.start { at = k }
+        titles.push(engine.level_title(files[k]))
+    }
+    turn = setting_list(mut u, x, mut y, "Первая сцена", titles, at)
+    if turn != 0 { p.start = files[(at.to_i32() + turn).to_u64()].clone() }
+    let tongues: Vec<str> = []
+    for k in 0..engine.TONGUE_COUNT { tongues.push(engine.TONGUES[k].title()) }
+    turn = setting_list(mut u, x, mut y, "Язык новых скриптов", tongues, p.language.index())
+    p.multiplayer = .Some(yes_no(mut u, x, mut y, "Мультиплеер по сети", p.online()))
+    if turn != 0 { p.language = next_tongue(p.language, turn) }
+    let fonts: Vec<str> = ["обычный"]
+    let font: u64 = 0
+    for f in engine.files_in(engine.FONT_DIR, engine.FONT_ENDINGS) {
+        if engine.bare_name(f) == p.font { font = fonts.len() }
+        fonts.push(engine.bare_name(f))
+    }
+    turn = setting_list(mut u, x, mut y, "Шрифт игры", fonts, font)
+    if turn != 0 {
+        let k = ((font.to_i32() + turn + fonts.len().to_i32()) % fonts.len().to_i32()).to_u64()
+        p.font = if k == 0 { "" } else { fonts[k].clone() }
+    }
+    y += 14.0
+    u.text(x, y, "Окно", engine.TEXT)
+    y += 30.0
+    let w = p.width
+    let h = p.height
+    let sizes: Vec<str> = []
+    let near: i64 = 0
+    for i in 0..10 {
+        if SIZES[i].0 < p.width || (SIZES[i].0 == p.width && SIZES[i].1 <= p.height) { near = i.to_i64() }
+        sizes.push("${SIZES[i].0} x ${SIZES[i].1}")
+    }
+    u.text(x, y + 3.0, "Разрешение", engine.DIM)
+    turn = u.list(x + 220.0, y, 240.0, "$w x $h")
+    y += 32.0
+    if turn == engine.LIST_ASKS {
+        turn = 0
+        u.open_list(sizes, near.to_u64())
+    }
+    if turn != 0 {
+        let at = near
+        let (a, b) = SIZES[((at + turn.to_i64() + 10) % 10).to_u64()]
+        p.width = a
+        p.height = b
+    }
+    u.text(x, y + 3.0, "Или точно", engine.DIM)
+    p.width = u.whole(81, x + 220.0, y, 116.0, p.width, 320, 7680)
+    p.height = u.whole(82, x + 344.0, y, 116.0, p.height, 240, 4320)
+    y += 32.0
+    p.fullscreen = yes_no(mut u, x, mut y, "На весь экран", p.fullscreen)
+    p.menu = yes_no(mut u, x, mut y, "Готовое меню на Escape", p.menu)
+    p.resizable = yes_no(mut u, x, mut y, "Окно можно растягивать", p.resizable)
+    u.text(x, y + 3.0, "Чувствительность мыши", engine.DIM)
+    p.sensitivity = std.f32.clamp(u.number(83, x + 220.0, y, 240.0, p.sensitivity, 0.01, engine.gray(0.6)), 0.01, 20.0)
+    y += 32.0
+    y += 14.0
+    u.text(x, y, "Редактор", engine.TEXT)
+    y += 30.0
+    u.text(x, y + 3.0, "Скрипты открывать в", engine.DIM)
+    let paths: Vec<str> = []
+    let programs: Vec<str> = [program_title("")]
+    let code: u64 = 0
+    for q in e.programs {
+        paths.push(q.path.clone())
+        if q.path == e.prefs.code { code = paths.len() }
+        programs.push(program_title(q.path))
+    }
+    turn = u.list(x + 220.0, y, 240.0, program_title(e.prefs.code))
+    if turn == engine.LIST_ASKS {
+        turn = 0
+        u.open_list(programs, code)
+    }
+    if turn != 0 {
+        e.prefs.code = cycle(paths, e.prefs.code, turn)
+        e.prefs.save(ENGINE_DIR)
+    }
+    y += 32.0
+    if u.button(x + 220.0, y, 240.0, "Выбрать другую программу", false) { e.asks_program = true }
+    y += 32.0
+    let apis: [str; 2] = ["Vulkan", "Direct3D 11"]
+    turn = setting_list(mut u, x, mut y, "Редактор рисует через", apis, if e.prefs.api is .Vulkan { 0 } else { 1 })
+    if turn != 0 {
+        e.prefs.api = if e.prefs.api is .Vulkan { .Direct3D11 } else { .Vulkan }
+        e.prefs.save(ENGINE_DIR)
+        e.say("Редактор сменит движок рисования после перезапуска")
+    }
+
+    x = 560.0
+    y = 70.0
+    u.text(x, y, "Графика игры", engine.TEXT)
+    y += 30.0
+    let q = p.quality
+    let ready: [(str, engine.Quality); 4] = [
+        ("Низко", engine.quality_level(0)), ("Средне", engine.quality_level(1)), ("Высоко", engine.quality_level(2)), ("Ультра", engine.quality_level(3)),
+    ]
+    for i in 0..4 {
+        let (title, set) = ready[i]
+        if u.button(x + i.to_f32() * 116.0, y, 112.0, title, q == set) { q = set }
+    }
+    y += 38.0
+    turn = setting_list(mut u, x, mut y, "Рисовать через", apis, if q.wants_direct3d() || !(p.api is .Vulkan) { 1 } else { 0 })
+    if turn != 0 { p.api = if p.api is .Vulkan { .Direct3D11 } else { .Vulkan } }
+    let (rates, rate) = number_rows(LIMITS, p.fps, "без предела")
+    turn = setting_list(mut u, x, mut y, "Целевой FPS", rates, rate)
+    if turn != 0 { p.fps = next_of(LIMITS, p.fps, turn) }
+    p.vsync = yes_no(mut u, x, mut y, "Ждать монитор (vsync)", p.vsync)
+    let own = q.enlarge is .Temporal | .Dlss | .Fsr
+    let edge: i32 = if !(q.edges is .None) { 3 + q.edges.number().to_i32() } else if q.samples >= 8 { 3 } else if q.samples >= 4 { 2 } else if q.samples >= 2 { 1 } else { 0 }
+    turn = if own { setting_list(mut u, x, mut y, "Сглаживание краёв", ["делает увеличение"], 0) } else { setting_list(mut u, x, mut y, "Сглаживание краёв", EDGES, edge.to_u64()) }
+    if turn != 0 && !own {
+        let k = (edge + turn + 7) % 7
+        q.samples = if k == 1 { 2 } else if k == 2 { 4 } else if k == 3 { 8 } else { 0 }
+        q.edges = engine.EdgeKind.of(if k > 3 { (k - 3).to_u64() } else { 0 })
+    }
+    let (maps, map) = number_rows(SHADOWS, q.shadows, "нет")
+    turn = setting_list(mut u, x, mut y, "Тени", maps, map)
+    if turn != 0 { q.shadows = next_of(SHADOWS, q.shadows, turn) }
+    let percent = std.text.fmt_f32_fixed(q.scale * 100.0, 0)
+    let word = if q.scale < 0.4 { "ультраскорость " } else if q.scale < 0.55 { "скорость " } else if q.scale < 0.62 { "баланс " } else if q.scale < 0.8 { "качество " } else { "" }
+    let at: i64 = 0
+    let scales: Vec<str> = []
+    for i in 0..9 {
+        if SCALES[i] <= q.scale + 0.001 { at = i.to_i64() }
+        scales.push("${std.text.fmt_f32_fixed(SCALES[i] * 100.0, 0)}%")
+    }
+    u.text(x, y + 3.0, "Рисовать в размере", engine.DIM)
+    turn = u.list(x + 220.0, y, 240.0, "$word$percent%")
+    y += 32.0
+    if turn == engine.LIST_ASKS {
+        turn = 0
+        u.open_list(scales, at.to_u64())
+    }
+    if turn != 0 {
+        q.scale = SCALES[((at + turn.to_i64() + 9) % 9).to_u64()]
+    }
+    turn = setting_list(mut u, x, mut y, "Увеличение до экрана", ENLARGERS, q.enlarge.number())
+    if turn != 0 {
+        q.enlarge = engine.Enlarge.of(((q.enlarge.number().to_i32() + turn + 5) % 5).to_u64())
+        // Making bigger is of use only when there is something to make bigger.
+        if !(q.enlarge is .Plain) && q.scale > 0.999 { q.scale = 0.67 }
+        if q.wants_direct3d() && e.prefs.api is .Vulkan {
+            e.prefs.api = .Direct3D11
+            e.prefs.save(ENGINE_DIR)
+            e.say("DLSS и FSR работают через Direct3D 11. В игре включится само, а редактор перезапусти")
+        }
+    }
+    if q.looks_back() || (q.enlarge is .Sharp && q.scale < 0.999) {
+        turn = setting(mut u, x, mut y, "Резкость", "${std.text.fmt_f32_fixed(q.sharp * 100.0, 0)}%")
+        if turn != 0 { q.sharp = std.f32.clamp(q.sharp + turn.to_f32() * 0.25, 0.0, 1.0) }
+    }
+    q.bloom = yes_no(mut u, x, mut y, "Ореолы от яркого", q.bloom)
+    q.corners = yes_no(mut u, x, mut y, "Тени в углах", q.corners)
+    p.show_fps = yes_no(mut u, x, mut y, "Показывать FPS в игре", p.show_fps)
+    p.all_upscalers = yes_no(mut u, x, mut y, "DLSS и FSR на выбор игроку", p.all_upscalers)
+    p.quality = q
+    let deck: [str; 5] = ["как в игре", "Низко", "Средне", "Высоко", "Ультра"]
+    turn = setting_list(mut u, x, mut y, "На Steam Deck", deck, (p.deck + 1).to_u64())
+    if turn != 0 { p.deck = (p.deck + 1 + turn + 5) % 5 - 1 }
+    y += 6.0
+    for line in ["Чем больше FPS хочешь увидеть, тем важнее выключить vsync:", "с ним игра не быстрее монитора, и видеокарта отдыхает.", "F3 в игре и в редакторе показывает FPS и видеокарту.", "F11 в игре: на весь экран."] {
+        u.text(x, y, line, engine.DIM)
+        y += 22.0
+    }
+    if p != e.project {
+        if p.quality != e.project.quality || p.vsync != e.project.vsync { e.quality_changed = true }
+        e.project = move p
+        e.project.save() catch { std.sys.IoError { .. } => e.say("Не удалось записать project.json") }
+    }
+}
+
+test "code files are renamed, copied and deleted together with their uses" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new(engine.Scene.sample())
+        e.panel = .Scripts
+        e.make_code_file("Ход")
+        assert e.files.list.len() == 1 && e.files.list[0].name == "Ход.js" && e.files.list[0].uses == 0
+        e.scene.entities[0].script = "Ход.js"
+        e.save()
+        let other = engine.Scene.sample()
+        other.entities[1].script = "Ход.js"
+        other.entities[2].script = "Ход.js"
+        other.save("levels/Лес.json")?
+        e.read_code_files()
+        assert e.files.list[0].uses == 3 && e.files.list[0].places == "Сцена 1, Лес"
+        e.make_code_file("Ход")
+        assert e.files.list.len() == 1
+        e.rename_code_file("Ход.js", "Бег")
+        assert e.files.list[0].name == "Бег.js" && e.files.list[0].uses == 3
+        assert e.scene.entities[0].script == "Бег.js"
+        assert engine.Scene.load("levels/Лес.json")?.entities[2].script == "Бег.js"
+        e.copy_code_file("Бег.js")
+        assert e.files.list.len() == 2
+        std.sys.write_text("assets/scripts/Старый.cs", "public float speed = 2f; void Update() { transform.Rotate(0, speed, 0); }")?
+        e.scene.entities[0].script = "Старый.cs"
+        e.turn_scripts()
+        assert e.scene.entities[0].script == "Старый.js" && !std.sys.Fs.exists("assets/scripts/Старый.cs")?
+        assert engine.load_script("Старый.js").error is .None && std.sys.Fs.exists("deleted_files/Старый.cs")?
+        e.delete_code_file("Старый.js")
+        e.scene.entities[0].script = "Бег.js"
+        e.delete_code_file("Бег.js")
+        assert e.files.list.len() == 1 && e.files.list[0].name == "Бег 2.js"
+        assert e.scene.entities[0].script.is_empty()
+        assert engine.Scene.load("levels/Лес.json")?.entities[1].script.is_empty()
+        assert std.sys.Fs.exists("deleted_files/Бег.js")?
+    }
+}

@@ -1,0 +1,150 @@
+/// Reading Wavefront .obj models and the colors of their .mtl files.
+namespace engine
+
+pub struct BadObj {
+    pub line: u64
+}
+
+pub struct ObjColor {
+    pub name: str
+    pub color: Vec3
+}
+
+pub struct ObjShape {
+    pub data: MeshData
+    pub proportions: Vec3
+    pub missing: bool = false
+}
+
+pub fn ObjShape.missing() -> ObjShape {
+    ObjShape { data: cube_data(), proportions: vec3(1.0, 1.0, 1.0), missing: true }
+}
+
+priv fn words(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in line.trim().replace("\t", " ").split(" ") {
+        if !w.is_empty() { out.push(w.clone()) }
+    }
+    out
+}
+
+priv fn number(w: Vec<str>, i: u64) -> Option<f32> {
+    if i >= w.len() { return .None }
+    let v: f64 = std.num.parse_f64(w[i]) catch { std.Malformed { .. } => return .None }
+    if std.f64.is_finite(v) { .Some(v.to_f32()) } else { .None }
+}
+
+priv fn triple(w: Vec<str>, from: u64) -> Option<Vec3> {
+    let .Some(x) = number(w, from) else { return .None }
+    let .Some(y) = number(w, from + 1) else { return .None }
+    let .Some(z) = number(w, from + 2) else { return .None }
+    .Some(vec3(x, y, z))
+}
+
+pub fn mtl_colors(text: str) -> Vec<ObjColor> {
+    let out: Vec<ObjColor> = []
+    for line in text.lines() {
+        let w = words(line)
+        if w.len() < 2 { continue }
+        if w[0] == "newmtl" { out.push(ObjColor { name: w[1].clone(), color: vec3(1.0, 1.0, 1.0) }) }
+        if w[0] == "Kd" && !out.is_empty() {
+            if triple(w, 1) is .Some(c) { out[out.len() - 1].color = c }
+        }
+    }
+    out
+}
+
+/// A 1-based or negative index into a list of `len` items, as a 0-based one.
+priv fn resolve(text: str, len: u64) -> Option<u64> {
+    let i: i64 = std.num.parse_i64(text) catch { std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None }
+    let at = if i < 0 { len.to_i64() + i } else { i - 1 }
+    if at >= 0 && at < len.to_i64() { .Some(at.to_u64()) } else { .None }
+}
+
+/// The result is moved and stretched to fill the unit cube around the origin.
+pub fn parse_obj(text: str, colors: Vec<ObjColor>) -> ObjShape fails { BadObj } {
+    let points: Vec<Vec3> = []
+    let tints: Vec<Vec3> = []
+    let normals: Vec<Vec3> = []
+    let places: Vec<(f32, f32)> = []
+    let white = vec3(1.0, 1.0, 1.0)
+    let color = white
+    let low = vec3(std.f32.INFINITY, std.f32.INFINITY, std.f32.INFINITY)
+    let high = low.scale(-1.0)
+    let d = MeshData { vertices: [], indices: [] }
+    let at_line: u64 = 0
+    for line in text.lines() {
+        at_line += 1
+        let w = words(line)
+        if w.len() < 2 { continue }
+        if w[0] == "v" {
+            let .Some(p) = triple(w, 1) else { fail BadObj { line: at_line } }
+            points.push(p)
+            tints.push(triple(w, 4) ?? white)
+            low = vec3(std.f32.min(low.x, p.x), std.f32.min(low.y, p.y), std.f32.min(low.z, p.z))
+            high = vec3(std.f32.max(high.x, p.x), std.f32.max(high.y, p.y), std.f32.max(high.z, p.z))
+        } else if w[0] == "vn" {
+            let .Some(n) = triple(w, 1) else { fail BadObj { line: at_line } }
+            normals.push(n)
+        } else if w[0] == "vt" {
+            places.push((number(w, 1) ?? 0.0, number(w, 2) ?? 0.0))
+        } else if w[0] == "usemtl" {
+            color = white
+            for c in colors {
+                if c.name == w[1] { color = c.color }
+            }
+        } else if w[0] == "f" {
+            if w.len() < 4 { fail BadObj { line: at_line } }
+            let at: Vec<u64> = []
+            let place: Vec<(f32, f32)> = []
+            let turn: Vec<Option<Vec3>> = []
+            for k in 1..w.len() {
+                let parts = w[k].split("/")
+                let .Some(p) = resolve(parts[0], points.len()) else { fail BadObj { line: at_line } }
+                at.push(p)
+                let uv: (f32, f32) = (0.0, 0.0)
+                if parts.len() > 1 {
+                    if resolve(parts[1], places.len()) is .Some(i) { uv = places[i] }
+                }
+                place.push(uv)
+                let n: Option<Vec3> = .None
+                if parts.len() > 2 {
+                    if resolve(parts[2], normals.len()) is .Some(i) { n = .Some(normals[i]) }
+                }
+                turn.push(n)
+            }
+            for k in 1..(at.len() - 1) {
+                let corner: [u64; 3] = [0, k, k + 1]
+                let a = points[at[0]]
+                let flat = points[at[k]].sub(a).cross(points[at[k + 1]].sub(a)).normalized()
+                for j in 0..3 {
+                    let i = corner[j]
+                    let (u, v) = place[i]
+                    let t = tints[at[i]]
+                    d.indices.push((d.vertices.len() / VERTEX_FLOATS).to_u32())
+                    push_full_vertex(mut d, points[at[i]], turn[i] ?? flat, u, v, vec3(t.x * color.x, t.y * color.y, t.z * color.z))
+                }
+            }
+        }
+    }
+    if d.indices.is_empty() { fail BadObj { line: at_line } }
+    let size = high.sub(low)
+    let longest = std.f32.max(size.x, std.f32.max(size.y, size.z))
+    if longest <= 0.0 { fail BadObj { line: at_line } }
+    let thin = longest * 0.001
+    let s = vec3(std.f32.max(size.x, thin), std.f32.max(size.y, thin), std.f32.max(size.z, thin))
+    let middle = low.add(high).scale(0.5)
+    for i in 0..(d.vertices.len() / VERTEX_FLOATS) {
+        let k = i * VERTEX_FLOATS
+        d.vertices[k] = (d.vertices[k] - middle.x) / s.x
+        d.vertices[k + 1] = (d.vertices[k + 1] - middle.y) / s.y
+        d.vertices[k + 2] = (d.vertices[k + 2] - middle.z) / s.z
+        // Stretching turns normals the other way round; drawing undoes it with the object's size.
+        let n = vec3(d.vertices[k + 3] * s.x, d.vertices[k + 4] * s.y, d.vertices[k + 5] * s.z).normalized()
+        d.vertices[k + 3] = n.x
+        d.vertices[k + 4] = n.y
+        d.vertices[k + 5] = n.z
+    }
+    ObjShape { data: d, proportions: s.scale(1.0 / longest) }
+}

@@ -1,0 +1,181 @@
+/// Vectors and column-major 4x4 matrices (OpenGL conventions, right-handed).
+namespace engine
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Vec3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub fn vec3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x + b.x, a.y + b.y, a.z + b.z) }
+
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x - b.x, a.y - b.y, a.z - b.z) }
+
+pub fn Vec3.scale(a: Vec3, k: f32) -> Vec3 { vec3(a.x * k, a.y * k, a.z * k) }
+
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+
+pub fn Vec3.length(a: Vec3) -> f32 { std.f32.sqrt(a.dot(a)) }
+
+/// A zero vector stays zero.
+pub fn Vec3.normalized(a: Vec3) -> Vec3 {
+    let len = a.length()
+    if len > 0.0 { a.scale(1.0 / len) } else { a }
+}
+
+@derive(Copy)
+pub struct Mat4 {
+    pub m: [f32; 16]
+}
+
+pub fn Mat4.identity() -> Mat4 { Mat4.scaling(vec3(1.0, 1.0, 1.0)) }
+
+pub fn Mat4.scaling(s: Vec3) -> Mat4 {
+    Mat4 { m: [s.x, 0.0, 0.0, 0.0, 0.0, s.y, 0.0, 0.0, 0.0, 0.0, s.z, 0.0, 0.0, 0.0, 0.0, 1.0] }
+}
+
+pub fn Mat4.translation(t: Vec3) -> Mat4 {
+    Mat4 { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, t.x, t.y, t.z, 1.0] }
+}
+
+pub fn Mat4.rotation_x(angle: f32) -> Mat4 {
+    let (s, c) = std.f32.sin_cos(angle)
+    Mat4 { m: [1.0, 0.0, 0.0, 0.0, 0.0, c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0] }
+}
+
+pub fn Mat4.rotation_y(angle: f32) -> Mat4 {
+    let (s, c) = std.f32.sin_cos(angle)
+    Mat4 { m: [c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0] }
+}
+
+pub fn Mat4.rotation_z(angle: f32) -> Mat4 {
+    let (s, c) = std.f32.sin_cos(angle)
+    Mat4 { m: [c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] }
+}
+
+/// The direction a matrix gives to the x, y or z axis (column 0, 1 or 2).
+pub fn Mat4.axis(a: Mat4, column: u64) -> Vec3 {
+    vec3(a.m[column * 4], a.m[column * 4 + 1], a.m[column * 4 + 2])
+}
+
+/// `a.mul(b)` applies `b` first, then `a`.
+pub fn Mat4.mul(a: Mat4, b: Mat4) -> Mat4 {
+    let out: [f32; 16] = [0.0; 16]
+    for col in 0..4 {
+        for row in 0..4 {
+            let sum: f32 = 0.0
+            for k in 0..4 {
+                sum += a.m[k * 4 + row] * b.m[col * 4 + k]
+            }
+            out[col * 4 + row] = sum
+        }
+    }
+    Mat4 { m: out }
+}
+
+/// Transforms a point (w = 1), without the perspective divide.
+pub fn Mat4.point(a: Mat4, p: Vec3) -> Vec3 {
+    vec3(
+        a.m[0] * p.x + a.m[4] * p.y + a.m[8] * p.z + a.m[12],
+        a.m[1] * p.x + a.m[5] * p.y + a.m[9] * p.z + a.m[13],
+        a.m[2] * p.x + a.m[6] * p.y + a.m[10] * p.z + a.m[14],
+    )
+}
+
+/// `fov_y` is in radians.
+pub fn Mat4.perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let (s, c) = std.f32.sin_cos(fov_y * 0.5)
+    let f = c / s
+    let d = near - far
+    Mat4 {
+        m: [
+            f / aspect, 0.0, 0.0, 0.0,
+            0.0, f, 0.0, 0.0,
+            0.0, 0.0, (far + near) / d, -1.0,
+            0.0, 0.0, 2.0 * far * near / d, 0.0,
+        ]
+    }
+}
+
+/// Shows a box of these half sizes; `near` may be behind the eye.
+pub fn Mat4.orthographic(half_width: f32, half_height: f32, near: f32, far: f32) -> Mat4 {
+    let d = near - far
+    Mat4 {
+        m: [
+            1.0 / half_width, 0.0, 0.0, 0.0,
+            0.0, 1.0 / half_height, 0.0, 0.0,
+            0.0, 0.0, 2.0 / d, 0.0,
+            0.0, 0.0, (far + near) / d, 1.0,
+        ]
+    }
+}
+
+pub fn Mat4.look_to(eye: Vec3, forward: Vec3, up: Vec3) -> Mat4 {
+    let f = forward.normalized()
+    let r = f.cross(up).normalized()
+    let u = r.cross(f)
+    Mat4 {
+        m: [
+            r.x, u.x, -f.x, 0.0,
+            r.y, u.y, -f.y, 0.0,
+            r.z, u.z, -f.z, 0.0,
+            -r.dot(eye), -u.dot(eye), f.dot(eye), 1.0,
+        ]
+    }
+}
+
+/// The clip-space w of a transformed point; positive in front of the camera.
+pub fn Mat4.point_w(a: Mat4, p: Vec3) -> f32 {
+    a.m[3] * p.x + a.m[7] * p.y + a.m[11] * p.z + a.m[15]
+}
+
+/// A half-line; `dir` need not be unit length.
+@derive(Copy, Show)
+pub struct Ray {
+    pub origin: Vec3
+    pub dir: Vec3
+}
+
+pub fn Ray.at(r: Ray, t: f32) -> Vec3 { r.origin.add(r.dir.scale(t)) }
+
+/// Distance to a triangle, in units of `dir`; both sides count.
+pub fn Ray.triangle(r: Ray, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+    let e1 = b.sub(a)
+    let e2 = c.sub(a)
+    let p = r.dir.cross(e2)
+    let det = e1.dot(p)
+    if std.f32.abs(det) < 0.0000001 { return .None }
+    let s = r.origin.sub(a)
+    let u = s.dot(p) / det
+    if u < 0.0 || u > 1.0 { return .None }
+    let q = s.cross(e1)
+    let v = r.dir.dot(q) / det
+    if v < 0.0 || u + v > 1.0 { return .None }
+    let t = e2.dot(q) / det
+    if t > 0.0 { .Some(t) } else { .None }
+}
+
+/// Where a ray meets the plane through `point`; `.None` when nearly parallel or behind.
+pub fn Ray.plane(r: Ray, point: Vec3, normal: Vec3) -> Option<Vec3> {
+    let d = r.dir.dot(normal)
+    if std.f32.abs(d) < 0.0001 { return .None }
+    let t = point.sub(r.origin).dot(normal) / d
+    if t > 0.0 { .Some(r.at(t)) } else { .None }
+}
+
+/// The place on the line `point + axis * s` closest to the ray, as `s`; `axis` is unit length.
+pub fn Ray.along_axis(r: Ray, point: Vec3, axis: Vec3) -> Option<f32> {
+    let d = r.dir.normalized()
+    let w = point.sub(r.origin)
+    let b = axis.dot(d)
+    let k = 1.0 - b * b
+    if k < 0.0005 { return .None }
+    .Some((b * d.dot(w) - axis.dot(w)) / k)
+}

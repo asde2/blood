@@ -1,0 +1,701 @@
+/// Models with bones and animations: glTF 2.0 files, as `.glb` or as `.gltf` with its other files.
+namespace engine
+
+// Field names are those of the format.
+@derive(std.Json)
+priv struct GlView {
+    buffer: u64 = 0
+    byteOffset: u64 = 0
+    byteLength: u64 = 0
+    byteStride: u64 = 0
+}
+
+@derive(std.Json)
+priv struct GlAccessor {
+    bufferView: i64 = -1
+    byteOffset: u64 = 0
+    componentType: u32 = 5126
+    normalized: bool = false
+    count: u64 = 0
+    max: Vec<f64> = []
+}
+
+@derive(std.Json)
+priv struct GlPlaces {
+    POSITION: i64 = -1
+    NORMAL: i64 = -1
+    TEXCOORD_0: i64 = -1
+    COLOR_0: i64 = -1
+    JOINTS_0: i64 = -1
+    WEIGHTS_0: i64 = -1
+}
+
+@derive(std.Json)
+priv struct GlPart {
+    attributes: GlPlaces = GlPlaces {}
+    indices: i64 = -1
+    material: i64 = -1
+    mode: i64 = 4
+}
+
+@derive(std.Json)
+priv struct GlMesh {
+    primitives: Vec<GlPart> = []
+}
+
+@derive(std.Json)
+priv struct GlNode {
+    name: str = ""
+    children: Vec<u64> = []
+    mesh: i64 = -1
+    skin: i64 = -1
+    matrix: Vec<f64> = []
+    translation: Vec<f64> = []
+    rotation: Vec<f64> = []
+    scale: Vec<f64> = []
+}
+
+@derive(std.Json)
+priv struct GlSkin {
+    joints: Vec<u64> = []
+    inverseBindMatrices: i64 = -1
+}
+
+@derive(std.Json)
+priv struct GlTarget {
+    node: i64 = -1
+    path: str = ""
+}
+
+@derive(std.Json)
+priv struct GlChannel {
+    sampler: u64 = 0
+    target: GlTarget = GlTarget {}
+}
+
+@derive(std.Json)
+priv struct GlSampler {
+    input: u64 = 0
+    output: u64 = 0
+    interpolation: str = "LINEAR"
+}
+
+@derive(std.Json)
+priv struct GlAnimation {
+    name: str = ""
+    channels: Vec<GlChannel> = []
+    samplers: Vec<GlSampler> = []
+}
+
+@derive(std.Json)
+priv struct GlPictureRef {
+    index: i64 = -1
+}
+
+@derive(std.Json)
+priv struct GlSurface {
+    baseColorFactor: Vec<f64> = []
+    baseColorTexture: GlPictureRef = GlPictureRef {}
+}
+
+@derive(std.Json)
+priv struct GlMaterial {
+    pbrMetallicRoughness: GlSurface = GlSurface {}
+}
+
+@derive(std.Json)
+priv struct GlTexture {
+    source: i64 = -1
+}
+
+@derive(std.Json)
+priv struct GlImage {
+    uri: str = ""
+    bufferView: i64 = -1
+}
+
+@derive(std.Json)
+priv struct GlBuffer {
+    uri: str = ""
+    byteLength: u64 = 0
+}
+
+@derive(std.Json)
+priv struct Gl {
+    buffers: Vec<GlBuffer> = []
+    bufferViews: Vec<GlView> = []
+    accessors: Vec<GlAccessor> = []
+    meshes: Vec<GlMesh> = []
+    nodes: Vec<GlNode> = []
+    skins: Vec<GlSkin> = []
+    animations: Vec<GlAnimation> = []
+    materials: Vec<GlMaterial> = []
+    textures: Vec<GlTexture> = []
+    images: Vec<GlImage> = []
+}
+
+pub struct BadGlb {
+    pub reason: str
+}
+
+priv fn bad(reason: str) -> BadGlb { BadGlb { reason: reason.clone() } }
+
+/// A turn: x, y, z and w.
+@derive(Copy, Eq, Show)
+pub struct Quat {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub w: f32
+}
+
+/// Part of the way from one turn to another.
+pub fn Quat.mix(a: Quat, b: Quat, k: f32) -> Quat {
+    let d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+    // The shorter way round. Keys are close together, so a straight line is enough.
+    let s: f32 = if d < 0.0 { -1.0 } else { 1.0 }
+    let q = Quat { x: a.x + (b.x * s - a.x) * k, y: a.y + (b.y * s - a.y) * k, z: a.z + (b.z * s - a.z) * k, w: a.w + (b.w * s - a.w) * k }
+    let n = std.f32.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
+    if n < 0.000001 { return Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
+    Quat { x: q.x / n, y: q.y / n, z: q.z / n, w: q.w / n }
+}
+
+/// Place, turn and size of a bone against its parent.
+@derive(Copy)
+pub struct Joint {
+    pub place: Vec3
+    pub turn: Quat
+    pub size: Vec3
+}
+
+pub fn Joint.matrix(j: Joint) -> Mat4 {
+    let q = j.turn
+    let x = vec3(1.0 - 2.0 * (q.y * q.y + q.z * q.z), 2.0 * (q.x * q.y + q.z * q.w), 2.0 * (q.x * q.z - q.y * q.w)).scale(j.size.x)
+    let y = vec3(2.0 * (q.x * q.y - q.z * q.w), 1.0 - 2.0 * (q.x * q.x + q.z * q.z), 2.0 * (q.y * q.z + q.x * q.w)).scale(j.size.y)
+    let z = vec3(2.0 * (q.x * q.z + q.y * q.w), 2.0 * (q.y * q.z - q.x * q.w), 1.0 - 2.0 * (q.x * q.x + q.y * q.y)).scale(j.size.z)
+    Mat4 { m: [x.x, x.y, x.z, 0.0, y.x, y.y, y.z, 0.0, z.x, z.y, z.z, 0.0, j.place.x, j.place.y, j.place.z, 1.0] }
+}
+
+/// What a channel of an animation moves.
+@derive(Copy, Eq, Show)
+priv enum Part {
+    Place
+    Turn
+    Size
+}
+
+priv struct Channel {
+    node: u64
+    part: Part
+    step: bool
+    times: Vec<f32>
+    /// Three or four numbers for every time.
+    values: Vec<f32>
+}
+
+pub struct BoneClip {
+    pub name: str
+    pub length: f32
+    channels: Vec<Channel>
+}
+
+/// Triangles with one picture.
+pub struct GlbPart {
+    pub data: MeshData
+    /// Four bones and four shares for every vertex; empty when nothing moves it.
+    pub bones: Vec<f32>
+    /// A place in `Glb.images`, or -1.
+    pub image: i64
+}
+
+pub struct Glb {
+    pub parts: Vec<GlbPart>
+    /// Files of pictures: PNG or JPEG.
+    pub images: Vec<Vec<u8>>
+    pub proportions: Vec3
+    pub clips: Vec<BoneClip>
+    /// The tree of nodes: parents, and poses while nothing plays.
+    parents: Vec<i64>
+    rest: Vec<Joint>
+    /// Nodes in an order where parents come first.
+    order: Vec<u64>
+    /// The bones: which node, and the matrix that takes a vertex into the bone.
+    joints: Vec<u64>
+    binds: Vec<Mat4>
+    /// From the file's space into the unit cube.
+    fit: Mat4
+}
+
+/// Everything the format keeps in one place: the description and the numbers.
+priv struct Raw {
+    gl: Gl
+    buffers: Vec<Vec<u8>>
+}
+
+priv fn u32_at(b: Vec<u8>, at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}
+
+/// Splits a `.glb` into its text and its numbers.
+priv fn split_glb(b: Vec<u8>) -> (str, Vec<u8>) fails { BadGlb } {
+    if b.len() < 20 || u32_at(b, 0) != 0x46546C67 { fail bad("это не файл glb") }
+    let text = ""
+    let numbers: Vec<u8> = []
+    let at: u64 = 12
+    while at + 8 <= b.len() {
+        let size = u32_at(b, at).to_u64()
+        let kind = u32_at(b, at + 4)
+        let from = at + 8
+        if from + size > b.len() { fail bad("файл обрывается") }
+        if kind == 0x4E4F534A {
+            let t = std.bytes.Bytes.new()
+            for i in from..from + size { t.push_byte(b[i]) }
+            text = t.to_str() ?? ""
+        } else if kind == 0x004E4942 {
+            numbers = []
+            for i in from..from + size { numbers.push(b[i]) }
+        }
+        at = from + size
+    }
+    (text, move numbers)
+}
+
+/// Bytes written as text inside a `.gltf` file.
+pub fn from_base64(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let have: u32 = 0
+    let bits: u32 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let v: u32 = if c >= 'A' && c <= 'Z' { (c - 'A').to_u32() } else if c >= 'a' && c <= 'z' { (c - 'a').to_u32() + 26 } else if c >= '0' && c <= '9' { (c - '0').to_u32() + 52 } else if c == '+' { 62 } else if c == '/' { 63 } else { continue }
+        have = ((have & 0xFFFF) << 6) | v
+        bits += 6
+        if bits >= 8 {
+            bits -= 8
+            out.push(((have >> bits) & 0xFF).to_u8())
+        }
+    }
+    out
+}
+
+priv fn read_uri(dir: str, uri: str) -> Vec<u8> needs { std.sys.Fs } fails { BadGlb } {
+    if uri.starts_with("data:") {
+        let .Some(at) = spot(uri, ",") else { fail bad("непонятные данные в файле") }
+        return from_base64(uri[at + 1..uri.len()])
+    }
+    let bytes = std.sys.Fs.read("$dir/$uri") catch { std.sys.IoError { .. } => fail bad("рядом нет файла $uri") }
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() { out.push(bytes[i]) }
+    out
+}
+
+priv fn read_raw(path: str, dir: str) -> Raw needs { std.sys.Fs } fails { BadGlb } {
+    let file = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail bad("файл не открывается") }
+    let b: Vec<u8> = []
+    for i in 0..file.len() { b.push(file[i]) }
+    let whole = b.len() > 4 && u32_at(b, 0) == 0x46546C67
+    let text = ""
+    let numbers: Vec<u8> = []
+    if whole {
+        let (t, n) = split_glb(b)?
+        text = t
+        numbers = move n
+    } else {
+        let t = std.bytes.Bytes.new()
+        for c in b { t.push_byte(c) }
+        text = t.to_str() ?? ""
+    }
+    let gl = std.json.decode<Gl>(text) catch { std.json.Bad { .. } => fail bad("описание модели повреждено") }
+    let buffers: Vec<Vec<u8>> = []
+    for x in gl.buffers {
+        if x.uri.is_empty() { buffers.push(numbers.clone()) } else { buffers.push(read_uri(dir, x.uri)?) }
+    }
+    Raw { gl, buffers }
+}
+
+/// The numbers of an accessor, one after another; `wide` of them belong together.
+priv fn Raw.floats(r: Raw, which: i64, wide: u64) -> Vec<f32> fails { BadGlb } {
+    if which < 0 || which.to_u64() >= r.gl.accessors.len() { fail bad("не хватает данных модели") }
+    let a = which.to_u64()
+    let count = r.gl.accessors[a].count
+    let out: Vec<f32> = []
+    if count > 20_000_000 { fail bad("слишком большая модель") }
+    if r.gl.accessors[a].bufferView < 0 {
+        for _i in 0..count * wide { out.push(0.0) }
+        return out
+    }
+    let v = r.gl.accessors[a].bufferView.to_u64()
+    if v >= r.gl.bufferViews.len() || r.gl.bufferViews[v].buffer >= r.buffers.len() { fail bad("не хватает данных модели") }
+    let buffer = r.gl.bufferViews[v].buffer
+    let kind = r.gl.accessors[a].componentType
+    let size: u64 = if kind == 5120 || kind == 5121 { 1 } else if kind == 5122 || kind == 5123 { 2 } else { 4 }
+    let stride = if r.gl.bufferViews[v].byteStride > 0 { r.gl.bufferViews[v].byteStride } else { size * wide }
+    let start = r.gl.bufferViews[v].byteOffset + r.gl.accessors[a].byteOffset
+    if count > 0 && start + stride * (count - 1) + size * wide > r.buffers[buffer].len() { fail bad("файл обрывается") }
+    let unit = r.gl.accessors[a].normalized
+    for i in 0..count {
+        for k in 0..wide {
+            let at = start + i * stride + k * size
+            let x = if kind == 5126 { std.f32.from_bits(u32_at(r.buffers[buffer], at)) } else if kind == 5125 { u32_at(r.buffers[buffer], at).to_f32() } else if kind == 5123 || kind == 5122 {
+                let n = (r.buffers[buffer][at].to_u32() | (r.buffers[buffer][at + 1].to_u32() << 8)).to_f32()
+                if kind == 5122 {
+                    let s = if n >= 32768.0 { n - 65536.0 } else { n }
+                    if unit { std.f32.max(s / 32767.0, -1.0) } else { s }
+                } else if unit { n / 65535.0 } else { n }
+            } else {
+                let n = r.buffers[buffer][at].to_f32()
+                if kind == 5120 {
+                    let s = if n >= 128.0 { n - 256.0 } else { n }
+                    if unit { std.f32.max(s / 127.0, -1.0) } else { s }
+                } else if unit { n / 255.0 } else { n }
+            }
+            out.push(if std.f32.is_finite(x) { x } else { 0.0 })
+        }
+    }
+    out
+}
+
+/// Whether colors have three or four numbers: told by the space between them.
+priv fn Raw.tight_width(r: Raw, which: i64) -> u64 {
+    if which.to_u64() >= r.gl.accessors.len() || r.gl.accessors[which.to_u64()].bufferView < 0 { return 3 }
+    let a = which.to_u64()
+    let v = r.gl.accessors[a].bufferView.to_u64()
+    if v >= r.gl.bufferViews.len() { return 3 }
+    let kind = r.gl.accessors[a].componentType
+    let size: u64 = if kind == 5121 { 1 } else if kind == 5123 { 2 } else { 4 }
+    let space = r.gl.bufferViews[v].byteStride
+    if space == 0 && r.gl.accessors[a].count > 0 { space = (r.gl.bufferViews[v].byteLength - std.num.min(r.gl.accessors[a].byteOffset, r.gl.bufferViews[v].byteLength)) / r.gl.accessors[a].count }
+    if space >= size * 4 { 4 } else { 3 }
+}
+
+/// A linear color of the file as it is seen on a screen.
+priv fn seen_color(v: f32) -> f32 { std.f32.pow(std.f32.max(v, 0.0), 0.4545) }
+
+priv fn three(v: Vec<f64>, other: Vec3) -> Vec3 { if v.len() < 3 { other } else { vec3(v[0].to_f32(), v[1].to_f32(), v[2].to_f32()) } }
+
+/// Takes a matrix apart into place, turn and size.
+pub fn joint_from(m: Mat4) -> Joint {
+    let size = vec3(m.axis(0).length(), m.axis(1).length(), m.axis(2).length())
+    let x = m.axis(0).normalized()
+    let y = m.axis(1).normalized()
+    let z = m.axis(2).normalized()
+    if x.cross(y).dot(z) < 0.0 {
+        size.x = -size.x
+        x = x.scale(-1.0)
+    }
+    let t = x.x + y.y + z.z
+    let q = if t > 0.0 {
+        let s = std.f32.sqrt(t + 1.0) * 2.0
+        Quat { x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s, w: s * 0.25 }
+    } else if x.x > y.y && x.x > z.z {
+        let s = std.f32.sqrt(1.0 + x.x - y.y - z.z) * 2.0
+        Quat { x: s * 0.25, y: (y.x + x.y) / s, z: (z.x + x.z) / s, w: (y.z - z.y) / s }
+    } else if y.y > z.z {
+        let s = std.f32.sqrt(1.0 + y.y - x.x - z.z) * 2.0
+        Quat { x: (y.x + x.y) / s, y: s * 0.25, z: (z.y + y.z) / s, w: (z.x - x.z) / s }
+    } else {
+        let s = std.f32.sqrt(1.0 + z.z - x.x - y.y) * 2.0
+        Quat { x: (z.x + x.z) / s, y: (z.y + y.z) / s, z: s * 0.25, w: (x.y - y.x) / s }
+    }
+    Joint { place: m.axis(3), turn: q, size }
+}
+
+priv fn GlNode.joint(n: GlNode) -> Joint {
+    if n.matrix.len() == 16 {
+        let m = Mat4.identity()
+        for i in 0..16 { m.m[i] = n.matrix[i].to_f32() }
+        return joint_from(m)
+    }
+    let turn = if n.rotation.len() == 4 { Quat { x: n.rotation[0].to_f32(), y: n.rotation[1].to_f32(), z: n.rotation[2].to_f32(), w: n.rotation[3].to_f32() } } else { Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
+    Joint { place: three(n.translation, vec3(0.0, 0.0, 0.0)), turn, size: three(n.scale, vec3(1.0, 1.0, 1.0)) }
+}
+
+/// Reads the animations only as far as their names and lengths.
+pub fn glb_clip_names(path: str, dir: str) -> (Vec<str>, Vec<f32>) needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    let lengths: Vec<f32> = []
+    let r = read_raw(path, dir) catch { BadGlb { .. } => return (move names, move lengths) }
+    for i in 0..r.gl.animations.len() {
+        names.push(clip_title(r.gl.animations[i].name, i))
+        let long: f32 = 0.0
+        for s in r.gl.animations[i].samplers {
+            if s.input < r.gl.accessors.len() && !r.gl.accessors[s.input].max.is_empty() { long = std.f32.max(long, r.gl.accessors[s.input].max[0].to_f32()) }
+        }
+        lengths.push(std.f32.max(long, 0.02))
+    }
+    (move names, move lengths)
+}
+
+/// Blender writes `Armature|Walk`; only the last word matters.
+priv fn clip_title(name: str, i: u64) -> str {
+    let out = name.clone()
+    for part in name.split("|") { if !part.is_empty() { out = part.clone() } }
+    if out.is_empty() {
+        let n = i + 1
+        return "Анимация $n"
+    }
+    out
+}
+
+pub fn load_glb(path: str, dir: str) -> Glb needs { std.sys.Fs } fails { BadGlb } {
+    let r = read_raw(path, dir)?
+    let g = Glb {
+        parts: [], images: [], proportions: vec3(1.0, 1.0, 1.0), clips: [], parents: [], rest: [], order: [], joints: [], binds: [], fit: Mat4.identity()
+    }
+    let nodes = r.gl.nodes.len()
+    for i in 0..nodes {
+        g.parents.push(-1)
+        g.rest.push(r.gl.nodes[i].joint())
+    }
+    for i in 0..nodes { for c in r.gl.nodes[i].children { if c < nodes && c != i { g.parents[c] = i.to_i64() } } }
+    for i in 0..nodes { if g.parents[i] < 0 { g.order.push(i) } }
+    let next: u64 = 0
+    while next < g.order.len() && g.order.len() <= nodes {
+        for c in r.gl.nodes[g.order[next]].children { if c < nodes && g.parents[c] == g.order[next].to_i64() { g.order.push(c) } }
+        next += 1
+    }
+    if g.order.len() > nodes { fail bad("в файле запутаны части модели") }
+    let places = g.world_places(g.rest)
+
+    // The bones of all skins in one list; every skin starts at its own place.
+    let starts: Vec<u64> = []
+    for s in 0..r.gl.skins.len() {
+        starts.push(g.joints.len())
+        let binds: Vec<f32> = if r.gl.skins[s].inverseBindMatrices >= 0 { r.floats(r.gl.skins[s].inverseBindMatrices, 16)? } else { [] }
+        for k in 0..r.gl.skins[s].joints.len() {
+            let node = r.gl.skins[s].joints[k]
+            if node >= nodes { fail bad("в файле нет кости") }
+            g.joints.push(node)
+            let m = Mat4.identity()
+            if binds.len() >= (k + 1) * 16 { for i in 0..16 { m.m[i] = binds[k * 16 + i] } }
+            g.binds.push(m)
+        }
+    }
+    let still = Vec<Mat4>.new()
+    for k in 0..g.joints.len() { still.push(places[g.joints[k]].mul(g.binds[k])) }
+    let animated = !r.gl.animations.is_empty()
+
+    let low = vec3(std.f32.INFINITY, std.f32.INFINITY, std.f32.INFINITY)
+    let high = low.scale(-1.0)
+    for n in 0..nodes {
+        if r.gl.nodes[n].mesh < 0 || r.gl.nodes[n].mesh.to_u64() >= r.gl.meshes.len() { continue }
+        let mesh = r.gl.nodes[n].mesh.to_u64()
+        let skin = r.gl.nodes[n].skin
+        let skinned = skin >= 0 && skin.to_u64() < starts.len()
+        // A mesh without a skin that hangs on moving nodes gets one bone of its own.
+        let own: i64 = -1
+        if !skinned && animated {
+            own = g.joints.len().to_i64()
+            g.joints.push(n)
+            g.binds.push(Mat4.identity())
+            still.push(places[n])
+        }
+        for p in r.gl.meshes[mesh].primitives {
+            if p.mode != 4 || p.attributes.POSITION < 0 { continue }
+            let points = r.floats(p.attributes.POSITION, 3)?
+            let count = points.len() / 3
+            let normals: Vec<f32> = if p.attributes.NORMAL >= 0 { r.floats(p.attributes.NORMAL, 3)? } else { [] }
+            let uvs: Vec<f32> = if p.attributes.TEXCOORD_0 >= 0 { r.floats(p.attributes.TEXCOORD_0, 2)? } else { [] }
+            let tints: Vec<f32> = if p.attributes.COLOR_0 >= 0 { r.floats(p.attributes.COLOR_0, r.tight_width(p.attributes.COLOR_0))? } else { [] }
+            let tint_wide = if tints.is_empty() || count == 0 { 0 } else { tints.len() / count }
+            let which: Vec<f32> = if skinned && p.attributes.JOINTS_0 >= 0 { r.floats(p.attributes.JOINTS_0, 4)? } else { [] }
+            let shares: Vec<f32> = if skinned && p.attributes.WEIGHTS_0 >= 0 { r.floats(p.attributes.WEIGHTS_0, 4)? } else { [] }
+            let color = vec3(1.0, 1.0, 1.0)
+            let image: i64 = -1
+            if p.material >= 0 && p.material.to_u64() < r.gl.materials.len() {
+                let m = p.material.to_u64()
+                color = three(r.gl.materials[m].pbrMetallicRoughness.baseColorFactor, color)
+                // Colors of materials are linear in the file.
+                color = vec3(seen_color(color.x), seen_color(color.y), seen_color(color.z))
+                let t = r.gl.materials[m].pbrMetallicRoughness.baseColorTexture.index
+                if t >= 0 && t.to_u64() < r.gl.textures.len() { image = r.gl.textures[t.to_u64()].source }
+            }
+            let part = GlbPart { data: MeshData { vertices: [], indices: [] }, bones: [], image }
+            let index: Vec<u32> = []
+            if p.indices >= 0 { for x in r.floats(p.indices, 1)? { index.push(x.to_u32()) } } else { for i in 0..count { index.push(i.to_u32()) } }
+            for x in index { if x.to_u64() >= count { fail bad("файл повреждён") } }
+            let soft: Vec<Vec3> = []
+            if normals.len() < count * 3 {
+                for _i in 0..count { soft.push(vec3(0.0, 0.0, 0.0)) }
+                for t in 0..index.len() / 3 {
+                    let a = index[t * 3].to_u64()
+                    let b = index[t * 3 + 1].to_u64()
+                    let c = index[t * 3 + 2].to_u64()
+                    let pa = vec3(points[a * 3], points[a * 3 + 1], points[a * 3 + 2])
+                    let flat = vec3(points[b * 3], points[b * 3 + 1], points[b * 3 + 2]).sub(pa).cross(vec3(points[c * 3], points[c * 3 + 1], points[c * 3 + 2]).sub(pa))
+                    soft[a] = soft[a].add(flat)
+                    soft[b] = soft[b].add(flat)
+                    soft[c] = soft[c].add(flat)
+                }
+            }
+            let moving = !which.is_empty() && shares.len() >= count * 4 || own >= 0
+            for i in 0..count {
+                let v = vec3(points[i * 3], points[i * 3 + 1], points[i * 3 + 2])
+                let nn = if soft.is_empty() { vec3(normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]) } else { soft[i] }
+                let seen = v
+                if moving {
+                    let bones: [f32; 8] = [0.0; 8]
+                    if own >= 0 {
+                        bones[0] = own.to_f32()
+                        bones[4] = 1.0
+                    } else {
+                        let total = shares[i * 4] + shares[i * 4 + 1] + shares[i * 4 + 2] + shares[i * 4 + 3]
+                        for k in 0..4 {
+                            bones[k] = std.f32.min(starts[skin.to_u64()].to_f32() + which[i * 4 + k], (g.joints.len() - 1).to_f32())
+                            bones[4 + k] = if total > 0.0 { shares[i * 4 + k] / total } else if k == 0 { 1.0 } else { 0.0 }
+                        }
+                    }
+                    seen = vec3(0.0, 0.0, 0.0)
+                    for k in 0..4 { if bones[4 + k] > 0.0 { seen = seen.add(still[bones[k].to_u64()].point(v).scale(bones[4 + k])) } }
+                    for k in 0..8 { part.bones.push(bones[k]) }
+                } else {
+                    seen = places[n].point(v)
+                    v = seen
+                    let m = places[n]
+                    nn = m.axis(0).scale(nn.x).add(m.axis(1).scale(nn.y)).add(m.axis(2).scale(nn.z))
+                }
+                low = vec3(std.f32.min(low.x, seen.x), std.f32.min(low.y, seen.y), std.f32.min(low.z, seen.z))
+                high = vec3(std.f32.max(high.x, seen.x), std.f32.max(high.y, seen.y), std.f32.max(high.z, seen.z))
+                let c = if tint_wide >= 3 { vec3(color.x * seen_color(tints[i * tint_wide]), color.y * seen_color(tints[i * tint_wide + 1]), color.z * seen_color(tints[i * tint_wide + 2])) } else { color }
+                let has = uvs.len() >= (i + 1) * 2
+                // Pictures here start at the bottom.
+                push_full_vertex(mut part.data, v, nn.normalized(), if has { uvs[i * 2] } else { 0.0 }, if has { 1.0 - uvs[i * 2 + 1] } else { 0.0 }, c)
+            }
+            part.data.indices = move index
+            g.parts.push(move part)
+        }
+    }
+    if g.parts.is_empty() { fail bad("в файле нет ни одной фигуры") }
+    let size = high.sub(low)
+    let longest = std.f32.max(size.x, std.f32.max(size.y, size.z))
+    if !(longest > 0.0) { fail bad("модель без размера") }
+    let thin = longest * 0.001
+    let s = vec3(std.f32.max(size.x, thin), std.f32.max(size.y, thin), std.f32.max(size.z, thin))
+    let middle = low.add(high).scale(0.5)
+    g.proportions = s.scale(1.0 / longest)
+    g.fit = Mat4.scaling(vec3(1.0 / s.x, 1.0 / s.y, 1.0 / s.z)).mul(Mat4.translation(middle.scale(-1.0)))
+    for p in mut g.parts {
+        if !p.bones.is_empty() { continue }
+        for i in 0..(p.data.vertices.len() / VERTEX_FLOATS) {
+            let k = i * VERTEX_FLOATS
+            let v = g.fit.point(vec3(p.data.vertices[k], p.data.vertices[k + 1], p.data.vertices[k + 2]))
+            let n = vec3(p.data.vertices[k + 3] * s.x, p.data.vertices[k + 4] * s.y, p.data.vertices[k + 5] * s.z).normalized()
+            let all: [f32; 6] = [v.x, v.y, v.z, n.x, n.y, n.z]
+            for j in 0..6 { p.data.vertices[k + j] = all[j] }
+        }
+    }
+
+    for i in 0..r.gl.images.len() {
+        let bytes: Vec<u8> = []
+        if r.gl.images[i].bufferView >= 0 && r.gl.images[i].bufferView.to_u64() < r.gl.bufferViews.len() {
+            let v = r.gl.images[i].bufferView.to_u64()
+            let b = r.gl.bufferViews[v].buffer
+            let from = r.gl.bufferViews[v].byteOffset
+            let to = from + r.gl.bufferViews[v].byteLength
+            if b < r.buffers.len() && to <= r.buffers[b].len() { for k in from..to { bytes.push(r.buffers[b][k]) } }
+        } else if !r.gl.images[i].uri.is_empty() { bytes = read_uri(dir, r.gl.images[i].uri) catch { BadGlb { .. } => [] } }
+        g.images.push(move bytes)
+    }
+
+    for i in 0..r.gl.animations.len() {
+        let clip = BoneClip { name: clip_title(r.gl.animations[i].name, i), length: 0.02, channels: [] }
+        for c in r.gl.animations[i].channels {
+            if c.target.node < 0 || c.target.node.to_u64() >= nodes || c.sampler >= r.gl.animations[i].samplers.len() { continue }
+            let part: Part = if c.target.path == "translation" { .Place } else if c.target.path == "rotation" { .Turn } else if c.target.path == "scale" { .Size } else { continue }
+            let input = r.gl.animations[i].samplers[c.sampler].input
+            let output = r.gl.animations[i].samplers[c.sampler].output
+            let way = r.gl.animations[i].samplers[c.sampler].interpolation.clone()
+            let times = r.floats(input.to_i64(), 1)?
+            let all = r.floats(output.to_i64(), if part is .Turn { 4 } else { 3 })?
+            let wide: u64 = if part is .Turn { 4 } else { 3 }
+            let values: Vec<f32> = []
+            if way == "CUBICSPLINE" {
+                // Only the middle of every three numbers is the value itself.
+                for k in 0..times.len() { for j in 0..wide { if (k * 3 + 1) * wide + j < all.len() { values.push(all[(k * 3 + 1) * wide + j]) } } }
+            } else { values = move all }
+            if times.is_empty() || values.len() < times.len() * wide { continue }
+            clip.length = std.f32.max(clip.length, times[times.len() - 1])
+            clip.channels.push(Channel { node: c.target.node.to_u64(), part, step: way == "STEP", times: move times, values: move values })
+        }
+        g.clips.push(move clip)
+    }
+    g
+}
+
+/// Where all nodes are when each has the given place against its parent.
+priv fn Glb.world_places(g: Glb, pose: Vec<Joint>) -> Vec<Mat4> {
+    let out: Vec<Mat4> = []
+    for _j in pose { out.push(Mat4.identity()) }
+    for i in g.order {
+        let m = pose[i].matrix()
+        out[i] = if g.parents[i] >= 0 { out[g.parents[i].to_u64()].mul(m) } else { m }
+    }
+    out
+}
+
+/// Puts a clip on a pose, `share` of it.
+priv fn BoneClip.put_on(c: BoneClip, mut pose: Vec<Joint>, time: f32, share: f32) {
+    let t = std.f32.rem_euclid(time, std.f32.max(c.length, 0.001))
+    // The end of a clip that has stopped is its last picture, not the first.
+    if time >= c.length && time < c.length + 0.0001 { t = c.length }
+    for ch in c.channels {
+        let n = ch.times.len()
+        // Halving finds the key before the time.
+        let lo: u64 = 0
+        let hi = n
+        while hi - lo > 1 {
+            let middle = (lo + hi) / 2
+            if ch.times[middle] <= t { lo = middle } else { hi = middle }
+        }
+        let k: f32 = 0.0
+        let next = lo
+        if lo + 1 < n && t > ch.times[lo] && !ch.step {
+            next = lo + 1
+            k = (t - ch.times[lo]) / std.f32.max(ch.times[next] - ch.times[lo], 0.00001)
+        }
+        if ch.part is .Turn {
+            let a = Quat { x: ch.values[lo * 4], y: ch.values[lo * 4 + 1], z: ch.values[lo * 4 + 2], w: ch.values[lo * 4 + 3] }
+            let b = Quat { x: ch.values[next * 4], y: ch.values[next * 4 + 1], z: ch.values[next * 4 + 2], w: ch.values[next * 4 + 3] }
+            pose[ch.node].turn = pose[ch.node].turn.mix(a.mix(b, k), share)
+            continue
+        }
+        let v = mix(vec3(ch.values[lo * 3], ch.values[lo * 3 + 1], ch.values[lo * 3 + 2]), vec3(ch.values[next * 3], ch.values[next * 3 + 1], ch.values[next * 3 + 2]), k)
+        if ch.part is .Place { pose[ch.node].place = mix(pose[ch.node].place, v, share) } else { pose[ch.node].size = mix(pose[ch.node].size, v, share) }
+    }
+}
+
+pub fn Glb.clip(g: Glb, name: str) -> Option<u64> {
+    for i in 0..g.clips.len() { if g.clips[i].name == name { return .Some(i) } }
+    .None
+}
+
+pub fn Glb.has_bones(g: Glb) -> bool { !g.joints.is_empty() }
+
+/// Three rows of a matrix for every bone, 12 numbers each, as the video card wants them.
+/// `before` is mixed in while `share` is under 1.
+pub fn Glb.bones(g: Glb, clip: str, time: f32, before: str, before_time: f32, share: f32, mut out: Vec<f32>) {
+    let pose = g.rest.clone()
+    if share < 1.0 { if g.clip(before) is .Some(i) { g.clips[i].put_on(mut pose, before_time, 1.0) } }
+    if g.clip(clip) is .Some(i) { g.clips[i].put_on(mut pose, time, std.f32.clamp(share, 0.0, 1.0)) }
+    let places = g.world_places(pose)
+    for k in 0..g.joints.len() {
+        let m = g.fit.mul(places[g.joints[k]]).mul(g.binds[k]).m
+        for row in 0..3 { for col in 0..4 { out.push(m[col * 4 + row]) } }
+    }
+}
+
+/// Where a vertex goes with these bones, for the tests and for picking with the mouse.
+pub fn GlbPart.moved(p: GlbPart, i: u64, bones: Vec<f32>) -> Vec3 {
+    let v = vec3(p.data.vertices[i * VERTEX_FLOATS], p.data.vertices[i * VERTEX_FLOATS + 1], p.data.vertices[i * VERTEX_FLOATS + 2])
+    if p.bones.is_empty() { return v }
+    let out = vec3(0.0, 0.0, 0.0)
+    for k in 0..4 {
+        let share = p.bones[i * 8 + 4 + k]
+        if share <= 0.0 { continue }
+        let b = p.bones[i * 8 + k].to_u64() * 12
+        let r: [f32; 3] = [0.0; 3]
+        for row in 0..3 { r[row] = bones[b + row * 4] * v.x + bones[b + row * 4 + 1] * v.y + bones[b + row * 4 + 2] * v.z + bones[b + row * 4 + 3] }
+        out = out.add(vec3(r[0], r[1], r[2]).scale(share))
+    }
+    out
+}

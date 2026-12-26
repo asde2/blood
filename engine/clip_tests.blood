@@ -1,0 +1,95 @@
+namespace engine
+
+priv fn bob() -> Clip {
+    let c = Clip { length: 1.0 }
+    c.put("", .Position, 0.5, vec3(0.0, 2.0, 0.0), "")
+    c.put("", .Position, 1.0, vec3(0.0, 0.0, 0.0), "")
+    c.put("Рука", .Rotation, 1.0, vec3(0.0, 0.0, 90.0), "")
+    c.tracks[1].keys[0].ease = .Line
+    c.calls.push(Cue { time: 0.5, method: "Ding" })
+    c
+}
+
+/// A clip on the cube with the script, for some seconds.
+priv fn try_clip(text: str, clips: Vec<NamedClip>, seconds: f32) -> Game {
+    let e = thing(.Cube, vec3(0.0, 5.0, -5.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    e.name = "Кубик"
+    e.script = "t.cs"
+    let arm = thing(.Cube, vec3(1.0, 5.0, -5.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    arm.name = "Рука"
+    arm.parent = 2
+    let g = level([e, arm])
+    g.scene.entities[4].parent = 3
+    let made = Game.new(g.scene.clone())
+    let l = Library { scripts: [parse_script("t.cs", text)] }
+    for c in clips { l.clips.push(NamedClip { name: c.name.clone(), clip: c.clip.clone() }) }
+    made.wake_scripts(l)
+    for _i in 0..std.f32.round(seconds * 60.0).to_u64() {
+        made.update(STAY, 1.0 / 60.0)
+        made.think(l, Input.none(), 1.0 / 60.0)
+    }
+    made
+}
+
+test "keys, ways between them, and saving" {
+    let c = bob()
+    assert c.tracks[0].keys.len() == 3
+    assert near_to(c.tracks[0].value(0.25).y, 1.0, 0.001)
+    assert near_to(c.tracks[1].value(0.25).z, 22.5, 0.001)
+    c.lay_frames("", 4, 7, 10.0)
+    assert near_to(c.length, 0.4, 0.001)
+    assert c.tracks[2].value(0.25).x == 6.0
+    let again = read_clip(std.json.encode(c)) ?? Clip {}
+    assert again == c
+}
+
+test "a bend can be taken off again" {
+    let p = Pose { position: vec3(1.0, 2.0, 3.0), axes: turn_axes(vec3(20.0, 130.0, -40.0)), scale: vec3(1.0, 2.0, 0.5) }
+    let b = Bend { position: vec3(0.5, 1.0, -2.0), rotation: vec3(30.0, 200.0, 75.0), size: vec3(2.0, 0.5, 1.5) }
+    let q = p.bent(b)
+    let back = q.unbent(b)
+    assert back.position.sub(p.position).length() < 0.001
+    assert back.axes[1].sub(p.axes[1]).length() < 0.001
+    assert back.scale.sub(p.scale).length() < 0.001
+    let same = p.bent(p.bend_to(q, vec3(30.0, 190.0, 70.0)))
+    assert same.axes[0].sub(q.axes[0]).length() < 0.001
+    assert p.bend_to(q, vec3(30.0, 190.0, 70.0)).rotation.sub(b.rotation).length() < 0.1
+}
+
+test "a clip moves an object, its child, and calls the script" {
+    let g = try_clip("int n = 0; void Start() { Play(\"Качание\"); } void Ding() { n++; Debug.Log(\"динь \" + n); }", [NamedClip { name: "Качание", clip: bob() }], 2.5)
+    assert last_line(g) == "динь 2" || last_line(g) == "динь 3"
+    assert near_to(g.world.colliders[3].position.y, 7.0, 0.05)
+    assert near_to(g.world.colliders[4].position.y, 7.0, 0.05)
+    assert near_to(angles(g.world.colliders[4].axes).z, 45.0, 2.0)
+    assert near_to(angles(g.world.colliders[3].axes).z, 0.0, 0.1)
+}
+
+test "scripts and clips move one object together" {
+    let g = try_clip("void Start() { Play(\"Качание\"); } void Update() { transform.Translate(Time.deltaTime, 0, 0); }", [NamedClip { name: "Качание", clip: bob() }], 3.0)
+    assert g.world.colliders[3].position.sub(vec3(3.0, 5.0, -5.0)).length() < 0.05
+}
+
+test "stopping and playing once" {
+    let hit = Clip { length: 0.5, loops: false }
+    hit.put("", .Size, 0.5, vec3(3.0, 3.0, 3.0), "")
+    let clips: Vec<NamedClip> = [NamedClip { name: "Качание", clip: bob() }, NamedClip { name: "Удар", clip: hit }]
+    let text = "void Start() { Play(\"Качание\"); Invoke(\"Hit\", 0.2f); Invoke(\"Off\", 2); } void Hit() { PlayOnce(\"Удар\"); } void Off() { Debug.Log(currentAnimation + transform.isPlaying); Stop(); }"
+    let g = try_clip(text.replace("currentAnimation", "transform.currentAnimation"), clips, 0.65)
+    assert g.sizes[3].x > 2.5
+    let late = try_clip(text.replace("currentAnimation", "transform.currentAnimation"), clips, 2.1)
+    assert last_line(late) == "Качаниеtrue"
+    assert late.world.colliders[3].position.sub(vec3(0.0, 5.0, -5.0)).length() < 0.01
+    assert near_to(late.sizes[3].x, 1.0, 0.001)
+}
+
+test "the editor shows a clip without playing" {
+    let s = Scene.new()
+    let a = thing(.Cube, vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    let b = thing(.Cube, vec3(1.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    b.name = "Рука"
+    b.parent = 0
+    s.entities = [a, b]
+    s.pose_by(0, bob(), 0.5, .None)
+    assert near_to(s.entities[1].position.y, 2.0, 0.001) && near_to(s.entities[1].rotation.z, 45.0, 0.01)
+}

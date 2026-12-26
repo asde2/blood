@@ -1,0 +1,7 @@
+LIBRARY msvcrt.dll
+EXPORTS
+_CxxThrowException
+__CxxFrameHandler3
+memcpy
+memset
+memcmp

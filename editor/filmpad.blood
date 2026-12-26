@@ -1,0 +1,620 @@
+/// Cutscenes at the bottom of the window: lines of time for the camera, for objects, sounds and words.
+namespace editor
+
+pub struct Reel {
+    pub open: bool = false
+    pub name: str = ""
+    pub film: engine.Film = engine.Film {}
+    pub names: Vec<str> = []
+    pub time: f32 = 0.0
+    pub playing: bool = false
+    /// The scene is seen with the camera of the cutscene.
+    pub through: bool = false
+    pub key: Option<u64> = .None
+    /// The settings of the whole cutscene instead of those of a key.
+    whole: bool = false
+    title: str = ""
+    doomed: f32 = 0.0
+    scroll: u64 = 0
+    before: Option<engine.Film> = .None
+    past: Vec<engine.Film> = []
+    future: Vec<engine.Film> = []
+    talks: Vec<str> = []
+}
+
+const REEL_ROW: f32 = 22.0
+const REEL_LABELS: f32 = 210.0
+const REEL_TIME: u64 = 5171
+const REEL_KEY: u64 = 5172
+
+pub fn Editor.toggle_reel(mut e: Editor) needs { std.sys.Fs } {
+    e.reel.open = !e.reel.open
+    e.reel.playing = false
+    e.reel.through = false
+    e.brush = false
+    if !e.reel.open { return }
+    e.browser.open = false
+    if e.desk.open { e.toggle_desk() }
+    e.reel.names = engine.film_names()
+    e.reel.talks = engine.talk_names()
+    if e.reel.name.is_empty() || !e.reel.names.contains(e.reel.name) { e.open_film(if e.reel.names.is_empty() { "" } else { e.reel.names[0].clone() }) }
+}
+
+pub fn Editor.open_film(mut e: Editor, name: str) needs { std.sys.Fs } {
+    e.reel.name = name.clone()
+    e.reel.title = name.clone()
+    e.reel.film = engine.load_film(name) ?? engine.Film {}
+    e.reel.key = .None
+    e.reel.time = 0.0
+    e.reel.playing = false
+    e.reel.past = []
+    e.reel.future = []
+    e.reel.before = .None
+    e.reel.whole = false
+}
+
+pub fn Editor.reel_on(e: Editor) -> bool { e.reel.open && !e.reel.name.is_empty() }
+
+priv fn Editor.write_film(mut e: Editor) needs { std.sys.Fs } {
+    let name = e.reel.name.clone()
+    e.reel.film.save(name) catch { std.sys.IoError { .. } => e.say("Не удалось записать катсцену") }
+}
+
+priv fn Editor.keep_film(mut e: Editor, move before: engine.Film) needs { std.sys.Fs } {
+    if before == e.reel.film || e.reel.name.is_empty() { return }
+    if e.reel.past.len() >= 200 { let _ = try e.reel.past.remove(0) }
+    e.reel.past.push(move before)
+    e.reel.future = []
+    e.write_film()
+}
+
+pub fn Editor.undo_film(mut e: Editor, back: bool) -> bool needs { std.sys.Fs } {
+    if !e.reel.open { return false }
+    let old = if back { e.reel.past.pop() catch { _ => return false } } else { e.reel.future.pop() catch { _ => return false } }
+    let now = std.mem.replace(mut e.reel.film, move old)
+    if back { e.reel.future.push(move now) } else { e.reel.past.push(move now) }
+    e.reel.key = .None
+    e.write_film()
+    true
+}
+
+priv fn Editor.new_film(mut e: Editor) needs { std.sys.Fs } {
+    let n: u64 = 1
+    while e.reel.names.contains("Катсцена $n") { n += 1 }
+    let name = "Катсцена $n"
+    let f = engine.Film {}
+    f.save(name) catch { std.sys.IoError { .. } => {
+        e.say("Не удалось записать катсцену")
+        return
+    } }
+    e.reel.names = engine.film_names()
+    e.open_film(name)
+}
+
+priv fn Editor.rename_film(mut e: Editor) needs { std.sys.Fs } {
+    let to = e.reel.title.clone()
+    let from = e.reel.name.clone()
+    if to == from { return }
+    if !engine.good_name(to) || e.reel.names.contains(to) {
+        e.say("Такое имя не подходит или уже занято")
+        e.reel.title = from.clone()
+        return
+    }
+    try {
+        e.reel.film.save(to)?
+        std.sys.Fs.remove("${engine.FILM_DIR}/$from.json")?
+    } catch { std.sys.IoError { .. } => e.say("Не удалось переименовать катсцену") }
+    e.reel.name = to
+    e.reel.names = engine.film_names()
+}
+
+/// The object with a name in the scene that is being edited.
+priv fn Editor.film_object(e: Editor, name: str) -> Option<u64> {
+    for i in 0..e.scene.entities.len() { if e.scene.entities[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// The scene as it is at this moment of the cutscene.
+pub fn Editor.filmed(e: Editor) -> engine.Scene {
+    let s = e.scene.clone()
+    for name in e.reel.film.objects(.Move) {
+        let line = e.reel.film.line_of(.Move, name)
+        if e.reel.film.keys[line[0]].time > e.reel.time { continue }
+        if e.film_object(name) is .Some(i) { if e.reel.film.state(line, e.reel.time) is .Some((place, turn, _)) { s.put_family(i, place, turn) } }
+    }
+    for name in e.reel.film.objects(.Show) {
+        let shown: Option<bool> = .None
+        for k in e.reel.film.keys { if k.kind is .Show && k.object == name && k.time <= e.reel.time { shown = .Some(k.number > 0.5) } }
+        if shown is .Some(on) { if e.film_object(name) is .Some(i) { s.entities[i].visible = on } }
+    }
+    s
+}
+
+/// The camera of the cutscene now.
+pub fn Editor.film_eye(e: Editor) -> Option<engine.Camera> {
+    let line = e.reel.film.line_of(.Camera, "")
+    if line.is_empty() { return .None }
+    let .Some((place, turn, angle)) = e.reel.film.state(line, e.reel.time) else { return .None }
+    let at = e.reel.film.looks_at(e.reel.time)
+    let look: Option<engine.Vec3> = .None
+    if !at.is_empty() {
+        let s = e.filmed()
+        if e.film_object(at) is .Some(i) { look = .Some(s.entities[i].position) }
+    }
+    .Some(engine.film_camera(place, turn, angle, look, e.scene.flat()))
+}
+
+/// Puts a key into its line: at the same moment the old one goes.
+priv fn Editor.put_film_key(mut e: Editor, move k: engine.FilmKey) {
+    let time = k.time
+    let kind = k.kind
+    let object = k.object.clone()
+    if kind.flows() {
+        e.reel.film.keys.retain { x => !(x.kind == kind && std.f32.abs(x.time - time) < 0.02 && (!kind.of_object() || x.object == object)) }
+    }
+    e.reel.film.keys.push(move k)
+    e.reel.film.in_order()
+    e.find_film_key(kind, object, time)
+    if time > e.reel.film.length { e.reel.film.length = time }
+}
+
+priv fn Editor.find_film_key(mut e: Editor, kind: engine.FilmKind, object: str, time: f32) {
+    e.reel.key = .None
+    for i in 0..e.reel.film.keys.len() {
+        if e.reel.film.keys[i].kind == kind && e.reel.film.keys[i].time == time && (!kind.of_object() || e.reel.film.keys[i].object == object) { e.reel.key = .Some(i) }
+    }
+}
+
+/// The way the view of the editor looks now, as a key.
+priv fn Editor.camera_key(e: Editor) -> engine.FilmKey {
+    let k = 180.0 / std.f32.PI
+    engine.FilmKey { time: e.reel.time, kind: .Camera, place: e.camera.position, turn: engine.vec3(e.camera.pitch * k, -e.camera.yaw * k, 0.0), number: if e.camera.flat > 0.0 { e.camera.flat } else { e.camera.fov } }
+}
+
+priv fn Editor.add_film_key(mut e: Editor, kind: engine.FilmKind) {
+    e.reel.playing = false
+    e.reel.whole = false
+    if kind is .Camera {
+        let k = e.camera_key()
+        // The camera goes on looking at the same object.
+        k.object = e.reel.film.looks_at(e.reel.time)
+        e.put_film_key(move k)
+        return
+    }
+    let k = engine.FilmKey { time: e.reel.time, kind }
+    if kind.of_object() {
+        let .Some(i) = e.selected else {
+            e.say("Сначала выбери объект в сцене")
+            return
+        }
+        k.object = e.only_name(i)
+        let s = e.filmed()
+        k.place = s.entities[i].position
+        k.turn = s.entities[i].rotation
+    }
+    match kind {
+        .Words => { k.word = "Слова" }
+        .Sound => { if !e.sound_names.is_empty() { k.word = e.sound_names[0].clone() } }
+        .Effect => {
+            let all = e.effect_list()
+            if !all.is_empty() { k.word = all[0].clone() }
+        }
+        .Shake => {
+            k.number = 0.5
+            k.long = 0.6
+        }
+        .Fade => {
+            // The first one is light, so darkness comes and does not stand there.
+            let line = e.reel.film.line_of(.Fade, "")
+            k.number = if e.reel.film.state(line, e.reel.time) is .Some((_, _, d)) { if d > 0.5 { 0.0 } else { 1.0 } } else { 0.0 }
+        }
+        .Clip => { if e.selected is .Some(i) { k.word = if !e.model_clips.is_empty() { e.model_clips[0].clone() } else { e.scene.entities[i].clip.clone() } } }
+        .Talk => { if !e.reel.talks.is_empty() { k.word = e.reel.talks[0].clone() } }
+        _ => {}
+    }
+    e.put_film_key(move k)
+}
+
+priv fn Editor.drop_film_key(mut e: Editor) {
+    let .Some(k) = e.reel.key else { return }
+    if k < e.reel.film.keys.len() { let _ = try e.reel.film.keys.remove(k) }
+    e.reel.key = .None
+}
+
+/// Work in the view while a cutscene is open: a moved object gets a key when it has a line of its own.
+pub fn Editor.work_on_film(mut e: Editor, mut u: engine.Ui, p: Projector, assets: engine.Assets, ray: engine.Ray, free: bool, more: bool) {
+    let shown = e.filmed()
+    let rest = std.mem.replace(mut e.scene, move shown)
+    let was = e.pose_now()
+    if !e.reel.through { e.film_paths(mut u, p) }
+    e.work_in_view(mut u, p, assets, ray, free && !e.reel.through, more, false)
+    let after = std.mem.replace(mut e.scene, move rest)
+    let .Some((i, pose)) = was else { return }
+    if e.selected != .Some(i) || i >= after.entities.len() { return }
+    let now = after.entities[i].pose()
+    if now == pose { return }
+    e.reel.playing = false
+    let name = e.scene.entities[i].name.clone()
+    if !e.reel.film.line_of(.Move, name).is_empty() {
+        let way: i32 = 0
+        for k in e.reel.film.keys { if k.kind is .Move && k.object == name && std.f32.abs(k.time - e.reel.time) < 0.02 { way = k.way } }
+        e.put_film_key(engine.FilmKey { time: e.reel.time, kind: .Move, object: name, place: after.entities[i].position, turn: after.entities[i].rotation, way })
+        return
+    }
+    let old = e.scene.entities[i].pose()
+    e.scene.entities[i].take_pose(old, now)
+    e.spread(i, old)
+}
+
+/// Ways of the camera and of the objects.
+priv fn Editor.film_paths(e: Editor, mut u: engine.Ui, p: Projector) {
+    let lines: Vec<(Vec<u64>, engine.Rgba)> = [(e.reel.film.line_of(.Camera, ""), engine.Rgba { r: 1.0, g: 0.75, b: 0.30, a: 0.9 })]
+    for name in e.reel.film.objects(.Move) { lines.push((e.reel.film.line_of(.Move, name), engine.Rgba { r: 0.45, g: 0.80, b: 1.0, a: 0.9 })) }
+    for (line, c) in lines {
+        if line.len() < 1 { continue }
+        let from = e.reel.film.keys[line[0]].time
+        let to = e.reel.film.keys[line[line.len() - 1]].time
+        let last: Option<engine.Vec3> = .None
+        if to > from { for n in 0..61 {
+            let t = from + (to - from) * n.to_f32() / 60.0
+            let jump = false
+            for k in line { if e.reel.film.keys[k].time > from + (to - from) * (n.to_f32() - 1.0) / 60.0 && e.reel.film.keys[k].time <= t && n > 0 && k > 0 {
+                // After a jump the line begins again.
+                let before = line[0]
+                for q in line { if q < k { before = q } }
+                if before != k && e.reel.film.keys[before].way == 2 { jump = true }
+            } }
+            if e.reel.film.state(line, t) is .Some((place, _, _)) {
+                if last is .Some(a) { if !jump { world_line(mut u, p, a, place, 2.0, c) } }
+                last = .Some(place)
+            }
+        } }
+        for k in line {
+            if p.point(e.reel.film.keys[k].place) is .Some(at) {
+                let mine = e.reel.key == .Some(k)
+                u.box(at.x - 5.0, at.y - 5.0, 10.0, 10.0, 5.0, if mine { engine.gray(1.0) } else { c }, engine.gray(0.0))
+            }
+        }
+    }
+    // Where the camera looks now.
+    if e.film_eye() is .Some(c) {
+        let f = c.forward()
+        let r = f.cross(engine.vec3(0.0, 1.0, 0.0)).normalized()
+        let up = r.cross(f)
+        let k = std.f32.tan(engine.radians(std.f32.clamp(c.fov, 5.0, 150.0)) * 0.5) * 1.2
+        let gold = engine.Rgba { r: 1.0, g: 0.75, b: 0.30, a: 1.0 }
+        let corners: Vec<engine.Vec3> = []
+        for (a, b) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] { corners.push(c.position.add(f.scale(1.2)).add(r.scale(a * k * 1.6)).add(up.scale(b * k))) }
+        if c.flat <= 0.0 { for n in 0..4 {
+            world_line(mut u, p, c.position, corners[n], 1.5, gold)
+            world_line(mut u, p, corners[n], corners[(n + 1) % 4], 1.5, gold)
+        } }
+    }
+}
+
+/// Words and darkness over the view.
+pub fn Editor.film_over(e: Editor, mut u: engine.Ui) {
+    if !e.reel_on() || !(e.reel.through || e.reel.playing) { return }
+    let (x, y) = (e.left(), e.top())
+    let w = u.width - e.left() - e.right()
+    let h = e.bottom(u) - y
+    if e.reel.film.bars {
+        u.rect(x, y, w, h * 0.09, engine.gray(0.0))
+        u.rect(x, y + h * 0.91, w, h * 0.09, engine.gray(0.0))
+    }
+    let line = e.reel.film.line_of(.Fade, "")
+    if !line.is_empty() && e.reel.film.keys[line[0]].time <= e.reel.time { if e.reel.film.state(line, e.reel.time) is .Some((_, _, d)) { if d > 0.0 { u.rect(x, y, w, h, engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: std.f32.min(d, 1.0) }) } } }
+    for k in e.reel.film.keys {
+        if !(k.kind is .Words) || k.time > e.reel.time || k.time + k.long < e.reel.time { continue }
+        let text = if k.who.is_empty() { k.word.clone() } else { "${k.who}: ${k.word}" }
+        let size: f32 = 22.0
+        let lines = u.wrapped("", text, size, w * 0.8)
+        for n in 0..lines.len() {
+            let tw = u.words_width("", lines[n], size)
+            let ty = y + h - 30.0 - (lines.len() - n).to_f32() * 26.0
+            u.words("", x + (w - tw) * 0.5 + 1.0, ty + 1.0, lines[n], size, engine.gray(0.0))
+            u.words("", x + (w - tw) * 0.5, ty, lines[n], size, engine.gray(0.97))
+        }
+    }
+}
+
+// --- The panel ------------------------------------------------------------------
+
+/// Lines of time: the kind and the object.
+priv fn Editor.film_lines(e: Editor) -> Vec<(engine.FilmKind, str)> {
+    let out: Vec<(engine.FilmKind, str)> = []
+    for kind in engine.FILM_KINDS {
+        if kind.of_object() { for name in e.reel.film.objects(kind) { out.push((kind, name.clone())) } } else if !e.reel.film.line_of(kind, "").is_empty() { out.push((kind, "")) }
+    }
+    out
+}
+
+pub fn Editor.reel_panel(mut e: Editor, mut u: engine.Ui, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    if !e.reel.open { return }
+    let y0 = e.bottom(u)
+    let high = e.prefs.layout.desk
+    u.rect(0.0, y0, u.width, high, engine.PANEL)
+    u.rect(0.0, y0, u.width, 1.0, engine.LINE)
+    let y = y0 + 8.0
+    let x: f32 = 10.0
+    let names: Vec<str> = []
+    for n in e.reel.names { names.push(n.clone()) }
+    if names.is_empty() { names.push("нет катсцен") }
+    let at: u64 = 0
+    for k in 0..names.len() { if names[k] == e.reel.name { at = k } }
+    let turn = u.pick(x, y, 190.0, names, at)
+    if turn != 0 && !e.reel.names.is_empty() {
+        let n = e.reel.names.len().to_i32()
+        e.open_film(e.reel.names[((at.to_i32() + turn + n) % n).to_u64()].clone())
+    }
+    x += 196.0
+    if u.button(x, y, 80.0, "+ Новая", e.reel.name.is_empty()) { e.new_film() }
+    x += 92.0
+    if e.reel.name.is_empty() {
+        u.text(x, y + 3.0, "Нажми «+ Новая», потом лети к нужному виду и жми «+ Камера»", engine.DIM)
+        return
+    }
+    if u.pressed { e.reel.before = .Some(e.reel.film.copied()) }
+    e.reel.title = u.field(5173, x, y + 1.0, 150.0, e.reel.title)
+    if u.typing != 5173 { e.rename_film() }
+    x += 160.0
+    if u.main_button(x, y, 90.0, if e.reel.playing { "Пауза" } else { "Показать" }) {
+        e.reel.playing = !e.reel.playing
+        if e.reel.playing && e.reel.time >= e.reel.film.length - 0.01 { e.reel.time = 0.0 }
+    }
+    x += 96.0
+    if u.button(x, y, 130.0, "Глазами камеры", e.reel.through) { e.reel.through = !e.reel.through }
+    x += 142.0
+    if u.button(x, y, 90.0, "+ Камера", false) { e.add_film_key(.Camera) }
+    if u.button(x + 94.0, y, 100.0, "+ Движение", false) { e.add_film_key(.Move) }
+    let more: Vec<str> = ["+ Ещё"]
+    for k in 2..11 { more.push(engine.FILM_TITLES[k].clone()) }
+    let go = u.pick(x + 198.0, y, 160.0, more, 0)
+    if go > 0 && go < 10 { e.add_film_key(engine.FILM_KINDS[(go + 1).to_u64()]) }
+    x += 370.0
+    if x + 130.0 < u.width {
+        u.text(x, y + 3.0, "Длина", engine.DIM)
+        e.reel.film.length = std.f32.clamp(u.number(5174, x + 50.0, y + 1.0, 64.0, e.reel.film.length, 0.05, engine.gray(0.6)), 0.5, 3600.0)
+        x += 124.0
+    }
+    if x + 100.0 < u.width && u.button(x, y, 96.0, "Свойства", e.reel.whole) { e.reel.whole = !e.reel.whole }
+    if e.reel.whole { e.film_props(mut u, 10.0, y + 32.0, dt) } else { e.film_key_line(mut u, 10.0, y + 32.0) }
+    if e.reel.playing {
+        let was = e.reel.time
+        e.reel.time += dt
+        for k in e.reel.film.keys { if k.kind is .Sound && k.time > was && k.time <= e.reel.time && e.browser.play.is_empty() { e.browser.play = k.word.clone() } }
+        if e.reel.time >= e.reel.film.length {
+            e.reel.time = e.reel.film.length
+            e.reel.playing = false
+        }
+    }
+    e.film_tracks(mut u, y + 66.0, y0 + high, wheel)
+    if u.released { if std.mem.replace(mut e.reel.before, .None) is .Some(old) { e.keep_film(old.copied()) } }
+}
+
+priv fn Editor.film_props(mut e: Editor, mut u: engine.Ui, left: f32, y: f32, dt: f32) needs { std.sys.Fs } {
+    let x = left
+    if u.button(x, y, 140.0, "Чёрные полосы", e.reel.film.bars) { e.reel.film.bars = !e.reel.film.bars }
+    if u.button(x + 144.0, y, 160.0, "Можно пропустить", e.reel.film.skip) { e.reel.film.skip = !e.reel.film.skip }
+    if u.button(x + 308.0, y, 130.0, "Игрок стоит", e.reel.film.holds) { e.reel.film.holds = !e.reel.film.holds }
+    let here = engine.level_title(e.file)
+    let name = engine.bare_name(e.file)
+    let on = e.reel.film.scene == name
+    if u.button(x + 442.0, y, 260.0, if e.reel.film.scene.is_empty() || on { "Идёт с начала сцены «${short_name(here, 12)}»" } else { "Идёт в «${short_name(e.reel.film.scene, 16)}»" }, !e.reel.film.scene.is_empty()) { e.reel.film.scene = if e.reel.film.scene.is_empty() { name } else { "" } }
+    if !e.reel.film.scene.is_empty() && u.button(x + 706.0, y, 150.0, "Только один раз", e.reel.film.once) { e.reel.film.once = !e.reel.film.once }
+    e.reel.doomed = std.f32.max(e.reel.doomed - dt, 0.0)
+    if u.button(u.width - 150.0, y, 140.0, if e.reel.doomed > 0.0 { "Точно удалить?" } else { "Удалить" }, e.reel.doomed > 0.0) {
+        if e.reel.doomed > 0.0 {
+            std.sys.Fs.remove("${engine.FILM_DIR}/${e.reel.name}.json") catch { std.sys.IoError { .. } => e.say("Не удалось удалить катсцену") }
+            e.reel.names = engine.film_names()
+            e.open_film(if e.reel.names.is_empty() { "" } else { e.reel.names[0].clone() })
+            e.reel.doomed = 0.0
+        } else { e.reel.doomed = 3.0 }
+    }
+}
+
+const FILM_WAYS: [str; 3] = ["плавно", "ровно", "стоит, потом прыжок"]
+
+/// A list of names in the line; the new name when another one was chosen.
+priv fn name_pick(mut u: engine.Ui, x: f32, y: f32, w: f32, all: Vec<str>, now: str) -> str {
+    let names: Vec<str> = [if now.is_empty() { "не выбрано" } else { now.clone() }]
+    for n in all { names.push(n.clone()) }
+    let go = u.pick(x, y, w, names, 0)
+    if go > 0 && go.to_u64() <= all.len() { all[go.to_u64() - 1].clone() } else { now.clone() }
+}
+
+priv fn Editor.film_key_line(mut e: Editor, mut u: engine.Ui, left: f32, y: f32) needs { std.sys.Fs } {
+    let .Some(k) = e.reel.key else {
+        u.text(left, y + 3.0, "Щёлкни по ромбику, чтобы его настроить. K: ключ камеры, пробел: показать, Del: убрать ключ", engine.DIM)
+        return
+    }
+    if k >= e.reel.film.keys.len() {
+        e.reel.key = .None
+        return
+    }
+    let x = left
+    let kind = e.reel.film.keys[k].kind
+    let head = if kind.of_object() { "${kind.title()}: ${short_name(e.reel.film.keys[k].object, 14)}" } else { kind.title() }
+    u.text(x, y + 3.0, head, engine.TEXT)
+    x += engine.text_width(head) + 14.0
+    let id = 5180u64
+    if u.button(u.width - 84.0, y, 74.0, "Убрать", false) {
+        e.drop_film_key()
+        return
+    }
+    if kind.flows() {
+        let ways: Vec<str> = []
+        for w in FILM_WAYS { ways.push(w.clone()) }
+        u.text(x, y + 3.0, "дальше", engine.DIM)
+        let now = std.num.max(std.num.min(e.reel.film.keys[k].way, 2), 0).to_u64()
+        let turn = u.pick(x + 58.0, y, 170.0, ways, now)
+        if turn != 0 { e.reel.film.keys[k].way = (now.to_i32() + turn + 3) % 3 }
+        x += 240.0
+    }
+    match kind {
+        .Camera => {
+            if u.button(x, y, 150.0, "Взять вид отсюда", false) {
+                let fresh = e.camera_key()
+                e.reel.film.keys[k].place = fresh.place
+                e.reel.film.keys[k].turn = fresh.turn
+            }
+            if u.button(x + 154.0, y, 110.0, "Перейти к ней", false) { if e.film_eye() is .Some(c) { e.camera = c } }
+            u.text(x + 274.0, y + 3.0, if e.scene.flat() { "высота" } else { "угол" }, engine.DIM)
+            e.reel.film.keys[k].number = std.f32.clamp(u.number(id, x + 324.0, y + 1.0, 64.0, e.reel.film.keys[k].number, 0.2, engine.gray(0.6)), 1.0, 1000.0)
+            if !e.scene.flat() && x + 700.0 < u.width {
+                u.text(x + 398.0, y + 3.0, "смотрит на", engine.DIM)
+                let all: Vec<str> = ["(никуда)"]
+                for s in e.scene.entities { if !s.name.is_empty() && !all.contains(s.name) { all.push(s.name.clone()) } }
+                let to = name_pick(mut u, x + 480.0, y, 170.0, all, e.reel.film.keys[k].object)
+                if to != e.reel.film.keys[k].object { e.reel.film.keys[k].object = if to == "(никуда)" { "" } else { to } }
+            }
+        }
+        .Move => u.text(x, y + 3.0, "Поставь время и двигай объект в сцене: ключ появится сам", engine.DIM)
+        .Clip => {
+            let all = e.model_clips.clone()
+            for n in engine.clip_names() { all.push(n.clone()) }
+            e.reel.film.keys[k].word = name_pick(mut u, x, y, 220.0, all, e.reel.film.keys[k].word)
+            if u.button(x + 226.0, y, 110.0, if e.reel.film.keys[k].way == 1 { "Один раз" } else { "По кругу" }, false) { e.reel.film.keys[k].way = 1 - std.num.min(e.reel.film.keys[k].way, 1) }
+        }
+        .Sound => {
+            if e.take_from(mut u, x, y, 220.0, .Sounds, e.reel.film.keys[k].word.clone()) is .Some(f) { e.reel.film.keys[k].word = f }
+            u.text(x + 230.0, y + 3.0, "громкость", engine.DIM)
+            e.reel.film.keys[k].number = std.f32.clamp(u.number(id, x + 312.0, y + 1.0, 64.0, e.reel.film.keys[k].number, 0.01, engine.gray(0.6)), 0.0, 1.0)
+        }
+        .Words => {
+            e.reel.film.keys[k].who = u.field(id + 1, x, y + 1.0, 120.0, e.reel.film.keys[k].who)
+            if e.reel.film.keys[k].who.is_empty() && u.typing != id + 1 { u.text(x + 9.0, y + 3.0, "кто (можно пусто)", engine.gray(0.35)) }
+            let room = std.f32.max(u.width - x - 126.0 - 250.0, 100.0)
+            e.reel.film.keys[k].word = u.long_field(id + 2, x + 126.0, y + 1.0, room, e.reel.film.keys[k].word)
+            u.text(x + 136.0 + room, y + 3.0, "секунд", engine.DIM)
+            e.reel.film.keys[k].long = std.f32.clamp(u.number(id, x + 190.0 + room, y + 1.0, 56.0, e.reel.film.keys[k].long, 0.02, engine.gray(0.6)), 0.1, 600.0)
+        }
+        .Fade => {
+            u.text(x, y + 3.0, "темнота", engine.DIM)
+            e.reel.film.keys[k].number = std.f32.clamp(u.number(id, x + 66.0, y + 1.0, 64.0, e.reel.film.keys[k].number, 0.01, engine.gray(0.6)), 0.0, 1.0)
+            if u.button(x + 140.0, y, 80.0, "Светло", e.reel.film.keys[k].number == 0.0) { e.reel.film.keys[k].number = 0.0 }
+            if u.button(x + 224.0, y, 80.0, "Темно", e.reel.film.keys[k].number == 1.0) { e.reel.film.keys[k].number = 1.0 }
+        }
+        .Show => { if u.button(x, y, 140.0, if e.reel.film.keys[k].number > 0.5 { "Появляется" } else { "Исчезает" }, e.reel.film.keys[k].number > 0.5) { e.reel.film.keys[k].number = if e.reel.film.keys[k].number > 0.5 { 0.0 } else { 1.0 } } }
+        .Effect => {
+            e.reel.film.keys[k].word = name_pick(mut u, x, y, 200.0, e.effect_list(), e.reel.film.keys[k].word)
+            u.text(x + 210.0, y + 3.0, "размер", engine.DIM)
+            e.reel.film.keys[k].number = std.f32.clamp(u.number(id, x + 268.0, y + 1.0, 64.0, e.reel.film.keys[k].number, 0.02, engine.gray(0.6)), 0.05, 100.0)
+        }
+        .Shake => {
+            u.text(x, y + 3.0, "сила", engine.DIM)
+            e.reel.film.keys[k].number = std.f32.clamp(u.number(id, x + 40.0, y + 1.0, 64.0, e.reel.film.keys[k].number, 0.01, engine.gray(0.6)), 0.0, 10.0)
+            u.text(x + 114.0, y + 3.0, "секунд", engine.DIM)
+            e.reel.film.keys[k].long = std.f32.clamp(u.number(id + 1, x + 170.0, y + 1.0, 64.0, e.reel.film.keys[k].long, 0.02, engine.gray(0.6)), 0.05, 60.0)
+        }
+        .Do => {
+            let room = std.f32.min(u.width - x - 100.0, 560.0)
+            e.reel.film.keys[k].word = u.long_field(id + 2, x, y + 1.0, room, e.reel.film.keys[k].word)
+            if e.reel.film.keys[k].word.is_empty() && u.typing != id + 2 { u.text(x + 9.0, y + 3.0, "Дверь.Открыть(); монеты += 5", engine.gray(0.35)) }
+        }
+        .Talk => {
+            e.reel.film.keys[k].word = name_pick(mut u, x, y, 220.0, e.reel.talks, e.reel.film.keys[k].word)
+            u.text(x + 230.0, y + 3.0, "Время катсцены ждёт, пока говорят", engine.DIM)
+        }
+    }
+}
+
+priv fn Editor.film_tracks(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32, wheel: i32) {
+    let left = REEL_LABELS
+    let wide = std.f32.max(u.width - left - 24.0, 50.0)
+    let length = std.f32.max(e.reel.film.length, 0.05)
+    let scale = wide / length
+    let lines = e.film_lines()
+    let fit = std.f32.max((bottom - top - 24.0) / REEL_ROW, 0.0).to_u64()
+    if u.over(0.0, top, u.width, bottom - top) {
+        if wheel > 0 { e.reel.scroll -= std.num.min(e.reel.scroll, 1) }
+        if wheel < 0 { e.reel.scroll += 1 }
+    }
+    e.reel.scroll = std.num.min(e.reel.scroll, if lines.len() > fit { lines.len() - fit } else { 0 })
+    u.rect(left - 8.0, top, wide + 16.0, 20.0, engine.gray(0.05))
+    let step = mark_step(scale)
+    let n: u64 = 0
+    while n.to_f32() * step <= length + 0.0001 && n < 2000 {
+        let t = n.to_f32() * step
+        u.rect(left + t * scale, top + 12.0, 1.0, 8.0, engine.gray(0.5))
+        u.text(left + t * scale + 3.0, top - 1.0, std.text.fmt_f32_fixed(t, if step < 1.0 { 2 } else { 0 }), engine.gray(0.55))
+        n += 1
+    }
+    let at = (u.mouse_x - left) / scale
+    let snapped = std.f32.clamp(std.f32.round(at * 20.0) / 20.0, 0.0, length)
+    for k in e.reel.film.keys { if std.f32.abs(k.time - at) * scale < 5.0 { snapped = k.time } }
+    if u.active == 0 && u.pressed && u.over(left - 8.0, top, wide + 16.0, 22.0) { u.active = REEL_TIME }
+    if u.active == REEL_TIME && u.down {
+        e.reel.time = snapped
+        e.reel.playing = false
+    }
+    let moved: Option<(u64, f32)> = .None
+    for row in 0..std.num.min(fit, lines.len() - std.num.min(e.reel.scroll, lines.len())) {
+        let (kind, object) = lines[row + e.reel.scroll].clone()
+        let y = top + 24.0 + row.to_f32() * REEL_ROW
+        u.rect(4.0, y, u.width - 8.0, REEL_ROW - 2.0, engine.RAISED)
+        let missing = kind.of_object() && e.film_object(object) is .None
+        u.text(12.0, y - 1.0, if object.is_empty() { kind.title() } else { "${short_name(object, 13)}: ${engine.recased(short_name(kind.title(), 11), false)}" }, if missing { engine.RED } else { engine.TEXT })
+        if u.active == 0 && u.pressed && u.over(4.0, y, left - 16.0, REEL_ROW) {
+            u.active = 1
+            if e.film_object(object) is .Some(i) { e.choose(.Some(i)) }
+        }
+        let line = e.reel.film.line_of(kind, object)
+        let hit = false
+        for k in line {
+            let time = e.reel.film.keys[k].time
+            let x = left + time * scale
+            let mine = e.reel.key == .Some(k)
+            if kind is .Words | .Shake {
+                let long = e.reel.film.keys[k].long * scale
+                u.box(x, y + 2.0, std.f32.min(long, left + wide - x), REEL_ROW - 6.0, 3.0, if mine { engine.gray(0.34) } else { engine.gray(0.20) }, engine.gray(0.3))
+                if kind is .Words { u.text(x + 10.0, y - 1.0, engine.shortened(e.reel.film.keys[k].word, long - 14.0), engine.gray(0.7)) }
+            }
+            let hot = u.active == 0 && u.over(x - 7.0, y, 14.0, REEL_ROW)
+            diamond(mut u, x, y + 10.0, if mine { engine.gray(1.0) } else if hot { engine.TEXT } else { engine.gray(0.55) })
+            if hot && u.pressed {
+                hit = true
+                u.active = REEL_KEY
+                e.reel.key = .Some(k)
+                e.reel.time = time
+                e.reel.playing = false
+                e.reel.whole = false
+            }
+            if mine && u.active == REEL_KEY && u.down && std.f32.abs(u.delta_x) > 0.0 { moved = .Some((k, std.f32.clamp(std.f32.round(at * 20.0) / 20.0, 0.0, length))) }
+        }
+        if !hit && u.active == 0 && u.pressed && u.over(left - 8.0, y, wide + 16.0, REEL_ROW) {
+            u.active = REEL_TIME
+            e.reel.time = snapped
+            e.reel.playing = false
+            e.reel.key = .None
+        }
+    }
+    if moved is .Some((k, to)) {
+        if to != e.reel.film.keys[k].time {
+            let kind = e.reel.film.keys[k].kind
+            let object = e.reel.film.keys[k].object.clone()
+            e.reel.film.keys[k].time = to
+            e.reel.time = to
+            e.reel.film.in_order()
+            e.find_film_key(kind, object, to)
+        }
+    }
+    let x = left + std.f32.min(e.reel.time, length) * scale
+    u.rect(x - 1.0, top, 2.0, bottom - top - 4.0, engine.Rgba { r: 1.0, g: 0.35, b: 0.32 })
+    u.text(12.0, top, "${std.text.fmt_f32_fixed(e.reel.time, 2)} сек", engine.Rgba { r: 1.0, g: 0.55, b: 0.50 })
+    if lines.is_empty() { u.text(left, top + 30.0, "Пока пусто. Наведи вид и нажми «+ Камера», передвинь время, наведи снова и нажми ещё раз", engine.DIM) }
+}
+
+/// Keys of the keyboard while the panel is open; answers whether one was used.
+pub fn Editor.reel_keys(mut e: Editor, keys: engine.Keys) -> bool needs { std.sys.Fs } {
+    if !e.reel_on() { return false }
+    if keys.hit(gles.KEY_SPACE) {
+        e.reel.playing = !e.reel.playing
+        if e.reel.playing && e.reel.time >= e.reel.film.length - 0.01 { e.reel.time = 0.0 }
+        return true
+    }
+    let before = e.reel.film.copied()
+    if keys.hit(gles.KEY_K) { e.add_film_key(.Camera) } else if keys.hit(gles.KEY_DELETE) && !(e.reel.key is .None) { e.drop_film_key() } else { return false }
+    e.keep_film(move before)
+    true
+}

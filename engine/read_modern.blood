@@ -1,0 +1,1700 @@
+/// Kotlin and Swift: their words are turned into those of JavaScript.
+namespace engine
+
+pub fn Turn.turn_modern(mut w: Turn) fails { ScriptError } {
+    while !w.is_end(w.i) { w.modern_member()? }
+    // Classes and enums that stood inside the script go before it.
+    let rest = std.mem.replace(mut w.out, std.mem.replace(mut w.heads, []))
+    w.add_all(rest)
+}
+
+priv fn Turn.swift(w: Turn) -> bool { w.t is .Swift }
+
+/// Whether variables here belong to the script.
+priv fn Turn.is_top(w: Turn) -> bool { w.class.is_empty() || w.class == "·own" }
+
+/// Words before a declaration that change nothing here.
+priv fn is_modern_extra(x: str) -> bool { is_one_of("public internal open override final inline suspend operator infix abstract sealed data inner external tailrec mutating nonmutating lazy weak unowned required convenience indirect dynamic optional lateinit actual expect annotation value", x) }
+
+/// A variable, a function or a class.
+priv fn Turn.modern_member(mut w: Turn) fails { ScriptError } {
+    if w.skip(";") { return }
+    let shown = true
+    let still = w.still
+    while true {
+        let x = w.here()
+        let next = w.after(1)
+        if x == "@" || x == "#" {
+            w.i += 2
+            while w.here() == "." || w.here() == ":" { w.i += 2 }
+            if w.here() == "(" { w.i = w.close(w.i) + 1 }
+            let _ = w.skip(";")
+            continue
+        }
+        if x == "import" || x == "package" || x == "typealias" {
+            w.i = w.find(w.i, w.all.len(), [";"]) + 1
+            return
+        }
+        if x == "private" || x == "fileprivate" || x == "protected" {
+            if next == "(" { w.i += 3 } else { shown = false }
+            w.i += 1
+            continue
+        }
+        if x == "static" || x == "const" || (x == "class" && w.swift() && (next == "func" || next == "var")) {
+            if x != "const" { still = true }
+            w.i += 1
+            continue
+        }
+        if is_modern_extra(x) && w.is_name(w.i + 1) {
+            w.i += 1
+            continue
+        }
+        break
+    }
+    let x = w.here()
+    if x == "fun" || x == "func" { return w.modern_function(still)? }
+    if x == "var" || x == "val" || x == "let" { return w.modern_field(shown, still)? }
+    if x == "class" || x == "struct" || x == "object" || x == "enum" || x == "interface" || x == "protocol" || x == "extension" || x == "companion" || x == "actor" { return w.modern_class()? }
+    if (x == "init" || x == "constructor") && !w.class.is_empty() {
+        w.i += 1
+        if x == "init" && w.here() == "{" {
+            // `init { }` of Kotlin goes into the function that makes the thing.
+            let was = std.mem.replace(mut w.out, [])
+            w.block()?
+            let body = std.mem.replace(mut w.out, move was)
+            for y in body { w.making.push(y.clone()) }
+            return
+        }
+        if w.here() == "?" || w.here() == "!" { w.i += 1 }
+        if !w.swift() { fail w.wrong("второй constructor в классе не поддерживается: дай значения по умолчанию в скобках у class") }
+        w.put("constructor")
+        w.params()?
+        let _ = w.skip("throws")
+        w.block()?
+        return
+    }
+    if x == "deinit" {
+        w.i = w.close(w.i + 1) + 1
+        return
+    }
+    if x == "subscript" { fail w.wrong("subscript пока не поддерживается") }
+    fail w.wrong(if w.swift() { "здесь может быть только var, let, func, class, struct или enum, а стоит: $x. Команды пиши внутри func start() { }" } else { "здесь может быть только var, val, fun или class, а стоит: $x. Команды пиши внутри fun start() { }" })
+}
+
+/// `( name : Type = value, ... )` from the bracket; what stood after `val` and `var` is kept in `Turn.kept`.
+priv fn Turn.params(mut w: Turn) fails { ScriptError } {
+    w.kept = []
+    let end = w.close(w.i)
+    let from = w.i + 1
+    w.need("(")?
+    w.put("(")
+    let first = true
+    for (a, b) in w.pieces(from, end) {
+        if !first { w.put(",") }
+        first = false
+        let colon = w.find(a, b, [":"])
+        let eq = w.find(a, b, ["="])
+        let last = std.num.min(colon, eq)
+        let rest = false
+        let keep = false
+        for k in a..last {
+            if w.at(k) == "vararg" { rest = true }
+            if w.at(k) == "val" || w.at(k) == "var" { keep = true }
+        }
+        if w.swift() && eq > 0 && w.at(eq - 1) == "..." { rest = true }
+        if !w.is_name(last - 1) {
+            w.i = a
+            fail w.wrong("здесь нужно имя параметра")
+        }
+        let name = w.at(last - 1)
+        if rest { w.put("...") }
+        w.put_name(name)
+        if keep { w.kept.push(name) }
+        if eq < b {
+            w.put("=")
+            w.expr_to(eq + 1, b)?
+        }
+    }
+    w.i = end + 1
+    w.put(")")
+}
+
+priv fn Turn.modern_function(mut w: Turn, still: bool) fails { ScriptError } {
+    w.i += 1
+    if w.here() == "<" { w.i = w.angles(w.i) }
+    if w.after(1) == "." { fail w.wrong("функции-расширения пока не поддерживаются: передай значение в скобках") }
+    let name = w.take_name()?
+    if w.here() == "<" { w.i = w.angles(w.i) }
+    if still { w.put("static") }
+    w.put("function")
+    w.put_name(name)
+    w.params()?
+    let _ = w.skip("async")
+    let _ = w.skip("throws")
+    let gives = false
+    if w.here() == ":" || w.here() == "->" {
+        w.i = w.type_end(w.i + 1)
+        gives = w.swift()
+    }
+    if w.here() == "where" { w.i = w.find(w.i, w.all.len(), ["{"]) }
+    if gives { w.put("·gives") }
+    if w.skip("=") {
+        w.put("{ return")
+        let end = w.line_end()
+        w.expr(end)?
+        w.put("; }")
+        return
+    }
+    w.block()?
+}
+
+/// After `< >` that begins at `k`.
+pub fn Turn.angles(w: Turn, from: u64) -> u64 {
+    let depth: u64 = 0
+    let k = from
+    while !w.is_end(k) {
+        if w.at(k) == "<" { depth += 1 }
+        if w.at(k) == ">" { depth -= 1 }
+        k += 1
+        if depth == 0 { return k }
+    }
+    k
+}
+
+/// `var name: Type = value` of the script or of a class.
+priv fn Turn.modern_field(mut w: Turn, shown: bool, still: bool) fails { ScriptError } {
+    let fixed = w.here() != "var"
+    w.i += 1
+    while true {
+        if w.here() == "(" { fail w.wrong("здесь переменные объявляют по одной") }
+        let name = w.take_name()?
+        if w.here() == "." { fail w.wrong("свойства-расширения пока не поддерживаются") }
+        if w.skip(":") { w.i = w.type_end(w.i) }
+        // What the variable is counted from.
+        let at = if w.here() == ";" { w.i + 1 } else { w.i }
+        if (w.at(at) == "get" && w.at(at + 1) == "(") || (w.here() == "{" && w.swift()) {
+            if w.here() == "{" { w.swift_counted(name, still)? } else {
+                w.i = at + 3
+                if w.skip(":") { w.i = w.type_end(w.i) }
+                if still { w.put("static") }
+                w.put("get")
+                w.put_name(name)
+                w.put("( )")
+                if w.skip("=") {
+                    w.put("{ return")
+                    let end = w.line_end()
+                    w.expr(end)?
+                    w.put("; }")
+                } else { w.block()? }
+            }
+            return
+        }
+        let from: u64 = 0
+        let to: u64 = 0
+        if w.here() == "by" {
+            // `by lazy { value }`
+            w.i += 1
+            if w.here() != "lazy" { fail w.wrong("by пока умеет только lazy") }
+            from = w.i + 2
+            to = w.close(w.i + 1)
+            w.i = to + 1
+        } else if w.skip("=") {
+            from = w.i
+            to = w.find(w.i, w.all.len(), [";", "}", ","])
+            let brace = w.find(from, to, ["{"])
+            w.i = if brace < to && (w.at(brace + 1) == "didSet" || w.at(brace + 1) == "willSet") { brace } else { to }
+        }
+        if w.here() == "{" { fail w.wrong("didSet и willSet пока не поддерживаются: меняй значение через функцию") }
+        let late = !w.swift() && !w.is_top() && !still && to > from
+        if w.class.is_empty() {
+            if shown { w.put("export") }
+            w.put(if fixed && to > from { "const" } else { "let" })
+        } else {
+            if still { w.put("static") }
+            if shown && w.is_top() { w.put("export") }
+            if fixed && to > from && w.is_top() { w.put("const") }
+            if !w.is_top() && !still { w.fields.push(name.clone()) }
+        }
+        w.put_name(name)
+        if late {
+            // Kotlin counts it when the thing is made, with the values from its brackets.
+            let value = w.piece(from, to)?
+            let was = std.mem.replace(mut w.out, [])
+            w.put("this .")
+            w.put_name(name)
+            w.put("=")
+            w.add_all(value)
+            w.put(";")
+            let made = std.mem.replace(mut w.out, move was)
+            for y in made { w.making.push(y.clone()) }
+        } else if to > from {
+            w.put("=")
+            w.expr_to(from, to)?
+        }
+        w.put(";")
+        if !w.skip(",") { break }
+    }
+}
+
+/// `var half: Int { hp / 2 }`, `{ get { } set { } }`
+priv fn Turn.swift_counted(mut w: Turn, name: str, still: bool) fails { ScriptError } {
+    let end = w.close(w.i)
+    let first = w.after(1)
+    if first == "didSet" || first == "willSet" { fail w.wrong("didSet и willSet пока не поддерживаются: меняй значение через функцию") }
+    if (first == "get" || first == "set") && (w.after(2) == "{" || w.after(2) == "(") {
+        w.i += 1
+        while w.i < end {
+            if w.skip(";") { continue }
+            let way = w.take_name()?
+            if way != "get" && way != "set" { fail w.wrong("здесь нужно get { } или set { }") }
+            if still { w.put("static") }
+            w.put(way)
+            w.put_name(name)
+            if way == "set" {
+                let other = "newValue"
+                if w.skip("(") {
+                    other = w.take_name()?
+                    w.need(")")?
+                }
+                w.put("(")
+                w.put_name(other)
+                w.put(")")
+            } else { w.put("( ) ·gives") }
+            w.block()?
+        }
+        w.i = end + 1
+        return
+    }
+    if still { w.put("static") }
+    w.put("get")
+    w.put_name(name)
+    w.put("( ) ·gives")
+    w.block()?
+}
+
+priv fn Turn.modern_class(mut w: Turn) fails { ScriptError } {
+    let kind = w.take_name()?
+    let line = w.line()
+    if kind == "companion" {
+        // Its things belong to the class around.
+        w.need("object")?
+        if w.is_name(w.i) { w.i += 1 }
+        w.need("{")?
+        let was = std.mem.replace(mut w.still, true)
+        while w.here() != "}" {
+            if w.is_end(w.i) { fail ScriptError { line, text: "скобка { не закрыта" } }
+            w.modern_member()?
+        }
+        w.i += 1
+        w.still = was
+        return
+    }
+    if kind == "enum" { let _ = w.skip("class") }
+    let name = w.take_name()?
+    if w.here() == "<" { w.i = w.angles(w.i) }
+    if kind == "interface" || kind == "protocol" {
+        let open = w.find(w.i, w.all.len(), ["{", ";"])
+        w.i = if w.at(open) == "{" { w.close(open) + 1 } else { open }
+        return
+    }
+    if kind == "extension" { fail ScriptError { line, text: "extension пока не поддерживается: напиши функцию в самом классе" } }
+    let around = std.mem.replace(mut w.out, [])
+    if kind == "enum" {
+        w.modern_enum(name)?
+        let made = std.mem.replace(mut w.out, move around)
+        for y in made { w.heads.push(y.clone()) }
+        return
+    }
+    let _ = w.skip("private")
+    let _ = w.skip("constructor")
+    // `(val name: String, hp: Int = 3)`
+    let given: Vec<Token> = []
+    let kept: Vec<str> = []
+    if w.here() == "(" {
+        w.params()?
+        given = std.mem.replace(mut w.out, [])
+        kept = w.kept.clone()
+    }
+    let parent = ""
+    let parent_from: u64 = 0
+    let parent_to: u64 = 0
+    let called = false
+    if w.skip(":") {
+        let open = w.find(w.i, w.all.len(), ["{", ";"])
+        for (a, b) in w.pieces(w.i, open) {
+            let c = w.find(a, b, ["("])
+            let last = w.at(if w.at(a + 1) == "." { a + 2 } else { a })
+            if c < b || (w.swift() && (w.is_class(last) || is_script_parent(last) || is_error_name(last))) || is_script_parent(last) {
+                parent = last
+                if c < b {
+                    called = true
+                    parent_from = c + 1
+                    parent_to = w.close(c)
+                }
+            }
+        }
+        w.i = open
+    }
+    let own = is_script_parent(parent)
+    w.put("class")
+    w.put_name(name)
+    if !parent.is_empty() {
+        w.put("extends")
+        w.put_name(if own { "Script" } else { parent })
+    }
+    w.put("{")
+    let old = (std.mem.replace(mut w.class, if own { "·own" } else { name.clone() }), std.mem.replace(mut w.still, kind == "object"), std.mem.replace(mut w.making, []), std.mem.replace(mut w.fields, []))
+    let has_init = false
+    if w.here() == "{" {
+        let end = w.close(w.i)
+        w.i += 1
+        while w.i < end {
+            if w.here() == "init" && w.after(1) != "{" { has_init = true }
+            w.modern_member()?
+        }
+        w.i = end + 1
+    }
+    let making = std.mem.replace(mut w.making, old.2)
+    if own {
+        if !making.is_empty() {
+            w.put("function Awake ( ) {")
+            w.add_all(making)
+            w.put("}")
+        }
+    } else if w.swift() {
+        if kind == "struct" && !has_init && !w.fields.is_empty() {
+            w.put("constructor (")
+            for k in 0..w.fields.len() {
+                if k > 0 { w.put(",") }
+                let one = w.fields[k].clone()
+                w.put_name(one)
+                w.put("= this .")
+                w.put_name(one)
+            }
+            w.put(") {")
+            for k in 0..w.fields.len() {
+                let one = w.fields[k].clone()
+                w.put("this .")
+                w.put_name(one)
+                w.put("=")
+                w.put_name(one)
+                w.put(";")
+            }
+            w.put("}")
+        }
+    } else if !given.is_empty() || !making.is_empty() || called {
+        for x in kept {
+            w.put_name(x)
+            w.put(";")
+        }
+        w.put("constructor")
+        if given.is_empty() { w.put("( )") } else { w.add_all(given) }
+        w.put("{")
+        if called {
+            w.put("super (")
+            w.expr_to(parent_from, parent_to)?
+            w.put(") ;")
+        }
+        for x in kept {
+            w.put("this .")
+            w.put_name(x)
+            w.put("=")
+            w.put_name(x)
+            w.put(";")
+        }
+        w.add_all(making)
+        w.put("}")
+    }
+    w.put("}")
+    w.class = old.0
+    w.still = old.1
+    w.fields = old.3
+    let made = std.mem.replace(mut w.out, move around)
+    if w.class.is_empty() { w.add_all(made) } else { for y in made { w.heads.push(y.clone()) } }
+}
+
+/// `enum class State { IDLE, RUN }` and `enum State { case idle, run }`
+priv fn Turn.modern_enum(mut w: Turn, name: str) fails { ScriptError } {
+    if w.here() == "(" { w.i = w.close(w.i) + 1 }
+    if w.here() == ":" { w.i = w.find(w.i, w.all.len(), ["{"]) }
+    let end = w.close(w.i)
+    w.need("{")?
+    w.put("enum")
+    w.put_name(name)
+    w.put("{")
+    let ready = !w.swift()
+    let first = true
+    while w.i < end {
+        let x = w.here()
+        if x == ";" {
+            w.i += 1
+            // Functions may follow the names in Kotlin.
+            if !w.swift() && w.i < end && w.here() != ";" { break }
+            ready = !w.swift()
+            continue
+        }
+        if x == "case" {
+            ready = true
+            w.i += 1
+            continue
+        }
+        if w.is_name(w.i) && ready {
+            if !first { w.put(",") }
+            first = false
+            w.pass()
+            if w.here() == "(" { w.i = w.close(w.i) + 1 }
+            if w.here() == "=" { w.i += 2 }
+            let _ = w.skip(",")
+            continue
+        }
+        if w.is_name(w.i) { break }
+        w.i += 1
+    }
+    w.i = end + 1
+    w.put("}")
+}
+
+// --- Lines -------------------------------------------------------------------------
+
+/// `{ ... }`
+pub fn Turn.block(mut w: Turn) fails { ScriptError } {
+    let line = w.line()
+    let end = w.close(w.i)
+    w.need("{")?
+    w.put("{")
+    if w.at(end) != "}" { fail ScriptError { line, text: "скобка { не закрыта" } }
+    let was = std.mem.replace(mut w.limit, end)
+    while w.i < end { w.statement(false)? }
+    w.limit = was
+    w.i = end + 1
+    w.put("}")
+}
+
+pub fn Turn.statement(mut w: Turn, short: bool) fails { ScriptError } {
+    if w.skip(";") { return }
+    let line = w.line()
+    w.depth += 1
+    if w.depth > 60 { fail ScriptError { line, text: "слишком много вложенных скобок" } }
+    match w.t {
+        .Kotlin | .Swift => w.modern_statement(short)?
+        .Go => w.go_statement()?
+        .Dart | .Haxe | .Php => w.braced_statement(short)?
+        _ => {}
+    }
+    w.depth -= 1
+}
+
+/// Where a command ends; before `else` too when it stands in an `if` without brackets.
+pub fn Turn.command_end(w: Turn, short: bool) -> u64 {
+    let end = if short { w.find(w.i, w.all.len(), [";", "}", ")", "]", "else"]) } else { w.line_end() }
+    if w.limit > w.i { std.num.min(end, w.limit) } else { end }
+}
+
+priv fn Turn.modern_statement(mut w: Turn, short: bool) fails { ScriptError } {
+    let x = w.here()
+    let next = w.after(1)
+    while w.here() == "@" { w.i += 2 }
+    if x == "{" { return w.block()? }
+    if x == "if" { return w.modern_if(false)? }
+    if x == "guard" { return w.swift_guard()? }
+    if x == "when" { return w.kotlin_when()? }
+    if x == "switch" { return w.swift_switch(false)? }
+    if x == "for" { return w.modern_for()? }
+    if x == "while" {
+        w.i += 1
+        if w.swift() { return w.swift_when(true)? }
+        w.put("while (")
+        let end = w.close(w.i)
+        w.expr_to(w.i + 1, end)?
+        w.put(")")
+        w.i = end + 1
+        return w.body(short)?
+    }
+    if (x == "repeat" || x == "do") && next == "{" {
+        w.i += 1
+        let end = w.close(w.i) + 1
+        let again = w.at(end) == "while" || (w.at(end) == ";" && w.at(end + 1) == "while" && x == "repeat")
+        if !again && w.swift() {
+            // `do { } catch { }`
+            if w.at(end) != "catch" { return w.block()? }
+            w.put("try")
+            w.block()?
+            return w.modern_catch()?
+        }
+        w.put("do")
+        w.block()?
+        let _ = w.skip(";")
+        w.need("while")?
+        w.put("while (")
+        let stop = w.command_end(short)
+        w.expr(stop)?
+        w.put(") ;")
+        return
+    }
+    if x == "try" && next == "{" {
+        w.i += 1
+        w.put("try")
+        w.block()?
+        return w.modern_catch()?
+    }
+    if x == "repeat" && next == "(" {
+        // `repeat(3) { i -> }`
+        let end = w.close(w.i + 1)
+        let open = end + 1
+        if w.at(open) != "{" { fail w.wrong("после repeat(число) нужна скобка {") }
+        let name = "it"
+        let from = open + 1
+        if w.is_name(open + 1) && w.at(open + 2) == "->" {
+            name = w.at(open + 1)
+            from = open + 3
+        }
+        w.put("for ( const")
+        w.put_name(name)
+        w.put("of ·Range (")
+        w.expr_to(w.i + 2, end)?
+        w.put(") ) {")
+        w.lines(from, w.close(open))?
+        w.put("}")
+        w.i = w.close(open) + 1
+        return
+    }
+    if x == "fun" || x == "func" { return w.modern_function(false)? }
+    if x == "var" || x == "val" || x == "let" { return w.modern_local(short)? }
+    if x == "return" || x == "throw" {
+        w.i += 1
+        while w.here() == "@" { w.i += 2 }
+        w.put(x)
+        let end = w.command_end(short)
+        if end > w.i { w.expr(end)? }
+        w.put(";")
+        return
+    }
+    if x == "break" || x == "continue" || x == "fallthrough" {
+        w.i += 1
+        if w.here() == "@" || w.is_name(w.i) && w.line() == w.all[w.i - 1].line && w.here() != "else" { fail w.wrong("метки у циклов пока не поддерживаются") }
+        if x == "fallthrough" { fail w.wrong("fallthrough пока не поддерживается: перечисли случаи через запятую") }
+        w.put(x)
+        w.put(";")
+        return
+    }
+    if x == "defer" || x == "class" || x == "struct" || x == "enum" { fail w.wrong(if x == "defer" { "defer пока не поддерживается" } else { "$x пиши снаружи функций" }) }
+    let end = w.command_end(short)
+    w.modern_command(end)?
+    w.put(";")
+}
+
+/// Lines from..to of a block.
+pub fn Turn.lines(mut w: Turn, from: u64, to: u64) fails { ScriptError } {
+    let at = w.i
+    let was = std.mem.replace(mut w.limit, to)
+    w.i = from
+    while w.i < to { w.statement(false)? }
+    w.limit = was
+    w.i = at
+}
+
+/// `{ }` or one command.
+pub fn Turn.body(mut w: Turn, short: bool) fails { ScriptError } {
+    let _ = w.skip(";") && false
+    if w.here() == "{" { return w.block()? }
+    w.put("{")
+    w.statement(short)?
+    w.put("}")
+}
+
+/// `x = value`, `(a, b) = (b, a)` or a call.
+priv fn Turn.modern_command(mut w: Turn, end: u64) fails { ScriptError } {
+    let eq = w.find(w.i, end, ["=", "+=", "-=", "*=", "/=", "%="])
+    if eq < end {
+        if w.here() == "(" && w.at(eq) == "=" {
+            w.put("[")
+            w.expr_to(w.i + 1, w.close(w.i))?
+            w.put("] =")
+        } else {
+            w.expr_to(w.i, eq)?
+            w.put(w.at(eq))
+        }
+        if w.leave(eq + 1, end)? is .Some(k) {
+            // `x = y ?: return`
+            let _ = k
+            fail w.wrong("здесь return после ?: не поддерживается: объяви новую val")
+        }
+        if w.at(w.i) == "_" && eq == w.i + 1 { w.out.truncate(w.out.len() - 2) }
+        w.expr_to(eq + 1, end)?
+        w.i = end
+        return
+    }
+    if w.leave(w.i, end)? is .Some(k) {
+        // `x ?: return`
+        w.put("if ( (")
+        w.expr_to(w.i, k)?
+        w.put(") == null ) {")
+        w.lines(k + 1, end)?
+        w.put("}")
+        w.i = end
+        return
+    }
+    w.expr(end)?
+}
+
+/// The place of `?:` before `return`, `break` or `continue`.
+priv fn Turn.leave(w: Turn, from: u64, end: u64) -> Option<u64> fails { ScriptError } {
+    let k = w.find(from, end, ["?:"])
+    if k < end && (w.at(k + 1) == "return" || w.at(k + 1) == "break" || w.at(k + 1) == "continue") { .Some(k) } else { .None }
+}
+
+priv fn Turn.modern_local(mut w: Turn, short: bool) fails { ScriptError } {
+    let fixed = w.here() != "var"
+    w.i += 1
+    while true {
+        let name = ""
+        if w.here() == "(" {
+            // `val (a, b) = pair`
+            let end = w.close(w.i)
+            w.put("let [")
+            let first = true
+            for (a, b) in w.pieces(w.i + 1, end) {
+                let _ = b
+                if !first { w.put(",") }
+                first = false
+                w.put_name(w.at(a))
+            }
+            w.put("]")
+            w.i = end + 1
+        } else {
+            name = w.take_name()?
+            if w.skip(":") { w.i = w.type_end(w.i) }
+            w.put(if fixed && w.here() == "=" { "const" } else { "let" })
+            w.put_name(name)
+        }
+        if w.skip("=") {
+            let end = std.num.min(w.command_end(short), w.find(w.i, w.all.len(), [",", ";", "}"]))
+            w.put("=")
+            if w.leave(w.i, end)? is .Some(k) {
+                w.expr_to(w.i, k)?
+                w.put("; if (")
+                w.put_name(name)
+                w.put("== null ) {")
+                w.lines(k + 1, end)?
+                w.put("}")
+                w.i = end
+                return
+            }
+            w.expr(end)?
+        } else if w.here() == "{" { fail w.wrong("здесь нужно обычное значение: var x = ...") }
+        w.put(";")
+        if !w.skip(",") { break }
+    }
+}
+
+/// `if`; a value when `value`.
+priv fn Turn.modern_if(mut w: Turn, value: bool) fails { ScriptError } {
+    w.i += 1
+    if w.swift() { return w.swift_when(false)? }
+    if w.here() != "(" { fail w.wrong("после if нужна скобка (") }
+    let end = w.close(w.i)
+    w.put("if (")
+    w.expr_to(w.i + 1, end)?
+    w.put(")")
+    w.i = end + 1
+    let _ = value
+    w.body(true)?
+    if w.here() == ";" && w.after(1) == "else" { w.i += 1 }
+    if w.skip("else") {
+        w.put("else")
+        if w.here() == "if" { return w.modern_if(value)? }
+        w.body(false)?
+    }
+}
+
+/// `if a, let b = c { } else { }` and `while let x = y { }` after the word.
+priv fn Turn.swift_when(mut w: Turn, again: bool) fails { ScriptError } {
+    let open = w.find(w.i, w.all.len(), ["{"])
+    if w.at(open) != "{" { fail w.wrong("после условия нужна скобка {") }
+    let parts = w.pieces(w.i, open)
+    if parts.is_empty() { fail w.wrong("здесь нужно условие") }
+    let lets = false
+    for (a, _b) in parts { if w.at(a) == "let" || w.at(a) == "var" { lets = true } }
+    if !lets {
+        w.put(if again { "while (" } else { "if (" })
+        w.swift_all(parts)?
+        w.put(")")
+        w.i = open
+        w.block()?
+    } else {
+        let ok = w.secret()
+        w.put(if again { "while ( true ) {" } else { "{" })
+        w.put("let")
+        w.put_name(ok)
+        w.put("= false ;")
+        let closes: u64 = 0
+        for (a, b) in parts {
+            if w.at(a) == "let" || w.at(a) == "var" {
+                let held = w.secret()
+                w.put("{ let")
+                w.put_name(held)
+                w.put("=")
+                let eq = w.find(a, b, ["="])
+                if eq < b { w.expr_to(eq + 1, b)? } else { w.put_name(w.at(a + 1)) }
+                w.put("; if (")
+                w.put_name(held)
+                w.put("!= null ) { let")
+                w.put_name(w.at(a + 1))
+                w.put("=")
+                w.put_name(held)
+                w.put(";")
+                closes += 2
+            } else {
+                w.put("if (")
+                w.swift_one(a, b)?
+                w.put(") {")
+                closes += 1
+            }
+        }
+        w.put_name(ok)
+        w.put("= true ;")
+        w.i = open
+        w.block()?
+        for _k in 0..closes { w.put("}") }
+        if again {
+            w.put("if ( !")
+            w.put_name(ok)
+            w.put(") break ; }")
+            return
+        }
+        if w.here() == "else" {
+            w.i += 1
+            w.put("if ( !")
+            w.put_name(ok)
+            w.put(")")
+            if w.here() == "if" { w.modern_if(false)? } else { w.block()? }
+        }
+        w.put("}")
+        return
+    }
+    if !again && w.skip("else") {
+        w.put("else")
+        if w.here() == "if" { return w.modern_if(false)? }
+        w.block()?
+    }
+}
+
+/// Conditions with commas between them.
+priv fn Turn.swift_all(mut w: Turn, parts: Vec<(u64, u64)>) fails { ScriptError } {
+    for k in 0..parts.len() {
+        if k > 0 { w.put("&&") }
+        if parts.len() > 1 { w.put("(") }
+        w.swift_one(parts[k].0, parts[k].1)?
+        if parts.len() > 1 { w.put(")") }
+    }
+}
+
+priv fn Turn.swift_one(mut w: Turn, a: u64, b: u64) fails { ScriptError } {
+    if w.at(a) == "case" {
+        // `case .idle = state`
+        let eq = w.find(a, b, ["="])
+        w.expr_to(eq + 1, b)?
+        w.put("===")
+        w.expr_to(a + 1, eq)?
+        return
+    }
+    w.expr_to(a, b)?
+}
+
+/// `guard let x = y, x > 3 else { return }`
+priv fn Turn.swift_guard(mut w: Turn) fails { ScriptError } {
+    w.i += 1
+    let other = w.find(w.i, w.all.len(), ["else"])
+    let open = other + 1
+    if w.at(open) != "{" { fail w.wrong("после guard нужно else { return }") }
+    for (a, b) in w.pieces(w.i, other) {
+        if w.at(a) == "let" || w.at(a) == "var" {
+            let eq = w.find(a, b, ["="])
+            w.put("let")
+            w.put_name(w.at(a + 1))
+            w.put("=")
+            if eq < b { w.expr_to(eq + 1, b)? } else { w.put_name(w.at(a + 1)) }
+            w.put("; if (")
+            w.put_name(w.at(a + 1))
+            w.put("== null )")
+        } else {
+            w.put("if ( ! (")
+            w.swift_one(a, b)?
+            w.put(") )")
+        }
+        w.i = open
+        w.block()?
+    }
+    w.i = w.close(open) + 1
+}
+
+/// `catch (e: Exception) { }` and `catch { }` with `finally`.
+priv fn Turn.modern_catch(mut w: Turn) fails { ScriptError } {
+    if w.skip("catch") {
+        let name = "error"
+        if w.here() == "(" {
+            name = w.after(1)
+            w.i = w.close(w.i) + 1
+        } else if w.here() != "{" {
+            // `catch let e` and `catch Broken.bad`
+            if w.here() == "let" { name = w.after(1) }
+            w.i = w.find(w.i, w.all.len(), ["{"])
+        }
+        w.put("catch (")
+        w.put_name(name)
+        w.put(")")
+        w.block()?
+        if w.here() == "catch" { fail w.wrong("второй catch пока не поддерживается: проверь вид ошибки внутри одного") }
+    }
+    if w.skip("finally") {
+        w.put("finally")
+        w.block()?
+    }
+}
+
+priv fn Turn.modern_for(mut w: Turn) fails { ScriptError } {
+    w.i += 1
+    let end: u64 = 0
+    let from = w.i
+    if !w.swift() {
+        if w.here() != "(" { fail w.wrong("после for нужна скобка (") }
+        end = w.close(w.i)
+        from = w.i + 1
+    } else { end = w.find(w.i, w.all.len(), ["{"]) }
+    while w.at(from) == "val" || w.at(from) == "var" || w.at(from) == "case" || w.at(from) == "let" { from += 1 }
+    let mid = w.find(from, end, ["in"])
+    if mid >= end { fail w.wrong("в for нужно in: ${if w.swift() { "for x in list { }" } else { "for (x in list)" }}") }
+    let where_at = if w.swift() { w.find(mid, end, ["where"]) } else { end }
+    w.put("for ( const")
+    if w.at(from) == "(" {
+        w.put("[")
+        let first = true
+        for (a, _b) in w.pieces(from + 1, w.close(from)) {
+            if !first { w.put(",") }
+            first = false
+            w.put_name(w.at(a))
+        }
+        w.put("] of")
+        // `list.enumerated()` and `list.withIndex()` give the place and the value.
+        let last = where_at
+        if last > mid + 4 && w.at(last - 1) == ")" && (w.at(last - 3) == "enumerated" || w.at(last - 3) == "withIndex") {
+            w.put("·Numbered (")
+            w.expr_to(mid + 1, last - 4)?
+        } else {
+            w.put("·Couples (")
+            w.expr_to(mid + 1, last)?
+        }
+        w.put(") )")
+    } else {
+        w.put_name(w.at(from))
+        w.put("of")
+        w.around_each(mid + 1, where_at)?
+        w.put(")")
+    }
+    w.i = if w.swift() { end } else { end + 1 }
+    if where_at < end {
+        w.put("{ if ( ! (")
+        w.expr_to(where_at + 1, end)?
+        w.put(") ) continue ;")
+        w.block()?
+        w.put("}")
+        return
+    }
+    w.body(false)?
+}
+
+/// What a loop goes over: a range is one already, a dictionary gives its pairs.
+pub fn Turn.around_each(mut w: Turn, from: u64, to: u64) fails { ScriptError } {
+    let at = w.i
+    w.i = from
+    if w.range(to)? {
+        w.i = at
+        return
+    }
+    w.i = at
+    w.put("·Each (")
+    w.expr_to(from, to)?
+    w.put(")")
+}
+
+/// `when (x) { 1, 2 -> ... else -> ... }`: a chain of `if`.
+priv fn Turn.kotlin_when(mut w: Turn) fails { ScriptError } {
+    let line = w.line()
+    w.i += 1
+    let held = ""
+    if w.here() == "(" {
+        let end = w.close(w.i)
+        let from = w.i + 1
+        held = w.secret()
+        w.put("{ let")
+        if w.at(from) == "val" {
+            w.put_name(w.at(from + 1))
+            w.put("=")
+            w.expr_to(w.find(from, end, ["="]) + 1, end)?
+            w.put("; let")
+            w.put_name(held)
+            w.put("=")
+            w.put_name(w.at(from + 1))
+        } else {
+            w.put_name(held)
+            w.put("=")
+            w.expr_to(from, end)?
+        }
+        w.put(";")
+        w.i = end + 1
+    }
+    if w.here() != "{" { fail w.wrong("после when нужна скобка {") }
+    let end = w.close(w.i)
+    w.i += 1
+    let first = true
+    while w.i < end {
+        if w.skip(";") { continue }
+        let arrow = w.find(w.i, end, ["->"])
+        if arrow >= end { fail w.wrong("в when после условия нужно ->") }
+        if w.here() == "else" { w.put(if first { "" } else { "else" }) } else {
+            w.put(if first { "if (" } else { "else if (" })
+            let one = true
+            for (a, b) in w.pieces(w.i, arrow) {
+                if !one { w.put("||") }
+                one = false
+                if held.is_empty() { w.expr_to(a, b)? } else { w.case_of(held, a, b)? }
+            }
+            w.put(")")
+        }
+        first = false
+        w.i = arrow + 1
+        w.body(false)?
+    }
+    if first { fail ScriptError { line, text: "внутри when пусто" } }
+    w.i = end + 1
+    if !held.is_empty() { w.put("}") }
+}
+
+/// Whether the held value fits what stands at from..to.
+pub fn Turn.case_of(mut w: Turn, held: str, a: u64, b: u64) fails { ScriptError } {
+    let from = a
+    w.put("(")
+    if w.at(from) == "!" && (w.at(from + 1) == "in" || w.at(from + 1) == "is") {
+        w.put("!")
+        from += 1
+    }
+    w.put("(")
+    w.put_name(held)
+    let x = w.at(from)
+    if x == "is" {
+        w.put("instanceof")
+        w.put_name(w.at(w.type_end(from + 1) - 1))
+    } else {
+        if x == "in" { from += 1 }
+        let ranged = w.range_at(from, b) < b
+        if x == "in" || ranged {
+            w.put("·in")
+            w.span(from, b)?
+        } else {
+            w.put("===")
+            w.expr_to(from, b)?
+        }
+    }
+    w.put(") )")
+}
+
+/// `switch x { case 1, 2: ... default: ... }`
+priv fn Turn.swift_switch(mut w: Turn, value: bool) fails { ScriptError } {
+    w.i += 1
+    let open = w.find(w.i, w.all.len(), ["{"])
+    let end = w.close(open)
+    let held = w.secret()
+    w.put("{ let")
+    w.put_name(held)
+    w.put("=")
+    w.expr_to(w.i, open)?
+    w.put("; switch ( true ) {")
+    w.i = open + 1
+    while w.i < end {
+        if w.skip(";") { continue }
+        while w.here() == "@" { w.i += 2 }
+        let colon = w.find(w.i, end, [":"])
+        // Names that a case gives to the value.
+        let names: Vec<str> = []
+        if w.here() == "default" { w.put("default :") } else if w.skip("case") {
+            let probe = w.find(w.i, colon, ["where"])
+            w.put("case")
+            let one = true
+            for (a, b) in w.pieces(w.i, probe) {
+                if !one { w.put("||") }
+                one = false
+                if w.at(a) == "let" || w.at(a) == "var" {
+                    names.push(w.at(a + 1))
+                    w.put("true")
+                } else if w.at(a) == "_" && b == a + 1 { w.put("true") } else { w.case_of(held, a, b)? }
+            }
+            if probe < colon {
+                w.put("&& (")
+                if names.is_empty() { w.expr_to(probe + 1, colon)? } else {
+                    w.put("(")
+                    w.put_name(names[0])
+                    w.put(") => (")
+                    w.expr_to(probe + 1, colon)?
+                    w.put(")")
+                    fail w.wrong("where после let пока не поддерживается: пиши case с диапазоном или if внутри")
+                }
+                w.put(")")
+            }
+            w.put(":")
+        } else { fail w.wrong("внутри switch нужно case или default, а стоит: ${w.here()}") }
+        w.put("{")
+        for x in names {
+            w.put("let")
+            w.put_name(x)
+            w.put("=")
+            w.put_name(held)
+            w.put(";")
+        }
+        let next = w.find(colon + 1, end, ["case", "default", "@"])
+        if value {
+            w.put("return")
+            let from = if w.at(colon + 1) == "return" { colon + 2 } else { colon + 1 }
+            w.expr_to(from, if w.at(next - 1) == ";" { next - 1 } else { next })?
+            w.put(";")
+        } else {
+            w.lines(colon + 1, next)?
+            w.put("break ;")
+        }
+        w.put("}")
+        w.i = next
+    }
+    w.i = end + 1
+    w.put("} }")
+}
+
+// --- Ranges ------------------------------------------------------------------------
+
+/// The place of `..` and the like in from..to, or `to`.
+pub fn Turn.range_at(w: Turn, from: u64, to: u64) -> u64 {
+    let k = match w.t {
+        .Kotlin => w.find(from, to, ["..", "..<", "until", "downTo"])
+        .Swift | .Haxe => w.find(from, to, ["...", "..<"])
+        .Ruby => w.find(from, to, ["..", "..."])
+        _ => w.find(from, to, [".."])
+    }
+    // `...rest` is not a range.
+    if k == from { to } else { k }
+}
+
+/// Puts a list of whole numbers when what stands here is a range.
+pub fn Turn.range(mut w: Turn, to: u64) -> bool fails { ScriptError } {
+    let from = w.i
+    if w.at(from) == "stride" && w.at(from + 1) == "(" && w.swift() {
+        let parts = w.pieces(from + 2, w.close(from + 1))
+        if parts.len() == 3 && w.close(from + 1) + 1 == to {
+            w.put("·Range (")
+            for k in 0..3 {
+                if k > 0 { w.put(",") }
+                w.expr_to(parts[k].0 + 2, parts[k].1)?
+            }
+            if w.at(parts[1].0) == "through" { w.put("+ 0.5") }
+            w.put(")")
+            w.i = to
+            return true
+        }
+    }
+    let k = w.range_at(from, to)
+    if k >= to { return false }
+    if w.find(from, to, ["&&", "||", "?", "?:", "??", "=", "==", "!=", "in", ":", "->", "=>", "and", "or", "to"]) < to { return false }
+    let op = w.at(k)
+    let step = if w.t is .Kotlin { w.find(k, to, ["step"]) } else { to }
+    w.put("·Range (")
+    w.expr_to(from, k)?
+    w.put(",")
+    let last = op == ".." || (op == "..." && w.t is .Swift) || op == "downTo"
+    if last { w.put("(") }
+    w.expr_to(k + 1, step)?
+    if last { w.put(if op == "downTo" { ") - 1" } else { ") + 1" }) }
+    if step < to || op == "downTo" {
+        w.put(",")
+        if op == "downTo" { w.put("-") }
+        if step < to {
+            w.put("(")
+            w.expr_to(step + 1, to)?
+            w.put(")")
+        } else { w.put_number(1.0) }
+    }
+    w.put(")")
+    w.i = to
+    true
+}
+
+/// The same for `x in 1..5`: only the borders matter. A list stays a list.
+pub fn Turn.span(mut w: Turn, from: u64, to: u64) fails { ScriptError } {
+    let a = from
+    let b = to
+    if w.at(a) == "(" && w.close(a) + 1 == b {
+        a += 1
+        b -= 1
+    }
+    let k = w.range_at(a, b)
+    if k >= b {
+        w.put("(")
+        w.expr_to(from, to)?
+        w.put(")")
+        return
+    }
+    let op = w.at(k)
+    let last = op == ".." || (op == "..." && w.t is .Swift)
+    w.put("·Span (")
+    w.expr_to(a, k)?
+    w.put(",")
+    w.expr_to(k + 1, b)?
+    w.put(if last { ", true )" } else { ", false )" })
+}
+
+// --- Values --------------------------------------------------------------------------
+
+/// Whether a value may begin here, going by what is already put down.
+pub fn Turn.wants(w: Turn) -> bool {
+    if w.out.is_empty() { return true }
+    let last = w.out.len() - 1
+    match w.out[last].mark {
+        .Sign => !(w.out[last].text == ")" || w.out[last].text == "]" || w.out[last].text == "}")
+        .Name => is_one_of("return in of instanceof throw case typeof new const let ·in ·notin ·isnt", w.out[last].text)
+        _ => false
+    }
+}
+
+/// `{ a, b -> a + b }`, `{ it * 2 }`, `{ a, b in a + b }`, `{ $0 + $1 }`
+priv fn Turn.lambda(mut w: Turn) fails { ScriptError } {
+    let end = w.close(w.i)
+    let from = w.i + 1
+    let names: Vec<(u64, u64)> = []
+    let mid = w.find(from, end, if w.swift() { ["in", ";"] } else { ["->", ";"] })
+    let named = mid < end && w.at(mid) != ";" && !is_one_of("for if guard switch when while return let var val do", w.at(from))
+    if named {
+        let a = from
+        if w.at(a) == "[" { a = w.close(a) + 1 }
+        let b = mid
+        if w.swift() && w.at(a) == "(" {
+            b = w.close(a)
+            a += 1
+        } else if w.swift() { b = w.find(a, mid, ["->"]) }
+        names = w.pieces(a, b)
+        from = mid + 1
+    }
+    w.put("(")
+    if named {
+        for k in 0..names.len() {
+            if k > 0 { w.put(",") }
+            let a = names[k].0
+            if w.at(a) == "(" {
+                w.put("[")
+                let first = true
+                for (x, _y) in w.pieces(a + 1, w.close(a)) {
+                    if !first { w.put(",") }
+                    first = false
+                    w.put_name(w.at(x))
+                }
+                w.put("]")
+            } else { w.put_name(w.at(a)) }
+        }
+    } else if w.swift() {
+        let most: Option<u64> = .None
+        for k in from..end { if w.is_name(k) && w.at(k).starts_with("$$") {
+            let n = (std.num.parse_f64(w.at(k)[1..w.at(k).len()]) ?? 0.0).to_u64()
+            most = .Some(std.num.max(most ?? 0, n))
+        } }
+        if most is .Some(n) { for k in 0..n + 1 {
+            if k > 0 { w.put(",") }
+            w.put_name("$$$k")
+        } }
+    } else { w.put("it") }
+    w.put(") => {")
+    w.lines(from, end)?
+    w.put("}")
+    w.i = end + 1
+}
+
+/// A lambda after a call goes into its brackets.
+priv fn Turn.trailing(mut w: Turn) fails { ScriptError } {
+    if w.before() == ")" {
+        w.out.truncate(w.out.len() - 1)
+        if w.before() != "(" { w.put(",") }
+    } else { w.put("(") }
+    w.lambda()?
+    w.put(")")
+}
+
+/// Values between brackets, whose names are kept, dropped or not there.
+priv fn Turn.modern_arguments(mut w: Turn, name: str) fails { ScriptError } {
+    let end = w.close(w.i)
+    w.put("(")
+    if !w.swift() { w.arguments(w.i + 1, end, "=")? } else {
+        let keep = false
+        for x in w.named { if x == name { keep = true } }
+        if keep { w.arguments(w.i + 1, end, ":")? } else {
+            let first = true
+            for (a, b) in w.pieces(w.i + 1, end) {
+                if !first { w.put(",") }
+                first = false
+                if w.is_name(a) && w.at(a + 1) == ":" {
+                    if w.at(a) == "contentsOf" { w.put("...") }
+                    w.expr_to(a + 2, b)?
+                } else if b == a + 1 && is_one_of("+ - * / < >", w.at(a)) {
+                    // `reduce(0, +)`
+                    w.put("( a , b ) => a")
+                    w.put(w.at(a))
+                    w.put("b")
+                } else { w.expr_to(a, b)? }
+            }
+        }
+    }
+    w.put(")")
+    w.i = end + 1
+}
+
+/// `[1, 2]`, `["a": 1]`, `[Int]()`, `[:]`
+priv fn Turn.swift_list(mut w: Turn) fails { ScriptError } {
+    let end = w.close(w.i)
+    let from = w.i + 1
+    if w.at(end + 1) == "(" {
+        // An empty one of a type, or `[Int](repeating: 0, count: 5)`.
+        let stop = w.close(end + 1)
+        let parts = w.pieces(end + 2, stop)
+        if parts.len() == 2 {
+            w.put("·Times ( [")
+            w.expr_to(parts[0].0 + 2, parts[0].1)?
+            w.put("] ,")
+            w.expr_to(parts[1].0 + 2, parts[1].1)?
+            w.put(")")
+        } else if w.find(from, end, [":"]) < end { w.put("·Dict ( )") } else { w.put("[ ]") }
+        w.i = stop + 1
+        return
+    }
+    let parts = w.pieces(from, end)
+    let pairs = false
+    for (a, b) in parts { if w.find(a, b, [":", "?"]) < b && w.at(w.find(a, b, [":", "?"])) == ":" { pairs = true } }
+    w.put(if pairs { "·Dict ( [" } else { "[" })
+    let first = true
+    for (a, b) in parts {
+        if !pairs || w.at(a) != ":" {
+            if !first { w.put(",") }
+            first = false
+        }
+        if !pairs { w.expr_to(a, b)? } else if w.at(a) != ":" {
+            let c = w.find(a, b, [":"])
+            w.put("[")
+            w.expr_to(a, c)?
+            w.put(",")
+            w.expr_to(c + 1, b)?
+            w.put("]")
+        }
+    }
+    w.put(if pairs { "] )" } else { "]" })
+    w.i = end + 1
+}
+
+pub fn Turn.modern_expr(mut w: Turn, end: u64) fails { ScriptError } {
+    let from = w.i
+    if w.find(from, end, [","]) < end {
+        // Several values.
+        let first = true
+        for (a, b) in w.pieces(from, end) {
+            if !first { w.put(",") }
+            first = false
+            w.expr_to(a, b)?
+        }
+        w.i = end
+        return
+    }
+    if w.range(end)? { return }
+    if w.t is .Kotlin {
+        // `"a" to 1` is a pair.
+        let k = w.find(from, end, ["to", "?:", "->"])
+        if k < end && w.at(k) == "to" && k > from {
+            w.put("[")
+            w.expr_to(from, k)?
+            w.put(",")
+            w.expr_to(k + 1, end)?
+            w.put("]")
+            w.i = end
+            return
+        }
+    }
+    while w.i < end {
+        let x = w.here()
+        let next = w.after(1)
+        let last = w.before()
+        let member = last == "." || last == "?."
+        if w.is_name(w.i) && !member {
+            if w.modern_word(x, next, end)? { continue }
+        } else if w.is_name(w.i) {
+            // `list.map { }`, `x.name(...)`, `x.name<T>(...)`
+            if x == "init" && w.swift() && last == "." {
+                w.i += 1
+                w.out.truncate(w.out.len() - 1)
+                continue
+            }
+            w.pass()
+            if w.here() == "<" && w.at(w.angles(w.i)) == "(" { w.i = w.angles(w.i) }
+            if w.here() == "(" { w.modern_arguments("")? }
+            continue
+        } else if w.all[w.i].mark is .Text | .Woven {
+            if next == "." && w.after(2) == "format" && w.after(3) == "(" {
+                w.put("·Format (")
+                w.put_text("%")
+                w.put(",")
+                w.pass()
+                let stop = w.close(w.i + 2)
+                if stop > w.i + 3 {
+                    w.put(",")
+                    w.expr_to(w.i + 3, stop)?
+                }
+                w.put(")")
+                w.i = stop + 1
+                continue
+            }
+        } else if w.all[w.i].mark is .Sign {
+            if x == "{" {
+                if w.wants() { w.lambda()? } else { w.trailing()? }
+                continue
+            }
+            if x == "[" {
+                if w.wants() {
+                    if !w.swift() { fail w.wrong("список в Kotlin пишут так: listOf(1, 2, 3)") }
+                    w.swift_list()?
+                    continue
+                }
+                let stop = w.close(w.i)
+                w.put("[")
+                w.expr_to(w.i + 1, stop)?
+                w.put("]")
+                w.i = stop + 1
+                continue
+            }
+            if x == "(" {
+                let stop = w.close(w.i)
+                let several = w.wants() && w.pieces(w.i + 1, stop).len() > 1
+                w.put(if several { "[" } else { "(" })
+                w.expr_to(w.i + 1, stop)?
+                w.put(if several { "]" } else { ")" })
+                w.i = stop + 1
+                continue
+            }
+            if x == "!!" || x == "@" || (x == "&" && w.wants()) || (x == "!" && w.swift() && !w.wants()) || (x == "::" && w.wants()) {
+                w.i += if x == "@" { 2 } else { 1 }
+                continue
+            }
+            if x == "!" && (next == "in" || next == "is") && !w.wants() {
+                w.i += 1
+                w.modern_test(next, true, end)?
+                continue
+            }
+            if x == "::" {
+                w.i += 1
+                w.put(".")
+                continue
+            }
+            if x == "?:" {
+                w.i += 1
+                w.put("??")
+                if w.here() == "throw" {
+                    w.put("·do { throw")
+                    w.i += 1
+                    w.expr(end)?
+                    w.put("; }")
+                }
+                continue
+            }
+            if x == "?" && w.swift() && (next == "[" || next == "(") && !w.all[w.i].gap {
+                w.i += 1
+                w.put("?.")
+                continue
+            }
+            if x == "." && w.i + 1 < end && w.all[w.i + 1].mark is .Number {
+                w.i += 1
+                w.put("[")
+                w.pass()
+                w.put("]")
+                continue
+            }
+            if x == "." && w.wants() && w.swift() {
+                // `.idle`
+                w.i += 1
+                w.put_text(w.here())
+                w.i += 1
+                continue
+            }
+            if (x == "=" || x == "+=" || x == "-=") && !w.inside { fail w.wrong("здесь = не к месту: сравнивают через ==") }
+        }
+        w.pass()
+    }
+}
+
+/// `x is T`, `x in list` and their opposites.
+priv fn Turn.modern_test(mut w: Turn, way: str, back: bool, end: u64) fails { ScriptError } {
+    w.i += 1
+    if way == "is" {
+        w.put(if back { "·isnt" } else { "instanceof" })
+        let stop = w.type_end(w.i)
+        let k = stop - 1
+        // `is List<Int>`
+        if w.at(k) == ">" { k = w.find(w.i, stop, ["<"]) - 1 }
+        while w.at(k) == "?" { k -= 1 }
+        w.put_name(w.at(k))
+        w.i = stop
+        return
+    }
+    let stop = w.find(w.i, end, ["&&", "||", "?", ":", "?:", "->"])
+    w.put(if back { "·notin" } else { "·in" })
+    w.span(w.i, stop)?
+    w.i = stop
+}
+
+priv fn Turn.new_error(mut w: Turn) fails { ScriptError } {
+    let end = w.close(w.i + 1)
+    let parts = w.pieces(w.i + 2, end)
+    w.put("new")
+    w.put_name(if is_error_name(w.here()) { w.here() } else { "Exception" })
+    w.put("(")
+    if !parts.is_empty() {
+        let a = parts[0].0
+        w.expr_to(if w.is_name(a) && (w.at(a + 1) == ":" || w.at(a + 1) == "=") { a + 2 } else { a }, parts[0].1)?
+    }
+    w.put(")")
+    w.i = end + 1
+}
+
+/// Words of Kotlin and Swift; answers whether it was one.
+priv fn Turn.modern_word(mut w: Turn, x: str, next: str, end: u64) -> bool fails { ScriptError } {
+    let swift = w.swift()
+    if x == "if" || x == "when" || x == "switch" || (x == "try" && next == "{") {
+        w.put("·do {")
+        let was = std.mem.replace(mut w.limit, end)
+        if x == "if" { w.modern_if(true)? } else if x == "when" { w.kotlin_when()? } else if x == "switch" { w.swift_switch(true)? } else {
+            w.i += 1
+            w.put("try")
+            w.block()?
+            w.modern_catch()?
+        }
+        w.limit = was
+        w.put("}")
+        return true
+    }
+    if x == "try" && swift {
+        w.i += 1
+        if w.here() == "?" {
+            // `try? f()` is nothing when it fails.
+            w.i += 1
+            let stop = w.find(w.i, end, ["??", "&&", "||"])
+            w.put("·do { try { return")
+            w.expr_to(w.i, stop)?
+            w.put("; } catch { return null ; } }")
+            w.i = stop
+        } else if w.here() == "!" { w.i += 1 }
+        return true
+    }
+    if x == "is" || x == "in" {
+        w.modern_test(x, false, end)?
+        return true
+    }
+    if x == "as" {
+        w.i += 1
+        if w.here() == "?" || w.here() == "!" { w.i += 1 }
+        w.i = w.type_end(w.i)
+        return true
+    }
+    if x == "self" || x == "this" {
+        w.i += 1
+        if w.here() == "@" { w.i += 2 }
+        w.put("this")
+        return true
+    }
+    if x == "Self" {
+        w.i += 1
+        w.put_name(w.class.clone())
+        return true
+    }
+    if x == "super" {
+        w.i += 1
+        w.put("super")
+        if w.here() == "." && w.after(1) == "init" { w.i += 2 }
+        if w.here() == "(" { w.modern_arguments("")? }
+        return true
+    }
+    if x == "nil" {
+        w.i += 1
+        w.put("null")
+        return true
+    }
+    if x == "object" && next == ":" { fail w.wrong("object : Класс { } пока не поддерживается: сделай обычный class") }
+    if x == "fun" && next == "(" {
+        w.i += 1
+        w.params()?
+        if w.here() == ":" { w.i = w.type_end(w.i + 1) }
+        w.put("=>")
+        w.block()?
+        return true
+    }
+    if x == "await" || x == "async" { fail w.wrong("$x пока не поддерживается: для пауз есть Invoke") }
+    // Things of the types themselves.
+    if next == "." {
+        let what = w.after(2)
+        if is_one_of("Int Float Double CGFloat Long", x) {
+            if what == "random" && w.after(3) == "(" {
+                // `Int.random(in: 1...6)`
+                let stop = w.close(w.i + 3)
+                let from = w.i + 6
+                let k = w.range_at(from, stop)
+                let whole = x == "Int"
+                w.put(if whole { "·BetweenWhole (" } else { "·Between (" })
+                w.expr_to(from, k)?
+                w.put(", (")
+                w.expr_to(k + 1, stop)?
+                w.put(if whole && w.at(k) == "..<" { ") - 1 )" } else { ") )" })
+                w.i = stop + 1
+                return true
+            }
+            let v: Option<str> = if what == "pi" { .Some("Mathf . PI") } else if is_one_of("max MAX_VALUE infinity greatestFiniteMagnitude POSITIVE_INFINITY", what) { .Some("Infinity") } else if is_one_of("min MIN_VALUE NEGATIVE_INFINITY", what) { .Some("- Infinity") } else { .None }
+            if v is .Some(y) {
+                w.i += 3
+                w.put(y)
+                return true
+            }
+        }
+        if x == "Bool" && what == "random" {
+            w.put("( Random . value < 0.5 )")
+            w.i += 5
+            return true
+        }
+        if x == "Random" && what.starts_with("next") && w.after(3) == "(" {
+            let stop = w.close(w.i + 3)
+            let parts = w.pieces(w.i + 4, stop)
+            if parts.is_empty() { w.put("Random . value") } else {
+                let whole = what == "nextInt" || what == "nextLong"
+                w.put(if whole { "·BetweenWhole (" } else { "·Between (" })
+                if parts.len() == 1 { w.put_number(0.0) } else { w.expr_to(parts[0].0, parts[0].1)? }
+                w.put(", (")
+                w.expr_to(parts[parts.len() - 1].0, parts[parts.len() - 1].1)?
+                w.put(if whole { ") - 1 )" } else { ") )" })
+            }
+            w.i = stop + 1
+            return true
+        }
+        if x == "String" && what == "format" && w.after(3) == "(" {
+            let stop = w.close(w.i + 3)
+            w.put("·Format (")
+            w.put_text("%")
+            w.put(",")
+            w.expr_to(w.i + 4, stop)?
+            w.put(")")
+            w.i = stop + 1
+            return true
+        }
+    }
+    let open = w.i + 1
+    if w.at(open) == "<" {
+        let k = w.angles(open)
+        if w.at(k) == "(" || (w.at(k) == "{" && is_big(x)) { open = k } else { return false }
+    }
+    if w.at(open) != "(" {
+        if w.at(open) == "{" && x == "run" {
+            w.i += 1
+            w.put("(")
+            w.lambda()?
+            w.put(") ( )")
+            return true
+        }
+        return false
+    }
+    let close = w.close(open)
+    // The script's own functions come before those of the language.
+    for y in w.owns { if y == x { return w.plain_call(x, open)? } }
+    if x == "println" || x == "print" || x == "debugPrint" {
+        w.i = open
+        w.put("·Print (")
+        let first = true
+        for (a, b) in w.pieces(open + 1, close) {
+            if w.is_name(a) && w.at(a + 1) == ":" { continue }
+            if !first { w.put(",") }
+            first = false
+            w.expr_to(a, b)?
+        }
+        w.put(")")
+        w.i = close + 1
+        return true
+    }
+    if !swift && is_one_of("listOf mutableListOf arrayListOf arrayOf intArrayOf floatArrayOf doubleArrayOf booleanArrayOf longArrayOf emptyList ArrayList listOfNotNull charArrayOf ArrayDeque", x) {
+        w.put("[")
+        w.expr_to(open + 1, close)?
+        w.put("]")
+        w.i = close + 1
+        return true
+    }
+    if !swift && is_one_of("setOf mutableSetOf hashSetOf linkedSetOf emptySet HashSet", x) {
+        w.put("new Set ( [")
+        w.expr_to(open + 1, close)?
+        w.put("] )")
+        w.i = close + 1
+        return true
+    }
+    if !swift && is_one_of("mapOf mutableMapOf hashMapOf linkedMapOf emptyMap HashMap", x) {
+        w.put("·Dict ( [")
+        w.expr_to(open + 1, close)?
+        w.put("] )")
+        w.i = close + 1
+        return true
+    }
+    if !swift && is_one_of("List MutableList Array", x) && w.at(close + 1) == "{" {
+        // `List(5) { it * 2 }`
+        w.put("·Range (")
+        w.expr_to(open + 1, close)?
+        w.put(") . map (")
+        w.i = close + 1
+        w.lambda()?
+        w.put(")")
+        return true
+    }
+    if !swift && is_one_of("IntArray FloatArray DoubleArray LongArray BooleanArray", x) {
+        w.put("·Times ( [")
+        if x == "BooleanArray" { w.put("false") } else { w.put_number(0.0) }
+        w.put("] ,")
+        w.expr_to(open + 1, close)?
+        w.put(")")
+        w.i = close + 1
+        return true
+    }
+    if x == "error" || x == "fatalError" || x == "TODO" {
+        w.put("·do { throw new Exception (")
+        w.expr_to(open + 1, close)?
+        w.put(") ; }")
+        w.i = close + 1
+        return true
+    }
+    let way = if x == "maxOf" || x == "max" { "Math . max" } else if x == "minOf" || x == "min" { "Math . min" } else if swift && (x == "Int" || x == "Int32" || x == "UInt") { "·WholeNumber" } else if swift && is_one_of("Float Double CGFloat", x) { "·Number" } else if swift && x == "String" { "·Words" } else if swift && x == "Array" { "·List" } else if swift && x == "Set" { "new Set" } else if swift && x == "zip" { "·Zip" } else { "" }
+    if swift && x == "String" && w.at(open + 1) == "format" {
+        w.put("·Format (")
+        w.put_text("%")
+        w.put(",")
+        w.expr_to(open + 3, close)?
+        w.put(")")
+        w.i = close + 1
+        return true
+    }
+    if way.is_empty() { if free_math(x) is .Some(f) { way = "Mathf . $f" } }
+    if !way.is_empty() {
+        w.as_call(way, open)?
+        return true
+    }
+    if (x.ends_with("Exception") || x.ends_with("Error")) && !w.is_class(x) {
+        w.i = open - 1
+        w.new_error()?
+        return true
+    }
+    w.plain_call(x, open)?
+}
+
+/// `name(values)`
+priv fn Turn.plain_call(mut w: Turn, name: str, open: u64) -> bool fails { ScriptError } {
+    w.put_name(name)
+    w.i = open
+    w.modern_arguments(name)?
+    true
+}

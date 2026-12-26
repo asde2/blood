@@ -1,0 +1,346 @@
+/// The window with the list of projects. Every project is a folder in `projects/`
+/// with its own scenes, pictures, models, sounds and scripts.
+namespace editor
+
+pub const PROJECT_DIR: str = "projects"
+/// From a project back to the folder of the engine.
+pub const ENGINE_DIR: str = "../.."
+/// Deleted projects wait here, in case it was a mistake.
+const TRASH_DIR: str = "deleted_projects"
+const RECENT_FILE: str = "recent.json"
+
+@derive(Copy, Eq, Show)
+pub enum Start {
+    Solid
+    Flat
+    Sample
+}
+
+@derive(std.Json)
+priv struct Recent { names: Vec<str> }
+
+pub struct Hub {
+    pub names: Vec<str>
+    pub title: str = "Мой проект"
+    pub start: Start = .Solid
+    pub message: str = ""
+    pub scroll: u64 = 0
+    /// The project whose row shows a field for a new name.
+    pub renaming: str = ""
+    pub new_name: str = ""
+    /// The project whose delete button was pressed once, and for how long.
+    pub doomed: str = ""
+    pub sure: f32 = 0.0
+    /// A folder to show in Explorer.
+    pub show: Option<str> = .None
+    pub open: Option<str> = .None
+    /// Scripts for a new project, and whether their list is open.
+    pub stock: Stock = Stock {}
+    /// Whether the new project is played over the network.
+    pub online: bool = false
+    pub choosing: bool = false
+}
+
+pub fn project_path(name: str) -> str { "$PROJECT_DIR/$name" }
+
+pub fn Hub.new() -> Hub needs { std.sys.Fs } {
+    let h = Hub { names: [] }
+    h.refresh()
+    h.title = h.free_name("Мой проект")
+    h.stock = read_stock(engine.SCRIPT_DIR)
+    // As it was the last time.
+    for n in load_prefs(".").without { h.stock.set(n, false) }
+    h
+}
+
+/// Lists the projects, the last used ones first.
+pub fn Hub.refresh(mut h: Hub) needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    try {
+        std.sys.Fs.make_dir_all(PROJECT_DIR)?
+        for f in std.sys.Fs.list(PROJECT_DIR)? {
+            if f.kind is std.sys.FileKind.Dir { found.push(f.name.clone()) }
+        }
+    } catch { std.sys.IoError { .. } => { h.message = "Папка projects не открывается" } }
+    found.sort()
+    let out: Vec<str> = []
+    for n in recent_names() { if found.contains(n) && !out.contains(n) { out.push(n.clone()) } }
+    for n in found { if !out.contains(n) { out.push(n.clone()) } }
+    h.names = move out
+}
+
+priv fn recent_names() -> Vec<str> needs { std.sys.Fs } {
+    let r = std.json.decode<Recent>(std.sys.Fs.read_text(RECENT_FILE) ?? "") ?? Recent { names: [] }
+    r.names.clone()
+}
+
+/// Remembers that a project was opened now.
+pub fn touch_project(name: str) needs { std.sys.Fs } {
+    let names: Vec<str> = [name.clone()]
+    for n in recent_names() { if n != name && names.len() < 100 { names.push(n.clone()) } }
+    // Only the order of the list depends on it.
+    std.sys.Fs.write_atomic(RECENT_FILE, std.bytes.of_str(std.json.encode(Recent { names }))) catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn Hub.has(h: Hub, name: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(project_path(name)) ?? true
+}
+
+priv fn Hub.free_name(h: Hub, name: str) -> str needs { std.sys.Fs } {
+    if !h.has(name) { return name.clone() }
+    for n in 2..1000 {
+        if !h.has("$name $n") { return "$name $n" }
+    }
+    name.clone()
+}
+
+priv fn Hub.allowed(mut h: Hub, name: str) -> bool needs { std.sys.Fs } {
+    if !engine.good_name(name) {
+        h.message = "Такое имя не подходит: без пробелов по краям и знаков / : * ? < > |"
+        return false
+    }
+    if h.has(name) {
+        h.message = "Проект с таким именем уже есть"
+        return false
+    }
+    true
+}
+
+/// Makes the folder of a new project and answers whether it worked.
+pub fn Hub.create(mut h: Hub) -> bool needs { std.sys.Fs } {
+    let name = h.title.clone()
+    if !h.allowed(name) { return false }
+    let path = project_path(name)
+    let levels = engine.LEVEL_DIR
+    let made = try {
+        std.sys.Fs.make_dir_all("$path/$levels")?
+        if std.sys.Fs.exists("assets")? { engine.copy_folder("assets", "$path/assets")? }
+        // Examples from before JavaScript may still lie beside the new ones.
+        let dir = "$path/assets/scripts"
+        for f in engine.files_in(dir, [".cs"]) { if std.sys.Fs.exists("$dir/${f[0..f.len() - 3]}.js")? { std.sys.Fs.remove("$dir/$f")? } }
+        // The scenes of the example need all of them.
+        h.stock.network = h.online
+        if !(h.start is .Sample) { h.stock.thin_out("$path/assets")? }
+        for d in ["textures", "models", "scripts", "sounds", "shaders"] { std.sys.Fs.make_dir_all("$path/assets/$d")? }
+        let first = "level1.json"
+        if h.start is .Sample {
+            engine.copy_folder(levels, "$path/$levels")?
+            // Screens, dialogues, cutscenes and words of the examples.
+            if std.sys.Fs.exists("example")? { engine.copy_folder("example", "$path/assets")? }
+            first = "demo1.json"
+        } else {
+            let s = if h.start is .Flat { engine.Scene.new_2d() } else { engine.Scene.new_3d() }
+            s.save("$path/$levels/$first")?
+        }
+        let p = engine.Project { name: name.clone(), start: first, multiplayer: .Some(h.online || h.start is .Sample) }
+        let file = engine.PROJECT_FILE
+        std.sys.Fs.write_atomic("$path/$file", std.bytes.of_str(std.json.encode(p)))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        std.json.Bad { .. } => false
+    }
+    if !made { h.message = "Не удалось создать проект" } else if !(h.start is .Sample) {
+        let p = load_prefs(".")
+        if p.without != h.stock.off {
+            p.without = h.stock.off.clone()
+            p.save(".")
+        }
+    }
+    h.refresh()
+    made
+}
+
+/// Moves a folder by copying it and then removing the old one.
+priv fn move_folder(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    engine.copy_folder(from, to)?
+    std.sys.Fs.remove_tree(from)?
+}
+
+pub fn Hub.rename(mut h: Hub, old: str, name: str) needs { std.sys.Fs } {
+    if old == name { return }
+    if !h.allowed(name) { return }
+    try {
+        move_folder(project_path(old), project_path(name))?
+        h.message = "Проект теперь называется $name"
+    } catch { std.sys.IoError { .. } => { h.message = "Не удалось переименовать: закрой файлы этого проекта" } }
+    h.refresh()
+}
+
+/// Puts a project into the folder of deleted ones.
+pub fn Hub.discard(mut h: Hub, name: str) needs { std.sys.Fs } {
+    try {
+        let to = "$TRASH_DIR/$name"
+        let n: u64 = 1
+        while std.sys.Fs.exists(to)? {
+            n += 1
+            to = "$TRASH_DIR/$name $n"
+        }
+        move_folder(project_path(name), to)?
+        h.message = "Проект убран в папку deleted_projects"
+    } catch { std.sys.IoError { .. } => { h.message = "Не удалось удалить: закрой файлы этого проекта" } }
+    h.refresh()
+}
+
+const HUB_ROW: f32 = 40.0
+
+/// One frame of the window.
+pub fn Hub.frame(mut h: Hub, mut u: engine.Ui, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    h.sure -= dt
+    if h.sure <= 0.0 { h.doomed = "" }
+    u.rect(0.0, 0.0, u.width, u.height, engine.BACK)
+    u.title(40.0, 26.0, "Проекты", 2.0, engine.TEXT)
+    let side: f32 = 330.0
+    let left: f32 = 40.0
+    let wide = u.width - side - left - 70.0
+    if h.choosing { h.script_list(mut u, left, 84.0, wide, wheel) } else { h.project_list(mut u, left, 90.0, wide, wheel) }
+    h.new_project(mut u, u.width - side - 30.0, 90.0, side)
+    u.text(left, u.height - 34.0, h.message, engine.TEXT)
+}
+
+priv fn Hub.project_list(mut h: Hub, mut u: engine.Ui, x: f32, top: f32, wide: f32, wheel: i32) needs { std.sys.Fs } {
+    if h.names.is_empty() {
+        u.text(x, top + 8.0, "Пока пусто. Создай первый проект справа", engine.DIM)
+        return
+    }
+    let fit = std.f32.max((u.height - top - 50.0) / HUB_ROW, 1.0).to_u64()
+    let last = if h.names.len() > fit { h.names.len() - fit } else { 0 }
+    if wheel > 0 && h.scroll > 0 { h.scroll -= 1 }
+    if wheel < 0 { h.scroll += 1 }
+    h.scroll = std.num.min(h.scroll, last)
+    let names = h.names.clone()
+    let bx = x + wide - 352.0
+    for row in 0..std.num.min(fit, names.len()) {
+        let name = names[row + h.scroll].clone()
+        let y = top + row.to_f32() * HUB_ROW
+        u.box(x, y, wide, HUB_ROW - 4.0, 6.0, engine.RAISED, engine.LINE)
+        if h.renaming == name {
+            h.new_name = u.field(951, x + 8.0, y + 6.0, wide - 180.0, h.new_name)
+            if u.main_button(x + wide - 164.0, y + 5.0, 78.0, "Готово") {
+                h.renaming = ""
+                h.rename(name, h.new_name.clone())
+            }
+            if u.button(x + wide - 82.0, y + 5.0, 78.0, "Отмена", false) { h.renaming = "" }
+            continue
+        }
+        u.text(x + 12.0, y + 8.0, short_name(name, std.f32.max((bx - x - 24.0) / 8.0, 4.0).to_u64()), engine.TEXT)
+        if u.main_button(bx, y + 5.0, 90.0, "Открыть") { h.open = .Some(name.clone()) }
+        if u.button(bx + 94.0, y + 5.0, 70.0, "Папка", false) { h.show = .Some(project_path(name)) }
+        if u.button(bx + 168.0, y + 5.0, 80.0, "Имя", false) {
+            h.renaming = name.clone()
+            h.new_name = name.clone()
+        }
+        let sure = h.doomed == name
+        if u.button(bx + 252.0, y + 5.0, 94.0, if sure { "Точно?" } else { "Удалить" }, sure) {
+            if sure {
+                h.doomed = ""
+                h.discard(name)
+            } else {
+                h.doomed = name.clone()
+                h.sure = 3.0
+            }
+        }
+    }
+}
+
+/// Which scripts the new project gets.
+priv fn Hub.script_list(mut h: Hub, mut u: engine.Ui, x: f32, top: f32, wide: f32, wheel: i32) {
+    u.text(x, top + 3.0, "Скрипты нового проекта", engine.TEXT)
+    let bx = x + std.f32.max(wide - 304.0, 190.0)
+    if u.button(bx, top, 70.0, "Все", false) { h.stock.set_all(true) }
+    if u.button(bx + 76.0, top, 110.0, "Ни одного", false) { h.stock.set_all(false) }
+    if u.main_button(bx + 192.0, top, 104.0, "Готово") { h.choosing = false }
+    h.stock.frame(mut u, x, top + 42.0, wide, u.height - 44.0, wheel)
+}
+
+priv fn Hub.new_project(mut h: Hub, mut u: engine.Ui, x: f32, top: f32, wide: f32) needs { std.sys.Fs } {
+    u.box(x, top, wide, 306.0, 8.0, engine.RAISED, engine.LINE)
+    let in_x = x + 14.0
+    let w = wide - 28.0
+    u.text(in_x, top + 10.0, "Новый проект", engine.TEXT)
+    h.title = u.field(950, in_x, top + 40.0, w, h.title)
+    if u.button(in_x, top + 76.0, w, "Пустой 3D", h.start is .Solid) { h.start = .Solid }
+    if u.button(in_x, top + 106.0, w, "Пустой 2D", h.start is .Flat) { h.start = .Flat }
+    if u.button(in_x, top + 136.0, w, "Пример с готовыми сценами", h.start is .Sample) { h.start = .Sample }
+    h.stock.network = h.online || h.start is .Sample
+    let all = h.stock.size()
+    let n = h.stock.count()
+    if h.start is .Sample {
+        h.choosing = false
+        u.text(in_x, top + 179.0, "Скрипты: все, они нужны примеру", engine.DIM)
+        u.text(in_x, top + 209.0, "Мультиплеер: есть, это часть примера", engine.DIM)
+    } else if u.button(in_x, top + 176.0, w, if n == all { "Скрипты: все. Выбрать..." } else { "Скрипты: $n из $all. Выбрать..." }, h.choosing) { h.choosing = !h.choosing }
+    if !(h.start is .Sample) && u.button(in_x, top + 206.0, w, if h.online { "Мультиплеер: да" } else { "Мультиплеер: нет" }, h.online) { h.online = !h.online }
+    if u.main_button(in_x, top + 256.0, w, "Создать") {
+        let name = h.title.clone()
+        if h.create() { h.open = .Some(name) }
+    }
+}
+
+test "a new project gets only the chosen scripts" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("assets/scripts")?
+        std.sys.Fs.make_dir_all("assets/prefabs")?
+        std.sys.Fs.make_dir_all("levels")?
+        std.sys.write_text("levels/demo1.json", "demo")?
+        for n in ["Coin.js", "Door.js", "Spin.js"] { std.sys.write_text("assets/scripts/$n", "// $n")? }
+        std.sys.write_text("assets/scripts/README.txt", "как писать")?
+        let a = engine.Entity.new("Монета", .Cube, engine.vec3(0.0, 0.0, 0.0))
+        a.script = "Coin.js"
+        std.sys.write_text("assets/prefabs/Монета.json", std.json.encode(engine.Prefab { entities: [a] }))?
+        std.sys.write_text("assets/prefabs/Куб.json", std.json.encode(engine.Prefab { entities: [engine.Entity.new("Куб", .Cube, engine.vec3(0.0, 0.0, 0.0))] }))?
+        let h = Hub.new()
+        assert h.stock.count() == 3
+        h.stock.set_all(false)
+        h.stock.set("Door.js", true)
+        h.title = "А"
+        assert h.create()
+        let dir = "projects/А/assets"
+        assert engine.files_in("$dir/scripts", [".js", ".txt"]) == ["Door.js", "README.txt"]
+        assert engine.files_in("$dir/prefabs", [".json"]) == ["Куб.json"]
+        // Those of the engine stay, the choice is remembered, and the example has everything.
+        let again = Hub.new()
+        assert again.stock.items.len() == 3 && again.stock.count() == 1 && again.stock.on("Door.js")
+        again.title = "Б"
+        again.start = .Sample
+        assert again.create()
+        assert engine.files_in("projects/Б/assets/scripts", [".js"]).len() == 3 && std.sys.Fs.exists("projects/Б/assets/prefabs/Монета.json")?
+    }
+}
+
+test "projects are made, renamed and put away" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("assets/scripts")?
+        std.sys.Fs.make_dir_all("levels")?
+        std.sys.write_text("assets/scripts/Coin.cs", "coin")?
+        std.sys.write_text("assets/scripts/Old.cs", "old")?
+        std.sys.write_text("assets/scripts/Old.js", "new")?
+        std.sys.write_text("levels/demo1.json", "demo")?
+        let h = Hub.new()
+        assert h.names.is_empty() && h.title == "Мой проект"
+        assert h.create()
+        assert !h.create()
+        assert std.sys.Fs.read_text("projects/Мой проект/assets/scripts/Coin.cs")? == "coin"
+        assert !std.sys.Fs.exists("projects/Мой проект/assets/scripts/Old.cs")? && std.sys.Fs.exists("projects/Мой проект/assets/scripts/Old.js")?
+        let s = engine.Scene.load("projects/Мой проект/levels/level1.json")?
+        assert s == engine.Scene.new_3d()
+        h.title = "Игра"
+        h.start = .Sample
+        assert h.create()
+        assert std.sys.Fs.read_text("projects/Игра/levels/demo1.json")? == "demo"
+        assert std.sys.Fs.read_text("projects/Игра/project.json")?.contains("demo1.json")
+        touch_project("Мой проект")
+        h.refresh()
+        assert h.names == ["Мой проект", "Игра"]
+        h.rename("Игра", "Мой проект")
+        assert h.names.len() == 2
+        h.rename("Игра", "Гонки")
+        assert h.names == ["Мой проект", "Гонки"]
+        assert std.sys.Fs.read_text("projects/Гонки/levels/demo1.json")? == "demo"
+        h.discard("Гонки")
+        assert h.names == ["Мой проект"]
+        assert std.sys.Fs.read_text("deleted_projects/Гонки/levels/demo1.json")? == "demo"
+        h.title = "a/b"
+        assert !h.create()
+    }
+}

@@ -1,0 +1,174 @@
+/// Sounds from nothing: a button makes one, numbers change it.
+namespace editor
+
+pub struct Synth {
+    zap: engine.Zap = engine.Zap {}
+    kind: u64 = 0
+    made: engine.Tape = engine.Tape {}
+    was: engine.Zap = engine.Zap { loud: -1.0 }
+    /// The last ones, to come back to.
+    old: Vec<engine.Zap> = []
+    name: str = "Мой звук"
+    seed: u32 = 7
+    scroll: f32 = 0.0
+}
+
+priv fn Editor.new_zap(mut e: Editor, z: engine.Zap) {
+    if e.studio.synth.old.len() >= 14 { let _ = try e.studio.synth.old.remove(0) }
+    e.studio.synth.old.push(z)
+    e.studio.synth.zap = z
+}
+
+pub fn Editor.synth_mode(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, top: f32, bottom: f32, wheel: i32) needs { std.sys.Fs } {
+    e.studio.synth.seed = e.studio.synth.seed.wrapping_add((u.mouse_x.to_u32()).wrapping_mul(31) + 1)
+    // The kinds.
+    u.rect(0.0, top, STUDIO_LEFT, bottom - top, engine.PANEL)
+    u.text(14.0, top + 10.0, "Нажми, и получится новый", engine.DIM)
+    for k in 0..14 {
+        if u.button(12.0, top + 38.0 + k.to_f32() * 31.0, STUDIO_LEFT - 24.0, engine.ZAP_KINDS[k], e.studio.synth.kind == k) {
+            e.studio.synth.kind = k
+            e.new_zap(engine.random_zap(k, e.studio.synth.seed))
+        }
+    }
+    let side = u.width - STUDIO_SIDE - 30.0
+    let x = STUDIO_LEFT
+    let w = side - x
+    // The wave of the sound and what can be done with it.
+    if e.studio.synth.zap != e.studio.synth.was && !u.down && u.typing == 0 {
+        e.studio.synth.was = e.studio.synth.zap
+        e.studio.synth.made = e.studio.synth.zap.tape()
+        let t = e.studio.synth.made.twin()
+        e.studio.play(t, 0, false)
+    }
+    let wy = top + 14.0
+    let wh = std.f32.min(240.0, bottom - top - 240.0)
+    u.box(x + 14.0, wy, w - 28.0, wh, 6.0, engine.gray(0.03), engine.LINE)
+    let n = e.studio.synth.made.len()
+    if n > 0 {
+        let c = Goods.Sound.color()
+        let wide = w - 48.0
+        for px in 0..wide.to_u64() {
+            let a = n * px / wide.to_u64()
+            let b = std.num.max(n * (px + 1) / wide.to_u64(), a + 1)
+            let lo: f32 = 0.0
+            let hi: f32 = 0.0
+            let i = a
+            while i < b && i < n {
+                lo = std.f32.min(lo, e.studio.synth.made.left[i])
+                hi = std.f32.max(hi, e.studio.synth.made.left[i])
+                i += std.num.max((b - a) / 40, 1)
+            }
+            u.rect(x + 24.0 + px.to_f32(), wy + wh * 0.5 - hi * wh * 0.46, 1.0, std.f32.max((hi - lo) * wh * 0.46, 1.0), c)
+        }
+        if e.studio.at >= 0.0 { u.rect(x + 24.0 + (e.studio.at / n.to_f64()).to_f32() * wide, wy + 4.0, 1.5, wh - 8.0, engine.RED) }
+        u.text(x + 26.0, wy + 6.0, time_text(e.studio.synth.made.seconds()), engine.DIM)
+    } else { u.text(x + 40.0, wy + 20.0, "Выбери слева, что сделать", engine.DIM) }
+    let y = wy + wh + 12.0
+    let at = x + 14.0
+    if u.main_button(at, y, 100.0, "Играть") || (keys.hit(gles.KEY_SPACE) && u.typing == 0) {
+        let t = e.studio.synth.made.twin()
+        if t.len() > 0 { e.studio.play(t, 0, false) }
+    }
+    if u.button(at + 106.0, y, 120.0, "Чуть другой", false) { e.new_zap(e.studio.synth.zap.changed(e.studio.synth.seed)) }
+    if u.button(at + 232.0, y, 130.0, "Ещё такой", false) { e.new_zap(engine.random_zap(e.studio.synth.kind, e.studio.synth.seed)) }
+    y += 40.0
+    e.studio.synth.name = u.long_field(992, at, y, 220.0, e.studio.synth.name)
+    if u.main_button(at + 226.0, y, 156.0, "Сохранить в проект") {
+        if n == 0 { e.say("Сначала сделай звук") } else {
+            let t = e.studio.synth.made.twin()
+            let name = free_goods(.Sound, e.studio.synth.name.clone())
+            let kept = std.mem.replace(mut e.studio.tape, move t)
+            let old = e.studio.name.clone()
+            let dirty = e.studio.unsaved
+            e.save_wave(name)
+            e.studio.tape = move kept
+            e.studio.name = old
+            e.studio.unsaved = dirty
+        }
+    }
+    if at + 540.0 < side && u.button(at + 388.0, y, 150.0, "В редактор волны", false) && n > 0 {
+        let t = e.studio.synth.made.twin()
+        e.take_tape(free_goods(.Sound, e.studio.synth.name.clone()), move t)
+        e.studio.unsaved = true
+    }
+    y += 44.0
+    if !e.studio.synth.old.is_empty() && y + 60.0 < bottom {
+        u.text(at, y, "Прошлые", engine.DIM)
+        y += 24.0
+        let back: Option<engine.Zap> = .None
+        for k in 0..e.studio.synth.old.len() {
+            let bx = at + (k % 7).to_f32() * 62.0
+            let by = y + (k / 7).to_f32() * 30.0
+            if by + 28.0 > bottom { break }
+            if u.button(bx, by, 58.0, "${k + 1}", e.studio.synth.old[k] == e.studio.synth.zap) { back = .Some(e.studio.synth.old[k]) }
+        }
+        if back is .Some(z) {
+            e.studio.synth.zap = z
+            e.studio.synth.was = engine.Zap { loud: -1.0 }
+        }
+    }
+    e.zap_side(mut u, side, top, bottom, wheel)
+}
+
+/// All numbers of the sound.
+priv fn Editor.zap_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, bottom: f32, wheel: i32) {
+    let wide = STUDIO_SIDE + 30.0
+    u.rect(left, top, wide, bottom - top, engine.PANEL)
+    u.rect(left, top, 1.0, bottom - top, engine.LINE)
+    let x = left + 14.0
+    let y = top + 10.0 - e.studio.synth.scroll
+    u.wide = wide - 28.0
+    u.clip = top
+    let z = e.studio.synth.zap
+    u.text(x, y + 3.0, "Волна", engine.DIM)
+    let names: Vec<str> = []
+    let at: u64 = 0
+    for k in 0..6 {
+        names.push(engine.SHAPED_NAMES[k].clone())
+        if engine.SHAPED[k] == z.wave { at = k }
+    }
+    let turn = u.pick(x + 90.0, y, u.wide - 90.0, names, at)
+    if turn != 0 { z.wave = engine.SHAPED[(at.to_i32() + turn).to_u64()] }
+    y += 34.0
+    z.from = row(mut u, 1850, x, mut y, "Тон в начале, Гц", z.from, std.f32.max(z.from * 0.005, 0.5), 20.0, 12000.0)
+    z.to = row(mut u, 1851, x, mut y, "Тон в конце, Гц", z.to, std.f32.max(z.to * 0.005, 0.5), 20.0, 12000.0)
+    z.bend = row(mut u, 1852, x, mut y, "Быстрее в начале (меньше 1)", z.bend, 0.005, 0.05, 6.0)
+    z.jump = row(mut u, 1853, x, mut y, "Скачок тона, полутонов", z.jump, 0.05, -24.0, 24.0)
+    if z.jump != 0.0 {
+        z.jump_at = row(mut u, 1854, x, mut y, "Когда скачок (доля)", z.jump_at, 0.003, 0.02, 1.0)
+        z.jumps = std.f32.round(row(mut u, 1855, x, mut y, "Сколько раз", z.jumps.to_f32(), 0.05, 1.0, 20.0)).to_i32()
+    }
+    z.shake = row(mut u, 1856, x, mut y, "Дрожание, полутонов", z.shake, 0.01, 0.0, 12.0)
+    if z.shake > 0.0 { z.shake_speed = row(mut u, 1857, x, mut y, "Дрожит раз в секунду", z.shake_speed, 0.05, 0.1, 80.0) }
+    y += 6.0
+    z.attack = row(mut u, 1858, x, mut y, "Нарастает, с", z.attack, 0.001, 0.0, 3.0)
+    z.hold = row(mut u, 1859, x, mut y, "Держится, с", z.hold, 0.001, 0.0, 5.0)
+    z.decay = row(mut u, 1860, x, mut y, "Затихает, с", z.decay, 0.002, 0.005, 6.0)
+    z.punch = row(mut u, 1861, x, mut y, "Удар в начале", z.punch, 0.005, 0.0, 2.0)
+    y += 6.0
+    if z.wave is .Square {
+        z.duty = row(mut u, 1862, x, mut y, "Ширина квадрата", z.duty, 0.003, 0.03, 0.97)
+        z.duty_move = row(mut u, 1863, x, mut y, "Ширина плывёт", z.duty_move, 0.003, -1.0, 1.0)
+    }
+    z.second_loud = row(mut u, 1864, x, mut y, "Второй голос", z.second_loud, 0.005, 0.0, 1.0)
+    if z.second_loud > 0.0 { z.second = row(mut u, 1865, x, mut y, "На сколько полутонов", z.second, 0.02, -36.0, 36.0) }
+    z.noise = row(mut u, 1866, x, mut y, "Добавить шума", z.noise, 0.005, 0.0, 1.0)
+    y += 6.0
+    z.low = row(mut u, 1867, x, mut y, "Срез верха в начале, Гц", z.low, std.f32.max(z.low * 0.006, 1.0), 60.0, 20000.0)
+    z.low_to = row(mut u, 1868, x, mut y, "Срез верха в конце, Гц", z.low_to, std.f32.max(z.low_to * 0.006, 1.0), 60.0, 20000.0)
+    z.ring = row(mut u, 1869, x, mut y, "Звон среза", z.ring, 0.004, 0.0, 1.0)
+    z.high = row(mut u, 1870, x, mut y, "Срез низа, Гц", z.high, std.f32.max(z.high * 0.006, 0.5), 20.0, 9000.0)
+    y += 6.0
+    z.drive = row(mut u, 1871, x, mut y, "Искажение", z.drive, 0.004, 0.0, 1.0)
+    z.crush = row(mut u, 1872, x, mut y, "Старая приставка", z.crush, 0.004, 0.0, 1.0)
+    z.echo = row(mut u, 1873, x, mut y, "Эхо", z.echo, 0.004, 0.0, 1.0)
+    z.room = row(mut u, 1874, x, mut y, "Помещение", z.room, 0.004, 0.0, 1.0)
+    z.repeat = std.f32.round(row(mut u, 1875, x, mut y, "Повторить раз", z.repeat.to_f32(), 0.05, 1.0, 12.0)).to_i32()
+    if z.repeat > 1 { z.gap = row(mut u, 1876, x, mut y, "Через, с", z.gap, 0.001, 0.01, 1.0) }
+    z.loud = row(mut u, 1877, x, mut y, "Громкость", z.loud, 0.004, 0.05, 1.0)
+    e.studio.synth.zap = z
+    u.clip = 0.0
+    let hidden = y + e.studio.synth.scroll + 10.0 - bottom
+    let to = if u.over(left, top, wide, bottom - top) { e.studio.synth.scroll - wheel.to_f32() * 40.0 } else { e.studio.synth.scroll }
+    e.studio.synth.scroll = std.f32.clamp(to, 0.0, std.f32.max(hidden, 0.0))
+}

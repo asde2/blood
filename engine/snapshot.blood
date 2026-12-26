@@ -1,0 +1,90 @@
+/// Pictures of the window, kept as files.
+namespace engine
+
+pub const SHOT_DIR: str = "screenshots"
+
+/// The first free number for a file `name N.png`.
+priv fn free_shot(name: str) -> str needs { std.sys.Fs } {
+    let taken = files_in(SHOT_DIR, [".png"])
+    let n: u64 = 1
+    while taken.contains("$name $n.png") { n += 1 }
+    "$name $n.png"
+}
+
+/// Rows from below upwards, as the video card gives them, to a picture without holes.
+priv fn upright(from: Vec<u8>, w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(from.len())
+    let row = w * 4
+    for y in 0..h {
+        let a = (h - 1 - y) * row
+        for x in 0..row { out.push(if x % 4 == 3 { 255 } else { from[a + x] }) }
+    }
+    out
+}
+
+/// Saves what is on the screen now; answers where, or `None` when it cannot be written. Call it before the buffers are swapped.
+pub fn save_shot(name: str, width: i32, height: i32) -> Option<str> needs { gles.Shim, std.sys.Fs } {
+    if width < 1 || height < 1 { return .None }
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let pixels: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for _i in 0..w * h * 4 { pixels.push(0) }
+    gles.read_pixels(0, 0, width, height, .Rgba, .U8, mut pixels)
+    try {
+        std.sys.Fs.make_dir_all(SHOT_DIR)?
+        let path = "$SHOT_DIR/${free_shot(name)}"
+        std.sys.Fs.write_atomic(path, image.png.encode(image.Image { w: width.to_u32(), h: height.to_u32(), pixels: upright(pixels, w, h) })?)?
+        .Some(path)
+    } catch {
+        std.sys.IoError { .. } => .None
+        _ => .None
+    }
+}
+
+/// A small picture of what is on the screen now, 160 by 90 points, as base64 of red, green and blue.
+pub fn small_shot(width: i32, height: i32) -> str needs { gles.Shim } {
+    if width < 160 || height < 90 { return "" }
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let pixels: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for _i in 0..w * h * 4 { pixels.push(0) }
+    gles.read_pixels(0, 0, width, height, .Rgba, .U8, mut pixels)
+    // The middle of the window in the shape 16 to 9.
+    let part_w = std.num.min(w, h * 16 / 9)
+    let part_h = std.num.min(h, w * 9 / 16)
+    let x0 = (w - part_w) / 2
+    let y0 = (h - part_h) / 2
+    let out: Vec<u8> = []
+    for y in 0..90 {
+        for x in 0..160 {
+            let sum: [u32; 3] = [0, 0, 0]
+            for k in 0..9 {
+                let sx = x0 + (x * 3 + k % 3) * part_w / 480
+                let sy = h - 1 - (y0 + (y * 3 + k / 3) * part_h / 270)
+                for c in 0..3 { sum[c] += pixels[(sy * w + sx) * 4 + c].to_u32() }
+            }
+            for c in 0..3 { out.push((sum[c] / 9).to_u8()) }
+        }
+    }
+    let n = std.enc.base64_encoded_len(out.len(), .Standard)
+    let packed: Vec<u8> = []
+    for _k in 0..n { packed.push(0) }
+    let _ = std.enc.base64_encode_into(out, .Standard, mut packed)
+    std.text.from_utf8(packed) ?? ""
+}
+
+/// The picture of a saved game.
+pub fn shot_picture(text: str) -> Option<image.Image> {
+    let raw = from_base64(text)
+    if raw.len() != 160 * 90 * 3 { return .None }
+    let pixels: Vec<u8> = []
+    for i in 0..14_400u64 {
+        for c in 0..3 { pixels.push(raw[i * 3 + c]) }
+        pixels.push(255)
+    }
+    .Some(image.Image { w: 160, h: 90, pixels })
+}
+
+test "a picture of the window stands upright" {
+    assert upright([1, 2, 3, 0, 5, 6, 7, 9], 1, 2) == [5, 6, 7, 255, 1, 2, 3, 255]
+}

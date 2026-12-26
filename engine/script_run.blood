@@ -1,0 +1,2329 @@
+/// Running scripts: values, calls, and what scripts can see and do in a level.
+namespace engine
+
+pub enum Value {
+    Null
+    Number(f32)
+    Flag(bool)
+    Text(str)
+    Vector(Vec3)
+    /// An object of the level; also stands for its transform and rigidbody.
+    Object(u64)
+    /// An array or a list, by its place in `Game.piles`.
+    List(u64)
+    /// A function, also in `Game.piles`.
+    Func(u64)
+    /// Only inside variables: the value is in a pile, shared with the functions that remember it.
+    Box(u64)
+}
+
+pub struct Slot {
+    name: str
+    value: Value
+    /// 1 bool, 2 string, 3 number, 0 anything.
+    kind: u8
+    whole: bool
+    /// `const`
+    fixed: bool = false
+}
+
+pub struct Timer {
+    method: str
+    /// A function value to call instead.
+    call: Option<u64> = .None
+    id: f32 = 0.0
+    left: f32
+    /// 0 for once.
+    every: f32
+}
+
+/// One script on one object.
+pub struct Mind {
+    pub object: u64
+    pub script: u64
+    /// The name of its file.
+    pub file: str = ""
+    /// 0 is the first script of the object, then come those of `Entity.more`.
+    pub part: u64 = 0
+    slots: Vec<Slot>
+    timers: Vec<Timer>
+    pub glides: Vec<Glide> = []
+    /// Signals it listens to: the word and the function.
+    pub ears: Vec<(str, u64)> = []
+    /// What it touched in the last frame.
+    touched: Vec<u64>
+    /// What its hitboxes touched: hitbox, object, hitbox of the object.
+    pub zones: Vec<(u64, u64, Option<u64>)> = []
+    started: bool = false
+    /// Stopped by an error.
+    broken: bool = false
+    /// Its object has become another one.
+    pub over: bool = false
+}
+
+pub struct LogLine {
+    pub text: str
+    pub bad: bool
+    pub times: u64 = 1
+}
+
+pub struct Library {
+    pub scripts: Vec<Script>
+    pub clips: Vec<NamedClip> = []
+    pub models: Vec<ModelClips> = []
+    pub effects: Vec<NamedEffect> = []
+    pub materials: Vec<Named> = []
+    pub words: Words = Words {}
+    /// The font of the game.
+    pub font: str = ""
+    pub screens: Vec<NamedScreen> = []
+    pub talks: Vec<NamedTalk> = []
+    pub films: Vec<NamedFilm> = []
+    /// The language of the computer.
+    pub own_language: str = ""
+}
+
+/// Reads every script the level uses, anew each time.
+pub fn Library.load(scene: Scene) -> Library needs { std.sys.Fs } {
+    let l = Library { scripts: [], effects: load_effects(), materials: load_materials(), words: load_words(), screens: load_screens(), talks: load_talks(), films: load_films(), font: load_project().font.clone() }
+    for name in clip_names() {
+        if load_clip(name) is .Some(clip) { l.clips.push(NamedClip { name: name.clone(), clip }) }
+    }
+    for e in scene.entities {
+        for name in e.scripts() { if l.find(name) is .None { l.scripts.push(load_script(name)) } }
+        if e.shape is .Model && is_glb(e.model) {
+            let known = false
+            for m in l.models { if m.model == e.model { known = true } }
+            if !known {
+                let (names, lengths) = glb_clip_names("$MODEL_DIR/${e.model}", folder_of_file("$MODEL_DIR/${e.model}"))
+                l.models.push(ModelClips { model: e.model.clone(), names, lengths })
+            }
+        }
+    }
+    // Scripts that others name in quotes: for AddComponent and `script:`.
+    let files = files_in(SCRIPT_DIR, SCRIPT_ENDINGS)
+    let at: u64 = 0
+    while at < l.scripts.len() {
+        for file in files {
+            if !(l.find(file) is .None) { continue }
+            let stem = script_stem(file)
+            let wanted = false
+            for n in l.scripts[at].nodes { if n.op is .Text && (n.text == stem || n.text == file) { wanted = true } }
+            if wanted { l.scripts.push(load_script(file)) }
+        }
+        at += 1
+    }
+    l
+}
+
+pub fn load_script(name: str) -> Script needs { std.sys.Fs } {
+    let missing = Script { name: name.clone(), nodes: [], fields: [], methods: [] }
+    let text = std.sys.Fs.read_text("$SCRIPT_DIR/$name") catch {
+        std.sys.IoError { .. } => {
+            missing.error = .Some(ScriptError { line: 0, text: "файл не открывается" })
+            return missing
+        }
+        std.Malformed { .. } => {
+            missing.error = .Some(ScriptError { line: 0, text: "сохрани файл в кодировке UTF-8" })
+            return missing
+        }
+    }
+    let s = parse_script(name, text)
+    for line in text.lines() { s.lines.push(line.trim().clone()) }
+    s
+}
+
+pub fn Library.find(l: Library, name: str) -> Option<u64> {
+    // The newest first: a changed script lies after the old one.
+    let i = l.scripts.len()
+    while i > 0 {
+        i -= 1
+        if l.scripts[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// The state of the keyboard and mouse for scripts.
+pub struct Input {
+    pub held: Vec<str>
+    pub hit: Vec<str>
+    pub freed: Vec<str> = []
+    /// Up is more than 0.
+    pub wheel: f32 = 0.0
+    pub axis_x: f32 = 0.0
+    pub axis_y: f32 = 0.0
+    pub mouse_x: f32 = 0.0
+    pub mouse_y: f32 = 0.0
+    /// The pointer, from the top left of the window.
+    pub point_x: f32 = 0.0
+    pub point_y: f32 = 0.0
+    pub width: f32 = 1.0
+    pub height: f32 = 1.0
+    /// Whether a gamepad is there, its right stick and its triggers.
+    pub pad: bool = false
+    pub look_x: f32 = 0.0
+    pub look_y: f32 = 0.0
+    pub trigger_left: f32 = 0.0
+    pub trigger_right: f32 = 0.0
+    /// Letters typed in this frame, for `UI.Field`.
+    pub typed: Vec<u32> = []
+}
+
+/// Only the mouse and what was typed.
+pub fn Input.without_letters(i: Input) -> Input {
+    let out = Input { held: [], hit: [], point_x: i.point_x, point_y: i.point_y, width: i.width, height: i.height, wheel: i.wheel, typed: i.typed.clone() }
+    for k in i.held { if k.starts_with("mouse") { out.held.push(k.clone()) } }
+    for k in i.hit { if k.starts_with("mouse") { out.hit.push(k.clone()) } }
+    for k in i.freed { if k.starts_with("mouse") { out.freed.push(k.clone()) } }
+    out
+}
+
+pub fn Input.none() -> Input { Input { held: [], hit: [] } }
+
+const KEY_NAMES: [str; 53] = [
+    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "space", "left shift", "left ctrl", "tab", "return", "backspace", "left", "up", "right", "down", "delete", "insert", "home", "end", "left alt", "caps lock", "escape",
+]
+const KEY_CODES: [i32; 53] = [
+    65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+    48, 49, 50, 51, 52, 53, 54, 55, 56, 57,
+    32, 16, 17, 9, 13, 8, 37, 38, 39, 40, 46, 45, 36, 35, 18, 20, 27,
+]
+
+/// Adds where the pointer is.
+pub fn Input.point(mut i: Input, u: Ui) {
+    i.point_x = u.mouse_x
+    i.point_y = u.mouse_y
+    i.typed = u.typed.clone()
+    i.width = u.width
+    i.height = u.height
+}
+
+/// `mouse` holds the left and right buttons of this and the last frame.
+pub fn read_input(keys: Keys, c: Controls, mouse: [bool; 4]) -> Input {
+    let out = Input { held: [], hit: [], axis_x: c.right, axis_y: c.forward, mouse_x: c.look_x * 40.0, mouse_y: c.look_y * 40.0 }
+    for i in 0..53 {
+        let key = gles.Key.from_vk(KEY_CODES[i])
+        if keys.held(key) { out.held.push(KEY_NAMES[i].clone()) }
+        if keys.hit(key) { out.hit.push(KEY_NAMES[i].clone()) }
+        if keys.freed(key) { out.freed.push(KEY_NAMES[i].clone()) }
+    }
+    out.wheel = keys.wheel.to_f32()
+    if keys.middle {
+        out.held.push("mouse 2")
+        if !keys.was_middle { out.hit.push("mouse 2") }
+    } else if keys.was_middle { out.freed.push("mouse 2") }
+    for b in 0..2 {
+        if mouse[b] {
+            out.held.push("mouse $b")
+            if !mouse[b + 2] { out.hit.push("mouse $b") }
+        } else if mouse[b + 2] { out.freed.push("mouse $b") }
+    }
+    out.pad = keys.pad.on
+    if keys.pad.on {
+        for i in 0..16 {
+            if keys.pad_held(i) { out.held.push(PAD_NAMES[i].clone()) }
+            if keys.pad_hit(i) { out.hit.push(PAD_NAMES[i].clone()) }
+            if keys.pad_freed(i) { out.freed.push(PAD_NAMES[i].clone()) }
+        }
+        // Triggers are the mouse buttons for games without a gamepad in mind.
+        for (i, name) in [(15u64, "mouse 0"), (14, "mouse 1")] {
+            if keys.pad_held(i) { out.held.push(name.clone()) }
+            if keys.pad_hit(i) { out.hit.push(name.clone()) }
+            if keys.pad_freed(i) { out.freed.push(name.clone()) }
+        }
+        out.look_x = keys.pad.rx
+        out.look_y = keys.pad.ry
+        out.trigger_left = keys.pad.lt
+        out.trigger_right = keys.pad.rt
+    }
+    out
+}
+
+/// `KeyCode.LeftShift` and "Left Shift" both become "left shift".
+priv fn key_name(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    let before: u8 = ' '
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let big = c >= 'A' && c <= 'Z'
+        if big && before >= 'a' && before <= 'z' { b.push_byte(' ') }
+        b.push_byte(if big { c + 32 } else { c })
+        before = c
+    }
+    let name = b.to_str() ?? ""
+    if name.starts_with("alpha") && name.len() == 6 { return name[5..6].clone() }
+    if name == "left control" { return "left ctrl" }
+    if name == "enter" { return "return" }
+    if name.ends_with(" arrow") { return name[0..name.len() - 6].clone() }
+    name
+}
+
+// --- One call ----------------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub enum Flow {
+    Next
+    Break
+    Continue
+    Return
+}
+
+pub struct Frame {
+    locals: Vec<Slot>
+    steps: u64 = 0
+    depth: u64 = 0
+    /// A part of a vector changes: that is allowed for a `const` too.
+    part: bool = false
+    answer: Value
+    line: u64 = 0
+}
+
+const MOST_STEPS: u64 = 200_000
+
+priv fn wrong(f: Frame, text: str) -> ScriptError { ScriptError { line: f.line, text: text.clone() } }
+
+pub fn number_text(v: f32) -> str {
+    if !std.f32.is_finite(v) { return "бесконечность" }
+    if v == std.f32.floor(v) && std.f32.abs(v) < 1_000_000_000.0 { return std.text.fmt_f32_fixed(v, 0) }
+    // Three digits are all that is sure in big numbers and enough in small ones.
+    let s = std.text.fmt_f32_fixed(v, if std.f32.abs(v) < 0.01 { 6 } else { 3 })
+    let n = s.len()
+    while n > 1 && s.byte(n - 1) == '0' { n -= 1 }
+    if s.byte(n - 1) == '.' { n -= 1 }
+    let short = s[0..n].clone()
+    if short == "-0" { "0" } else { short }
+}
+
+pub fn Game.text_of(g: Game, v: Value) -> str { g.text_inside(v, 0) }
+
+pub fn Game.text_inside(g: Game, v: Value, depth: u64) -> str {
+    match v {
+        .List(i) => {
+            if depth > 2 { return "[...]" }
+            let b = std.bytes.Bytes.new()
+            if g.piles[i].class == "Error" { return "${g.text_of(g.map_value(i, "name") ?? .Null)}: ${g.error_text(v)}" }
+            if g.piles[i].map {
+                b.push_str("{")
+                for k in 0..g.piles[i].items.len() {
+                    b.push_str(if k > 0 { ", " } else { "" })
+                    b.push_str(g.piles[i].keys[k])
+                    b.push_str(": ")
+                    b.push_str(g.text_inside(g.piles[i].items[k], depth + 1))
+                }
+                b.push_str("}")
+                return b.to_str() ?? ""
+            }
+            b.push_str("[")
+            for k in 0..g.piles[i].items.len() {
+                if k > 0 { b.push_str(", ") }
+                if k == 50 {
+                    b.push_str("...")
+                    break
+                }
+                b.push_str(g.text_inside(g.piles[i].items[k], depth + 1))
+            }
+            b.push_str("]")
+            b.to_str() ?? ""
+        }
+        .Null => "null"
+        .Number(n) => number_text(n)
+        .Flag(b) => if b { "true" } else { "false" }
+        .Func(_) => "функция"
+        .Box(i) => g.text_inside(g.piles[i].items[0], depth)
+        .Text(t) => t.clone()
+        .Vector(p) => {
+            let x = number_text(p.x)
+            let y = number_text(p.y)
+            let z = number_text(p.z)
+            "($x, $y, $z)"
+        }
+        .Object(i) => g.object_name(i)
+    }
+}
+
+pub fn Game.object_name(g: Game, i: u64) -> str { g.scene.entities[i].name.clone() }
+
+pub fn Game.write_log(mut g: Game, text: str, bad: bool) {
+    // The same line again and again is one line with a counter.
+    let first = if g.log.len() > 6 { g.log.len() - 6 } else { 0 }
+    for i in first..g.log.len() {
+        if g.log[i].text == text {
+            g.log[i].times += 1
+            return
+        }
+    }
+    if g.log.len() >= 200 { let _ = try g.log.remove(0) }
+    g.log.push(LogLine { text: text.clone(), bad })
+}
+
+priv fn as_number(v: Value, f: Frame) -> f32 fails { ScriptError } {
+    match v {
+        .Number(n) => n
+        .Flag(_) => fail wrong(f, "здесь нужно число, а не true или false")
+        .Text(_) => fail wrong(f, "здесь нужно число, а не текст")
+        .Vector(_) => fail wrong(f, "здесь нужно число, а не Vector3")
+        .Object(_) => fail wrong(f, "здесь нужно число, а не объект")
+        .List(_) | .Box(_) => fail wrong(f, "здесь нужно число, а не список")
+        .Func(_) => fail wrong(f, "здесь нужно число, а не функция: возможно, забыты скобки ()")
+        .Null => fail wrong(f, "здесь нужно число, а значения нет (null)")
+    }
+}
+
+/// Whether a value counts as true, by the rules of JavaScript.
+priv fn as_flag(v: Value, _f: Frame) -> bool fails { ScriptError } {
+    match v {
+        .Flag(b) => b
+        .Null => false
+        .Number(n) => n != 0.0
+        .Text(t) => !t.is_empty()
+        _ => true
+    }
+}
+
+priv fn as_vector(v: Value, f: Frame) -> Vec3 fails { ScriptError } {
+    if v is .Vector(p) { return p }
+    fail wrong(f, "здесь нужен Vector3")
+}
+
+priv fn as_text(v: Value, f: Frame) -> str fails { ScriptError } {
+    if v is .Text(t) { return t.clone() }
+    fail wrong(f, "здесь нужен текст в кавычках")
+}
+
+pub fn Game.as_object(g: Game, v: Value, f: Frame) -> u64 fails { ScriptError } {
+    if v is .Object(i) { return i }
+    if v is .Null { fail wrong(f, "объекта нет (null)") }
+    fail wrong(f, "здесь нужен объект")
+}
+
+priv fn finite(v: Vec3, f: Frame) -> Vec3 fails { ScriptError } {
+    let limit: f32 = 100_000.0
+    if std.f32.is_finite(v.x) && std.f32.is_finite(v.y) && std.f32.is_finite(v.z) && v.length() < limit { return v }
+    fail wrong(f, "получились слишком большие координаты")
+}
+
+priv fn start_value(kind: str) -> Value {
+    if kind == "float" || kind == "int" || kind == "double" { return .Number(0.0) }
+    if kind == "bool" { return .Flag(false) }
+    if kind == "string" { return .Text("") }
+    if kind == "Vector3" || kind == "Vector2" || kind == "Color" { return .Vector(vec3(0.0, 0.0, 0.0)) }
+    .Null
+}
+
+priv fn kind_code(kind: str) -> u8 {
+    if kind == "bool" { 1 } else if kind == "string" { 2 } else if kind == "float" || kind == "int" || kind == "double" { 3 } else if !(item_kind(kind) is .None) { 4 } else { 0 }
+}
+
+/// Stops a number from landing in a text variable and the like.
+priv fn fitted(s: Slot, move v: Value, f: Frame) -> Value fails { ScriptError } { fit(s.kind, s.whole, s.name, move v, f)? }
+
+priv fn fit(kind: u8, whole: bool, name: str, move v: Value, f: Frame) -> Value fails { ScriptError } {
+    if kind == 3 {
+        if v is .Number(n) { return .Number(if whole { std.f32.trunc(n) } else { n }) }
+        fail wrong(f, "$name хранит число")
+    }
+    if kind == 1 {
+        if v is .Flag(_) { return v }
+        fail wrong(f, "$name хранит true или false")
+    }
+    if kind == 2 {
+        if v is .Text(_) | .Null { return v }
+        fail wrong(f, "$name хранит текст")
+    }
+    if kind == 4 {
+        if v is .List(_) | .Null { return v }
+        fail wrong(f, "$name хранит список")
+    }
+    v
+}
+
+/// Runs scripts for one frame. `input` is for this frame only.
+pub fn Game.think(mut g: Game, l: Library, input: Input, dt: f32) {
+    if dt <= 0.0 { return }
+    g.handy_step(dt)
+    g.count_time(l, input, dt)
+    // Letters for a field are not for walking.
+    let input = if g.handy.typing is .None { input } else { input.without_letters() }
+    let input = g.screens_step(l, input, dt)
+    input = g.talk_step(l, move input, if g.speed <= 0.0 { 0.0 } else { dt })
+    input = g.film_step(l, move input, dt)
+    let dt = dt * g.speed
+    g.labels.clear()
+    if g.speed <= 0.0 {
+        // Time stands still, but menus work.
+        let m: u64 = 0
+        while m < g.minds.len() {
+            g.mind_turn(l, m, input, 0.0)
+            m += 1
+        }
+        g.deliver(l, input)
+        g.minds.retain { x => !x.over && !g_gone(g.gone, x.object) }
+        g.sweep()
+        g.recycle()
+        return
+    }
+    let due: Vec<(u64, bool)> = []
+    for d in mut g.doomed {
+        d.1 -= dt
+        if d.1 <= 0.0 { due.push((d.0, d.2)) }
+    }
+    if !due.is_empty() {
+        g.doomed.retain { d => d.1 > 0.0 }
+        for (i, keep) in due { if keep { g.put_back(l, input, i) } else { g.destroy(l, input, i) } }
+    }
+    for x in mut g.lines { x.left -= dt }
+    g.lines.retain { x => x.left > 0.0 }
+    // Speeds from scripts.
+    for i in 0..g.scene.entities.len() {
+        if g.gone[i] || g.drift[i].dot(g.drift[i]) == 0.0 { continue }
+        g.place(i, g.world.colliders[i].position.add(g.drift[i].scale(dt)))
+    }
+    g.tidy_routes()
+    let was: Vec<Vec3> = []
+    for m in g.minds { was.push(g.world.colliders[m.object].position) }
+    if input.hit.contains("mouse 0") && !g.captures() {
+        if g.under(input.point_x, input.point_y, input.width, input.height) is .Some(k) {
+            for m in 0..g.minds.len() {
+                if g.minds[m].object == k { g.call_event(l, m, input, "OnMouseDown", .None) }
+            }
+        }
+    }
+    let m: u64 = 0
+    // The list can grow while scripts run.
+    while m < g.minds.len() {
+        g.mind_turn(l, m, input, dt)
+        m += 1
+    }
+    g.deliver(l, input)
+    for (i, method) in g.animate(l, dt) {
+        for k in 0..g.minds.len() {
+            if g.minds[k].object == i { g.call_event(l, k, input, method, .None) }
+        }
+    }
+    // Solid things moved by a script carry whoever stands on them.
+    for k in 0..was.len() {
+        let i = g.minds[k].object
+        if k >= g.minds.len() || g.gone[i] || !(g.world.speed_of(i) is .None) || g.scene.entities[i].body is .Walker { continue }
+        let v = g.world.colliders[i].position.sub(was[k]).scale(1.0 / dt).add(g.drift[i])
+        g.world.colliders[i].velocity = if v.length() < 60.0 { v } else { vec3(0.0, 0.0, 0.0) }
+    }
+    for i in std.mem.replace(mut g.new_maps, []) { g.renew_blocks(i) }
+    g.follow()
+    g.minds.retain { x => !x.over && !g_gone(g.gone, x.object) }
+    g.sweep()
+    g.recycle()
+}
+
+priv fn g_gone(gone: Vec<bool>, i: u64) -> bool { gone[i] }
+
+/// Gives scripts to all objects of the level; call once after `Game.new`.
+pub fn Game.wake_scripts(mut g: Game, l: Library) {
+    for s in l.scripts {
+        if s.error is .Some(e) {
+            let name = s.name.clone()
+            let line = e.line
+            let text = e.text.clone()
+            let code = s.shown_line(line)
+            g.write_log("$name, строка $line: $text$code", true)
+        }
+    }
+    for i in 0..g.scene.entities.len() {
+        if !g.gone[i] {
+            g.add_mind(l, i)
+            g.wake_clip(l, i)
+        }
+    }
+}
+
+pub fn Game.add_mind(mut g: Game, l: Library, i: u64) { for part in 0..g.scene.entities[i].more.len() + 1 { g.add_one_mind(l, i, part) } }
+
+/// Wakes one of the scripts that the editor gave to an object.
+pub fn Game.add_one_mind(mut g: Game, l: Library, i: u64, part: u64) {
+    let name = if part == 0 { g.scene.entities[i].script.clone() } else { g.scene.entities[i].more[part - 1].script.clone() }
+    if name.is_empty() { return }
+    let .Some(script) = l.find(name) else { return }
+    if !(l.scripts[script].error is .None) { return }
+    g.minds.push(Mind { object: i, script, file: l.scripts[script].name.clone(), part, slots: [], timers: [], touched: [] })
+    g.fill_mind(l, g.minds.len() - 1)
+}
+
+/// Gives a script its variables with the values from the file and from the editor.
+pub fn Game.fill_mind(mut g: Game, l: Library, m: u64) {
+    let i = g.minds[m].object
+    let script = g.minds[m].script
+    let f = Frame { locals: [], answer: .Null }
+    try {
+        for k in 0..l.scripts[script].fields.len() {
+            let name = l.scripts[script].fields[k].name.clone()
+            let kind = l.scripts[script].fields[k].kind.clone()
+            let loose = l.scripts[script].fields[k].loose
+            let slot = Slot { name, value: if loose { .Null } else { start_value(kind) }, kind: if loose { 0 } else { kind_code(kind) }, whole: kind == "int", fixed: l.scripts[script].fields[k].fixed }
+            let start = l.scripts[script].fields[k].start
+            if start != 0 { slot.value = fitted(slot, g.evaluate(l, m, mut f, Input.none(), start)?, f)? }
+            let shown = l.scripts[script].fields[k].shown
+            if shown && !loose && slot.value is .Null {
+                // The editor shows an empty list, so there is one.
+                if item_kind(kind) is .Some(of) { slot.value = g.keep(Pile { items: [], kind: kind_code(of), whole: of == "int", fixed: !kind.starts_with("List<") }) }
+            }
+            let given = ""
+            let has = false
+            let part = g.minds[m].part
+            for s in (if part == 0 || part > g.scene.entities[i].more.len() { g.scene.entities[i].settings } else { g.scene.entities[i].more[part - 1].settings }) {
+                if s.name == slot.name && shown {
+                    given = s.value.clone()
+                    has = true
+                }
+            }
+            if has {
+                if slot.value is .List(p) {
+                    if item_kind(kind) == .Some("GameObject") {
+                        let items: Vec<Value> = []
+                        for part in given.split(",") { if g.find_named(part.trim()) is .Some(o) { items.push(.Object(o)) } }
+                        g.piles[p].items = move items
+                    } else { g.list_from_text(given, p) }
+                } else if is_thing_kind(kind) {
+                    slot.value = if g.find_named(given) is .Some(o) { .Object(o) } else { .Null }
+                } else { slot.value = setting_value(given, slot.value) }
+            }
+            g.minds[m].slots.push(move slot)
+        }
+    } catch { ScriptError { line, text } => g.break_mind(l, m, line, text) }
+}
+
+/// Whether the editor can write a value of this type as a word.
+pub fn is_plain_kind(kind: str) -> bool { kind == "int" || kind == "float" || kind == "double" || kind == "string" || kind == "bool" }
+
+/// Whether a field of this type holds an object of the level.
+pub fn is_thing_kind(kind: str) -> bool {
+    kind != "Vector3" && kind != "Vector2" && kind != "Color" && kind != "List" && is_big(kind) && item_kind(kind) is .None
+}
+
+/// Text from the editor in the type of the field.
+priv fn setting_value(text: str, now: Value) -> Value {
+    match now {
+        .Number(n) => .Number((std.num.parse_f64(text) ?? n.to_f64()).to_f32())
+        .Flag(_) => .Flag(text == "true")
+        .Vector(_) => .Vector(numbers_in(text))
+        _ => .Text(text.clone())
+    }
+}
+
+pub fn Game.break_mind(mut g: Game, l: Library, m: u64, line: u64, text: str) {
+    let name = l.scripts[g.minds[m].script].name.clone()
+    g.write_log("$name, строка $line: $text${l.scripts[g.minds[m].script].shown_line(line)}", true)
+    g.minds[m].broken = true
+}
+
+pub fn Game.mind_frame(mut g: Game, l: Library, m: u64, input: Input, dt: f32) {
+    let i = g.minds[m].object
+    if g.minds[m].broken || g.minds[m].over || g.gone[i] || g.silent(i) { return }
+    if !g.minds[m].started {
+        g.minds[m].started = true
+        g.call_event(l, m, input, TOP_NAME, .None)
+        g.call_event(l, m, input, "Awake", .None)
+        g.call_event(l, m, input, "Start", .None)
+        // Copies and objects from scripts, not those that were there from the start.
+        if g.fates[i].born { g.call_event(l, m, input, "OnSpawn", .None) }
+    }
+    let due: Vec<(str, Option<u64>)> = []
+    for t in 0..g.minds[m].timers.len() {
+        g.minds[m].timers[t].left -= dt
+        if g.minds[m].timers[t].left <= 0.0 {
+            due.push((g.minds[m].timers[t].method.clone(), g.minds[m].timers[t].call))
+            g.minds[m].timers[t].left += g.minds[m].timers[t].every
+        }
+    }
+    let timers = std.mem.replace(mut g.minds[m].timers, [])
+    timers.retain { t => t.left > 0.0 || t.every > 0.0 }
+    g.minds[m].timers = move timers
+    for (name, what) in due {
+        if what is .Some(k) { g.call_timer(l, m, input, k) } else { g.call_event(l, m, input, name, .None) }
+    }
+    g.glide(l, m, input, dt)
+    g.feel(l, m, input)
+    g.feel_zones(l, m, input)
+    g.call_event(l, m, input, "Update", .None)
+    g.call_event(l, m, input, "FixedUpdate", .None)
+    g.call_event(l, m, input, "LateUpdate", .None)
+}
+
+/// Finds new and ended touches.
+pub fn Game.feel(mut g: Game, l: Library, m: u64, input: Input) {
+    let s = g.minds[m].script
+    let enter = !(l.scripts[s].method("OnCollisionEnter") is .None) || !(l.scripts[s].method("OnTriggerEnter") is .None) || !(l.scripts[s].method("OnCollisionEnter2D") is .None) || !(l.scripts[s].method("OnTriggerEnter2D") is .None)
+    let leave = !(l.scripts[s].method("OnCollisionExit") is .None) || !(l.scripts[s].method("OnTriggerExit") is .None) || !(l.scripts[s].method("OnCollisionExit2D") is .None) || !(l.scripts[s].method("OnTriggerExit2D") is .None)
+    let stay = !(l.scripts[s].method("OnCollisionStay") is .None) || !(l.scripts[s].method("OnTriggerStay") is .None) || !(l.scripts[s].method("OnCollisionStay2D") is .None) || !(l.scripts[s].method("OnTriggerStay2D") is .None)
+    if !enter && !leave && !stay { return }
+    let i = g.minds[m].object
+    if g.gone[i] { return }
+    let now: Vec<u64> = []
+    for near in g.world.near(g.world.colliders[i].position, g.world.colliders[i].radius() + 0.1) {
+        let k = near.to_u64()
+        if g.gone[k] || k == i || !g.scene.entities[k].zone.is_empty() || g.scene.entities[k].shape.is_device() || g.scene.entities[k].shape is .Tiles { continue }
+        if g.touch(i, k) {
+            let who = g.real(k)
+            if who != i && !now.contains(who) { now.push(who) }
+        }
+    }
+    let before = std.mem.replace(mut g.minds[m].touched, now.clone())
+    for k in now {
+        if stay {
+            g.call_event(l, m, input, "OnCollisionStay", .Some(k))
+            g.call_event(l, m, input, "OnTriggerStay", .Some(k))
+        }
+        if !before.contains(k) {
+            g.call_event(l, m, input, "OnCollisionEnter", .Some(k))
+            g.call_event(l, m, input, "OnTriggerEnter", .Some(k))
+        }
+    }
+    for k in before {
+        if !now.contains(k) && !g.gone[k] {
+            g.call_event(l, m, input, "OnCollisionExit", .Some(k))
+            g.call_event(l, m, input, "OnTriggerExit", .Some(k))
+        }
+    }
+}
+
+/// Calls a method when the script has it; an error stops the script.
+pub fn Game.call_event(mut g: Game, l: Library, m: u64, input: Input, name: str, with: Option<u64>) {
+    let i = g.minds[m].object
+    if g.minds[m].broken || g.minds[m].over || g.gone[i] || g.silent(i) { return }
+    let s = g.minds[m].script
+    let found = l.scripts[s].method(name)
+    // Unity has separate names for 2D.
+    if found is .None && name.starts_with("On") { found = l.scripts[s].method("${name}2D") }
+    let .Some(method) = found else { return }
+    let args: Vec<Value> = []
+    if with is .Some(k) { args.push(.Object(k)) }
+    g.call_found(l, m, input, method, move args)
+}
+
+/// Calls a method with any values when the script has it.
+pub fn Game.call_with(mut g: Game, l: Library, m: u64, input: Input, name: str, move args: Vec<Value>) {
+    if g.minds[m].broken || g.gone[g.minds[m].object] { return }
+    if l.scripts[g.minds[m].script].method(name) is .Some(method) { g.call_found(l, m, input, method, move args) }
+}
+
+pub fn Game.call_found(mut g: Game, l: Library, m: u64, input: Input, method: u64, move args: Vec<Value>) {
+    let f = Frame { locals: [], answer: .Null }
+    g.thinking = g.minds[m].object
+    try { let _ = g.call_method(l, m, mut f, input, method, move args)? } catch {
+        ScriptError { line, text } => g.break_mind(l, m, line, text)
+    }
+}
+
+pub fn Game.call_method(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, method: u64, move args: Vec<Value>) -> Value fails { ScriptError } {
+    let s = g.minds[m].script
+    if l.scripts[s].methods[method].js { return g.run_js(l, m, mut f, input, method, move args, [])? }
+    let count = l.scripts[s].methods[method].params.len()
+    let name = l.scripts[s].methods[method].name.clone()
+    if args.len() > count && count == 0 { args.clear() }
+    if args.is_empty() && count == 1 && (name == "Update" || name == "FixedUpdate" || name == "LateUpdate") { args.push(.Number(g.last_step)) }
+    // `void Go(int a, int b = 5)`
+    while args.len() < count && l.scripts[s].methods[method].defaults.len() == count {
+        let other = l.scripts[s].methods[method].defaults[args.len()]
+        if other == 0 { break }
+        args.push(g.evaluate(l, m, mut f, input, other)?)
+    }
+    if args.len() != count { fail wrong(f, "функции $name нужно значений: $count") }
+    if f.depth > 40 { fail wrong(f, "функция $name вызывает сама себя без конца") }
+    let locals: Vec<Slot> = []
+    let k: u64 = 0
+    for v in move args {
+        locals.push(Slot { name: l.scripts[s].methods[method].params[k].clone(), value: move v, kind: 0, whole: false })
+        k += 1
+    }
+    let outer = std.mem.replace(mut f.locals, move locals)
+    f.depth += 1
+    let line = f.line
+    let _ = g.execute(l, m, mut f, input, l.scripts[s].methods[method].body) catch {
+        ScriptError { line: there, text } => {
+            f.locals = move outer
+            fail ScriptError { line: there, text }
+        }
+    }
+    f.line = line
+    f.depth -= 1
+    f.locals = move outer
+    std.mem.replace(mut f.answer, .Null)
+}
+
+/// Puts the names a statement declares among the variables, still empty.
+priv fn announce(s: Script, at: u64, mut f: Frame) {
+    if s.nodes[at].op is .Declare && s.nodes[at].c >= 2 { f.locals.push(Slot { name: s.nodes[at].text.clone(), value: .Null, kind: 0, whole: false }) }
+    if s.nodes[at].op is .Many { for k in s.nodes[at].list { announce(s, k, mut f) } }
+}
+
+pub fn Game.execute(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, at: u64) -> Flow fails { ScriptError } {
+    let s = g.minds[m].script
+    f.steps += 1
+    f.line = l.scripts[s].nodes[at].line
+    if f.steps > MOST_STEPS { fail wrong(f, "цикл не заканчивается") }
+    let a = l.scripts[s].nodes[at].a
+    let b = l.scripts[s].nodes[at].b
+    let c = l.scripts[s].nodes[at].c
+    match l.scripts[s].nodes[at].op {
+        .Block => {
+            let base = f.locals.len()
+            if l.scripts[s].js {
+                for k in 0..l.scripts[s].nodes[at].list.len() { announce(l.scripts[s], l.scripts[s].nodes[at].list[k], mut f) }
+            }
+            for k in 0..l.scripts[s].nodes[at].list.len() {
+                let flow = g.execute(l, m, mut f, input, l.scripts[s].nodes[at].list[k])?
+                if !(flow is .Next) {
+                    f.locals.truncate(base)
+                    return flow
+                }
+            }
+            f.locals.truncate(base)
+            .Next
+        }
+        .If => {
+            if g.truth(l.scripts[s].tongue, g.evaluate(l, m, mut f, input, a)?) { return g.execute(l, m, mut f, input, b)? }
+            if c != 0 { return g.execute(l, m, mut f, input, c)? }
+            .Next
+        }
+        .While => {
+            while g.truth(l.scripts[s].tongue, g.evaluate(l, m, mut f, input, a)?) {
+                let flow = g.execute(l, m, mut f, input, b)?
+                if flow is .Break { break }
+                if flow is .Return { return flow }
+            }
+            .Next
+        }
+        .DoWhile => {
+            while true {
+                let flow = g.execute(l, m, mut f, input, b)?
+                if flow is .Break { break }
+                if flow is .Return { return flow }
+                if !g.truth(l.scripts[s].tongue, g.evaluate(l, m, mut f, input, a)?) { break }
+            }
+            .Next
+        }
+        .Each => {
+            let from = g.evaluate(l, m, mut f, input, a)?
+            f.line = l.scripts[s].nodes[at].line
+            let items = if l.scripts[s].nodes[at].number == 1.0 { g.keys_of(from, f)? } else { g.each_of(g.as_row(from, l.scripts[s].tongue), f)? }
+            let base = f.locals.len()
+            for v in move items {
+                f.steps += 1
+                if f.steps > MOST_STEPS { fail wrong(f, "цикл слишком длинный") }
+                f.locals.push(Slot { name: l.scripts[s].nodes[at].text.clone(), value: move v, kind: 0, whole: false })
+                let flow = g.execute(l, m, mut f, input, b)?
+                f.locals.truncate(base)
+                if flow is .Break { break }
+                if flow is .Return { return flow }
+            }
+            .Next
+        }
+        .Switch => {
+            let v = g.evaluate(l, m, mut f, input, a)?
+            let from: Option<u64> = .None
+            for k in 0..l.scripts[s].nodes[at].list.len() {
+                let one = l.scripts[s].nodes[at].list[k]
+                let value = l.scripts[s].nodes[one].a
+                if value == 0 { continue }
+                let w = g.evaluate(l, m, mut f, input, value)?
+                if g.same(v, w) {
+                    from = .Some(l.scripts[s].nodes[one].b)
+                    break
+                }
+            }
+            if from is .None {
+                for k in 0..l.scripts[s].nodes[at].list.len() {
+                    let one = l.scripts[s].nodes[at].list[k]
+                    if l.scripts[s].nodes[one].a == 0 { from = .Some(l.scripts[s].nodes[one].b) }
+                }
+            }
+            let .Some(first) = from else { return .Next }
+            let base = f.locals.len()
+            for k in first..l.scripts[s].nodes[b].list.len() {
+                let flow = g.execute(l, m, mut f, input, l.scripts[s].nodes[b].list[k])?
+                if flow is .Next { continue }
+                f.locals.truncate(base)
+                return if flow is .Break { .Next } else { flow }
+            }
+            f.locals.truncate(base)
+            .Next
+        }
+        .For => {
+            let base = f.locals.len()
+            let first = l.scripts[s].nodes[at].list[0]
+            if first != 0 { let _ = g.execute(l, m, mut f, input, first)? }
+            while a == 0 || g.truth(l.scripts[s].tongue, g.evaluate(l, m, mut f, input, a)?) {
+                let flow = g.execute(l, m, mut f, input, c)?
+                if flow is .Break { break }
+                if flow is .Return {
+                    f.locals.truncate(base)
+                    return flow
+                }
+                // Functions made in this round keep its `i`.
+                for k in base..f.locals.len() {
+                    if f.locals[k].value is .Box(q) { f.locals[k].value = g.boxed(g.piles[q].items[0].clone()) }
+                }
+                if b != 0 { let _ = g.execute(l, m, mut f, input, b)? } else { f.steps += 1 }
+                if f.steps > MOST_STEPS { fail wrong(f, "цикл не заканчивается") }
+            }
+            f.locals.truncate(base)
+            .Next
+        }
+        .Declare => {
+            let kind = l.scripts[s].nodes[at].number.to_u8()
+            let slot = Slot { name: l.scripts[s].nodes[at].text.clone(), value: .Null, kind, whole: l.scripts[s].nodes[at].whole, fixed: c % 2 == 1 }
+            if a != 0 {
+                slot.value = fitted(slot, g.evaluate(l, m, mut f, input, a)?, f)?
+            } else if kind == 3 {
+                slot.value = .Number(0.0)
+            } else if kind == 1 {
+                slot.value = .Flag(false)
+            }
+            if c >= 2 {
+                // Its name is there since the beginning of the block.
+                let k = f.locals.len()
+                while k > 0 {
+                    k -= 1
+                    if f.locals[k].name != slot.name { continue }
+                    f.locals[k].fixed = slot.fixed
+                    if f.locals[k].value is .Box(q) { g.piles[q].items[0] = std.mem.replace(mut slot.value, .Null) } else { f.locals[k].value = std.mem.replace(mut slot.value, .Null) }
+                    return .Next
+                }
+            }
+            f.locals.push(move slot)
+            .Next
+        }
+        .Return => {
+            f.answer = if a != 0 { g.evaluate(l, m, mut f, input, a)? } else { .Null }
+            .Return
+        }
+        .Break => .Break
+        .Continue => .Continue
+        .Set => {
+            let v = g.evaluate(l, m, mut f, input, b)?
+            g.assign(l, m, mut f, input, a, move v)?
+            .Next
+        }
+        .AddTo | .TakeFrom | .TimesTo | .DivideTo | .RestTo => {
+            let old = g.evaluate(l, m, mut f, input, a)?
+            let by = g.evaluate(l, m, mut f, input, b)?
+            let op: Op = match l.scripts[s].nodes[at].op {
+                .AddTo => .Add
+                .TakeFrom => .Subtract
+                .TimesTo => .Multiply
+                .RestTo => .Rest
+                _ => .Divide
+            }
+            let v = g.combine(op, move old, move by, f)?
+            g.assign(l, m, mut f, input, a, move v)?
+            .Next
+        }
+        .Keep => {
+            if g.evaluate(l, m, mut f, input, a)? is .Null {
+                let v = g.evaluate(l, m, mut f, input, b)?
+                g.assign(l, m, mut f, input, a, move v)?
+            }
+            .Next
+        }
+        .Many => {
+            for k in 0..l.scripts[s].nodes[at].list.len() { let _ = g.execute(l, m, mut f, input, l.scripts[s].nodes[at].list[k])? }
+            .Next
+        }
+        .Throw => {
+            let v = g.evaluate(l, m, mut f, input, a)?
+            f.line = l.scripts[s].nodes[at].line
+            let said = g.error_text(v)
+            g.thrown = .Some((said.clone(), move v))
+            fail wrong(f, said)
+        }
+        .Try => g.run_try(l, m, mut f, input, at)?
+        .Empty => .Next
+        _ => {
+            let _ = g.evaluate(l, m, mut f, input, at)?
+            .Next
+        }
+    }
+}
+
+pub fn Game.combine(g: Game, op: Op, move a: Value, move b: Value, f: Frame) -> Value fails { ScriptError } {
+    if op is .Add && (a is .Text(_) || b is .Text(_)) {
+        let x = g.text_of(a)
+        let y = g.text_of(b)
+        if x.len() + y.len() > 10_000 { fail wrong(f, "слишком длинный текст") }
+        return .Text("$x$y")
+    }
+    if a is .Vector(p) {
+        if b is .Vector(q) {
+            if op is .Add { return .Vector(p.add(q)) }
+            if op is .Subtract { return .Vector(p.sub(q)) }
+            fail wrong(f, "два Vector3 можно только сложить или вычесть")
+        }
+        let k = as_number(b, f)?
+        if op is .Multiply { return .Vector(p.scale(k)) }
+        if op is .Divide {
+            if k == 0.0 { fail wrong(f, "деление на ноль") }
+            return .Vector(p.scale(1.0 / k))
+        }
+        fail wrong(f, "Vector3 можно умножить или разделить на число")
+    }
+    if b is .Vector(q) {
+        if op is .Multiply { return .Vector(q.scale(as_number(a, f)?)) }
+    }
+    let x = as_number(a, f)?
+    let y = as_number(b, f)?
+    match op {
+        .Add => .Number(x + y)
+        .Subtract => .Number(x - y)
+        .Multiply => .Number(x * y)
+        _ => {
+            if y == 0.0 { fail wrong(f, "деление на ноль") }
+            if op is .Divide { .Number(x / y) } else { .Number(x - std.f32.trunc(x / y) * y) }
+        }
+    }
+}
+
+pub fn Game.same(g: Game, a: Value, b: Value) -> bool {
+    match a {
+        .Null => b is .Null || (b is .Object(i) && g.gone[i])
+        .Number(x) => b is .Number(y) && x == y
+        .Flag(x) => b is .Flag(y) && x == y
+        .Text(x) => b is .Text(y) && x == y
+        .Vector(x) => b is .Vector(y) && x.sub(y).length() < 0.00001
+        .Object(x) => if b is .Null { g.gone[x] } else { b is .Object(y) && x == y }
+        .List(x) => b is .List(y) && x == y
+        .Func(x) => b is .Func(y) && x == y
+        .Box(x) => g.same(g.piles[x].items[0], b)
+    }
+}
+
+/// `"2"` and `2`, for `==` of JavaScript.
+priv fn loosely(a: Value, b: Value) -> bool {
+    if a is .Number(n) && b is .Text(t) {
+        if t.trim().is_empty() { return n == 0.0 }
+        return (try std.num.parse_f64(t.trim())) is .Ok(v) && v.to_f32() == n
+    }
+    if a is .Text(_) && b is .Number(_) { return loosely(b, a) }
+    false
+}
+
+pub fn Game.evaluate(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, at: u64) -> Value fails { ScriptError } {
+    let s = g.minds[m].script
+    f.steps += 1
+    f.line = l.scripts[s].nodes[at].line
+    if f.steps > MOST_STEPS { fail wrong(f, "цикл не заканчивается") }
+    let a = l.scripts[s].nodes[at].a
+    let b = l.scripts[s].nodes[at].b
+    let op = l.scripts[s].nodes[at].op
+    match op {
+        .Number => .Number(l.scripts[s].nodes[at].number)
+        .Text => .Text(l.scripts[s].nodes[at].text.clone())
+        .True => .Flag(true)
+        .False => .Flag(false)
+        .Null | .Empty => .Null
+        .Name => g.read_name(l, m, f, l.scripts[s].nodes[at].text)?
+        .Member => {
+            if l.scripts[s].nodes[a].op is .Name {
+                let owner = l.scripts[s].nodes[a].text.clone()
+                if owner == "Math" { if g.read_static("Mathf", l.scripts[s].nodes[at].text, input, f)? is .Some(v) { return v } }
+                for c in l.scripts[s].enums {
+                    if c.name != owner { continue }
+                    let item = l.scripts[s].nodes[at].text.clone()
+                    if !c.items.contains(item) { fail wrong(f, "в enum $owner нет $item") }
+                    return .Text(item)
+                }
+                if g.read_static(owner, l.scripts[s].nodes[at].text, input, f)? is .Some(v) { return v }
+            }
+            let of = g.evaluate(l, m, mut f, input, a)?
+            f.line = l.scripts[s].nodes[at].line
+            if of is .Null && l.scripts[s].nodes[at].whole { return .Null }
+            if of is .List(i) {
+                if l.scripts[s].tongue is .Lua && !g.piles[i].map { return .Null }
+                if g.read_part_of(l, m, mut f, input, i, l.scripts[s].nodes[at].text)? is .Some(v) { return v }
+            }
+            if l.scripts[s].tongue.turned() || (l.scripts[s].tongue.typed() && of is .List(_)) { if g.turned_member(l, l.scripts[s].tongue, mut f, input, of, l.scripts[s].nodes[at].text)? is .Some(v) { return v } }
+            if !(of is .Object(_) | .List(_) | .Vector(_)) { g.explain(l.scripts[s], a, l.scripts[s].nodes[at].text, of, f)? }
+            g.read_member(of, l.scripts[s].nodes[at].text, f)?
+        }
+        .Call if l.scripts[s].tongue is .Lua => {
+            let v = g.call(l, m, mut f, input, at)?
+            if l.scripts[s].nodes[at].c != 1 { if v is .List(i) { if g.piles[i].named && !g.piles[i].map { return if g.piles[i].items.is_empty() { .Null } else { g.piles[i].items[0].clone() } } } }
+            v
+        }
+        .Call => g.call(l, m, mut f, input, at)?
+        .NewVector => {
+            let n: [f32; 3] = [0.0, 0.0, 0.0]
+            let count = l.scripts[s].nodes[at].list.len()
+            if count != 0 && count != 2 && count != 3 && !(count == 4 && l.scripts[s].nodes[at].text == "Color") { fail wrong(f, "в Vector3 нужны три числа") }
+            for k in 0..std.num.min(count, 3) { n[k] = as_number(g.evaluate(l, m, mut f, input, l.scripts[s].nodes[at].list[k])?, f)? }
+            .Vector(vec3(n[0], n[1], n[2]))
+        }
+        .Not => .Flag(!g.truth(l.scripts[s].tongue, g.evaluate(l, m, mut f, input, a)?))
+        .Index => {
+            let of = g.evaluate(l, m, mut f, input, a)?
+            if of is .Null && l.scripts[s].nodes[at].whole { return .Null }
+            if of is .Text(_) && l.scripts[s].tongue is .Pascal {
+                // Letters of Pascal begin with one.
+                return g.read_index(of, [as_number(g.evaluate(l, m, mut f, input, l.scripts[s].nodes[at].list[0])?, f)? - 1.0], f)?
+            }
+            if of is .List(i) {
+                if l.scripts[s].tongue is .Ruby && !g.piles[i].map {
+                    // `list[-1]` is the last one.
+                    let k = as_number(g.evaluate(l, m, mut f, input, l.scripts[s].nodes[at].list[0])?, f)?
+                    return g.read_index(of, [if k < 0.0 { k + g.piles[i].items.len().to_f32() } else { k }], f)?
+                }
+                if g.piles[i].map {
+                    let key = g.text_of(g.evaluate(l, m, mut f, input, l.scripts[s].nodes[at].list[0])?)
+                    if g.map_value(i, key) is .Some(v) { return v }
+                    if g.piles[i].other.is_empty() { return .Null }
+                    // A list as the answer is new for every name.
+                    if g.piles[i].other[0] is .List(q) {
+                        let fresh = g.loose_list(g.piles[q].items.clone(), false)
+                        if g.piles[q].map { return .Null }
+                        g.set_map(i, key, fresh.clone(), f)?
+                        return fresh
+                    }
+                    return g.piles[i].other[0].clone()
+                }
+            }
+            let places: Vec<f32> = []
+            for k in 0..l.scripts[s].nodes[at].list.len() { places.push(as_number(g.evaluate(l, m, mut f, input, l.scripts[s].nodes[at].list[k])?, f)?) }
+            f.line = l.scripts[s].nodes[at].line
+            g.read_index(of, places, f)?
+        }
+        .Bump => {
+            let old = as_number(g.evaluate(l, m, mut f, input, a)?, f)?
+            let now = old + l.scripts[s].nodes[at].number
+            g.assign(l, m, mut f, input, a, .Number(now))?
+            .Number(if l.scripts[s].nodes[at].whole { now } else { old })
+        }
+        .MakeList if l.scripts[s].js => {
+            let items = g.values(l, m, mut f, input, at)?
+            g.keep(Pile { items: move items, kind: 0, whole: false, fixed: false, loose: true })
+        }
+        .MakeList => {
+            let kind = l.scripts[s].nodes[at].text.clone()
+            let items: Vec<Value> = []
+            let table = l.scripts[s].nodes[at].number == 2.0
+            let wide: u64 = 0
+            if a != 0 {
+                let from = g.evaluate(l, m, mut f, input, a)?
+                // `new List<int>(10)` only reserves room.
+                if from is .List(_) { items = g.each_of(from, f)? }
+            }
+            for k in 0..l.scripts[s].nodes[at].list.len() {
+                let v = g.evaluate(l, m, mut f, input, l.scripts[s].nodes[at].list[k])?
+                if table && v is .List(row) {
+                    if wide != 0 && wide != g.piles[row].items.len() { fail wrong(f, "в таблице все строки должны быть одной длины") }
+                    wide = g.piles[row].items.len()
+                    for x in g.piles[row].items { items.push(x.clone()) }
+                } else { items.push(fit(kind_code(kind), kind == "int", "список", move v, f)?) }
+            }
+            g.keep(Pile { items: move items, kind: kind_code(kind), whole: kind == "int", fixed: l.scripts[s].nodes[at].whole, wide })
+        }
+        .MakeArray => {
+            let kind = l.scripts[s].nodes[at].text.clone()
+            let count: u64 = 1
+            let wide: u64 = 0
+            for k in 0..l.scripts[s].nodes[at].list.len() {
+                let n = std.f32.trunc(as_number(g.evaluate(l, m, mut f, input, l.scripts[s].nodes[at].list[k])?, f)?)
+                if n < 0.0 || n * count.to_f32() > MOST_ITEMS.to_f32() { fail wrong(f, "массив такого размера не создать") }
+                count *= n.to_u64()
+                if k == 1 { wide = n.to_u64() }
+            }
+            f.steps += count / 10
+            let start = if a != 0 { g.evaluate(l, m, mut f, input, a)? } else { start_value(kind) }
+            let items: Vec<Value> = []
+            // Things of a class are not one and the same.
+            let apart = a != 0 && l.scripts[s].nodes[a].op is .Build
+            for k in 0..count { items.push(if apart && k > 0 { g.evaluate(l, m, mut f, input, a)? } else { start.clone() }) }
+            g.keep(Pile { items: move items, kind: kind_code(kind), whole: kind == "int", fixed: true, wide })
+        }
+        .Whole => {
+            let v = g.evaluate(l, m, mut f, input, a)?
+            if v is .Text(t) {
+                // The number of a value of an enum.
+                for c in l.scripts[s].enums {
+                    for k in 0..c.items.len() { if c.items[k] == t { return .Number(k.to_f32()) } }
+                }
+            }
+            .Number(std.f32.trunc(as_number(v, f)?))
+        }
+        .Minus => {
+            let v = g.evaluate(l, m, mut f, input, a)?
+            if v is .Vector(p) { .Vector(p.scale(-1.0)) } else { .Number(-as_number(v, f)?) }
+        }
+        .And => {
+            let v = g.evaluate(l, m, mut f, input, a)?
+            if g.truth(l.scripts[s].tongue, v) { g.evaluate(l, m, mut f, input, b)? } else { v }
+        }
+        .Or => {
+            let v = g.evaluate(l, m, mut f, input, a)?
+            if g.truth(l.scripts[s].tongue, v) { v } else { g.evaluate(l, m, mut f, input, b)? }
+        }
+        .Helper => g.helper(l, m, mut f, input, at)?
+        .Function | .MakeObject | .Coalesce | .Plus | .TypeOf | .Delete | .In => g.evaluate_js(l, m, mut f, input, at)?
+        .Build => {
+            let given = g.values(l, m, mut f, input, at)?
+            f.line = l.scripts[s].nodes[at].line
+            g.build(l, m, mut f, input, l.scripts[s].nodes[at].text, given)?
+        }
+        .Super => g.call_super(l, m, mut f, input, at)?
+        .Do => {
+            let base = f.locals.len()
+            let was = std.mem.replace(mut f.answer, .Null)
+            let _ = g.execute(l, m, mut f, input, a)?
+            f.locals.truncate(base)
+            std.mem.replace(mut f.answer, move was)
+        }
+        .Is => .Flag(g.is_of(l, g.evaluate(l, m, mut f, input, a)?, l.scripts[s].nodes[at].text))
+        .Set | .AddTo | .TakeFrom | .TimesTo | .DivideTo | .RestTo | .Keep => {
+            let _ = g.execute(l, m, mut f, input, at)?
+            g.evaluate(l, m, mut f, input, a)?
+        }
+        .Choose => {
+            if g.truth(l.scripts[s].tongue, g.evaluate(l, m, mut f, input, a)?) { return g.evaluate(l, m, mut f, input, b)? }
+            g.evaluate(l, m, mut f, input, l.scripts[s].nodes[at].c)?
+        }
+        _ => {
+            let x = g.evaluate(l, m, mut f, input, a)?
+            let y = g.evaluate(l, m, mut f, input, b)?
+            f.line = l.scripts[s].nodes[at].line
+            match op {
+                .Equal => .Flag(g.same(x, y) || (l.scripts[s].nodes[at].whole && loosely(x, y)))
+                .NotEqual => .Flag(!g.same(x, y) && !(l.scripts[s].nodes[at].whole && loosely(x, y)))
+                .Less => .Flag(g.before(x, y, f)?)
+                .LessEqual => .Flag(!g.before(y, x, f)?)
+                .Greater => .Flag(g.before(y, x, f)?)
+                .GreaterEqual => .Flag(!g.before(x, y, f)?)
+                .Power => .Number(std.f32.pow(as_number(x, f)?, as_number(y, f)?))
+                .Add if x is .List(_) && y is .List(_) && !(l.scripts[s].tongue is .JavaScript | .TypeScript) => {
+                    let out = g.all_of(x, f)?
+                    for v in g.all_of(y, f)? { out.push(v.clone()) }
+                    if out.len() > MOST_ITEMS { fail wrong(f, "список слишком длинный") }
+                    g.loose_list(move out, false)
+                }
+                // `7 / 2` of whole numbers is 3 there.
+                .Divide if l.scripts[s].tongue.typed() && x is .Number(_) && y is .Number(_) && g.is_whole(l, m, f, a) && g.is_whole(l, m, f, b) => {
+                    let v = g.combine(op, move x, move y, f)?
+                    if v is .Number(n) { .Number(std.f32.trunc(n)) } else { v }
+                }
+                .Add | .Subtract | .Multiply | .Divide | .Rest => g.combine(op, move x, move y, f)?
+                _ => fail wrong(f, "здесь нужно значение")
+            }
+        }
+    }
+}
+
+pub fn Game.read_name(mut g: Game, l: Library, m: u64, f: Frame, name: str) -> Value fails { ScriptError } {
+    let k = f.locals.len()
+    while k > 0 {
+        k -= 1
+        if f.locals[k].name == name {
+            if f.locals[k].value is .Box(q) { return g.piles[q].items[0].clone() }
+            return f.locals[k].value.clone()
+        }
+    }
+    for v in g.minds[m].slots {
+        if v.name == name { return v.value.clone() }
+    }
+    let i = g.minds[m].object
+    if name == "transform" || name == "gameObject" || name == "this" || name == "rigidbody" { return .Object(i) }
+    if name == "name" || name == "tag" || name == "position" || name == "color" { return g.read_member(.Object(i), name, f)? }
+    if name == "Infinity" { return .Number(1_000_000_000.0) }
+    // The name of a function without ( ) is the function itself.
+    if l.scripts[g.minds[m].script].method(name) is .Some(code) { return g.function_value(m, code, [], []) }
+    // The name of another script is the object that has it.
+    if g.script_here(l, name, f)? is .Some(v) { return v }
+    fail wrong(f, "неизвестное имя $name${g.lost_name(l, m, f, name)}")
+}
+
+/// `Time.deltaTime`, `Vector3.up` and other names that belong to no object.
+pub fn Game.read_static(mut g: Game, owner: str, name: str, input: Input, f: Frame) -> Option<Value> fails { ScriptError } {
+    let known = true
+    if owner == "Vector3" || owner == "Vector2" {
+        if name == "zero" { return .Some(.Vector(vec3(0.0, 0.0, 0.0))) }
+        if name == "one" { return .Some(.Vector(vec3(1.0, 1.0, 1.0))) }
+        if name == "up" { return .Some(.Vector(vec3(0.0, 1.0, 0.0))) }
+        if name == "down" { return .Some(.Vector(vec3(0.0, -1.0, 0.0))) }
+        if name == "right" { return .Some(.Vector(vec3(1.0, 0.0, 0.0))) }
+        if name == "left" { return .Some(.Vector(vec3(-1.0, 0.0, 0.0))) }
+        // The engine looks along -Z, like OpenGL.
+        if name == "forward" { return .Some(.Vector(vec3(0.0, 0.0, -1.0))) }
+        if name == "back" { return .Some(.Vector(vec3(0.0, 0.0, 1.0))) }
+    } else if owner == "Color" {
+        if name == "red" { return .Some(.Vector(vec3(0.95, 0.20, 0.20))) }
+        if name == "green" { return .Some(.Vector(vec3(0.25, 0.85, 0.30))) }
+        if name == "blue" { return .Some(.Vector(vec3(0.25, 0.45, 0.95))) }
+        if name == "yellow" { return .Some(.Vector(vec3(1.0, 0.88, 0.25))) }
+        if name == "white" { return .Some(.Vector(vec3(1.0, 1.0, 1.0))) }
+        if name == "gray" || name == "grey" { return .Some(.Vector(vec3(0.5, 0.5, 0.5))) }
+        if name == "orange" { return .Some(.Vector(vec3(1.0, 0.55, 0.15))) }
+        if name == "purple" || name == "magenta" { return .Some(.Vector(vec3(0.65, 0.30, 0.90))) }
+        if name == "cyan" { return .Some(.Vector(vec3(0.25, 0.85, 0.95))) }
+        if name == "black" { return .Some(.Vector(vec3(0.05, 0.05, 0.05))) }
+    } else if owner == "Time" {
+        if name == "deltaTime" || name == "fixedDeltaTime" { return .Some(.Number(g.last_step)) }
+        if name == "time" { return .Some(.Number(g.time)) }
+        if name == "timeScale" { return .Some(.Number(g.speed)) }
+        if name == "frameCount" { return .Some(.Number(g.handy.frame)) }
+        if name == "unscaledDeltaTime" { return .Some(.Number(g.handy.real_step)) }
+        if name == "unscaledTime" || name == "realtimeSinceStartup" { return .Some(.Number(g.handy.real_time)) }
+    } else if owner == "Application" {
+        if name == "isSteamDeck" { return .Some(.Flag(g.on_deck)) }
+    } else if owner == "Cursor" {
+        if name == "visible" { return .Some(.Flag(!g.captures())) }
+        if name == "lockState" { return .Some(.Text(if g.captures() { "locked" } else { "none" })) }
+    } else if owner == "CursorLockMode" {
+        return .Some(.Text(if name == "None" { "none" } else { "locked" }))
+    } else if owner == "Mathf" {
+        if name == "PI" { return .Some(.Number(std.f32.PI)) }
+        if name == "Infinity" { return .Some(.Number(1_000_000_000.0)) }
+        if name == "Deg2Rad" { return .Some(.Number(std.f32.PI / 180.0)) }
+        if name == "Rad2Deg" { return .Some(.Number(180.0 / std.f32.PI)) }
+    } else if owner == "Random" {
+        if name == "value" { return .Some(.Number(g.dice())) }
+        if name == "insideUnitCircle" { return .Some(.Vector(g.any_way(true))) }
+        if name == "insideUnitSphere" { return .Some(.Vector(g.any_way(false))) }
+        if name == "onUnitSphere" { return .Some(.Vector(g.any_way(false).normalized())) }
+    } else if owner == "PrimitiveType" {
+        return .Some(.Text(name.clone()))
+    } else if owner == "KeyCode" {
+        return .Some(.Text(key_name(name)))
+    } else if owner == "Input" {
+        if name == "mousePosition" { return .Some(.Vector(vec3(input.point_x, input.point_y, 0.0))) }
+        if name == "gamepad" { return .Some(.Flag(input.pad)) }
+        if name == "device" { return .Some(.Text(HAND_WORDS[g.hand_of(g.thinking).number()])) }
+        if name == "mouseWheel" { return .Some(.Number(input.wheel)) }
+        if name == "mouseScrollDelta" { return .Some(.Vector(vec3(0.0, input.wheel, 0.0))) }
+        if name == "anyKeyDown" { return .Some(.Flag(!input.hit.is_empty())) }
+    } else if owner == "Camera" {
+        if name == "main" { return .Some(if g.camera_for(g.thinking) is .Some(i) { .Object(i) } else { .Null }) }
+    } else if owner == "Screen" {
+        if name == "width" { return .Some(.Number(input.width)) }
+        if name == "height" { return .Some(.Number(input.height)) }
+    } else if owner == "Settings" {
+        if g.options.read(name) is .Some(v) { return .Some(v) }
+    } else if owner == "Network" {
+        if g.read_network(name) is .Some(v) { return .Some(v) }
+    } else if owner == "World" {
+        if name == "gravity" { return .Some(.Number(g.world.gravity)) }
+        if g.scene.read_world(name) is .Some(v) { return .Some(v) }
+    } else if owner == "Dialog" {
+        if g.read_dialog(name) is .Some(v) { return .Some(v) }
+    } else if owner == "Cutscene" {
+        if g.read_cutscene(name) is .Some(v) { return .Some(v) }
+    } else if owner == "Lang" {
+        if g.read_lang(name) is .Some(v) { return .Some(v) }
+    } else if owner == "Game" {
+        if name == "scene" { return .Some(.Text(g.name.clone())) }
+    } else {
+        known = false
+    }
+    if known { fail wrong(f, "у $owner нет $name${hinted(name, names_of(owner))}") }
+    .None
+}
+
+/// From 0 to 1.
+pub fn Game.dice(mut g: Game) -> f32 {
+    let x = g.random
+    x = x ^ ((x & 0x7FFFF) << 13)
+    x = x ^ (x >> 17)
+    x = x ^ ((x & 0x7FF_FFFF) << 5)
+    g.random = x
+    (x >> 8).to_f32() / 16_777_216.0
+}
+
+/// Degrees around x, y and z of an object as it is now.
+pub fn angles(axes: [Vec3; 3]) -> Vec3 {
+    let k = 180.0 / std.f32.PI
+    let z = axes[2]
+    let x = std.f32.asin(std.f32.clamp(-z.y, -1.0, 1.0))
+    if std.f32.abs(z.y) > 0.9999 { return vec3(x * k, std.f32.atan2(-axes[0].z, axes[0].x) * k, 0.0) }
+    vec3(x * k, std.f32.atan2(z.x, z.z) * k, std.f32.atan2(axes[0].y, axes[1].y) * k)
+}
+
+priv fn turn_matrix(degrees: Vec3) -> Mat4 {
+    Mat4.rotation_y(radians(degrees.y)).mul(Mat4.rotation_x(radians(degrees.x))).mul(Mat4.rotation_z(radians(degrees.z)))
+}
+
+pub fn Game.set_turn(mut g: Game, i: u64, degrees: Vec3) {
+    let o = turn_matrix(degrees)
+    g.world.colliders[i].axes = [o.axis(0), o.axis(1), o.axis(2)]
+}
+
+pub fn Game.read_member(g: Game, of: Value, name: str, f: Frame) -> Value fails { ScriptError } {
+    match of {
+        .Vector(p) => {
+            if name == "x" || name == "r" { return .Number(p.x) }
+            if name == "y" || name == "g" { return .Number(p.y) }
+            if name == "z" || name == "b" { return .Number(p.z) }
+            if name == "magnitude" { return .Number(p.length()) }
+            if name == "normalized" { return .Vector(p.normalized()) }
+            fail wrong(f, "у Vector3 нет $name${hinted(name, names_of("vector"))}")
+        }
+        .Text(t) => {
+            if name == "Length" || name == "length" { return .Number(text_length(t).to_f32()) }
+            fail wrong(f, "у текста нет $name")
+        }
+        .Object(i) => {
+            if name == "transform" || name == "gameObject" || name == "rigidbody" || name == "collider" || name == "material" { return .Object(i) }
+            if name == "name" { return .Text(g.object_name(i)) }
+            if name == "activeSelf" { return .Flag(!g.gone[i]) }
+            if name == "tag" { return .Text(tag_of(g.scene.entities[i])) }
+            if name == "position" { return .Vector(g.world.colliders[i].position) }
+            if name == "localPosition" { return .Vector(g.local_position(i)) }
+            if name == "localEulerAngles" || name == "localRotation" { return .Vector(g.local_angles(i)) }
+            if name == "parent" { return if g.scene.entities[i].parent_index() is .Some(p) { .Object(p) } else { .Null } }
+            if name == "isOwner" || name == "isMine" { return .Flag(!g.foreign(i)) }
+            if name == "ownerId" { return .Number(g.owner_of(i).to_f32()) }
+            if name == "childCount" { return .Number(g.children(i).len().to_f32()) }
+            if name == "eulerAngles" || name == "rotation" { return .Vector(angles(g.world.colliders[i].axes)) }
+            if name == "localScale" { return .Vector(g.sizes[i]) }
+            if name == "forward" { return .Vector(g.world.colliders[i].axes[2].scale(-1.0)) }
+            if name == "right" { return .Vector(g.world.colliders[i].axes[0]) }
+            if name == "up" { return .Vector(g.world.colliders[i].axes[1]) }
+            if name == "color" { return .Vector(g.scene.entities[i].color) }
+            if name == "height" { return .Number((g.world.colliders[i].look ?? g.world.colliders[i].half).y * 2.0) }
+            if name == "body" { return .Text(match g.scene.entities[i].body { .Static => "Static", .Dynamic => "Dynamic", .Walker => "Walker", .Ghost => "Ghost" }) }
+            if g.legs_of(i) is .Some(k) {
+                if name == "velocity" { return .Vector(g.legs[k].body.velocity) }
+                if name == "isGrounded" { return .Flag(g.legs[k].body.grounded) }
+            }
+            if name == "isGrounded" { return .Flag(false) }
+            if name == "velocity" { return .Vector(g.world.speed_of(i) ?? g.drift[i]) }
+            // Fields of the object's own scripts come before the settings of the engine.
+            if g.field_of(i, name) is .Some((x, k)) { return g.minds[x].slots[k].value.clone() }
+            if name == "animation" || name == "animator" { return .Object(i) }
+            if name == "currentAnimation" { return .Text(if g.act_of(i) is .Some(k) { g.acts[k].clip.clone() } else { "" }) }
+            if name == "isPlaying" { return .Flag(if g.act_of(i) is .Some(k) { !g.acts[k].done } else { false }) }
+            if name == "animationTime" { return .Number(if g.act_of(i) is .Some(k) { g.acts[k].time } else { 0.0 }) }
+            if name == "animationSpeed" { return .Number(if g.act_of(i) is .Some(k) { g.acts[k].speed } else { 1.0 }) }
+            if g.scene.entities[i].read_part(name) is .Some(v) { return v }
+            let all = g.field_names(i)
+            for n in names_of("object") { all.push(n.clone()) }
+            fail wrong(f, "у объекта «${g.object_name(i)}» нет $name${hinted(name, all)}")
+        }
+        .List(i) => {
+            if g.piles[i].map { return g.map_value(i, name) ?? .Null }
+            if name == "Length" || name == "Count" || name == "length" { return .Number(g.piles[i].items.len().to_f32()) }
+            fail wrong(f, "у списка нет $name")
+        }
+        .Null => fail wrong(f, "перед .$name ничего нет (null)")
+        _ => fail wrong(f, "здесь нельзя написать .$name")
+    }
+}
+
+/// The settings of pictures, lights, cameras, sounds and texts.
+priv fn Entity.read_part(e: Entity, name: str) -> Option<Value> {
+    if name == "color" { return .Some(.Vector(e.color)) }
+    if name == "enabled" || name == "visible" { return .Some(.Flag(e.visible)) }
+    if name == "intensity" || name == "volume" { return .Some(.Number(e.power)) }
+    if name == "range" { return .Some(.Number(e.range)) }
+    if name == "castShadows" { return .Some(.Flag(if e.shape.is_device() { !(e.casts is .Off) } else { !(e.shade is .None) })) }
+    if name == "receiveShadows" { return .Some(.Flag(e.shaded)) }
+    if name == "shadowOnly" { return .Some(.Flag(e.shade is .Only)) }
+    if name == "shadowSoftness" { return .Some(.Number(e.shadow_soft)) }
+    if name == "fieldOfView" || name == "spotAngle" { return .Some(.Number(e.angle)) }
+    if name == "orthographicSize" { return .Some(.Number(e.zoom * 0.5)) }
+    if name == "text" { return .Some(.Text(e.text.clone())) }
+    if name == "sprite" { return .Some(.Text(e.texture.clone())) }
+    if name == "sortingOrder" { return .Some(.Number(e.order.to_f32())) }
+    if name == "flipX" { return .Some(.Flag(e.flip)) }
+    if name == "frame" { return .Some(.Number(e.frame.to_f32())) }
+    if name == "speed" { return .Some(.Number(e.speed)) }
+    if name == "shine" { return .Some(.Number(e.shine)) }
+    if name == "metal" { return .Some(.Number(e.metal)) }
+    if name == "bump" { return .Some(.Number(e.bump)) }
+    if name == "trail" { return .Some(.Number(e.trail)) }
+    if name == "trailWidth" { return .Some(.Number(e.trail_width)) }
+    if name == "trailColor" { return .Some(.Vector(e.trail_color)) }
+    if name == "effect" { return .Some(.Text(e.effect.clone())) }
+    if name == "glow" { return .Some(.Number(e.light)) }
+    if name == "shader" { return .Some(.Text(e.shader.clone())) }
+    .None
+}
+
+/// Changes one of these settings; answers whether there is one of this name.
+pub fn Entity.write_part(mut e: Entity, name: str, v: Value, f: Frame) -> bool fails { ScriptError } {
+    if name == "color" { e.color = finite(as_vector(v, f)?, f)? } else if name == "enabled" || name == "visible" {
+        e.visible = as_flag(v, f)?
+    } else if name == "intensity" || name == "volume" {
+        e.power = std.f32.clamp(as_number(v, f)?, 0.0, 10_000.0)
+    } else if name == "castShadows" {
+        let on = as_flag(v, f)?
+        e.casts = if on { .On } else { .Off }
+        e.shade = if on { .Usual } else { .None }
+    } else if name == "receiveShadows" {
+        e.shaded = as_flag(v, f)?
+    } else if name == "shadowOnly" {
+        e.shade = if as_flag(v, f)? { .Only } else { .Usual }
+    } else if name == "shadowSoftness" {
+        e.shadow_soft = std.f32.clamp(as_number(v, f)?, 0.0, 7.5)
+    } else if name == "range" {
+        e.range = std.f32.clamp(as_number(v, f)?, 0.0, 10_000.0)
+    } else if name == "fieldOfView" || name == "spotAngle" {
+        e.angle = std.f32.clamp(as_number(v, f)?, 1.0, 179.0)
+    } else if name == "orthographicSize" {
+        e.zoom = std.f32.clamp(as_number(v, f)? * 2.0, 0.5, 1000.0)
+    } else if name == "text" {
+        e.text = as_text(v, f)?
+    } else if name == "sprite" {
+        e.texture = as_text(v, f)?
+    } else if name == "sortingOrder" {
+        e.order = std.f32.clamp(as_number(v, f)?, -10_000.0, 10_000.0).to_i32()
+    } else if name == "flipX" {
+        e.flip = as_flag(v, f)?
+    } else if name == "frame" {
+        e.frame = std.f32.clamp(as_number(v, f)?, 0.0, 10_000.0).to_i32()
+    } else if name == "shine" {
+        e.shine = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+    } else if name == "metal" {
+        e.metal = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+    } else if name == "effect" {
+        e.effect = as_text(v, f)?
+    } else if name == "trail" {
+        e.trail = std.f32.clamp(as_number(v, f)?, 0.0, 30.0)
+    } else if name == "trailWidth" {
+        e.trail_width = std.f32.clamp(as_number(v, f)?, 0.0, 100.0)
+    } else if name == "trailColor" {
+        e.trail_color = finite(as_vector(v, f)?, f)?
+    } else if name == "bump" {
+        e.bump = std.f32.clamp(as_number(v, f)?, 0.0, 10.0)
+    } else if name == "glow" {
+        e.light = std.f32.clamp(as_number(v, f)?, 0.0, 1000.0)
+    } else if name == "shader" {
+        e.shader = as_text(v, f)?
+    } else if name == "speed" {
+        e.speed = std.f32.clamp(as_number(v, f)?, 0.0, 100.0)
+    } else {
+        return false
+    }
+    true
+}
+
+priv fn tag_of(e: Entity) -> str { if e.tag.is_empty() { "Untagged" } else { e.tag.clone() } }
+
+/// Gives an object another name or tag.
+pub fn Game.call_it(mut g: Game, i: u64, what: str, v: Value, f: Frame) fails { ScriptError } {
+    let text = as_text(v, f)?
+    if what == "name" { g.scene.entities[i].name = move text } else { g.scene.entities[i].tag = if text == "Untagged" { "" } else { move text } }
+}
+
+/// A field in one of the scripts of an object: the running script and the field.
+pub fn Game.field_of(g: Game, i: u64, name: str) -> Option<(u64, u64)> {
+    for m in 0..g.minds.len() {
+        if g.minds[m].object != i || g.minds[m].over { continue }
+        for k in 0..g.minds[m].slots.len() {
+            if g.minds[m].slots[k].name == name { return .Some((m, k)) }
+        }
+    }
+    .None
+}
+
+pub fn Game.assign(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, target: u64, move v: Value) fails { ScriptError } {
+    let s = g.minds[m].script
+    let name = l.scripts[s].nodes[target].text.clone()
+    if l.scripts[s].nodes[target].op is .Name {
+        let k = f.locals.len()
+        while k > 0 {
+            k -= 1
+            if f.locals[k].name == name {
+                if f.locals[k].fixed && !f.part { fail wrong(f, "$name объявлена через const, её нельзя менять: нужно let") }
+                if f.locals[k].value is .Box(q) {
+                    g.piles[q].items[0] = move v
+                    return
+                }
+                f.locals[k].value = fitted(f.locals[k], move v, f)?
+                return
+            }
+        }
+        for k2 in 0..g.minds[m].slots.len() {
+            if g.minds[m].slots[k2].name == name {
+                if g.minds[m].slots[k2].fixed && !f.part { fail wrong(f, "$name объявлена через const, её нельзя менять: нужно let") }
+                g.minds[m].slots[k2].value = fitted(g.minds[m].slots[k2], move v, f)?
+                return
+            }
+        }
+        if name == "name" || name == "tag" || name == "position" || name == "color" {
+            let own = g.minds[m].object
+            if name == "name" || name == "tag" { g.call_it(own, name, v, f)? } else { g.write_object(own, name, move v, f)? }
+            return
+        }
+        fail wrong(f, if l.scripts[s].js { "неизвестное имя $name (сначала объяви: let $name = 0;)${g.lost_name(l, m, f, name)}" } else { "неизвестное имя $name (сначала объяви: float $name = 0;)" })
+    }
+    let owner = l.scripts[s].nodes[target].a
+    if l.scripts[s].nodes[target].op is .Index {
+        let of = g.evaluate(l, m, mut f, input, owner)?
+        if of is .List(i) {
+            if g.piles[i].map {
+                let key = g.text_of(g.evaluate(l, m, mut f, input, l.scripts[s].nodes[target].list[0])?)
+                g.set_map(i, key, move v, f)?
+                return
+            }
+        }
+        let places: Vec<f32> = []
+        for k in 0..l.scripts[s].nodes[target].list.len() { places.push(as_number(g.evaluate(l, m, mut f, input, l.scripts[s].nodes[target].list[k])?, f)?) }
+        f.line = l.scripts[s].nodes[target].line
+        let .List(i) = of else {
+            fail wrong(f, if of is .Null { "списка нет (null): сначала создай его через new" } else { "[ ] работает только у массивов и списков" })
+        }
+        if g.piles[i].loose && places.len() == 1 && places[0] == g.piles[i].items.len().to_f32() {
+            g.grow_check(i, 1, f)?
+            g.piles[i].items.push(move v)
+            return
+        }
+        let k = g.spot_in(i, places, f)?
+        let fits = g.item_for(i, move v, f)?
+        g.piles[i].items[k] = move fits
+        return
+    }
+    if l.scripts[s].nodes[owner].op is .Name && l.scripts[s].nodes[owner].text == "Settings" {
+        if g.options.write(name, v) is .Some(why) { fail wrong(f, why) }
+        return
+    }
+    if l.scripts[s].nodes[owner].op is .Name && l.scripts[s].nodes[owner].text == "Time" {
+        if name != "timeScale" { fail wrong(f, "менять можно только Time.timeScale") }
+        g.speed = std.f32.clamp(finite(vec3(as_number(v, f)?, 0.0, 0.0), f)?.x, 0.0, 20.0)
+        return
+    }
+    if l.scripts[s].nodes[owner].op is .Name && l.scripts[s].nodes[owner].text == "Cursor" {
+        if name == "visible" { g.show_cursor(as_flag(v, f)?) } else if name == "lockState" { g.show_cursor(as_text(v, f)? == "none") } else { fail wrong(f, "у Cursor есть visible и lockState") }
+        return
+    }
+    if l.scripts[s].nodes[owner].op is .Name && l.scripts[s].nodes[owner].text == "Input" {
+        if name != "device" { fail wrong(f, "у Input менять можно только device") }
+        g.take_hand(g.minds[m].object, as_text(v, f)?, f)?
+        return
+    }
+    if l.scripts[s].nodes[owner].op is .Name && l.scripts[s].nodes[owner].text == "World" {
+        g.write_world(name, v, f)?
+        return
+    }
+    let of = g.evaluate(l, m, mut f, input, owner)?
+    if of is .Vector(p) {
+        // `transform.position.x = 1` changes the whole vector and puts it back.
+        let n = as_number(v, f)?
+        let whole = if name == "x" || name == "r" { vec3(n, p.y, p.z) } else if name == "y" || name == "g" { vec3(p.x, n, p.z) } else if name == "z" || name == "b" { vec3(p.x, p.y, n) } else { fail wrong(f, "у Vector3 нет $name${hinted(name, names_of("vector"))}") }
+        f.part = true
+        g.assign(l, m, mut f, input, owner, .Vector(whole))?
+        f.part = false
+        return
+    }
+    if of is .List(i) {
+        if l.scripts[s].tongue is .Lua {
+            g.lua_name(i, name, move v, f)?
+            return
+        }
+        if g.piles[i].map {
+            if !g.piles[i].class.is_empty() { if g.call_setter(l, mut f, input, i, name, v)? { return } }
+            g.set_map(i, name, move v, f)?
+            return
+        }
+        if name == "length" && g.piles[i].loose {
+            g.piles[i].items.truncate(std.f32.clamp(as_number(v, f)?, 0.0, 1_000_000.0).to_u64())
+            return
+        }
+    }
+    let i = g.known_object(of, l.scripts[s], owner, name, f)?
+    g.write_object(i, name, move v, f)?
+}
+
+priv fn need_count(args: Vec<Value>, least: u64, most: u64, f: Frame, name: str) fails { ScriptError } {
+    if args.len() < least || args.len() > most { fail wrong(f, "у $name другое число значений в скобках: $least") }
+}
+
+pub fn Game.call(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, at: u64) -> Value fails { ScriptError } {
+    let s = g.minds[m].script
+    let line = l.scripts[s].nodes[at].line
+    let args = g.values(l, m, mut f, input, at)?
+    f.line = line
+    let what = l.scripts[s].nodes[at].a
+    let name = l.scripts[s].nodes[what].text.clone()
+    if l.scripts[s].js {
+        if g.call_js(l, m, mut f, input, at, args)? is .Some(v) { return v }
+        f.line = line
+    }
+    if l.scripts[s].nodes[what].op is .Name {
+        if l.scripts[s].method(name) is .Some(method) { return g.call_method(l, m, mut f, input, method, move args)? }
+        if !l.scripts[s].js {
+            // A variable that holds a function.
+            let held: Option<Value> = .None
+            for v in f.locals { if v.name == name { held = .Some(v.value.clone()) } }
+            if held is .None { for v in g.minds[m].slots { if v.name == name { held = .Some(v.value.clone()) } } }
+            if held is .Some(v) {
+                let real = if v is .Box(q) { g.piles[q].items[0].clone() } else { v }
+                if real is .Func(k) { return g.call_function(l, mut f, input, k, move args, .None)? }
+            }
+        }
+        return g.call_free(l, m, mut f, input, name, args)?
+    }
+    if !(l.scripts[s].nodes[what].op is .Member) { fail wrong(f, "это нельзя вызвать") }
+    let owner = l.scripts[s].nodes[what].a
+    if l.scripts[s].nodes[owner].op is .Name {
+        let from = l.scripts[s].nodes[owner].text.clone()
+        if from == "Random" && name == "Range" && args.len() == 2 && g.is_whole(l, m, f, l.scripts[s].nodes[at].list[0]) && g.is_whole(l, m, f, l.scripts[s].nodes[at].list[1]) {
+            // Whole borders give a whole number, and never the last one, as in Unity.
+            let least = as_number(args[0], f)?
+            let most = as_number(args[1], f)?
+            return .Number(least + std.f32.floor(std.f32.max(most - least, 0.0) * g.dice()))
+        }
+        if from == "Network" {
+            if name == "On" || name == "Off" {
+                let word = as_text(if args.is_empty() { Value.Null } else { args[0].clone() }, f)?
+                let key = "·net:$word"
+                if name == "Off" {
+                    let ears = std.mem.replace(mut g.minds[m].ears, [])
+                    ears.retain { e => e.0 != key }
+                    g.minds[m].ears = move ears
+                } else {
+                    let .Func(q) = (if args.len() == 2 { args[1].clone() } else { Value.Null }) else { fail wrong(f, "нужна функция: Network.On(\"$word\", (value, from) => ...)") }
+                    g.minds[m].ears.push((key, q))
+                }
+                return .Null
+            }
+            return g.call_network(l, input, name, args, f)?
+        }
+        if g.call_on_lists(from, name, args, f)? is .Some(v) { return v }
+        if g.call_static(l, m, input, from, name, args, f)? is .Some(v) { return v }
+    }
+    let of = g.evaluate(l, m, mut f, input, owner)?
+    f.line = line
+    if of is .Null && l.scripts[s].nodes[what].whole { return .Null }
+    if g.typed_thing_call(l, l.scripts[s].tongue, mut f, input, of, name, args)? is .Some(v) { return v }
+    if name == "ToString" { return .Text(g.text_of(of)) }
+    if l.scripts[s].tongue is .Java | .Cpp { if g.typed_call(l, l.scripts[s].tongue, mut f, input, of, name, args)? is .Some(v) { return v } }
+    if of is .List(k) { return g.call_list(k, name, args, f)? }
+    if of is .Text(t) { return g.call_text(t, name, args, f)? }
+    let i = g.known_object(of, l.scripts[s], owner, name, f)?
+    if name == "GetComponent" { return g.component(l, i, args, f)? }
+    if name == "AddComponent" { return g.add_part(l, i, args, f)? }
+    for other in 0..g.minds.len() {
+        if g.minds[other].object != i || g.minds[other].broken || g.minds[other].over { continue }
+        let .Some(method) = l.scripts[g.minds[other].script].method(name) else { continue }
+        if other != m && g.net.rules.calls && g.silent(i) {
+            // The function runs where the object lives.
+            g.net_call(2, g.owner_of(i), i, name, args)
+            return .Null
+        }
+        let file = l.scripts[g.minds[other].script].name.clone()
+        return g.call_method(l, other, mut f, input, method, move args) catch {
+            ScriptError { line: there, text } => {
+                f.line = line
+                fail wrong(f, "$file, строка $there: $text")
+            }
+        }
+    }
+    if g.field_of(i, name) is .Some((x, k)) {
+        if g.minds[x].slots[k].value is .Func(q) { return g.call_function(l, mut f, input, q, move args, .Some(.Object(i)))? }
+    }
+    if name.starts_with("Rpc") || name == "rpc" || name == "rpc_id" {
+        // The function is looked for in the scripts of that object.
+        let at = if name == "RpcTo" || name == "rpc_id" { 1u64 } else { 0u64 }
+        let method = if args.len() > at { as_text(args[at], f)? } else { "" }
+        for other in 0..g.minds.len() {
+            if g.minds[other].object == i && !g.minds[other].broken && !(l.scripts[g.minds[other].script].method(method) is .None) {
+                if g.call_rpc(l, other, input, name, args, f)? is .Some(v) { return v }
+            }
+        }
+        fail wrong(f, "у объекта ${g.scene.entities[i].name} в скриптах нет функции «$method»")
+    }
+    if g.net.rules.calls && g.foreign(i) && (name == "AddForce" || name == "Jump" || name == "Move" || name == "Play" || name == "PlayOnce" || name == "CrossFade" || name == "MoveTo" || name == "Dig" || name == "PaintGround" || name == "SetGround" || name == "SetMaterial") {
+        g.net_call(2, g.owner_of(i), i, name, args)
+        return .Null
+    }
+    if g.call_clip(l, i, name, args, f)? { return .Null }
+    g.call_on(input, i, name, args, f)?
+}
+
+/// `Play("Name")` and the others that need the clips; answers whether it was one of them.
+pub fn Game.call_clip(mut g: Game, l: Library, i: u64, name: str, args: Vec<Value>, f: Frame) -> bool fails { ScriptError } {
+    if name == "Stop" {
+        g.stop_clip(i)
+        return !(g.scene.entities[i].shape is .Speaker | .Particles)
+    }
+    if !(name == "Play" && !args.is_empty()) && name != "PlayOnce" && name != "CrossFade" { return false }
+    need_count(args, 1, 2, f, name)?
+    let clip = as_text(args[0], f)?
+    let fade = if args.len() == 2 { as_number(args[1], f)? } else if name == "Play" { 0.0 } else { 0.15 }
+    if !g.play_clip(l, i, clip, fade, name == "PlayOnce") { fail wrong(f, "нет анимации $clip${g.other_clips(l, i, clip)}") }
+    true
+}
+
+/// Whether an expression is surely a whole number.
+pub fn Game.is_whole(g: Game, l: Library, m: u64, f: Frame, at: u64) -> bool {
+    let s = g.minds[m].script
+    let a = l.scripts[s].nodes[at].a
+    let b = l.scripts[s].nodes[at].b
+    match l.scripts[s].nodes[at].op {
+        .Number => l.scripts[s].nodes[at].whole
+        .Whole => true
+        .Minus => g.is_whole(l, m, f, a)
+        .Add | .Subtract | .Multiply | .Divide | .Rest => g.is_whole(l, m, f, a) && g.is_whole(l, m, f, b)
+        .Bump => g.is_whole(l, m, f, a)
+        .Member => l.scripts[s].nodes[at].text == "Length" || l.scripts[s].nodes[at].text == "Count" || l.scripts[s].whole.contains(l.scripts[s].nodes[at].text)
+        .Call => l.scripts[s].nodes[a].text.ends_with("ToInt") || l.scripts[s].whole.contains(l.scripts[s].nodes[a].text)
+        .Name => {
+            let k = f.locals.len()
+            while k > 0 {
+                k -= 1
+                if f.locals[k].name == l.scripts[s].nodes[at].text { return f.locals[k].whole }
+            }
+            for v in g.minds[m].slots { if v.name == l.scripts[s].nodes[at].text { return v.whole } }
+            false
+        }
+        _ => false
+    }
+}
+
+/// Destroy, Instantiate and other calls without an owner.
+pub fn Game.call_free(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, name: str, args: Vec<Value>) -> Value fails { ScriptError } {
+    if g.call_rpc(l, m, input, name, args, f)? is .Some(v) { return v }
+    if name == "Destroy" {
+        need_count(args, 1, 2, f, name)?
+        let i = g.as_object(args[0], f)?
+        if args.len() == 2 {
+            g.doomed.retain { d => d.0 != i }
+            g.doomed.push((i, std.f32.max(as_number(args[1], f)?, 0.0), false))
+            return .Null
+        }
+        g.destroy(l, input, i)
+        return .Null
+    }
+    if name == "Instantiate" {
+        need_count(args, 1, 5, f, name)?
+        let i = g.template_of(args[0], f)?
+        return .Object(g.make_copy(l, i, args, 1, f)?)
+    }
+    if name == "Invoke" || name == "InvokeRepeating" {
+        let repeat = name == "InvokeRepeating"
+        need_count(args, if repeat { 3 } else { 2 }, 3, f, name)?
+        if args[0] is .Func(k) {
+            let wait = std.f32.max(as_number(args[1], f)?, 0.0001)
+            let again = if repeat { std.f32.max(as_number(args[2], f)?, 0.02) } else { 0.0 }
+            return g.add_timer(m, k, wait, again, f)?
+        }
+        let method = as_text(args[0], f)?
+        if l.scripts[g.minds[m].script].method(method) is .None { fail wrong(f, "в скрипте нет функции $method") }
+        let left = std.f32.max(as_number(args[1], f)?, 0.0001)
+        let every = if repeat { std.f32.max(as_number(args[2], f)?, 0.02) } else { 0.0 }
+        if g.minds[m].timers.len() > 200 { fail wrong(f, "слишком много таймеров") }
+        g.minds[m].timers.push(Timer { method, left, every })
+        return .Null
+    }
+    if name == "CancelInvoke" {
+        g.minds[m].timers.clear()
+        return .Null
+    }
+    if l.scripts[g.minds[m].script].tongue is .C | .Cpp { if g.call_c(name, args, f)? is .Some(v) { return v } }
+    if name == "to_string" && args.len() == 1 { return .Text(g.text_of(args[0])) }
+    if name == "print" {
+        need_count(args, 1, 1, f, name)?
+        g.write_log(g.text_of(args[0]), false)
+        return .Null
+    }
+    let i = g.minds[m].object
+    if name == "GetComponent" { return g.component(l, i, args, f)? }
+    if name == "AddComponent" { return g.add_part(l, i, args, f)? }
+    if name == "FindObjectOfType" || name == "FindFirstObjectByType" {
+        need_count(args, 1, 1, f, name)?
+        let all = g.of_type(l, as_text(args[0], f)?, f)?
+        return if all.is_empty() { .Null } else { .Object(all[0]) }
+    }
+    if name == "FindObjectsOfType" || name == "FindObjectsByType" {
+        need_count(args, 1, 1, f, name)?
+        let items: Vec<Value> = []
+        for k in g.of_type(l, as_text(args[0], f)?, f)? { items.push(.Object(k)) }
+        return g.loose_list(move items, true)
+    }
+    if g.call_clip(l, i, name, args, f)? { return .Null }
+    if name == "CompareTag" || name == "Move" || name == "Jump" || name == "PlayFrames" || name == "Play" || name == "Stop" || name == "MoveTo" || name == "FindPath" || name == "PlayEffect" || name == "StopEffects" || name == "Shake" || name == "SetHitbox" || name == "HitboxTouches" || name == "HitboxPosition" || name == "SetFloat" || name == "SetColor" || name == "SetTexture" || name == "SetMaterial" || name == "AddForce" { return g.call_on(input, i, name, args, f)? }
+    fail wrong(f, "неизвестная функция $name${g.lost_function(l, m, name)}")
+}
+
+pub fn Game.find_named(g: Game, name: str) -> Option<u64> {
+    // Living objects first, then prefabs. Of the players of a net game, ours.
+    for i in 0..g.scene.entities.len() {
+        if g.scene.entities[i].name == name && !g.gone[i] && !g.foreign(i) { return .Some(i) }
+    }
+    for i in 0..g.scene.entities.len() {
+        if g.scene.entities[i].name == name && !g.gone[i] { return .Some(i) }
+    }
+    for i in 0..g.scene.entities.len() {
+        if g.scene.entities[i].name == name && g.scene.entities[i].prefab { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Game.call_static(mut g: Game, l: Library, m: u64, input: Input, owner: str, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    if owner == "Input" {
+        if name == "Vibrate" {
+            need_count(args, 1, 2, f, name)?
+            g.buzz = std.f32.clamp(as_number(args[0], f)?, 0.0, 1.0)
+            g.buzz_left = if args.len() == 2 { std.f32.clamp(as_number(args[1], f)?, 0.0, 10.0) } else { 0.2 }
+            return .Some(.Null)
+        }
+        need_count(args, 1, 1, f, name)?
+        if name == "GetAxis" || name == "GetAxisRaw" {
+            let axis = as_text(args[0], f)?
+            if axis == "Horizontal" { return .Some(.Number(input.axis_x)) }
+            if axis == "Vertical" { return .Some(.Number(input.axis_y)) }
+            if axis == "Look X" { return .Some(.Number(input.look_x)) }
+            if axis == "Look Y" { return .Some(.Number(input.look_y)) }
+            if axis == "Left Trigger" { return .Some(.Number(input.trigger_left)) }
+            if axis == "Right Trigger" { return .Some(.Number(input.trigger_right)) }
+            if axis == "Mouse X" { return .Some(.Number(input.mouse_x)) }
+            if axis == "Mouse Y" { return .Some(.Number(input.mouse_y)) }
+            if axis == "Mouse ScrollWheel" { return .Some(.Number(input.wheel * 0.1)) }
+            fail wrong(f, "нет оси $axis")
+        }
+        let key = if name == "GetMouseButton" || name == "GetMouseButtonDown" || name == "GetMouseButtonUp" {
+            let b = as_number(args[0], f)?
+            if b == 1.0 { "mouse 1" } else if b == 2.0 { "mouse 2" } else { "mouse 0" }
+        } else { key_name(as_text(args[0], f)?) }
+        if key == "escape" { g.wants_escape = true }
+        if name == "GetKey" || name == "GetMouseButton" { return .Some(.Flag(input.held.contains(key))) }
+        if name == "GetKeyDown" || name == "GetMouseButtonDown" { return .Some(.Flag(input.hit.contains(key))) }
+        if name == "GetKeyUp" || name == "GetMouseButtonUp" { return .Some(.Flag(input.freed.contains(key))) }
+        fail wrong(f, "у Input нет $name${hinted(name, names_of("Input"))}")
+    }
+    if owner == "Debug" {
+        need_count(args, 1, 1, f, name)?
+        g.write_log(g.text_of(args[0]), name == "LogError")
+        return .Some(.Null)
+    }
+    if owner == "Random" {
+        if g.call_random(name, args, f)? is .Some(v) { return .Some(v) }
+        if name != "Range" { fail wrong(f, "у Random нет $name${hinted(name, names_of("Random"))}") }
+        need_count(args, 2, 2, f, name)?
+        let from = as_number(args[0], f)?
+        let to = as_number(args[1], f)?
+        return .Some(.Number(from + (to - from) * g.dice()))
+    }
+    if owner == "Pool" { return .Some(g.call_pool(l, input, name, args, f)?) }
+    if owner == "GameObject" {
+        if name == "Named" { return .Some(g.create_named(l, args, f)?) }
+        if name == "Create" || name == "CreatePrimitive" { return .Some(g.create(l, args, f)?) }
+        if name == "FindObjectOfType" || name == "FindObjectsOfType" { return .Some(g.call_free(l, m, mut Frame { locals: [], answer: .Null, line: f.line }, input, name, args)?) }
+        need_count(args, 1, 1, f, name)?
+        let t = as_text(args[0], f)?
+        if name == "Find" { return .Some(if g.find_named(t) is .Some(i) { .Object(i) } else { .Null }) }
+        if name == "FindWithTag" || name == "FindGameObjectWithTag" {
+            for i in 0..g.scene.entities.len() {
+                if !g.gone[i] && tag_of(g.scene.entities[i]) == t { return .Some(.Object(i)) }
+            }
+            return .Some(.Null)
+        }
+        if name == "FindGameObjectsWithTag" {
+            let items: Vec<Value> = []
+            for i in 0..g.scene.entities.len() {
+                if !g.gone[i] && tag_of(g.scene.entities[i]) == t { items.push(.Object(i)) }
+            }
+            return .Some(g.loose_list(move items, true))
+        }
+        fail wrong(f, "у GameObject нет $name${hinted(name, names_of("GameObject"))}")
+    }
+    if owner == "Color" { return .Some(g.call_color(name, args, f)?) }
+    if owner == "JSON" { return .Some(g.call_json(name, args, f)?) }
+    if owner == "Screen" { return .Some(g.call_screen(name, args, f)?) }
+    if owner == "Vector3" || owner == "Vector2" {
+        if more_vectors(name, args, f)? is .Some(v) { return .Some(v) }
+        need_count(args, 2, 3, f, name)?
+        let p = as_vector(args[0], f)?
+        let q = as_vector(args[1], f)?
+        if name == "Distance" { return .Some(.Number(p.sub(q).length())) }
+        if name == "Dot" { return .Some(.Number(p.dot(q))) }
+        if name == "Cross" { return .Some(.Vector(p.cross(q))) }
+        if args.len() < 3 { fail wrong(f, "у Vector3.$name нужно три значения") }
+        let k = as_number(args[2], f)?
+        if name == "Lerp" { return .Some(.Vector(p.add(q.sub(p).scale(std.f32.clamp(k, 0.0, 1.0))))) }
+        if name == "MoveTowards" { return .Some(.Vector(p.add(limited(q.sub(p), std.f32.max(k, 0.0))))) }
+        fail wrong(f, "у Vector3 нет $name${hinted(name, names_of("vector"))}")
+    }
+    if owner == "Mathf" {
+        if more_maths(name, args, f)? is .Some(v) { return .Some(v) }
+        return .Some(.Number(maths(name, args, f)?))
+    }
+    if owner == "Sound" {
+        g.net_noise(m, "Sound.$name", args)
+        return .Some(g.call_sound(name, args, f)?)
+    }
+    if owner == "Lang" { return .Some(g.call_lang(name, args, f)?) }
+    if owner == "Menu" { return .Some(g.call_menu(l, input, name, args, f)?) }
+    if owner == "Dialog" { return .Some(g.call_dialog(l, input, name, args, f)?) }
+    if owner == "Cutscene" { return .Some(g.call_cutscene(l, input, name, args, f)?) }
+    if owner == "UI" {
+        return .Some(g.call_ui(name, args, input, f)?)
+    }
+    if owner == "SceneManager" || (owner == "Game" && name == "LoadScene") {
+        if name != "LoadScene" { fail wrong(f, "у SceneManager нет $name${hinted(name, names_of("SceneManager"))}") }
+        need_count(args, 1, 2, f, name)?
+        if args.len() == 2 {
+            // The picture goes dark first.
+            let half = std.f32.clamp(as_number(args[1], f)?, 0.0, 20.0) * 0.5
+            if half > 0.0 {
+                g.handy.next = as_text(args[0], f)?
+                g.handy.veil.to = 1.0
+                g.handy.veil.pace = 1.0 / half
+                return .Some(.Null)
+            }
+        }
+        g.next_scene = .Some(as_text(args[0], f)?)
+        return .Some(.Null)
+    }
+    if owner == "Application" {
+        if name == "Screenshot" {
+            g.handy.wants_shot = true
+            return .Some(.Null)
+        }
+        if name != "Quit" { fail wrong(f, "у Application нет $name${hinted(name, names_of("Application"))}") }
+        g.quit = true
+        return .Some(.Null)
+    }
+    if owner == "Physics" || owner == "Physics2D" { return .Some(g.call_physics(m, name, args, f)?) }
+    if owner == "World" {
+        if name != "SetFloat" && name != "SetColor" && name != "SetTexture" { fail wrong(f, "у World нет $name${hinted(name, names_of("World"))}") }
+        need_count(args, 2, 2, f, name)?
+        put_knob(mut g.scene.screen_knobs, as_text(args[0], f)?, knob_text(args[1], f)?)
+        return .Some(.Null)
+    }
+    if owner == "Tween" { return .Some(g.call_tween(m, name, args, f)?) }
+    if owner == "Events" { return .Some(g.call_events(m, name, args, f)?) }
+    if owner == "Effects" {
+        g.net_noise(m, "Effects.$name", args)
+        return .Some(g.call_effects(name, args, f)?)
+    }
+    if owner == "Settings" { return .Some(g.call_settings(name, args, f)?) }
+    if owner == "Save" { return .Some(g.call_saves(name, args, f)?) }
+    if owner == "PlayerPrefs" { return .Some(g.remember(name, args, f)?) }
+    if owner == "Game" {
+        if name == "Restart" {
+            g.next_scene = .Some(g.name.clone())
+        } else {
+            fail wrong(f, "у Game нет $name${hinted(name, names_of("Game"))}")
+        }
+        return .Some(.Null)
+    }
+    .None
+}
+
+/// Values kept between scenes and runs of the game.
+pub fn Game.remember(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Save" { return .Null }
+    if name == "DeleteAll" {
+        g.saved.clear()
+        g.saved_changed = true
+        return .Null
+    }
+    need_count(args, 1, 2, f, name)?
+    let key = as_text(args[0], f)?
+    let at: Option<u64> = .None
+    for i in 0..g.saved.len() {
+        if g.saved[i].name == key { at = .Some(i) }
+    }
+    if name == "HasKey" { return .Flag(!(at is .None)) }
+    if name == "GetInt" || name == "GetFloat" {
+        if at is .Some(i) { return .Number((std.num.parse_f64(g.saved[i].value) ?? 0.0).to_f32()) }
+        return .Number(if args.len() == 2 { as_number(args[1], f)? } else { 0.0 })
+    }
+    if name == "GetObject" {
+        if at is .Some(i) { return g.json_value(g.saved[i].value.clone(), f)? }
+        return if args.len() == 2 { args[1].clone() } else { .Null }
+    }
+    if name == "GetString" {
+        if at is .Some(i) { return .Text(g.saved[i].value.clone()) }
+        return .Text(if args.len() == 2 { as_text(args[1], f)? } else { "" })
+    }
+    if name != "SetInt" && name != "SetFloat" && name != "SetString" && name != "SetObject" { fail wrong(f, "у PlayerPrefs нет $name${hinted(name, names_of("PlayerPrefs"))}") }
+    need_count(args, 2, 2, f, name)?
+    let value = if name == "SetString" { as_text(args[1], f)? } else if name == "SetObject" { g.json_text(args[1], f)? } else { std.text.fmt_f32_fixed(as_number(args[1], f)?, 4) }
+    if at is .Some(i) {
+        if g.saved[i].value != value {
+            g.saved[i].value = value
+            g.saved_changed = true
+        }
+    } else {
+        if g.saved.len() >= 1000 { fail wrong(f, "сохранено слишком много значений") }
+        g.saved.push(Setting { name: key, value })
+        g.saved_changed = true
+    }
+    .Null
+}
+
+priv fn maths(name: str, args: Vec<Value>, f: Frame) -> f32 fails { ScriptError } {
+    let n: [f32; 3] = [0.0, 0.0, 0.0]
+    need_count(args, 1, 3, f, name)?
+    for k in 0..args.len() { n[k] = as_number(args[k], f)? }
+    let need: u64 = if name == "Clamp" || name == "Lerp" || name == "MoveTowards" { 3 } else if name == "Min" || name == "Max" || name == "Pow" || name == "Atan2" { 2 } else { 1 }
+    need_count(args, need, need, f, name)?
+    if name == "Sin" { return std.f32.sin(n[0]) }
+    if name == "Cos" { return std.f32.cos(n[0]) }
+    if name == "Abs" { return std.f32.abs(n[0]) }
+    if name == "Sqrt" { return std.f32.sqrt(std.f32.max(n[0], 0.0)) }
+    if name == "Floor" || name == "FloorToInt" { return std.f32.floor(n[0]) }
+    if name == "Ceil" || name == "CeilToInt" { return std.f32.ceil(n[0]) }
+    if name == "Round" || name == "RoundToInt" { return std.f32.round(n[0]) }
+    if name == "Sign" { return if n[0] < 0.0 { -1.0 } else { 1.0 } }
+    if name == "Min" { return std.f32.min(n[0], n[1]) }
+    if name == "Max" { return std.f32.max(n[0], n[1]) }
+    if name == "Pow" { return std.f32.pow(n[0], n[1]) }
+    if name == "Atan2" { return std.f32.atan2(n[0], n[1]) }
+    if name == "Clamp01" { return std.f32.clamp(n[0], 0.0, 1.0) }
+    if name == "Clamp" { return std.f32.min(std.f32.max(n[0], n[1]), n[2]) }
+    if name == "Lerp" { return n[0] + (n[1] - n[0]) * std.f32.clamp(n[2], 0.0, 1.0) }
+    if name == "MoveTowards" { return if std.f32.abs(n[1] - n[0]) <= n[2] { n[1] } else if n[1] > n[0] { n[0] + n[2] } else { n[0] - n[2] } }
+    fail wrong(f, "у Mathf нет $name${hinted(name, names_of("Mathf"))}")
+}
+
+/// A value for a shader as the text it is kept in.
+priv fn knob_text(v: Value, f: Frame) -> str fails { ScriptError } {
+    match v {
+        .Number(n) => std.text.fmt_f32_fixed(n, 5)
+        .Text(t) => t.clone()
+        .Vector(p) => {
+            let a = std.text.fmt_f32_fixed(p.x, 4)
+            let b = std.text.fmt_f32_fixed(p.y, 4)
+            let c = std.text.fmt_f32_fixed(p.z, 4)
+            "$a $b $c"
+        }
+        _ => fail wrong(f, "шейдеру можно дать число, цвет или имя картинки")
+    }
+}
+
+priv fn put_knob(mut list: Vec<Setting>, name: str, value: str) {
+    for x in mut list {
+        if x.name == name {
+            x.value = value.clone()
+            return
+        }
+    }
+    list.push(Setting { name: name.clone(), value: value.clone() })
+}
+
+/// The look of the whole scene, for `World.name`.
+priv fn Scene.read_world(s: Scene, name: str) -> Option<Value> {
+    if name == "sky" { return .Some(.Vector(s.sky)) }
+    if name == "ambient" { return .Some(.Number(s.ambient)) }
+    if name == "bloom" { return .Some(.Number(s.bloom)) }
+    if name == "exposure" { return .Some(.Number(s.exposure)) }
+    if name == "contrast" { return .Some(.Number(s.contrast)) }
+    if name == "saturation" { return .Some(.Number(s.saturation)) }
+    if name == "vignette" { return .Some(.Number(s.vignette)) }
+    if name == "screen" { return .Some(.Text(s.screen.clone())) }
+    if name == "skybox" { return .Some(.Text(s.sky_picture.clone())) }
+    if name == "skyboxRotation" { return .Some(.Number(s.sky_turn)) }
+    if name == "skyboxExposure" { return .Some(.Number(s.sky_power)) }
+    if name == "clouds" { return .Some(.Number(s.clouds)) }
+    if name == "stars" { return .Some(.Number(s.stars)) }
+    if name == "fog" { return .Some(.Number(if s.fog { s.fog_power } else { 0.0 })) }
+    if name == "fogColor" { return .Some(.Vector(if s.fog_own { s.fog_color } else { s.sky })) }
+    if name == "shadowSoftness" { return .Some(.Number(s.shadow_soft)) }
+    if name == "shadowStrength" { return .Some(.Number(s.shadow_dark)) }
+    if name == "reverb" { return .Some(.Number(s.reverb)) }
+    if name == "reverbSize" { return .Some(.Number(s.reverb_size)) }
+    if name == "muffle" { return .Some(.Number(s.muffle)) }
+    if name == "shadowDistance" { return .Some(.Number(s.shadow_far)) }
+    if name == "shadowColor" { return .Some(.Vector(s.shadow_color)) }
+    if name == "liveShadows" { return .Some(.Flag(s.shadow_live)) }
+    if name == "corners" { return .Some(.Number(s.corners)) }
+    if name == "sunRays" { return .Some(.Number(s.rays)) }
+    if name == "film" { return .Some(.Number(s.film)) }
+    if name == "tint" { return .Some(.Vector(s.tint)) }
+    .None
+}
+
+pub fn Game.write_world(mut g: Game, name: str, v: Value, f: Frame) fails { ScriptError } {
+    if name == "sky" { g.scene.sky = finite(as_vector(v, f)?, f)? } else if name == "screen" { g.scene.screen = as_text(v, f)? } else if name == "skybox" { g.scene.sky_picture = as_text(v, f)? } else if name == "tint" { g.scene.tint = finite(as_vector(v, f)?, f)? } else if name == "fogColor" {
+        g.scene.fog_color = finite(as_vector(v, f)?, f)?
+        g.scene.fog_own = true
+    } else if name == "shadowColor" {
+        g.scene.shadow_color = finite(as_vector(v, f)?, f)?
+    } else if name == "liveShadows" {
+        g.scene.shadow_live = as_flag(v, f)?
+    } else if name == "reverb" {
+        g.scene.reverb = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+    } else if name == "reverbSize" {
+        g.scene.reverb_size = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+    } else if name == "muffle" {
+        g.scene.muffle = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+    } else if name == "shadowDistance" {
+        g.scene.shadow_far = std.f32.clamp(as_number(v, f)?, 5.0, 600.0)
+    } else if name == "skyboxRotation" { g.scene.sky_turn = std.f32.rem_euclid(finite(vec3(as_number(v, f)?, 0.0, 0.0), f)?.x, 360.0) } else {
+        let n = std.f32.clamp(as_number(v, f)?, 0.0, 100.0)
+        if name == "fog" {
+            g.scene.fog = n > 0.0
+            g.scene.fog_power = n
+        } else if name == "skyboxExposure" { g.scene.sky_power = n } else if name == "clouds" { g.scene.clouds = n } else if name == "stars" { g.scene.stars = n } else if name == "shadowSoftness" { g.scene.shadow_soft = n } else if name == "shadowStrength" { g.scene.shadow_dark = n } else if name == "corners" { g.scene.corners = n } else if name == "sunRays" { g.scene.rays = n } else if name == "film" { g.scene.film = n } else if name == "ambient" { g.scene.ambient = n } else if name == "bloom" { g.scene.bloom = n } else if name == "exposure" { g.scene.exposure = n } else if name == "contrast" { g.scene.contrast = n } else if name == "saturation" { g.scene.saturation = n } else if name == "vignette" { g.scene.vignette = std.f32.min(n, 1.0) } else if name == "gravity" {
+            // In 2D zero gravity is another way of walking, so it is not switched while running.
+            g.world.gravity = if g.world.flat { std.f32.max(n, 0.01) } else { n }
+        } else { fail wrong(f, "у World нет $name${hinted(name, names_of("World"))}") }
+    }
+}
+
+/// Calls like `transform.Rotate(...)`.
+pub fn Game.call_on(mut g: Game, input: Input, i: u64, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "MoveTo" || name == "FindPath" { return g.call_nav(i, name, args, f)? }
+    if name == "SetHitbox" || name == "HitboxTouches" || name == "HitboxPosition" { return g.call_hitbox(i, name, args, f)? }
+    if name == "PlayEffect" {
+        need_count(args, 1, 2, f, name)?
+        let all: Vec<Value> = [args[0].clone(), .Object(i)]
+        if args.len() == 2 { all.push(args[1].clone()) }
+        return g.call_effects("Play", all, f)?
+    }
+    if name == "StopEffects" {
+        g.dust.stop_on(i)
+        return .Null
+    }
+    if name == "Shake" {
+        need_count(args, 1, 2, f, name)?
+        g.shake(std.f32.max(as_number(args[0], f)?, 0.0), if args.len() == 2 { as_number(args[1], f)? } else { 0.4 })
+        return .Null
+    }
+    if name == "CompareTag" {
+        need_count(args, 1, 1, f, name)?
+        let t = as_text(args[0], f)?
+        return .Flag(t == tag_of(g.scene.entities[i]))
+    }
+    if name == "Move" || name == "Jump" {
+        need_count(args, 1, 1, f, name)?
+        let .Some(k) = g.legs_of(i) else { fail wrong(f, "$name работает у объектов с физикой «Ходит»") }
+        if name == "Move" {
+            g.legs[k].wish = limited(finite(as_vector(args[0], f)?, f)?, 60.0)
+        } else {
+            g.legs[k].jump = std.f32.clamp(as_number(args[0], f)?, 0.0, 100.0)
+            g.legs[k].jump_age = 0.0
+        }
+        return .Null
+    }
+    if g.call_land(i, name, args, f)? is .Some(v) { return v }
+    if name == "SetMaterial" {
+        need_count(args, 1, 1, f, name)?
+        g.wear(i, as_text(args[0], f)?, f)?
+        return .Null
+    }
+    if g.call_tiles(i, name, args, f)? is .Some(v) { return v }
+    if name == "PlayFrames" {
+        need_count(args, 3, 3, f, name)?
+        let first = std.f32.clamp(as_number(args[0], f)?, 0.0, 10_000.0).to_i32()
+        let last = std.f32.clamp(as_number(args[1], f)?, 0.0, 10_000.0).to_i32()
+        g.scene.entities[i].frame = first
+        g.scene.entities[i].frames = std.num.max(last - first + 1, 1)
+        g.scene.entities[i].fps = std.f32.clamp(as_number(args[2], f)?, 0.0, 240.0)
+        return .Null
+    }
+    if name == "SetFloat" || name == "SetColor" || name == "SetTexture" {
+        need_count(args, 2, 2, f, name)?
+        put_knob(mut g.scene.entities[i].knobs, as_text(args[0], f)?, knob_text(args[1], f)?)
+        return .Null
+    }
+    if name == "Play" || name == "Stop" {
+        need_count(args, 0, 0, f, name)?
+        if g.scene.entities[i].shape is .Speaker && !g.scene.entities[i].loops {
+            if name == "Play" && g.shouts.len() < 32 {
+                g.shouts.push(Shout { sound: g.scene.entities[i].sound.clone(), place: g.world.colliders[i].position, power: g.scene.entities[i].power, range: g.scene.entities[i].range })
+            }
+        } else if g.scene.entities[i].shape is .Speaker | .Particles {
+            g.scene.entities[i].visible = name == "Play"
+        } else {
+            fail wrong(f, "$name есть у звука и у частиц")
+        }
+        return .Null
+    }
+    if name == "ScreenPointToRay" {
+        need_count(args, 1, 1, f, name)?
+        let p = as_vector(args[0], f)?
+        let ray = g.camera().ray(p.x, p.y, input.width.to_i32(), input.height.to_i32())
+        return g.map_of([("origin", .Vector(ray.origin)), ("direction", .Vector(ray.dir))])
+    }
+    if name == "WorldToScreenPoint" {
+        need_count(args, 1, 1, f, name)?
+        let p = as_vector(args[0], f)?
+        let m = g.camera().view_projection(input.width.to_i32(), input.height.to_i32())
+        let w = m.point_w(p)
+        let q = m.point(p)
+        let k = if std.f32.abs(w) < 0.0001 { 0.0001 } else { w }
+        // Behind the camera z is negative.
+        return .Vector(vec3((q.x / k + 1.0) * 0.5 * input.width, (1.0 - q.y / k) * 0.5 * input.height, if g.world.flat { 1.0 } else { w }))
+    }
+    if name == "ScreenToWorldPoint" {
+        need_count(args, 1, 1, f, name)?
+        let p = as_vector(args[0], f)?
+        let ray = g.camera().ray(p.x, p.y, input.width.to_i32(), input.height.to_i32())
+        if g.world.flat { return .Vector(vec3(ray.origin.x, ray.origin.y, 0.0)) }
+        // On the ground, or ten steps ahead when looking at the sky.
+        return .Vector(ray.plane(vec3(0.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0)) ?? ray.at(10.0))
+    }
+    if name == "AddForce" {
+        need_count(args, 1, 2, f, name)?
+        let p = limited(finite(as_vector(args[0], f)?, f)?, 10_000.0)
+        if g.legs_of(i) is .Some(k) {
+            g.legs[k].body.velocity = g.legs[k].body.velocity.add(p)
+            if p.y > 0.0 { g.legs[k].body.grounded = false }
+        } else if !g.world.push(i, p) {
+            fail wrong(f, "AddForce работает у объектов с физикой «Падает»")
+        }
+        return .Null
+    }
+    if name == "Translate" || name == "Rotate" {
+        need_count(args, 1, 3, f, name)?
+        let v = if args.len() == 3 { vec3(as_number(args[0], f)?, as_number(args[1], f)?, as_number(args[2], f)?) } else { as_vector(args[0], f)? }
+        let p = finite(v, f)?
+        if name == "Translate" {
+            // Along the object's own axes, as in Unity.
+            let a = g.world.colliders[i].axes
+            g.place(i, g.world.colliders[i].position.add(a[0].scale(p.x)).add(a[1].scale(p.y)).add(a[2].scale(p.z)))
+        } else {
+            let a = g.world.colliders[i].axes
+            let t = turn_matrix(p)
+            let out: [Vec3; 3] = a
+            for k in 0..3 {
+                let q = t.axis(k)
+                out[k] = a[0].scale(q.x).add(a[1].scale(q.y)).add(a[2].scale(q.z)).normalized()
+            }
+            g.world.colliders[i].axes = out
+        }
+        return .Null
+    }
+    if name == "LookAt" {
+        need_count(args, 1, 1, f, name)?
+        let to = if args[0] is .Vector(p) { p } else { as_vector(g.read_member(args[0], "position", f)?, f)? }
+        let way = to.sub(g.world.colliders[i].position)
+        if way.length() > 0.001 {
+            let k = 180.0 / std.f32.PI
+            let d = way.normalized()
+            g.set_turn(i, vec3(std.f32.asin(std.f32.clamp(d.y, -1.0, 1.0)) * k, std.f32.atan2(-d.x, -d.z) * k, 0.0))
+        }
+        return .Null
+    }
+    if name == "SetActive" {
+        need_count(args, 1, 1, f, name)?
+        let on = as_flag(args[0], f)?
+        g.set_active(i, on)
+        return .Null
+    }
+    if name == "GetChild" {
+        need_count(args, 1, 1, f, name)?
+        let all = g.children(i)
+        let k = std.f32.trunc(as_number(args[0], f)?)
+        if k < 0.0 || k >= all.len().to_f32() { fail wrong(f, "нет ребёнка с таким номером") }
+        return .Object(all[k.to_u64()])
+    }
+    if name == "SetParent" {
+        need_count(args, 1, 2, f, name)?
+        g.adopt(i, if args[0] is .Null { .None } else { .Some(g.as_object(args[0], f)?) })
+        return .Null
+    }
+    if name == "Find" {
+        // Looks among the children and below them.
+        need_count(args, 1, 1, f, name)?
+        let t = as_text(args[0], f)?
+        let family = g.children(i)
+        let at: u64 = 0
+        while at < family.len() {
+            if g.scene.entities[family[at]].name == t { return .Object(family[at]) }
+            for k in g.children(family[at]) { family.push(k) }
+            at += 1
+        }
+        return .Null
+    }
+    fail wrong(f, "у объекта «${g.object_name(i)}» нет функции $name${hinted(name, names_of("object"))}")
+}

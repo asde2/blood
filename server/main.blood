@@ -1,0 +1,6 @@
+/// The program of a server. Everything it does is in `engine/serve.blood`.
+namespace server
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
+    provide { net.Wire } { engine.serve() }
+}

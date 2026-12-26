@@ -1,0 +1,114 @@
+/// Changing scripts while the game runs, and looking into them.
+namespace engine
+
+/// Whether two pieces of scripts are written the same way.
+priv fn same_node(a: Script, i: u64, b: Script, k: u64, depth: u64) -> bool {
+    if i == 0 || k == 0 { return i == k }
+    if depth > 60 { return false }
+    let x = a.nodes[i]
+    let y = b.nodes[k]
+    if x.op != y.op || x.text != y.text || x.number != y.number || x.whole != y.whole || x.list.len() != y.list.len() { return false }
+    // Functions keep their place in the script in `a`; they are always taken anew.
+    if x.op is .Function { return false }
+    for n in 0..x.list.len() { if !same_node(a, x.list[n], b, y.list[n], depth + 1) { return false } }
+    same_node(a, x.a, b, y.a, depth + 1) && same_node(a, x.b, b, y.b, depth + 1) && same_node(a, x.c, b, y.c, depth + 1)
+}
+
+/// Puts a changed script in the place of the old one. Objects keep the values of their variables, unless
+/// the file now begins with others. `Start` is not run again, except where the old script had stopped.
+pub fn Game.reload_script(mut g: Game, mut l: Library, move new: Script) {
+    let name = new.name.clone()
+    if new.error is .Some(e) {
+        let line = e.line
+        let text = e.text.clone()
+        g.write_log("$name, строка $line: $text", true)
+        return
+    }
+    let old = l.find(name)
+    l.scripts.push(move new)
+    let now = l.scripts.len() - 1
+    let known: Vec<u64> = []
+    for m in 0..g.minds.len() {
+        if old != .Some(g.minds[m].script) { continue }
+        let i = g.minds[m].object
+        known.push(i)
+        let was = std.mem.replace(mut g.minds[m].slots, [])
+        g.minds[m].script = now
+        if g.minds[m].broken {
+            g.minds[m].broken = false
+            g.minds[m].started = false
+            g.minds[m].timers = []
+            g.minds[m].glides = []
+            g.minds[m].ears = []
+            g.fill_mind(l, m)
+            continue
+        }
+        g.fill_mind(l, m)
+        let .Some(before) = old else { continue }
+        for s in was {
+            let a: Option<u64> = .None
+            let b: Option<u64> = .None
+            for k in 0..l.scripts[before].fields.len() { if l.scripts[before].fields[k].name == s.name { a = .Some(k) } }
+            for k in 0..l.scripts[now].fields.len() { if l.scripts[now].fields[k].name == s.name { b = .Some(k) } }
+            let .Some(from) = a else { continue }
+            let .Some(to) = b else { continue }
+            if l.scripts[before].fields[from].kind != l.scripts[now].fields[to].kind { continue }
+            if !same_node(l.scripts[before], l.scripts[before].fields[from].start, l.scripts[now], l.scripts[now].fields[to].start, 0) { continue }
+            for k in 0..g.minds[m].slots.len() { if g.minds[m].slots[k].name == s.name { g.minds[m].slots[k].value = s.value.clone() } }
+        }
+    }
+    // Named functions given to timers and signals become the new ones.
+    if old is .Some(before) {
+        for i in 0..g.piles.len() {
+            if g.piles[i].script != before || !g.piles[i].is_code || !g.piles[i].keys.is_empty() { continue }
+            let title = l.scripts[before].methods[g.piles[i].code].name.clone()
+            if title.is_empty() { continue }
+            if l.scripts[now].method(title) is .Some(code) {
+                g.piles[i].code = code
+                g.piles[i].script = now
+            }
+        }
+    }
+    for i in 0..g.scene.entities.len() {
+        if g.gone[i] || known.contains(i) { continue }
+        for part in 0..g.scene.entities[i].more.len() + 1 { if (if part == 0 { g.scene.entities[i].script == name } else { g.scene.entities[i].more[part - 1].script == name }) { g.add_one_mind(l, i, part) } }
+    }
+    g.write_log("$name обновлён", false)
+}
+
+/// The variables of an object's script, as words.
+pub fn Game.variables(g: Game, i: u64) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for m in g.minds {
+        if m.object != i { continue }
+        for s in m.slots {
+            if s.value is .Func(_) { continue }
+            out.push((s.name.clone(), g.text_of(s.value)))
+        }
+    }
+    out
+}
+
+test "a script changes while the game runs" {
+    let scene = Scene.sample()
+    scene.entities[1].script = "a.js"
+    scene.entities[2].script = "b.js"
+    let one = "let speed = 1; let points = 0; let started = 0; function Start() { started += 1; setInterval(tick, 100); setInterval(() => { points += 100; }, 100); } function tick() { points += 1; } function Update() { }"
+    let two = "let speed = 5; let points = 0; let started = 0; let extra = 3; function Start() { started += 1; } function Update() { } function tick() { points += 1000; }"
+    let l = Library { scripts: [parse_script("a.js", one), parse_script("b.js", "let n = 1; function Update() { nothing.x = 1; }")] }
+    let g = start_game(move scene, "a.json", [], l)
+    for _k in 0..11 { g.think(l, Input.none(), 0.05) }
+    let first = g.variables(1)
+    assert first[0].1 == "1" && first[1].1 == "505" && first[2].1 == "1"
+    assert g.minds[1].broken
+    g.reload_script(mut l, parse_script("a.js", two))
+    g.reload_script(mut l, parse_script("b.js", "let n = 1; function Update() { n += 1; }"))
+    let next = g.variables(1)
+    assert next[0].1 == "5" && next[1].1 == "505" && next[2].1 == "1" && next[3].1 == "3"
+    for _k in 0..2 { g.think(l, Input.none(), 0.05) }
+    // The named function is the new one, the nameless goes on as it was.
+    assert g.variables(1)[1].1 == "1605" && g.variables(2)[0].1 == "3"
+    let lines = g.log.len()
+    g.reload_script(mut l, parse_script("a.js", "let speed = ;"))
+    assert g.log.len() == lines + 1 && g.variables(1)[0].1 == "5"
+}

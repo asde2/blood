@@ -1,0 +1,194 @@
+/// Screens, dialogues and cutscenes in a running game.
+namespace engine
+
+priv fn stage(script: str) -> (Game, Library) {
+    let scene = Scene.new()
+    let hero = Entity.new("Игрок", .Cube, vec3(0.0, 0.0, 0.0))
+    hero.script = "hero.js"
+    scene.entities.push(move hero)
+    scene.entities.push(Entity.new("Дверь", .Cube, vec3(4.0, 0.0, 0.0)))
+    let l = Library { scripts: [parse_script("hero.js", script)] }
+    let s = Screenful { at_start: true, mouse: true, stops: true, enter: 0 }
+    s.widgets = [
+        Widget { id: 1, kind: .Column, name: "все", x: 0.0, y: 0.0, w: 400.0, h: 720.0, gap: 10.0 },
+        Widget { id: 2, parent: 1, kind: .Button, name: "купить", h: 50.0, text: "За {цена} {цена|рубль|рубля|рублей}", deed: .Do, deed_text: "деньги -= цена; Игрок.Got('ключ')" },
+        Widget { id: 3, parent: 1, kind: .Slider, name: "громко", h: 50.0, value: "Settings.musicVolume" },
+        Widget { id: 4, parent: 1, kind: .Switch, name: "флаг", h: 50.0, value: "Игрок.on" },
+        Widget { id: 5, parent: 1, kind: .Choice, name: "качество", h: 50.0, value: "Settings.quality", options: "low=Низко, high=Высоко" },
+        Widget { id: 6, parent: 1, kind: .Field, name: "имя", h: 50.0 },
+        Widget { id: 7, parent: 1, kind: .Row, name: "вещи", h: 50.0, each: "вещи", gap: 0.0 },
+        Widget { id: 8, parent: 7, kind: .Button, name: "вещь", w: 100.0, h: 50.0, text: "{index}: {item.имя}" },
+        Widget { id: 9, parent: 1, kind: .Words, name: "секрет", h: 50.0, when: "деньги < 0" },
+        Widget { id: 10, kind: .Button, name: "выйти", x: 20.0, y: 20.0, w: 100.0, h: 40.0, across: .High, along: .High, deed: .Close },
+    ]
+    l.screens = [NamedScreen { name: "Лавка", file: move s }]
+    let t = Talk { start: 1 }
+    t.look.speed = 0.0
+    t.nodes = [
+        TalkNode { id: 1, kind: .Test, sum: "деньги >= 5", next: 2, other: 4 },
+        TalkNode { id: 2, who: "Дед", text: "Есть {деньги}", answers: [Answer { text: "Да", deed: "деньги = 0", next: 3 }, Answer { text: "Тайна", when: "ключ" }, Answer { text: "Нет", next: 4 }] },
+        TalkNode { id: 3, kind: .Do, sum: "Игрок.Got('меч')", next: 4 },
+        TalkNode { id: 4, text: "Пока", next: 0 },
+    ]
+    l.talks = [NamedTalk { name: "Дед", talk: move t }]
+    let f = Film { length: 2.0 }
+    f.keys = [
+        FilmKey { time: 0.0, kind: .Camera, place: vec3(0.0, 5.0, 10.0), number: 60.0 },
+        FilmKey { time: 0.0, kind: .Move, object: "Дверь", place: vec3(4.0, 0.0, 0.0), way: 1 },
+        FilmKey { time: 1.0, kind: .Move, object: "Дверь", place: vec3(4.0, 3.0, 0.0), turn: vec3(0.0, 90.0, 0.0) },
+        FilmKey { time: 1.5, kind: .Do, word: "Игрок.Got('конец')" },
+        FilmKey { time: 2.0, kind: .Camera, place: vec3(4.0, 5.0, 10.0), number: 40.0, object: "Дверь" },
+    ]
+    l.films = [NamedFilm { name: "Начало", film: move f }]
+    let g = start_game(move scene, "a.json", [], l)
+    g.log.clear()
+    (move g, move l)
+}
+
+const HERO: str = """
+let bag = ""; let on = false; let said = ""; let walks = 0;
+function Start() { Save.Set("деньги", 10); Save.Set("цена", 3); Save.Set("вещи", [{ имя: "лук" }, { имя: "щит" }]); }
+function Update() { if (Input.GetKey("w")) walks++; }
+function Got(x) { bag += x + ";"; }
+function OnMenuClick(name, item, k) { said += name + (item ? item.имя + k : "") + ";"; }
+function OnMenuChange(name, v) { said += name + "=" + v + ";"; }
+function OnMenuClose(name) { said += "-" + name; }
+function OnDialogEnd(name) { said += "!" + name; }
+function OnCutsceneEnd(name) { said += "*" + name; }
+"""
+
+priv fn tick(mut g: Game, l: Library, x: f32, y: f32, down: bool, hit: bool, keys: Vec<str>) {
+    let i = Input { held: [], hit: keys.clone(), point_x: x, point_y: y, width: 1280.0, height: 720.0 }
+    if down { i.held.push("mouse 0") }
+    if hit { i.hit.push("mouse 0") }
+    g.think(l, i, 0.02)
+}
+
+priv fn seen(g: Game, name: str) -> str {
+    for v in g.variables(0) { if v.0 == name { return v.1.clone() } }
+    "?"
+}
+
+test "a screen works without a script of its own" {
+    let (g, l) = stage(HERO)
+    assert g.speed == 0.0 && g.screen_mouse()
+    tick(mut g, l, 900.0, 600.0, false, false, [])
+    // The price is known only after the script began.
+    tick(mut g, l, 900.0, 600.0, false, false, [])
+    assert g.screens.all[0].lives[1].text == "За 3 рубля"
+    tick(mut g, l, 50.0, 20.0, true, true, [])
+    assert g.holds("деньги == 7") && seen(g, "bag") == "ключ;"
+    // The slider goes with the mouse, also outside of its place.
+    tick(mut g, l, 100.0, 80.0, true, true, [])
+    tick(mut g, l, 100.0, 300.0, true, false, [])
+    assert std.f32.abs(g.options.music - 0.5) < 0.002
+    tick(mut g, l, 10.0, 140.0, true, true, [])
+    assert seen(g, "on") == "true"
+    tick(mut g, l, 190.0, 200.0, true, true, [])
+    assert level_name(g.options.quality) == "low"
+    // Letters go into the field.
+    tick(mut g, l, 10.0, 260.0, true, true, [])
+    let i = Input { held: [], hit: [], point_x: 900.0, point_y: 600.0, width: 1280.0, height: 720.0, typed: [0x42F, 'k', 8, 13] }
+    g.think(l, i, 0.02)
+    assert g.holds("имя == 'Я'") && g.handy.typing is .None
+    // Things of a list.
+    assert g.screens.all[0].lives.len() == 10
+    tick(mut g, l, 150.0, 320.0, true, true, [])
+    assert seen(g, "said").contains("вещьщит1;")
+    // The button at the other corner closes it, and time goes on.
+    tick(mut g, l, 1200.0, 690.0, true, true, [])
+    assert g.speed == 1.0 && !g.screen_mouse() && seen(g, "said").contains("-Лавка")
+    assert g.log.is_empty()
+}
+
+test "a dialogue goes by its conditions" {
+    let (g, l) = stage(HERO)
+    tick(mut g, l, 0.0, 0.0, false, false, [])
+    for i in 0..g.screens.all.len() { g.shut(l, Input.none(), i) }
+    assert g.start_talk(l, Input.none(), "Дед")
+    assert g.talk.text == "Есть 10" && g.talk.words.len() == 2 && g.talk.words[1] == "Нет"
+    // The hero does not walk while they talk.
+    let i = Input { held: ["w"], hit: [] }
+    g.think(l, i, 0.02)
+    assert seen(g, "walks") == "0"
+    tick(mut g, l, 0.0, 0.0, false, false, ["1"])
+    assert g.holds("деньги == 0") && seen(g, "bag") == "меч;" && g.talk.text == "Пока"
+    tick(mut g, l, 0.0, 0.0, false, false, ["space"])
+    assert !g.talk.on && seen(g, "said").ends_with("!Дед")
+    g.think(l, i, 0.02)
+    assert seen(g, "walks") == "1"
+    // Without money the other way is taken.
+    assert g.start_talk(l, Input.none(), "Дед") && g.talk.text == "Пока"
+    assert g.log.is_empty()
+}
+
+test "a cutscene moves the camera and the objects" {
+    let (g, l) = stage(HERO)
+    tick(mut g, l, 0.0, 0.0, false, false, [])
+    for i in 0..g.screens.all.len() { g.shut(l, Input.none(), i) }
+    assert g.start_film(l, Input.none(), "Начало")
+    for _k in 0..25 { tick(mut g, l, 0.0, 0.0, false, false, []) }
+    let p = g.world.colliders[1].position
+    assert std.f32.abs(p.y - 1.5) < 0.1 && g.views().is_empty()
+    assert std.f32.abs(g.camera().position.x) < 2.0 && g.camera().fov < 60.0
+    for _k in 0..80 { tick(mut g, l, 0.0, 0.0, false, false, []) }
+    assert !g.film.on && g.film.camera is .None && seen(g, "bag") == "конец;" && seen(g, "said").ends_with("*Начало")
+    assert std.f32.abs(g.world.colliders[1].position.y - 3.0) < 0.01
+    // Skipping leaves everything as after the end.
+    let (h, l2) = stage(HERO)
+    tick(mut h, l2, 0.0, 0.0, false, false, [])
+    assert h.start_film(l2, Input.none(), "Начало")
+    h.end_film(l2, Input.none())
+    assert std.f32.abs(h.world.colliders[1].position.y - 3.0) < 0.01 && seen(h, "bag") == "конец;"
+}
+
+test "the way between keys is smooth" {
+    let f = Film {}
+    for (t, x) in [(0.0f32, 0.0f32), (1.0, 1.0), (2.0, 2.0), (3.0, 3.0)] { f.keys.push(FilmKey { time: t, place: vec3(x, 0.0, 0.0), turn: vec3(0.0, if t > 2.5 { 350.0 } else { 0.0 }, 0.0) }) }
+    let line = f.line_of(.Camera, "")
+    let last: f32 = -0.001
+    for n in 0..61 {
+        let .Some((p, _, _)) = f.state(line, n.to_f32() * 0.05) else {
+            assert false
+            return
+        }
+        // It never goes back and never jumps.
+        assert p.x >= last && p.x - last < 0.09
+        last = p.x
+    }
+    let .Some((_, turn, _)) = f.state(line, 2.9) else {
+        assert false
+        return
+    }
+    assert turn.y < 0.0
+    f.keys[1].way = 2
+    let .Some((p, _, _)) = f.state(line, 1.99) else {
+        assert false
+        return
+    }
+    assert p.x == 1.0
+}
+
+test "parts are held by the sides" {
+    for how in [Hold.Low, .Middle, .High, .Both] {
+        let (a, s) = rehold(.Low, how, 30.0, 100.0, 400.0)
+        let (x, w) = held(how, a, s, 400.0)
+        assert std.f32.abs(x - 30.0) < 0.001 && std.f32.abs(w - 100.0) < 0.001
+    }
+    provide { std.sys.MemFs } {
+        let s = Screenful { key: "tab", widgets: [Widget { id: 1, kind: .Grid, across: .Both, columns: 3 }] }
+        s.save("Меню")?
+        let all = load_screens()
+        assert all.len() == 1 && all[0].name == "Меню" && all[0].file == s
+        let t = Talk { start: 2, nodes: [TalkNode { id: 2, kind: .Chance, answers: [Answer { text: "а", next: 1 }] }] }
+        t.save("Т")?
+        assert load_talk("Т") == .Some(t.copied())
+        let f = Film { keys: [FilmKey { time: 2.0, kind: .Words, word: "б" }, FilmKey { time: 1.0, kind: .Sound, word: "а" }] }
+        f.save("Ф")?
+        let .Some(back) = load_film("Ф") else {
+            assert false
+            return
+        }
+        assert back.keys[0].word == "а" && back.keys.len() == 2
+    }
+}

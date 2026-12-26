@@ -1,0 +1,721 @@
+/// What only scripts in JavaScript can do: functions as values, objects, and the usual
+/// calls of arrays, texts, `Math`, `console` and timers.
+namespace engine
+
+/// A value in a box of its own.
+pub fn Game.boxed(mut g: Game, move v: Value) -> Value {
+    let made = g.keep(Pile { items: [move v], kind: 0, whole: false, fixed: true })
+    if made is .List(i) { .Box(i) } else { made }
+}
+
+pub fn Game.function_value(mut g: Game, m: u64, code: u64, move keys: Vec<str>, move items: Vec<Value>) -> Value {
+    let made = g.keep(Pile { items: move items, kind: 0, whole: false, fixed: true, keys: move keys, is_code: true, code, script: g.minds[m].script, owner: g.minds[m].object })
+    if made is .List(i) { .Func(i) } else { made }
+}
+
+/// Arguments or items with `...list` spread out.
+pub fn Game.values(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, at: u64) -> Vec<Value> fails { ScriptError } {
+    let s = g.minds[m].script
+    let out: Vec<Value> = []
+    for k in 0..l.scripts[s].nodes[at].list.len() {
+        let one = l.scripts[s].nodes[at].list[k]
+        if l.scripts[s].nodes[one].op is .Spread {
+            let from = g.evaluate(l, m, mut f, input, l.scripts[s].nodes[one].a)?
+            for v in g.each_of(from, f)? { out.push(v.clone()) }
+        } else { out.push(g.evaluate(l, m, mut f, input, one)?) }
+    }
+    if out.len() > MOST_ITEMS { fail wrong(f, "список слишком длинный") }
+    out
+}
+
+pub fn Game.map_value(g: Game, i: u64, key: str) -> Option<Value> {
+    for k in 0..g.piles[i].keys.len() { if g.piles[i].keys[k] == key { return .Some(g.piles[i].items[k].clone()) } }
+    .None
+}
+
+pub fn Game.set_map(mut g: Game, i: u64, key: str, move v: Value, f: Frame) fails { ScriptError } {
+    for k in 0..g.piles[i].keys.len() {
+        if g.piles[i].keys[k] == key {
+            g.piles[i].items[k] = move v
+            return
+        }
+    }
+    if g.piles[i].items.len() >= 20_000 { fail wrong(f, "в объекте слишком много имён") }
+    g.piles[i].keys.push(key.clone())
+    g.piles[i].items.push(move v)
+}
+
+/// An object `{ }` from pairs.
+pub fn Game.map_of(mut g: Game, move pairs: Vec<(str, Value)>) -> Value {
+    let keys: Vec<str> = []
+    let items: Vec<Value> = []
+    for (k, v) in move pairs {
+        keys.push(move k)
+        items.push(move v)
+    }
+    g.keep(Pile { items: move items, keys: move keys, kind: 0, whole: false, fixed: false, loose: true, map: true })
+}
+
+/// What `for (x in ...)` goes over.
+pub fn Game.keys_of(g: Game, v: Value, f: Frame) -> Vec<Value> fails { ScriptError } {
+    let out: Vec<Value> = []
+    if v is .Null { return out }
+    let .List(i) = v else { fail wrong(f, "после in нужен объект { }") }
+    if g.piles[i].map { for k in g.piles[i].keys { out.push(.Text(k.clone())) } } else {
+        for k in 0..g.piles[i].items.len() { out.push(.Number(k.to_f32())) }
+    }
+    out
+}
+
+pub fn Game.evaluate_js(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, at: u64) -> Value fails { ScriptError } {
+    let s = g.minds[m].script
+    let a = l.scripts[s].nodes[at].a
+    let b = l.scripts[s].nodes[at].b
+    match l.scripts[s].nodes[at].op {
+        .Function => {
+            let code = l.scripts[s].nodes[at].number.to_u64()
+            let keys: Vec<str> = []
+            let items: Vec<Value> = []
+            // Remember the variables it uses. They move into boxes, so both sides see changes.
+            let k = f.locals.len()
+            while k > 0 {
+                k -= 1
+                let name = f.locals[k].name.clone()
+                if keys.contains(name) || !l.scripts[s].methods[code].uses.contains(name) { continue }
+                if !(f.locals[k].value is .Box(_)) { f.locals[k].value = g.boxed(std.mem.replace(mut f.locals[k].value, .Null)) }
+                keys.push(name)
+                items.push(f.locals[k].value.clone())
+            }
+            g.function_value(m, code, move keys, move items)
+        }
+        .MakeObject => {
+            let made = g.map_of([])
+            let .List(i) = made else { return .Null }
+            g.piles[i].named = l.scripts[s].nodes[at].whole
+            for k in 0..l.scripts[s].nodes[at].list.len() {
+                let one = l.scripts[s].nodes[at].list[k]
+                let v = g.evaluate(l, m, mut f, input, l.scripts[s].nodes[one].a)?
+                if l.scripts[s].nodes[one].op is .Spread {
+                    if v is .List(from) {
+                        for q in 0..g.piles[from].keys.len() { g.set_map(i, g.piles[from].keys[q].clone(), g.piles[from].items[q].clone(), f)? }
+                    } else if !(v is .Null) { fail wrong(f, "... внутри { } нужен объект") }
+                    continue
+                }
+                let key = l.scripts[s].nodes[one].text.clone()
+                let from = l.scripts[s].nodes[one].b
+                if from != 0 { key = g.text_of(g.evaluate(l, m, mut f, input, from)?) }
+                g.set_map(i, key, move v, f)?
+            }
+            made
+        }
+        .Coalesce => {
+            let v = g.evaluate(l, m, mut f, input, a)?
+            if v is .Null { g.evaluate(l, m, mut f, input, b)? } else { v }
+        }
+        .Plus => {
+            let v = g.evaluate(l, m, mut f, input, a)?
+            .Number(number_from(v, f)?)
+        }
+        .TypeOf => {
+            let v = g.evaluate(l, m, mut f, input, a)?
+            .Text(match v {
+                .Number(_) => "number"
+                .Text(_) => "string"
+                .Flag(_) => "boolean"
+                .Func(_) => "function"
+                .Null => "undefined"
+                _ => "object"
+            })
+        }
+        .In => {
+            let key = g.text_of(g.evaluate(l, m, mut f, input, a)?)
+            let v = g.evaluate(l, m, mut f, input, b)?
+            let .List(i) = v else { fail wrong(f, "после in нужен объект { }") }
+            .Flag(g.piles[i].keys.contains(key))
+        }
+        _ => {
+            // delete object.key
+            let of = g.evaluate(l, m, mut f, input, l.scripts[s].nodes[a].a)?
+            let .List(i) = of else { fail wrong(f, "delete убирает имя из объекта { }") }
+            if !g.piles[i].map { fail wrong(f, "из списка убирают так: list.splice(номер, 1)") }
+            let key = if l.scripts[s].nodes[a].op is .Index { g.text_of(g.evaluate(l, m, mut f, input, l.scripts[s].nodes[a].list[0])?) } else { l.scripts[s].nodes[a].text.clone() }
+            for k in 0..g.piles[i].keys.len() {
+                if g.piles[i].keys[k] == key {
+                    let _ = try g.piles[i].keys.remove(k)
+                    let _ = try g.piles[i].items.remove(k)
+                    return .Flag(true)
+                }
+            }
+            .Flag(false)
+        }
+    }
+}
+
+/// Runs a function of script `m`; `start` is what it remembers.
+pub fn Game.run_js(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, method: u64, move args: Vec<Value>, move start: Vec<Slot>) -> Value fails { ScriptError } {
+    let s = g.minds[m].script
+    if f.depth > 40 {
+        let name = l.scripts[s].methods[method].name.clone()
+        if name.is_empty() { fail wrong(f, "функция вызывает сама себя без конца") }
+        fail wrong(f, "функция $name вызывает сама себя без конца")
+    }
+    // `f(x, speed=3)`: values with names go to their places.
+    let named: Option<u64> = .None
+    if (l.scripts[s].tongue is .Python || l.scripts[s].tongue.turned()) && !args.is_empty() {
+        let last = args.len() - 1
+        if args[last] is .List(i) {
+            if g.piles[i].named {
+                named = .Some(i)
+                args.truncate(last)
+            }
+        }
+    }
+    let outer = std.mem.replace(mut f.locals, move start)
+    f.depth += 1
+    let line = f.line
+    let count = l.scripts[s].methods[method].params.len()
+    let left: Vec<Value> = []
+    let k: u64 = 0
+    for v in move args {
+        if l.scripts[s].methods[method].rest && k + 1 >= count { left.push(move v) } else if k < count {
+            f.locals.push(Slot { name: l.scripts[s].methods[method].params[k].clone(), value: move v, kind: 0, whole: false })
+        }
+        k += 1
+    }
+    let given = std.num.min(k, if l.scripts[s].methods[method].rest { count - 1 } else { count })
+    for q in given..count {
+        let v: Value = .Null
+        if l.scripts[s].methods[method].rest && q + 1 == count { v = g.loose_list(std.mem.replace(mut left, []), false) } else {
+            let other = l.scripts[s].methods[method].defaults[q]
+            let given: Option<Value> = if named is .Some(i) { g.map_value(i, l.scripts[s].methods[method].params[q]) } else { .None }
+            if given is .Some(x) { v = x } else if other != 0 { v = g.evaluate(l, m, mut f, input, other)? }
+        }
+        f.locals.push(Slot { name: l.scripts[s].methods[method].params[q].clone(), value: move v, kind: 0, whole: false })
+    }
+    f.answer = .Null
+    let _ = g.execute(l, m, mut f, input, l.scripts[s].methods[method].body) catch {
+        ScriptError { line: there, text } => {
+            f.locals = move outer
+            fail ScriptError { line: there, text }
+        }
+    }
+    f.line = line
+    f.depth -= 1
+    f.locals = move outer
+    std.mem.replace(mut f.answer, .Null)
+}
+
+/// Calls a function kept in a variable. `own` is `this` inside it.
+pub fn Game.call_function(mut g: Game, l: Library, mut f: Frame, input: Input, i: u64, move args: Vec<Value>, own: Option<Value>) -> Value fails { ScriptError } {
+    let owner = g.piles[i].owner
+    let script = g.piles[i].script
+    let .Some(m) = g.home_of(l, owner, script) else { fail wrong(f, "объекта, которому принадлежит функция, уже нет") }
+    // A function made before its script was changed goes on as it was.
+    let newer = g.minds[m].script
+    if newer != script {
+        g.minds[m].script = script
+        let out: Value = try { g.run_function(l, mut f, input, i, m, move args, own)? } catch {
+            ScriptError { line, text } => {
+                if m < g.minds.len() { g.minds[m].script = newer }
+                fail ScriptError { line, text }
+            }
+        }
+        if m < g.minds.len() { g.minds[m].script = newer }
+        return out
+    }
+    g.run_function(l, mut f, input, i, m, move args, own)?
+}
+
+priv fn Game.run_function(mut g: Game, l: Library, mut f: Frame, input: Input, i: u64, m: u64, move args: Vec<Value>, own: Option<Value>) -> Value fails { ScriptError } {
+    let script = g.piles[i].script
+    let code = g.piles[i].code
+    let start: Vec<Slot> = []
+    for k in 0..g.piles[i].keys.len() { start.push(Slot { name: g.piles[i].keys[k].clone(), value: g.piles[i].items[k].clone(), kind: 0, whole: false }) }
+    if own is .Some(v) { if !l.scripts[script].methods[code].arrow { start.push(Slot { name: "this", value: v.clone(), kind: 0, whole: false }) } }
+    if !l.scripts[script].methods[code].js { return g.call_method(l, m, mut f, input, code, move args)? }
+    g.run_js(l, m, mut f, input, code, move args, move start)?
+}
+
+pub fn Game.call_timer(mut g: Game, l: Library, m: u64, input: Input, k: u64) {
+    if g.minds[m].broken || g.gone[g.minds[m].object] { return }
+    let f = Frame { locals: [], answer: .Null }
+    try { let _ = g.call_function(l, mut f, input, k, [], .None)? } catch {
+        ScriptError { line, text } => g.break_mind(l, m, line, text)
+    }
+}
+
+pub fn Game.add_timer(mut g: Game, m: u64, call: u64, left: f32, every: f32, f: Frame) -> Value fails { ScriptError } {
+    if g.minds[m].timers.len() > 200 { fail wrong(f, "слишком много таймеров") }
+    g.timer_id += 1.0
+    g.minds[m].timers.push(Timer { method: "", call: .Some(call), id: g.timer_id, left, every })
+    .Number(g.timer_id)
+}
+
+/// A number out of a number or a text, as `Number(x)` does.
+priv fn number_from(v: Value, f: Frame) -> f32 fails { ScriptError } {
+    match v {
+        .Text(t) => {
+            let n = std.num.parse_f64(t.trim()) catch { std.Malformed { .. } => fail wrong(f, "это не число: $t") }
+            n.to_f32()
+        }
+        .Flag(b) => if b { 1.0 } else { 0.0 }
+        .Null => 0.0
+        _ => as_number(v, f)?
+    }
+}
+
+/// The number at the beginning of a text: `parseInt("12 px")` is 12.
+pub fn number_at_start(t: str) -> Option<f32> {
+    let s = t.trim().clone()
+    let n: u64 = 0
+    while n < s.len() && (is_digit(s.byte(n)) || s.byte(n) == '.' || (n == 0 && s.byte(n) == '-')) { n += 1 }
+    if (try std.num.parse_f64(s[0..n])) is .Ok(v) { .Some(v.to_f32()) } else { .None }
+}
+
+priv fn is_name_of_nothing(name: str) -> bool {
+    name == "Math" || name == "console" || name == "Object" || name == "Array" || name == "Number" || name == "String" || name == "Physics" || name == "Physics2D"
+}
+
+/// Calls that mean something else in JavaScript, or exist only there.
+pub fn Game.call_js(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, at: u64, args: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    let s = g.minds[m].script
+    let what = l.scripts[s].nodes[at].a
+    let name = l.scripts[s].nodes[what].text.clone()
+    let maybe = l.scripts[s].nodes[at].whole
+    if l.scripts[s].nodes[what].op is .Name {
+        // A variable that holds a function.
+        let held: Option<Value> = .None
+        for v in f.locals { if v.name == name { held = .Some(v.value.clone()) } }
+        if held is .None { for v in g.minds[m].slots { if v.name == name { held = .Some(v.value.clone()) } } }
+        if held is .Some(v) {
+            let real = if v is .Box(q) { g.piles[q].items[0].clone() } else { v }
+            if real is .Func(k) { return .Some(g.call_function(l, mut f, input, k, args.clone(), .None)?) }
+            if real is .Null && maybe { return .Some(.Null) }
+            if l.scripts[s].tongue is .Basic { if g.basic_index(real, args, f)? is .Some(x) { return .Some(x) } }
+            fail wrong(f, "$name это не функция")
+        }
+        if !(l.scripts[s].method(name) is .None) { return .None }
+        return g.free_js(m, name, args, f)?
+    }
+    if !(l.scripts[s].nodes[what].op is .Member) {
+        let v = g.evaluate(l, m, mut f, input, what)?
+        if v is .Func(k) { return .Some(g.call_function(l, mut f, input, k, args.clone(), .None)?) }
+        if v is .Null && maybe { return .Some(.Null) }
+        fail wrong(f, "это не функция")
+    }
+    let owner = l.scripts[s].nodes[what].a
+    if l.scripts[s].nodes[owner].op is .Name {
+        let from = l.scripts[s].nodes[owner].text.clone()
+        if from == "Random" && name == "Range" && args.len() == 2 {
+            // Whole borders give a whole number; `1.0` asks for one with a fraction.
+            let least = as_number(args[0], f)?
+            let most = as_number(args[1], f)?
+            let point = false
+            for k in l.scripts[s].nodes[at].list { if l.scripts[s].nodes[k].op is .Number && !l.scripts[s].nodes[k].whole { point = true } }
+            if !point && least == std.f32.floor(least) && most == std.f32.floor(most) { return .Some(.Number(least + std.f32.floor(std.f32.max(most - least, 0.0) * g.dice()))) }
+            return .None
+        }
+        if is_name_of_nothing(from) { return .Some(g.static_js(l, m, mut f, input, from, name, args)?) }
+        if from == "Dialog" || from == "Cutscene" || from == "Menu" || from == "Lang" || from == "Pool" || from == "Save" || from == "PrimitiveType" || from == "Input" || from == "Debug" || from == "Random" || from == "GameObject" || from == "Vector3" || from == "Vector2" || from == "Mathf" || from == "Sound" || from == "UI" || from == "SceneManager" || from == "Application" || from == "PlayerPrefs" || from == "Settings" || from == "Effects" || from == "Tween" || from == "Network" || from == "Events" || from == "Game" || from == "World" || from == "Color" || from == "JSON" || from == "Screen" || from == "string" || from == "int" || from == "float" { 
+            if !(from == "Debug" && (name.starts_with("Draw") || name == "ShowHitboxes" || name == "ShowPaths")) { return .None }
+            g.draw_debug(name, args, f)?
+            return .Some(.Null)
+        }
+    }
+    let of = g.evaluate(l, m, mut f, input, owner)?
+    if of is .Null && maybe { return .Some(.Null) }
+    let t = l.scripts[s].tongue
+    if of is .List(i) {
+        if !g.piles[i].class.is_empty() && g.map_value(i, name) is .None { if g.call_part(l, mut f, input, i, name, args.clone())? is .Some(v) { return .Some(v) } }
+    }
+    if t.turned() { if g.turned_call(l, t, mut f, input, of, name, args)? is .Some(v) { return .Some(v) } }
+    if !(t is .JavaScript | .TypeScript) {
+        // `t:name()` in Lua: a function of the table gets the table first.
+        if l.scripts[s].nodes[at].number == 2.0 && of is .List(i) {
+            if g.piles[i].map {
+                if g.map_value(i, name) is .Some(v) {
+                    if v is .Func(k) {
+                        let all: Vec<Value> = [.List(i)]
+                        for x in args { all.push(x.clone()) }
+                        return .Some(g.call_function(l, mut f, input, k, move all, .None)?)
+                    }
+                }
+            }
+        }
+        let own = true
+        if of is .List(i) { if g.piles[i].map { if g.map_value(i, name) is .Some(v) { own = !(v is .Func(_)) } } }
+        if own { if g.own_call(l, t, mut f, input, of, name, args)? is .Some(v) { return .Some(v) } }
+    }
+    if name == "toString" { return .Some(.Text(g.text_of(of))) }
+    match of {
+        .List(i) => {
+            if g.piles[i].map {
+                if g.map_value(i, name) is .Some(v) {
+                    if v is .Func(k) { return .Some(g.call_function(l, mut f, input, k, args.clone(), .Some(.List(i)))?) }
+                    if v is .Null && maybe { return .Some(.Null) }
+                    if t is .Basic { if g.basic_index(v, args, f)? is .Some(x) { return .Some(x) } }
+                    fail wrong(f, "$name это не функция")
+                }
+                if name == "hasOwnProperty" && args.len() == 1 { return .Some(.Flag(!(g.map_value(i, g.text_of(args[0])) is .None))) }
+                if maybe { return .Some(.Null) }
+                fail wrong(f, "в объекте нет функции $name")
+            }
+            g.list_js(l, mut f, input, i, name, args)?
+        }
+        .Text(t) => g.text_js(t, name, args, f)?
+        .Number(n) => {
+            if name == "toFixed" { return .Some(.Text(std.text.fmt_f32_fixed(n, if args.is_empty() { 0 } else { std.f32.clamp(as_number(args[0], f)?, 0.0, 8.0).to_u64() }))) }
+            fail wrong(f, "у числа нет $name")
+        }
+        .Vector(p) => {
+            if name == "clone" { return .Some(.Vector(p)) }
+            if name == "scale" || name == "mul" {
+                need_count(args, 1, 1, f, name)?
+                return .Some(.Vector(p.scale(as_number(args[0], f)?)))
+            }
+            if name != "add" && name != "sub" && name != "dot" && name != "cross" && name != "distanceTo" { fail wrong(f, "у Vector3 нет функции $name") }
+            need_count(args, 1, 1, f, name)?
+            let q = as_vector(args[0], f)?
+            .Some(if name == "add" { .Vector(p.add(q)) } else if name == "sub" { .Vector(p.sub(q)) } else if name == "dot" { .Number(p.dot(q)) } else if name == "cross" { .Vector(p.cross(q)) } else { .Number(p.sub(q).length()) })
+        }
+        _ => .None
+    }
+}
+
+/// `setTimeout(...)`, `Number(...)` and others without an owner.
+pub fn Game.free_js(mut g: Game, m: u64, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    if name == "setTimeout" || name == "setInterval" {
+        need_count(args, 1, 2, f, name)?
+        let .Func(k) = args[0] else { fail wrong(f, "$name первой нужна функция: $name(() => { ... }, 1000)") }
+        // Milliseconds, as in a browser.
+        let wait = if args.len() == 2 { as_number(args[1], f)? / 1000.0 } else { 0.0 }
+        let every = if name == "setInterval" { std.f32.max(wait, 0.001) } else { 0.0 }
+        return .Some(g.add_timer(m, k, std.f32.max(wait, 0.0001), every, f)?)
+    }
+    if name == "clearTimeout" || name == "clearInterval" {
+        need_count(args, 1, 1, f, name)?
+        if args[0] is .Number(id) {
+            for k in 0..g.minds[m].timers.len() {
+                if g.minds[m].timers[k].id == id {
+                    g.minds[m].timers[k].left = 1_000_000_000.0
+                    g.minds[m].timers[k].every = 0.0
+                    let _ = try g.minds[m].timers.remove(k)
+                    break
+                }
+            }
+        }
+        return .Some(.Null)
+    }
+    if name == "Array" {
+        let count = if args.is_empty() { 0.0 } else { as_number(args[0], f)? }
+        if args.len() > 1 { return .Some(g.loose_list(args.clone(), false)) }
+        if count < 0.0 || count > MOST_ITEMS.to_f32() { fail wrong(f, "массив такого размера не создать") }
+        let items: Vec<Value> = []
+        for _k in 0..count.to_u64() { items.push(.Null) }
+        return .Some(g.loose_list(move items, false))
+    }
+    if name != "Number" && name != "String" && name != "Boolean" && name != "parseInt" && name != "parseFloat" && name != "isNaN" { return .None }
+    need_count(args, 1, 2, f, name)?
+    if name == "String" { return .Some(.Text(g.text_of(args[0]))) }
+    if name == "Boolean" { return .Some(.Flag(as_flag(args[0], f)?)) }
+    if name == "Number" { return .Some(.Number(number_from(args[0], f)?)) }
+    let found: Option<f32> = if args[0] is .Text(t) { number_at_start(t) } else if args[0] is .Number(n) { .Some(n) } else { .None }
+    if name == "isNaN" { return .Some(.Flag(found is .None)) }
+    // There is no NaN here: nothing is null.
+    let .Some(n) = found else { return .Some(.Null) }
+    .Some(.Number(if name == "parseInt" { std.f32.trunc(n) } else { n }))
+}
+
+pub fn Game.static_js(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, from: str, name: str, args: Vec<Value>) -> Value fails { ScriptError } {
+    if from == "console" {
+        let b = std.bytes.Bytes.new()
+        for k in 0..args.len() {
+            if k > 0 { b.push_str(" ") }
+            b.push_str(g.text_of(args[k]))
+        }
+        if name != "log" && name != "error" && name != "warn" && name != "info" { fail wrong(f, "у console нет $name${hinted(name, names_of("console"))}") }
+        g.write_log(b.to_str() ?? "", name == "error")
+        return .Null
+    }
+    if from == "Physics" || from == "Physics2D" { return g.call_physics(m, name, args, f)? }
+    if from == "Math" {
+        if name == "random" { return .Number(g.dice()) }
+        if name == "min" || name == "max" || name == "hypot" {
+            let out: f32 = if name == "min" { 1_000_000_000.0 } else if name == "max" { -1_000_000_000.0 } else { 0.0 }
+            for v in args {
+                let n = as_number(v, f)?
+                out = if name == "min" { std.f32.min(out, n) } else if name == "max" { std.f32.max(out, n) } else { std.f32.hypot(out, n) }
+            }
+            return .Number(out)
+        }
+        if name == "atan2" || name == "pow" {
+            need_count(args, 2, 2, f, name)?
+            let x = as_number(args[0], f)?
+            let y = as_number(args[1], f)?
+            return .Number(if name == "pow" { std.f32.pow(x, y) } else { std.f32.atan2(x, y) })
+        }
+        need_count(args, 1, 1, f, name)?
+        let n = as_number(args[0], f)?
+        let out: f32 = if name == "floor" { std.f32.floor(n) } else if name == "ceil" { std.f32.ceil(n) } else if name == "round" { std.f32.floor(n + 0.5) } else if name == "trunc" { std.f32.trunc(n) } else if name == "abs" { std.f32.abs(n) } else if name == "sign" { if n > 0.0 { 1.0 } else if n < 0.0 { -1.0 } else { 0.0 } } else if name == "sqrt" { std.f32.sqrt(std.f32.max(n, 0.0)) } else if name == "sin" { std.f32.sin(n) } else if name == "cos" { std.f32.cos(n) } else if name == "tan" { std.f32.sin(n) / std.f32.cos(n) } else if name == "asin" { std.f32.asin(std.f32.clamp(n, -1.0, 1.0)) } else if name == "acos" { std.f32.PI * 0.5 - std.f32.asin(std.f32.clamp(n, -1.0, 1.0)) } else if name == "atan" { std.f32.atan2(n, 1.0) } else if name == "exp" { std.f32.exp(n) } else if name == "log" { std.f32.ln(std.f32.max(n, 0.000001)) } else { fail wrong(f, "у Math нет $name${hinted(name, names_of("Math"))}") }
+        return .Number(out)
+    }
+    if from == "Number" {
+        need_count(args, 1, 1, f, name)?
+        if name == "isInteger" { return .Flag(args[0] is .Number(n) && n == std.f32.floor(n)) }
+        if name == "parseFloat" || name == "parseInt" { return g.free_js(0, name, args, f)? ?? .Null }
+        fail wrong(f, "у Number нет $name${hinted(name, names_of("Number"))}")
+    }
+    if from == "Array" {
+        need_count(args, 1, 2, f, name)?
+        if name == "isArray" { return .Flag(args[0] is .List(i) && !g.piles[i].map) }
+        if name == "from" {
+            let items: Vec<Value> = []
+            let count: Option<f32> = .None
+            if args[0] is .List(i) { if g.piles[i].map { if g.map_value(i, "length") is .Some(n) { count = .Some(as_number(n, f)?) } } }
+            if count is .Some(n) {
+                if n > MOST_ITEMS.to_f32() { fail wrong(f, "массив такого размера не создать") }
+                for _k in 0..std.f32.max(n, 0.0).to_u64() { items.push(.Null) }
+            } else { items = g.each_of(args[0], f)? }
+            if args.len() == 2 {
+                let .Func(q) = args[1] else { fail wrong(f, "второй в Array.from нужна функция") }
+                let next: Vec<Value> = []
+                let k: u64 = 0
+                for v in move items {
+                    next.push(g.call_function(l, mut f, input, q, [move v, .Number(k.to_f32())], .None)?)
+                    k += 1
+                }
+                items = move next
+            }
+            return g.loose_list(move items, false)
+        }
+        // Array.Sort(a) and the like still work.
+        return g.call_on_lists("Array", name, args, f)? ?? .Null
+    }
+    if from == "Object" {
+        need_count(args, 1, 3, f, name)?
+        let .List(i) = args[0] else { fail wrong(f, "Object.$name нужен объект { }") }
+        if name == "keys" { return g.loose_list(g.keys_of(args[0], f)?, false) }
+        if name == "values" { return g.loose_list(g.piles[i].items.clone(), false) }
+        if name == "entries" {
+            let out: Vec<Value> = []
+            for k in 0..g.piles[i].keys.len() { out.push(g.loose_list([.Text(g.piles[i].keys[k].clone()), g.piles[i].items[k].clone()], false)) }
+            return g.loose_list(move out, false)
+        }
+        if name == "assign" {
+            for q in 1..args.len() {
+                if args[q] is .List(j) { for k in 0..g.piles[j].keys.len() { g.set_map(i, g.piles[j].keys[k].clone(), g.piles[j].items[k].clone(), f)? } }
+            }
+            return .List(i)
+        }
+        if name == "freeze" { return .List(i) }
+        fail wrong(f, "у Object нет $name${hinted(name, names_of("Object"))}")
+    }
+    fail wrong(f, "у $from нет $name${hinted(name, names_of(from))}")
+}
+
+/// Where a cut begins: negative numbers count from the end.
+priv fn cut_at(args: Vec<Value>, k: u64, count: u64, other: u64, f: Frame) -> u64 fails { ScriptError } {
+    if k >= args.len() || args[k] is .Null { return other }
+    let n = std.f32.trunc(as_number(args[k], f)?)
+    if n < 0.0 { return std.f32.max(count.to_f32() + n, 0.0).to_u64() }
+    std.num.min(n.to_u64(), count)
+}
+
+/// `list.push(x)`, `list.map(f)` and the others with small first letters; none of them is `None`.
+pub fn Game.list_js(mut g: Game, l: Library, mut f: Frame, input: Input, i: u64, name: str, args: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    let count = g.piles[i].items.len()
+    if name == "push" || name == "unshift" {
+        g.grow_check(i, args.len(), f)?
+        if name == "push" { for v in args { g.piles[i].items.push(v.clone()) } } else {
+            let next = args.clone()
+            for v in g.piles[i].items { next.push(v.clone()) }
+            g.piles[i].items = move next
+        }
+        return .Some(.Number(g.piles[i].items.len().to_f32()))
+    }
+    if name == "pop" || name == "shift" {
+        g.grow_check(i, 0, f)?
+        if count == 0 { return .Some(.Null) }
+        let k = if name == "pop" { count - 1 } else { 0 }
+        let v = g.piles[i].items[k].clone()
+        let _ = try g.piles[i].items.remove(k)
+        return .Some(v)
+    }
+    if name == "at" {
+        need_count(args, 1, 1, f, name)?
+        let n = as_number(args[0], f)?
+        let k = if n < 0.0 { count.to_f32() + n } else { n }
+        return .Some(if k < 0.0 || k >= count.to_f32() { .Null } else { g.piles[i].items[k.to_u64()].clone() })
+    }
+    if name == "slice" {
+        let from = cut_at(args, 0, count, 0, f)?
+        let to = cut_at(args, 1, count, count, f)?
+        let out: Vec<Value> = []
+        for k in from..std.num.max(to, from) { out.push(g.piles[i].items[k].clone()) }
+        return .Some(g.loose_list(move out, false))
+    }
+    if name == "splice" {
+        need_count(args, 1, 1000, f, name)?
+        g.grow_check(i, args.len(), f)?
+        let from = cut_at(args, 0, count, 0, f)?
+        let some = if args.len() < 2 { count - from } else { std.num.min(std.f32.max(as_number(args[1], f)?, 0.0).to_u64(), count - from) }
+        let taken: Vec<Value> = []
+        let next: Vec<Value> = []
+        for k in 0..from { next.push(g.piles[i].items[k].clone()) }
+        for k in 2..std.num.max(args.len(), 2) { next.push(args[k].clone()) }
+        for k in from..from + some { taken.push(g.piles[i].items[k].clone()) }
+        for k in from + some..count { next.push(g.piles[i].items[k].clone()) }
+        g.piles[i].items = move next
+        return .Some(g.loose_list(move taken, false))
+    }
+    if name == "concat" {
+        let out = g.piles[i].items.clone()
+        for v in args { if v is .List(j) { for x in g.piles[j].items { out.push(x.clone()) } } else { out.push(v.clone()) } }
+        return .Some(g.loose_list(move out, false))
+    }
+    if name == "flat" {
+        let out: Vec<Value> = []
+        for v in g.piles[i].items { if v is .List(j) { for x in g.piles[j].items { out.push(x.clone()) } } else { out.push(v.clone()) } }
+        return .Some(g.loose_list(move out, false))
+    }
+    if name == "join" {
+        let between = if args.is_empty() { "," } else { as_text(args[0], f)? }
+        return g.call_on_lists("string", "Join", [.Text(between), .List(i)], f)?
+    }
+    if name == "indexOf" || name == "includes" {
+        need_count(args, 1, 1, f, name)?
+        let k = g.index_of(i, args[0])
+        return .Some(if name == "includes" { .Flag(k >= 0) } else { .Number(k.to_f32()) })
+    }
+    if name == "reverse" {
+        let _ = g.call_list(i, "Reverse", [], f)?
+        return .Some(.List(i))
+    }
+    if name == "fill" {
+        need_count(args, 1, 1, f, name)?
+        for k in 0..count { g.piles[i].items[k] = args[0].clone() }
+        return .Some(.List(i))
+    }
+    if name == "sort" {
+        if args.is_empty() {
+            g.sort(i, f)?
+            return .Some(.List(i))
+        }
+        let .Func(q) = args[0] else { fail wrong(f, "sort нужна функция: sort((a, b) => a - b)") }
+        // Merge sort that asks the function.
+        let now = g.piles[i].items.clone()
+        let run: u64 = 1
+        while run < count {
+            let next: Vec<Value> = []
+            let from: u64 = 0
+            while from < count {
+                let middle = std.num.min(from + run, count)
+                let end = std.num.min(from + run * 2, count)
+                let a = from
+                let b = middle
+                while a < middle || b < end {
+                    let second = a >= middle
+                    if !second && b < end { second = as_number(g.call_function(l, mut f, input, q, [now[a].clone(), now[b].clone()], .None)?, f)? > 0.0 }
+                    if second {
+                        next.push(now[b].clone())
+                        b += 1
+                    } else {
+                        next.push(now[a].clone())
+                        a += 1
+                    }
+                }
+                from = end
+            }
+            now = move next
+            run *= 2
+        }
+        g.piles[i].items = move now
+        return .Some(.List(i))
+    }
+    if name == "reduce" {
+        need_count(args, 1, 2, f, name)?
+        let .Func(q) = args[0] else { fail wrong(f, "reduce нужна функция: reduce((sum, x) => sum + x, 0)") }
+        let items = g.piles[i].items.clone()
+        let k: u64 = 0
+        let sum: Value = .Null
+        if args.len() == 2 { sum = args[1].clone() } else {
+            if items.is_empty() { fail wrong(f, "reduce без начального значения у пустого списка") }
+            sum = items[0].clone()
+            k = 1
+        }
+        while k < items.len() {
+            sum = g.call_function(l, mut f, input, q, [move sum, items[k].clone(), .Number(k.to_f32())], .None)?
+            k += 1
+        }
+        return .Some(sum)
+    }
+    if name != "forEach" && name != "map" && name != "filter" && name != "find" && name != "findIndex" && name != "some" && name != "every" { return .None }
+    need_count(args, 1, 1, f, name)?
+    let .Func(q) = args[0] else { fail wrong(f, "$name нужна функция: $name(x => ...)") }
+    // The function may change the list, so it goes over what there was.
+    let items = g.piles[i].items.clone()
+    let out: Vec<Value> = []
+    for k in 0..items.len() {
+        let v = g.call_function(l, mut f, input, q, [items[k].clone(), .Number(k.to_f32()), .List(i)], .None)?
+        if name == "forEach" { continue }
+        if name == "map" {
+            out.push(move v)
+            continue
+        }
+        let yes = as_flag(v, f)?
+        if name == "filter" { if yes { out.push(items[k].clone()) } }
+        if name == "find" && yes { return .Some(items[k].clone()) }
+        if name == "findIndex" && yes { return .Some(.Number(k.to_f32())) }
+        if name == "some" && yes { return .Some(.Flag(true)) }
+        if name == "every" && !yes { return .Some(.Flag(false)) }
+    }
+    if name == "map" || name == "filter" { return .Some(g.loose_list(move out, false)) }
+    .Some(if name == "findIndex" { .Number(-1.0) } else if name == "some" { .Flag(false) } else if name == "every" { .Flag(true) } else { .Null })
+}
+
+/// Calls of texts with small first letters.
+pub fn Game.text_js(mut g: Game, t: str, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    let old = if name == "toUpperCase" { "ToUpper" } else if name == "toLowerCase" { "ToLower" } else if name == "trim" { "Trim" } else if name == "includes" { "Contains" } else if name == "startsWith" { "StartsWith" } else if name == "endsWith" { "EndsWith" } else if name == "indexOf" { "IndexOf" } else if name == "replaceAll" { "Replace" } else { "" }
+    if !old.is_empty() { return .Some(g.call_text(t, old, args, f)?) }
+    if name == "split" {
+        need_count(args, 1, 1, f, name)?
+        let by = as_text(args[0], f)?
+        let items: Vec<Value> = []
+        if by.is_empty() { items = letters(t) } else { for part in t.split(by) { items.push(.Text(part.clone())) } }
+        return .Some(g.loose_list(move items, false))
+    }
+    if name == "replace" {
+        need_count(args, 2, 2, f, name)?
+        let what = as_text(args[0], f)?
+        let by = as_text(args[1], f)?
+        let .Some(at) = spot(t, what) else { return .Some(.Text(t.clone())) }
+        let head = t[0..at].clone()
+        let tail = t[at + what.len()..t.len()].clone()
+        return .Some(.Text("$head$by$tail"))
+    }
+    if name == "slice" || name == "substring" || name == "charAt" || name == "at" {
+        let all = letters(t)
+        let from = cut_at(args, 0, all.len(), 0, f)?
+        let to = if name == "charAt" || name == "at" { std.num.min(from + 1, all.len()) } else { cut_at(args, 1, all.len(), all.len(), f)? }
+        let b = std.bytes.Bytes.new()
+        for k in from..std.num.max(from, to) { b.push_str(g.text_of(all[k])) }
+        return .Some(.Text(b.to_str() ?? ""))
+    }
+    if name == "repeat" {
+        need_count(args, 1, 1, f, name)?
+        let n = std.f32.max(as_number(args[0], f)?, 0.0).to_u64()
+        if t.len() * n > 10_000 { fail wrong(f, "слишком длинный текст") }
+        let b = std.bytes.Bytes.new()
+        for _k in 0..n { b.push_str(t) }
+        return .Some(.Text(b.to_str() ?? ""))
+    }
+    if name == "padStart" || name == "padEnd" {
+        need_count(args, 1, 2, f, name)?
+        let wide = std.f32.clamp(as_number(args[0], f)?, 0.0, 1000.0).to_u64()
+        let by = if args.len() == 2 { as_text(args[1], f)? } else { " " }
+        let out = t.clone()
+        while text_length(out) < wide && !by.is_empty() { out = if name == "padStart" { "$by$out" } else { "$out$by" } }
+        return .Some(.Text(out))
+    }
+    .None
+}

@@ -1,0 +1,402 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Языки скриптов</title><style>
+:root{--bg:#15181d;--panel:#1c2027;--line:#2c323c;--text:#dfe3ea;--dim:#98a1b0;--accent:#5aa2ff;--code:#11141a;--ok:#8fd694;--str:#e6b673;--num:#c3a6ff;--com:#6f7a8c;--key:#7cc4ff}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI",system-ui,sans-serif}
+nav{position:fixed;inset:0 auto 0 0;width:270px;background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:22px 18px}
+nav h1{font-size:18px;margin:0 0 4px}nav p{margin:0 0 14px;color:var(--dim);font-size:13px}
+nav a{display:block;color:var(--text);text-decoration:none;padding:4px 10px;border-radius:6px;font-size:14px}nav a:hover{background:var(--line)}
+nav .pages{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}nav .pages a{flex:1 1 40%;text-align:center;border:1px solid var(--line)}nav .pages a.on{background:var(--accent);color:#0b1220;border-color:var(--accent)}
+nav input{width:100%;padding:8px 10px;margin-bottom:12px;border-radius:6px;border:1px solid var(--line);background:var(--code);color:var(--text);font:inherit;font-size:14px}
+main{margin-left:270px;padding:36px 48px 120px;max-width:1040px}
+h2{font-size:25px;margin:52px 0 10px;padding-top:14px;border-top:1px solid var(--line)}h2:first-child{border:0;margin-top:0;padding-top:0}
+h3{font-size:18px;margin:28px 0 8px}p,li{max-width:74ch}
+code{font:14px/1.5 Consolas,"Cascadia Mono",monospace;background:var(--code);padding:1px 6px;border-radius:4px;color:#cfe3ff}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow:auto;margin:12px 0}pre code{background:none;padding:0;color:var(--text)}
+table{border-collapse:collapse;width:100%;margin:12px 0}th{text-align:left;color:var(--dim);font-weight:600;font-size:13px}td,th{border-bottom:1px solid var(--line);padding:7px 12px 7px 0;vertical-align:top}td:first-child{width:46%}
+.note{border-left:3px solid var(--accent);background:var(--panel);padding:10px 16px;border-radius:0 8px 8px 0;margin:14px 0}
+.c{color:var(--com)}.s{color:var(--str)}.n{color:var(--num)}.k{color:var(--key)}
+@media(max-width:860px){nav{position:static;width:auto;border:0}main{margin:0;padding:20px}}
+</style></head><body>
+<nav><h1>Языки скриптов</h1><p>Python, Lua, C# и другие</p><div class="pages"><a href="scripts.html" class="">Скрипты</a><a href="languages.html" class="on">Языки</a><a href="commands.html" class="">Команды</a><a href="objects.html" class="">Объекты</a><a href="saves.html" class="">Сохранения</a><a href="server.html" class="">Свой сервер</a><a href="git.html" class="">Версии, Git</a><a href="files.html" class="">Файлы</a><a href="materials.html" class="">Материалы</a><a href="sound.html" class="">Звук и музыка</a><a href="tiles.html" class="">Плитки</a><a href="land.html" class="">Ландшафт</a><a href="graphics.html" class="">Графика</a><a href="smooth.html" class="">DLSS, FSR</a><a href="network.html" class="">Сеть и кооп</a><a href="effects.html" class="">Эффекты</a><a href="hitboxes.html" class="">Хитбоксы</a><a href="screens.html" class="">Интерфейс</a><a href="dialogs.html" class="">Диалоги</a><a href="cutscenes.html" class="">Катсцены</a><a href="translate.html" class="">Переводы</a><a href="menu.html" class="">Меню из кода</a><a href="more.html" class="">Враги, движения</a><a href="handy.html" class="">Удобства</a><a href="build.html" class="">Сборка игры</a><a href="deck.html" class="">Steam Deck</a><a href="animation.html" class="">Анимации</a><a href="shaders.html" class="">Шейдеры</a><a href="zed.html" class="">Zed</a></div><input id="q" type="search" placeholder="Найти раздел или команду"><div id="l"><a href="#pick">Как выбрать язык</a><a href="#same">Один скрипт на всех языках</a><a href="#js">JavaScript</a><a href="#ts">TypeScript</a><a href="#py">Python</a><a href="#lua">Lua</a><a href="#gd">GDScript</a><a href="#cs">C#</a><a href="#java">Java</a><a href="#cpp">C++</a><a href="#blood">Blood</a><a href="#rs">Rust</a><a href="#c">C</a><a href="#kt">Kotlin</a><a href="#swift">Swift</a><a href="#go">Go</a><a href="#dart">Dart</a><a href="#php">PHP</a><a href="#rb">Ruby</a><a href="#hx">Haxe</a><a href="#pas">Pascal</a><a href="#vb">Visual Basic</a><a href="#bsl">1С</a><a href="#classes">Свои классы</a><a href="#catch">Ошибки ловятся</a><a href="#events">Имена событий</a><a href="#chase">Ещё пример: враг, который догоняет</a><a href="#tips">Подсказки в Zed</a></div></nav><main><h2 id="pick">Как выбрать язык</h2><p>Окно «Скрипты», строка «Язык». Там выбирается, на чём создаются новые скрипты этого проекта. То же есть в «Настройках проекта».</p><p>Движок понимает язык по окончанию файла. Скрипты на разных языках работают в одной сцене и видят друг друга.</p><table><tr><th>Окончание</th><th>Язык</th></tr><tr><td><code>.js</code></td><td>JavaScript</td></tr><tr><td><code>.ts</code></td><td>TypeScript</td></tr><tr><td><code>.py</code></td><td>Python</td></tr><tr><td><code>.lua</code></td><td>Lua</td></tr><tr><td><code>.gd</code></td><td>GDScript, как в Godot</td></tr><tr><td><code>.cs</code></td><td>C#, как в Unity</td></tr><tr><td><code>.java</code></td><td>Java</td></tr><tr><td><code>.cpp</code></td><td>C++</td></tr><tr><td><code>.blood</code></td><td>Blood, язык самого движка</td></tr><tr><td><code>.rs</code></td><td>Rust</td></tr><tr><td><code>.c</code></td><td>C</td></tr><tr><td><code>.kt</code></td><td>Kotlin</td></tr><tr><td><code>.swift</code></td><td>Swift</td></tr><tr><td><code>.go</code></td><td>Go</td></tr><tr><td><code>.dart</code></td><td>Dart</td></tr><tr><td><code>.php</code></td><td>PHP</td></tr><tr><td><code>.rb</code></td><td>Ruby</td></tr><tr><td><code>.hx</code></td><td>Haxe</td></tr><tr><td><code>.pas</code></td><td>Pascal</td></tr><tr><td><code>.vb</code></td><td>Visual Basic</td></tr><tr><td><code>.bsl</code></td><td>1С</td></tr></table><div class="note">Команды движка везде одни и те же: <code>transform.Rotate</code>, <code>Input.GetKey</code>, <code>Tween.Move</code>, <code>MoveTo</code>. Весь список на странице <a href="commands.html">Команды</a>. Меняется только запись вокруг них.</div><p>Ставить Python, Java или компилятор не нужно. Движок читает эти языки сам.</p><h2 id="same">Один скрипт на всех языках</h2><p>Кубик крутится, здоровается и пишет, кто его коснулся. С этого начинается каждый новый скрипт.</p><h2 id="js">JavaScript</h2><pre><code><span class="c">// Это скрипт объекта на JavaScript. Сохрани файл и нажми F5 в редакторе.</span>
+
+<span class="k">export</span> <span class="k">let</span> speed = <span class="n">90</span>   <span class="c">// export: это число можно менять в редакторе</span>
+
+<span class="k">function</span> Start() {
+    console.log(<span class="s">&quot;Привет! Я &quot;</span> + name)
+}
+
+<span class="k">function</span> Update() {
+    transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>)
+}
+
+<span class="k">function</span> OnTriggerEnter(other) {
+    console.log(<span class="s">&quot;Меня коснулся &quot;</span> + other.name)
+}</code></pre><h2 id="ts">TypeScript</h2><ul><li>Типы можно писать, движок их пропускает и не проверяет.</li><li>Есть <code>interface</code>, <code>type</code>, <code>enum</code>, <code>as</code>, <code>class</code>. Пока нет <code>async</code>.</li></ul><pre><code><span class="c">// Это скрипт объекта на TypeScript. Сохрани файл и нажми F5 в редакторе.</span>
+
+<span class="k">export</span> <span class="k">let</span> speed: <span class="k">number</span> = <span class="n">90</span>;   <span class="c">// export: это число можно менять в редакторе</span>
+
+<span class="k">function</span> Start(): <span class="k">void</span> {
+    console.log(<span class="s">&quot;Привет! Я &quot;</span> + name);
+}
+
+<span class="k">function</span> Update(): <span class="k">void</span> {
+    transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>);
+}
+
+<span class="k">function</span> OnTriggerEnter(other: <span class="k">GameObject</span>): <span class="k">void</span> {
+    console.log(<span class="s">&quot;Меня коснулся &quot;</span> + other.name);
+}</code></pre><h2 id="py">Python</h2><ul><li>Переменная вверху файла видна в редакторе. Если имя начинается с <code>_</code>, она скрыта.</li><li><code>global</code> писать не обязательно, но можно.</li><li>Есть <code>len</code>, <code>range</code>, <code>sorted</code>, <code>enumerate</code>, <code>f"{x:.1f}"</code>, списки <code>[x for x in ...]</code>, словари, <code>random</code> и <code>math</code>.</li><li>Есть свои классы, <code>@dataclass</code>, <code>try</code> и <code>except</code>.</li><li>Пока нет: <code>with</code>, <code>async</code> и библиотек вроде numpy.</li></ul><pre><code># Это скрипт объекта на Python. Сохрани файл и нажми F5 в редакторе.
+
+speed = <span class="n">90</span>   # это число можно менять в редакторе; _speed было бы скрыто
+
+
+def start():
+    print(<span class="s">&quot;Привет! Я&quot;</span>, name)
+
+
+def update():
+    transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>)
+
+
+def on_trigger_enter(other):
+    print(<span class="s">&quot;Меня коснулся&quot;</span>, other.name)</code></pre><h2 id="lua">Lua</h2><ul><li>Переменная без <code>local</code> вверху файла видна в редакторе.</li><li>Списки считаются с 1, как и положено в Lua.</li><li>Есть <code>pairs</code>, <code>ipairs</code>, <code>table.insert</code>, <code>string.format</code>, <code>math</code>, функции таблиц через двоеточие.</li><li>Пока нет: <code>setmetatable</code>, <code>pcall</code>, <code>coroutine</code>, шаблонов в <code>string.find</code>.</li></ul><pre><code>-- Это скрипт объекта на Lua. Сохрани файл и нажми F5 в редакторе.
+
+speed = <span class="n">90</span>   -- это число можно менять в редакторе; local speed было бы скрыто
+
+<span class="k">function</span> start()
+    print(<span class="s">&quot;Привет! Я &quot;</span> .. name)
+end
+
+<span class="k">function</span> update()
+    transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>)
+end
+
+<span class="k">function</span> on_trigger_enter(other)
+    print(<span class="s">&quot;Меня коснулся &quot;</span> .. other.name)
+end</code></pre><h2 id="gd">GDScript</h2><p>Свои классы: <code>class Item:</code>, создаются через <code>Item.new()</code>.</p><ul><li><code>@export var</code> видна в редакторе.</li><li>Работают <code>_ready</code>, <code>_process(delta)</code>, <code>position</code>, <code>$Имя</code>, <code>match</code>, <code>queue_free()</code>.</li><li>Язык как в Godot, а команды движка здешние: вместо <code>move_and_slide()</code> пиши <code>Move(скорость)</code>, вместо <code>Input.is_action_pressed</code> пиши <code>Input.GetKey</code>.</li></ul><pre><code># Это скрипт объекта на GDScript. Сохрани файл и нажми F5 в редакторе.
+
+@<span class="k">export</span> var speed := <span class="n">90.0</span>   # @<span class="k">export</span>: это число можно менять в редакторе
+
+
+func _ready():
+    print(<span class="s">&quot;Привет! Я &quot;</span>, name)
+
+
+func _process(delta):
+    transform.Rotate(<span class="n">0</span>, speed * delta, <span class="n">0</span>)
+
+
+func on_trigger_enter(other):
+    print(<span class="s">&quot;Меня коснулся &quot;</span>, other.name)</code></pre><h2 id="cs">C#</h2><ul><li><code>public</code> видна в редакторе.</li><li>Есть списки, массивы, <code>foreach</code>, <code>switch</code>, <code>enum</code>, функции <code>x => ...</code>.</li><li>Есть свои классы, <code>Dictionary</code>, <code>try</code>.</li><li>Целое на целое делится нацело: <code>7 / 2</code> это 3. С дробью: <code>7 / 2f</code>.</li><li>Пока нет: корутин и второго конструктора у класса.</li></ul><pre><code><span class="c">// Это скрипт объекта на C#. Сохрани файл и нажми F5 в редакторе.</span>
+
+public class NewScript : MonoBehaviour
+{
+    public <span class="k">float</span> speed = <span class="n">90f</span>;   <span class="c">// public: это число можно менять в редакторе</span>
+
+    <span class="k">void</span> Start()
+    {
+        Debug.Log(<span class="s">&quot;Привет! Я &quot;</span> + name);
+    }
+
+    <span class="k">void</span> Update()
+    {
+        transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>);
+    }
+
+    <span class="k">void</span> OnTriggerEnter(<span class="k">Collider</span> other)
+    {
+        Debug.Log(<span class="s">&quot;Меня коснулся &quot;</span> + other.name);
+    }
+}</code></pre><h2 id="java">Java</h2><ul><li><code>public</code> видна в редакторе.</li><li>Есть <code>ArrayList</code>, массивы, <code>for (int x : list)</code>, <code>Math</code>, <code>System.out.println</code>, функции <code>x -> ...</code>.</li><li>Есть свои классы, <code>HashMap</code>, <code>try</code>.</li><li>Целое на целое делится нацело: <code>7 / 2</code> это 3.</li><li>Пока нет второго конструктора у класса.</li></ul><pre><code><span class="c">// Это скрипт объекта на Java. Сохрани файл и нажми F5 в редакторе.</span>
+
+public class NewScript extends Script {
+    public <span class="k">float</span> speed = <span class="n">90f</span>;   <span class="c">// public: это число можно менять в редакторе</span>
+
+    <span class="k">void</span> start() {
+        System.out.println(<span class="s">&quot;Привет! Я &quot;</span> + name);
+    }
+
+    <span class="k">void</span> update() {
+        transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>);
+    }
+
+    <span class="k">void</span> onTriggerEnter(<span class="k">GameObject</span> other) {
+        System.out.println(<span class="s">&quot;Меня коснулся &quot;</span> + other.name);
+    }
+}</code></pre><h2 id="cpp">C++</h2><ul><li>Переменные после <code>public:</code> видны в редакторе.</li><li>Есть <code>vector</code>, <code>string</code>, <code>auto</code>, <code>cout</code>, функции <code>[&amp;](int x) { }</code>. Значки <code>*</code> и <code>&amp;</code> у типов ничего не меняют.</li><li>Есть свои классы, <code>struct</code>, <code>map</code>, <code>try</code>.</li><li>Целое на целое делится нацело: <code>7 / 2</code> это 3.</li><li>Пока нет своих шаблонов <code>template</code>.</li></ul><pre><code><span class="c">// Это скрипт объекта на C++. Сохрани файл и нажми F5 в редакторе.</span>
+
+class NewScript : public Script {
+public:
+    <span class="k">float</span> speed = <span class="n">90</span>;   <span class="c">// после public: число можно менять в редакторе</span>
+
+    <span class="k">void</span> start() {
+        cout &lt;&lt; <span class="s">&quot;Привет! Я &quot;</span> &lt;&lt; name &lt;&lt; endl;
+    }
+
+    <span class="k">void</span> update() {
+        transform-&gt;Rotate(<span class="n">0</span>, speed * Time::deltaTime, <span class="n">0</span>);
+    }
+
+    <span class="k">void</span> onTriggerEnter(<span class="k">GameObject</span>* other) {
+        cout &lt;&lt; <span class="s">&quot;Меня коснулся &quot;</span> &lt;&lt; other-&gt;name &lt;&lt; endl;
+    }
+};</code></pre><h2 id="blood">Blood</h2><ul><li><code>pub let</code> видна в редакторе.</li><li>Есть <code>match</code>, <code>loop</code>, <code>for i in 0..10</code>, <code>"$имя"</code> в тексте, функции <code>{ x => ... }</code>.</li><li>Есть <code>struct</code> и функции вида <code>fn Unit.hit(u: Unit)</code>.</li><li><code>needs</code> пропускается.</li></ul><pre><code><span class="c">// Это скрипт объекта на Blood. Сохрани файл и нажми F5 в редакторе.</span>
+
+pub <span class="k">let</span> speed: f32 = <span class="n">90.0</span>   <span class="c">// pub: это число можно менять в редакторе</span>
+
+fn start() {
+    print(<span class="s">&quot;Привет! Я $name&quot;</span>)
+}
+
+fn update() {
+    transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>)
+}
+
+fn on_trigger_enter(other: <span class="k">GameObject</span>) {
+    print(<span class="s">&quot;Меня коснулся ${other.name}&quot;</span>)
+}</code></pre><h2 id="rs">Rust</h2><ul><li><code>pub let</code> вверху файла видна в редакторе. Настоящий Rust так не умеет, здесь можно.</li><li>Есть <code>match</code>, <code>vec!</code>, <code>println!</code>, <code>format!</code>, функции <code>|x| ...</code>. Значки <code>&amp;</code> и <code>mut</code> можно писать, они ничего не меняют.</li><li>Есть <code>struct</code> и <code>impl</code>.</li><li>Пока нет: <code>if let</code> и <code>enum</code> со значениями внутри.</li></ul><pre><code><span class="c">// Это скрипт объекта на Rust. Сохрани файл и нажми F5 в редакторе.</span>
+
+pub <span class="k">let</span> speed: f32 = <span class="n">90.0</span>;   <span class="c">// pub: это число можно менять в редакторе</span>
+
+fn start() {
+    println!(<span class="s">&quot;Привет! Я {}&quot;</span>, name);
+}
+
+fn update() {
+    transform.Rotate(<span class="n">0.0</span>, speed * Time::deltaTime, <span class="n">0.0</span>);
+}
+
+fn on_trigger_enter(other: <span class="k">GameObject</span>) {
+    println!(<span class="s">&quot;Меня коснулся {}&quot;</span>, other.name);
+}</code></pre><h2 id="c">C</h2><ul><li>Обычная переменная вверху файла видна в редакторе, <code>static</code> скрыта.</li><li>Есть <code>struct</code>, <code>enum</code>, <code>typedef</code>, массивы, <code>#define ИМЯ значение</code>, <code>printf</code>, <code>malloc</code>.</li><li>Пока нет: <code>goto</code>, указателей на функции, <code>static</code> внутри функции.</li></ul><pre><code><span class="c">// Это скрипт объекта на C. Сохрани файл и нажми F5 в редакторе.</span>
+
+<span class="k">float</span> speed = <span class="n">90</span>;   <span class="c">// это число можно менять в редакторе; static float было бы скрыто</span>
+
+<span class="k">void</span> start() {
+    printf(<span class="s">&quot;Привет! Я %s\n&quot;</span>, name);
+}
+
+<span class="k">void</span> update() {
+    transform-&gt;Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>);
+}
+
+<span class="k">void</span> on_trigger_enter(<span class="k">GameObject</span>* other) {
+    printf(<span class="s">&quot;Меня коснулся %s\n&quot;</span>, other-&gt;name);
+}</code></pre><h2 id="kt">Kotlin</h2><ul><li><code>var</code> видна в редакторе, <code>private var</code> скрыта.</li><li>Есть <code>when</code>, <code>data class</code>, <code>companion object</code>, <code>?.</code>, <code>?:</code>, <code>listOf</code>, <code>mapOf</code>, функции <code>{ it * 2 }</code>.</li><li>Пока нет: корутин, <code>apply</code>, функций-расширений, меток у циклов.</li></ul><pre><code><span class="c">// Это скрипт объекта на Kotlin. Сохрани файл и нажми F5 в редакторе.</span>
+
+class NewScript : Script() {
+    var speed = <span class="n">90f</span>   <span class="c">// это число можно менять в редакторе; private var было бы скрыто</span>
+
+    fun start() {
+        println(<span class="s">&quot;Привет! Я $name&quot;</span>)
+    }
+
+    fun update() {
+        transform.Rotate(<span class="n">0f</span>, speed * Time.deltaTime, <span class="n">0f</span>)
+    }
+
+    fun onTriggerEnter(other: <span class="k">GameObject</span>) {
+        println(<span class="s">&quot;Меня коснулся ${other.name}&quot;</span>)
+    }
+}</code></pre><h2 id="swift">Swift</h2><ul><li><code>var</code> видна в редакторе, <code>private var</code> скрыта.</li><li>Есть <code>struct</code>, <code>class</code>, <code>guard</code>, <code>if let</code>, <code>switch</code> с диапазонами, <code>$0</code>.</li><li>Пока нет: <code>didSet</code>, <code>extension</code>, <code>defer</code>, <code>async</code>. <code>struct</code> при присваивании не копируется.</li></ul><pre><code><span class="c">// Это скрипт объекта на Swift. Сохрани файл и нажми F5 в редакторе.</span>
+
+class NewScript: Script {
+    var speed: Float = <span class="n">90</span>   <span class="c">// это число можно менять в редакторе; private var было бы скрыто</span>
+
+    func start() {
+        print(<span class="s">&quot;Привет! Я \(name)&quot;</span>)
+    }
+
+    func update() {
+        transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>)
+    }
+
+    func onTriggerEnter(_ other: <span class="k">GameObject</span>) {
+        print(<span class="s">&quot;Меня коснулся \(other.name)&quot;</span>)
+    }
+}</code></pre><h2 id="go">Go</h2><ul><li>Переменная с большой буквы видна в редакторе.</li><li>Есть <code>struct</code> и функции у него, <code>map</code>, срезы, <code>range</code>, <code>fmt</code>, <code>math</code>, <code>strings</code>.</li><li>Пока нет: <code>go</code>, каналов, <code>defer</code>.</li></ul><pre><code><span class="c">// Это скрипт объекта на Go. Сохрани файл и нажми F5 в редакторе.</span>
+package main
+
+import <span class="s">&quot;fmt&quot;</span>
+
+var Speed = <span class="n">90.0</span> <span class="c">// с большой буквы: это число можно менять в редакторе</span>
+
+func Start() {
+	fmt.Println(<span class="s">&quot;Привет! Я &quot;</span> + name)
+}
+
+func Update() {
+	transform.Rotate(<span class="n">0</span>, Speed*Time.deltaTime, <span class="n">0</span>)
+}
+
+func OnTriggerEnter(other *<span class="k">GameObject</span>) {
+	fmt.Println(<span class="s">&quot;Меня коснулся &quot;</span> + other.name)
+}</code></pre><h2 id="dart">Dart</h2><ul><li>Переменная видна в редакторе. Если имя начинается с <code>_</code>, она скрыта.</li><li>Есть классы, <code>this.x</code> в конструкторе, <code>=&gt;</code>, <code>..</code>, <code>[for ...]</code>.</li><li>Пока нет: <code>async</code>, <code>mixin</code>, <code>extension</code>.</li></ul><pre><code><span class="c">// Это скрипт объекта на Dart. Сохрани файл и нажми F5 в редакторе.</span>
+
+class NewScript extends Script {
+  double speed = <span class="n">90</span>; <span class="c">// это число можно менять в редакторе; _speed было бы скрыто</span>
+
+  <span class="k">void</span> start() {
+    print(&#x27;Привет! Я $name&#x27;);
+  }
+
+  <span class="k">void</span> update() {
+    transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>);
+  }
+
+  <span class="k">void</span> onTriggerEnter(<span class="k">GameObject</span> other) {
+    print(&#x27;Меня коснулся ${other.name}&#x27;);
+  }
+}</code></pre><h2 id="php">PHP</h2><ul><li><code>public $x</code> видна в редакторе.</li><li>Есть классы, <code>foreach</code>, <code>match</code>, массивы с ключами, <code>fn</code>, частые функции: <code>count</code>, <code>implode</code>, <code>array_map</code>, <code>sprintf</code>.</li><li>Пока нет: <code>trait</code>, <code>clone</code>, записи с двоеточием <code>if: endif;</code>.</li></ul><pre><code>&lt;?php
+<span class="c">// Это скрипт объекта на PHP. Сохрани файл и нажми F5 в редакторе.</span>
+
+class NewScript extends Script {
+    public $speed = <span class="n">90</span>;   <span class="c">// public: это число можно менять в редакторе</span>
+
+    <span class="k">function</span> start() {
+        echo <span class="s">&quot;Привет! Я &quot;</span> . $<span class="k">this</span>-&gt;name;
+    }
+
+    <span class="k">function</span> update() {
+        $<span class="k">this</span>-&gt;transform-&gt;Rotate(<span class="n">0</span>, $<span class="k">this</span>-&gt;speed * Time::$deltaTime, <span class="n">0</span>);
+    }
+
+    <span class="k">function</span> onTriggerEnter($other) {
+        echo <span class="s">&quot;Меня коснулся {$other-&gt;name}&quot;</span>;
+    }
+}</code></pre><h2 id="rb">Ruby</h2><ul><li><code>$x = 5</code> вверху файла видна в редакторе. <code>@x</code> скрыта.</li><li>Есть классы, <code>attr_accessor</code>, <code>Struct</code>, блоки, <code>yield</code>, <code>case</code>, <code>rescue</code>.</li><li>Пока нет: <code>=~</code> и регулярных выражений, <code>case ... in</code>. После <code>super</code> нужны скобки.</li></ul><pre><code># Это скрипт объекта на Ruby. Сохрани файл и нажми F5 в редакторе.
+
+$speed = <span class="n">90</span>   # $: это число можно менять в редакторе
+
+def start
+  puts <span class="s">&quot;Привет! Я #{name}&quot;</span>
+end
+
+def update
+  transform.Rotate(<span class="n">0</span>, $speed * Time.deltaTime, <span class="n">0</span>)
+end
+
+def on_trigger_enter(other)
+  puts <span class="s">&quot;Меня коснулся #{other.name}&quot;</span>
+end</code></pre><h2 id="hx">Haxe</h2><ul><li><code>public var</code> видна в редакторе.</li><li>Есть классы, <code>switch</code>, <code>for (i in 0...10)</code>, словари <code>["a" =&gt; 1]</code>, <code>trace</code>.</li><li>Пока нет: <code>abstract</code>, макросов.</li></ul><pre><code><span class="c">// Это скрипт объекта на Haxe. Сохрани файл и нажми F5 в редакторе.</span>
+
+class NewScript extends Script {
+    public var speed:Float = <span class="n">90</span>;   <span class="c">// public: это число можно менять в редакторе</span>
+
+    <span class="k">function</span> start() {
+        trace(&#x27;Привет! Я $name&#x27;);
+    }
+
+    <span class="k">function</span> update() {
+        transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>);
+    }
+
+    <span class="k">function</span> onTriggerEnter(other:<span class="k">GameObject</span>) {
+        trace(&#x27;Меня коснулся ${other.name}&#x27;);
+    }
+}</code></pre><h2 id="pas">Pascal</h2><ul><li>Переменные после слова <code>public</code> видны в редакторе, после <code>private</code> скрыты.</li><li>Есть <code>record</code>, <code>class</code>, <code>case</code>, <code>array</code>, <code>TList</code>, <code>try</code>, <code>Format</code>.</li><li>Пока нет: <code>with</code>, <code>goto</code>.</li></ul><pre><code><span class="c">// Это скрипт объекта на Pascal. Сохрани файл и нажми F5 в редакторе.</span>
+
+public
+var
+  speed: Single = <span class="n">90</span>;   <span class="c">// после public: это число можно менять в редакторе</span>
+
+procedure Start;
+begin
+  WriteLn(&#x27;Привет! Я &#x27;, name);
+end;
+
+procedure Update;
+begin
+  transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>);
+end;
+
+procedure OnTriggerEnter(other: <span class="k">GameObject</span>);
+begin
+  WriteLn(&#x27;Меня коснулся &#x27;, other.name);
+end;</code></pre><h2 id="vb">Visual Basic</h2><ul><li><code>Public</code> видна в редакторе, <code>Private</code> скрыта.</li><li>Есть <code>Class</code>, <code>Select Case</code>, <code>For Each</code>, <code>List(Of ...)</code>, <code>Dictionary</code>, <code>Try</code>, <code>With</code>.</li><li>Пока нет: <code>Static</code> внутри <code>Sub</code>, <code>Async</code>.</li></ul><pre><code>&#x27; Это скрипт объекта на Visual Basic. Сохрани файл и нажми F5 в редакторе.
+
+Public Class NewScript
+    Inherits Script
+
+    Public speed As Single = <span class="n">90</span>   &#x27; Public: это число можно менять в редакторе
+
+    Sub Start()
+        Console.WriteLine(<span class="s">&quot;Привет! Я &quot;</span> &amp; name)
+    End Sub
+
+    Sub Update()
+        transform.Rotate(<span class="n">0</span>, speed * Time.deltaTime, <span class="n">0</span>)
+    End Sub
+
+    Sub OnTriggerEnter(other As <span class="k">GameObject</span>)
+        Console.WriteLine(<span class="s">&quot;Меня коснулся &quot;</span> &amp; other.name)
+    End Sub
+End Class</code></pre><h2 id="bsl">1С</h2><ul><li><code>Перем Скорость Экспорт;</code> видна в редакторе. Начальное значение пиши в конце файла: <code>Скорость = 90;</code></li><li>Слова можно писать по-русски и по-английски: <code>Если</code> и <code>If</code>. Большие и маленькие буквы не важны.</li><li>Есть <code>Массив</code>, <code>Структура</code>, <code>Соответствие</code>, <code>ТаблицаЗначений</code>, <code>Попытка</code>, <code>СтрШаблон</code>, <code>Формат</code> с <code>ЧДЦ</code>.</li><li>Пока нет: запросов, справочников и документов, <code>Асинх</code>, <code>Выполнить</code>, <code>Перейти</code>, разбора дат. Это только язык, без базы 1С.</li><li>Число, строка и булево передаются в процедуру копией.</li></ul><pre><code><span class="c">// Это скрипт объекта на 1С. Сохрани файл и нажми F5 в редакторе.</span>
+
+Перем Скорость Экспорт;   <span class="c">// Экспорт: это число можно менять в редакторе</span>
+
+Процедура ПриНачале()
+    Сообщить(<span class="s">&quot;Привет! Я &quot;</span> + ЭтотОбъект.Имя);
+КонецПроцедуры
+
+Процедура ПриОбновлении()
+    Преобразование.Повернуть(<span class="n">0</span>, Скорость * Время.ШагКадра, <span class="n">0</span>);
+КонецПроцедуры
+
+Процедура ПриКасании(Другой)
+    Сообщить(<span class="s">&quot;Меня коснулся &quot;</span> + Другой.Имя);
+КонецПроцедуры
+
+Скорость = <span class="n">90</span>;</code></pre><p>У частых команд движка есть русские имена. Остальные пишутся как в справке: <code>transform.LookAt(...)</code>.</p><h3>События</h3><table><tr><th>На 1С</th><th>В движке</th></tr><tr><td><code>ПриНачале</code></td><td><code>Start</code></td></tr><tr><td><code>ПриЗапуске</code></td><td><code>Start</code></td></tr><tr><td><code>ПриПробуждении</code></td><td><code>Awake</code></td></tr><tr><td><code>ПриОбновлении</code></td><td><code>Update</code></td></tr><tr><td><code>КаждыйКадр</code></td><td><code>Update</code></td></tr><tr><td><code>ПриФизике</code></td><td><code>FixedUpdate</code></td></tr><tr><td><code>ПослеОбновления</code></td><td><code>LateUpdate</code></td></tr><tr><td><code>ПриКасании</code></td><td><code>OnTriggerEnter</code></td></tr><tr><td><code>ПокаКасается</code></td><td><code>OnTriggerStay</code></td></tr><tr><td><code>ПослеКасания</code></td><td><code>OnTriggerExit</code></td></tr><tr><td><code>ПриСтолкновении</code></td><td><code>OnCollisionEnter</code></td></tr><tr><td><code>ПослеСтолкновения</code></td><td><code>OnCollisionExit</code></td></tr><tr><td><code>ПриНажатииМыши</code></td><td><code>OnMouseDown</code></td></tr><tr><td><code>ПриПоявлении</code></td><td><code>OnSpawn</code></td></tr><tr><td><code>ПриУдалении</code></td><td><code>OnDestroy</code></td></tr><tr><td><code>ПриСохранении</code></td><td><code>OnSave</code></td></tr><tr><td><code>ПриЗагрузке</code></td><td><code>OnLoad</code></td></tr><tr><td><code>ПриНажатииКнопки</code></td><td><code>OnMenuClick</code></td></tr><tr><td><code>ПриКомандеСервера</code></td><td><code>OnCommand</code></td></tr><tr><td><code>ПриПодключении</code></td><td><code>OnConnected</code></td></tr><tr><td><code>Присообщении</code></td><td><code>OnMessage</code></td></tr><tr><td><code>Привходеигрока</code></td><td><code>OnPlayerJoined</code></td></tr><tr><td><code>Привыходеигрока</code></td><td><code>OnPlayerLeft</code></td></tr><tr><td><code>Приготовностиигрока</code></td><td><code>OnPlayerReady</code></td></tr></table><h3>Вещи движка</h3><table><tr><th>На 1С</th><th>В движке</th></tr><tr><td><code>ЭтотОбъект</code></td><td><code>gameObject</code></td></tr><tr><td><code>Преобразование</code></td><td><code>transform</code></td></tr><tr><td><code>Тело</code></td><td><code>rigidbody</code></td></tr><tr><td><code>Вектор</code></td><td><code>Vector3</code></td></tr><tr><td><code>Вектор3</code></td><td><code>Vector3</code></td></tr><tr><td><code>Вектор2</code></td><td><code>Vector2</code></td></tr><tr><td><code>Цвет</code></td><td><code>Color</code></td></tr><tr><td><code>Ввод</code></td><td><code>Input</code></td></tr><tr><td><code>Время</code></td><td><code>Time</code></td></tr><tr><td><code>Звук</code></td><td><code>Sound</code></td></tr><tr><td><code>Сцена</code></td><td><code>SceneManager</code></td></tr><tr><td><code>Объекты</code></td><td><code>GameObject</code></td></tr><tr><td><code>Случайно</code></td><td><code>Random</code></td></tr><tr><td><code>Экран</code></td><td><code>UI</code></td></tr><tr><td><code>События</code></td><td><code>Events</code></td></tr><tr><td><code>Игра</code></td><td><code>Game</code></td></tr><tr><td><code>Сохранения</code></td><td><code>Save</code></td></tr><tr><td><code>Настройки</code></td><td><code>Settings</code></td></tr><tr><td><code>Меню</code></td><td><code>Menu</code></td></tr><tr><td><code>Создать</code></td><td><code>Instantiate</code></td></tr><tr><td><code>Уничтожить</code></td><td><code>Destroy</code></td></tr><tr><td><code>Сеть</code></td><td><code>Network</code></td></tr><tr><td><code>Диалог</code></td><td><code>Dialog</code></td></tr><tr><td><code>Ввод.Клавиша</code></td><td><code>Input.GetKey</code></td></tr><tr><td><code>Ввод.КлавишаНажата</code></td><td><code>Input.GetKeyDown</code></td></tr><tr><td><code>Ввод.КлавишаОтпущена</code></td><td><code>Input.GetKeyUp</code></td></tr><tr><td><code>Ввод.Ось</code></td><td><code>Input.GetAxis</code></td></tr><tr><td><code>Ввод.Мышь</code></td><td><code>Input.GetMouseButton</code></td></tr><tr><td><code>Ввод.МышьНажата</code></td><td><code>Input.GetMouseButtonDown</code></td></tr><tr><td><code>Ввод.МышьОтпущена</code></td><td><code>Input.GetMouseButtonUp</code></td></tr><tr><td><code>Время.ШагКадра</code></td><td><code>Time.deltaTime</code></td></tr><tr><td><code>Время.Секунды</code></td><td><code>Time.time</code></td></tr><tr><td><code>Время.Ход</code></td><td><code>Time.timeScale</code></td></tr><tr><td><code>Звук.Играть</code></td><td><code>Sound.Play</code></td></tr><tr><td><code>Звук.Музыка</code></td><td><code>Sound.Music</code></td></tr><tr><td><code>Звук.Тишина</code></td><td><code>Sound.StopMusic</code></td></tr><tr><td><code>Сцена.Загрузить</code></td><td><code>SceneManager.LoadScene</code></td></tr><tr><td><code>Объекты.Найти</code></td><td><code>GameObject.Find</code></td></tr><tr><td><code>Объекты.НайтиПоТегу</code></td><td><code>GameObject.FindWithTag</code></td></tr><tr><td><code>Объекты.Создать</code></td><td><code>GameObject.Create</code></td></tr><tr><td><code>Случайно.Число</code></td><td><code>Random.value</code></td></tr><tr><td><code>Случайно.Между</code></td><td><code>Random.Range</code></td></tr><tr><td><code>Случайно.Выбрать</code></td><td><code>Random.Pick</code></td></tr><tr><td><code>Экран.Текст</code></td><td><code>UI.Text</code></td></tr><tr><td><code>Экран.Кнопка</code></td><td><code>UI.Button</code></td></tr><tr><td><code>Экран.Полоска</code></td><td><code>UI.Bar</code></td></tr><tr><td><code>Экран.Сообщение</code></td><td><code>UI.Message</code></td></tr><tr><td><code>События.Послать</code></td><td><code>Events.Emit</code></td></tr><tr><td><code>События.Слушать</code></td><td><code>Events.On</code></td></tr><tr><td><code>Игра.Заново</code></td><td><code>Game.Restart</code></td></tr><tr><td><code>Сохранения.Записать</code></td><td><code>Save.Set</code></td></tr><tr><td><code>Сохранения.Прочитать</code></td><td><code>Save.Get</code></td></tr><tr><td><code>Меню.Открыть</code></td><td><code>Menu.Open</code></td></tr><tr><td><code>Меню.Закрыть</code></td><td><code>Menu.Close</code></td></tr><tr><td><code>Диалог.Начать</code></td><td><code>Dialog.Start</code></td></tr><tr><td><code>Сеть.Создатьигру</code></td><td><code>Network.Host</code></td></tr><tr><td><code>Сеть.Войти</code></td><td><code>Network.Join</code></td></tr><tr><td><code>Сеть.Послать</code></td><td><code>Network.Send</code></td></tr><tr><td><code>Сеть.Послатьбыстро</code></td><td><code>Network.SendFast</code></td></tr></table><h3>У объекта</h3><table><tr><th>На 1С</th><th>В движке</th></tr><tr><td><code>Позиция</code></td><td><code>position</code></td></tr><tr><td><code>Поворот</code></td><td><code>eulerAngles</code></td></tr><tr><td><code>Масштаб</code></td><td><code>localScale</code></td></tr><tr><td><code>Цвет</code></td><td><code>color</code></td></tr><tr><td><code>Имя</code></td><td><code>name</code></td></tr><tr><td><code>Тег</code></td><td><code>tag</code></td></tr><tr><td><code>Преобразование</code></td><td><code>transform</code></td></tr><tr><td><code>Тело</code></td><td><code>rigidbody</code></td></tr><tr><td><code>Видим</code></td><td><code>enabled</code></td></tr><tr><td><code>Родитель</code></td><td><code>parent</code></td></tr><tr><td><code>Повернуть</code></td><td><code>Rotate</code></td></tr><tr><td><code>Сдвинуть</code></td><td><code>Translate</code></td></tr><tr><td><code>СмотретьНа</code></td><td><code>LookAt</code></td></tr><tr><td><code>Толкнуть</code></td><td><code>AddForce</code></td></tr><tr><td><code>Включить</code></td><td><code>SetActive</code></td></tr><tr><td><code>ЕстьТег</code></td><td><code>CompareTag</code></td></tr><tr><td><code>Прыгнуть</code></td><td><code>Jump</code></td></tr><tr><td><code>Проиграть</code></td><td><code>Play</code></td></tr><tr><td><code>Описание</code></td><td><code>message</code></td></tr><tr><td><code>Ключ</code></td><td><code>key</code></td></tr><tr><td><code>Значение</code></td><td><code>value</code></td></tr><tr><td><code>Скрипт</code></td><td><code>GetComponent</code></td></tr><tr><td><code>Х</code></td><td><code>x</code></td></tr><tr><td><code>У</code></td><td><code>y</code></td></tr></table><h2 id="classes">Свои классы</h2><p>Кроме самого скрипта, в файле можно держать свои классы: предмет, врага, заклинание. Они есть во всех языках, кроме Lua и 1С. В C и Go это <code>struct</code>.</p><h3>JavaScript</h3><pre><code><span class="k">export</span> <span class="k">let</span> speed = <span class="n">5</span>
+
+class Unit {
+    constructor(name, hp = <span class="n">10</span>) { <span class="k">this</span>.name = name; <span class="k">this</span>.hp = hp; }
+    hit(n) { <span class="k">this</span>.hp -= n; <span class="k">if</span> (<span class="k">this</span>.hp &lt;= <span class="n">0</span>) console.log(<span class="k">this</span>.name + <span class="s">&quot; всё&quot;</span>); }
+}
+
+class Boss extends Unit {
+    constructor(name) { super(name, <span class="n">100</span>); }
+}
+
+<span class="k">let</span> boss = <span class="k">new</span> Boss(<span class="s">&quot;Дракон&quot;</span>);
+
+<span class="k">function</span> Start() { boss.hit(<span class="n">500</span>); }</code></pre><h3>C#</h3><pre><code>public class Unit {
+    public <span class="k">string</span> name;
+    public int hp = <span class="n">10</span>;
+    public Unit(<span class="k">string</span> name) { <span class="k">this</span>.name = name; }
+    public <span class="k">void</span> Hit(int n) { hp -= n; <span class="k">if</span> (hp &lt;= <span class="n">0</span>) Debug.Log(name + <span class="s">&quot; всё&quot;</span>); }
+}
+
+public class Player : MonoBehaviour {
+    public <span class="k">float</span> speed = <span class="n">5</span>;
+    Unit cat = <span class="k">new</span> Unit(<span class="s">&quot;Кот&quot;</span>);
+    <span class="k">void</span> Start() { cat.Hit(<span class="n">20</span>); }
+}</code></pre><p>Если классов несколько, скрипт это тот, что идёт от <code>Script</code> или <code>MonoBehaviour</code>, или назван как файл.</p><h2 id="catch">Ошибки ловятся</h2><p><code>try</code> и <code>catch</code> ловят и свои ошибки, и ошибки движка. Скрипт после этого работает дальше.</p><pre><code><span class="k">export</span> <span class="k">let</span> door = <span class="s">&quot;Дверь&quot;</span>
+
+<span class="k">function</span> Start() {
+    try {
+        <span class="k">GameObject</span>.Find(door).name = <span class="s">&quot;Открыто&quot;</span>;
+    } catch (e) {
+        console.log(<span class="s">&quot;не вышло: &quot;</span> + e.message);
+    }
+}</code></pre><h2 id="events">Имена событий</h2><p>Во всех языках, кроме JavaScript, TypeScript и C#, имена событий можно писать по-своему.</p><table><tr><th>В JavaScript и C#</th><th>Можно и так</th></tr><tr><td><code>Start</code></td><td>start, _ready в GDScript</td></tr><tr><td><code>Update</code></td><td>update, _process(delta) в GDScript</td></tr><tr><td><code>OnTriggerEnter</code></td><td>on_trigger_enter, onTriggerEnter, _on_body_entered в GDScript</td></tr><tr><td><code>OnTriggerExit</code></td><td>on_trigger_exit, onTriggerExit</td></tr><tr><td><code>OnMouseDown</code></td><td>on_mouse_down, onMouseDown</td></tr></table><p>Если у <code>update</code> есть одно значение в скобках, движок кладёт туда секунды кадра: <code>def update(dt):</code>.</p><h2 id="chase">Ещё пример: враг, который догоняет</h2><h3>Python</h3><pre><code>speed = <span class="n">3</span>
+
+def update():
+    player = <span class="k">GameObject</span>.FindWithTag(<span class="s">&quot;Player&quot;</span>)
+    <span class="k">if</span> player and MoveTo(player, speed, <span class="n">1.2</span>):
+        print(<span class="s">&quot;Поймал!&quot;</span>)</code></pre><h3>Lua</h3><pre><code>speed = <span class="n">3</span>
+
+<span class="k">function</span> update()
+    local player = <span class="k">GameObject</span>.FindWithTag(<span class="s">&quot;Player&quot;</span>)
+    <span class="k">if</span> player and MoveTo(player, speed, <span class="n">1.2</span>) then
+        print(<span class="s">&quot;Поймал!&quot;</span>)
+    end
+end</code></pre><h3>GDScript</h3><pre><code>@<span class="k">export</span> var speed := <span class="n">3.0</span>
+
+func _process(delta):
+    var player = <span class="k">GameObject</span>.FindWithTag(<span class="s">&quot;Player&quot;</span>)
+    <span class="k">if</span> player and MoveTo(player, speed, <span class="n">1.2</span>):
+        print(<span class="s">&quot;Поймал!&quot;</span>)</code></pre><h2 id="tips">Подсказки в Zed</h2><p>Описания команд и ошибки работают для JavaScript, TypeScript, Python, C, C++, Go и Rust: эти языки в Zed встроены. Для остальных в Zed нужно поставить расширение, и подсказки тогда будут от него, без команд движка.</p><div class="note">Посмотреть всё вместе: сцена «Демо 9». Там двадцать один кубик, каждый на своём языке.</div></main>
+<script>const q=document.getElementById('q'),links=[...document.querySelectorAll('#l a')];const text={};let id='';for(const e of document.querySelector('main').children){if(e.tagName==='H2')id=e.id;text[id]=(text[id]||'')+' '+e.textContent.toLowerCase()}
+q.addEventListener('input',()=>{const v=q.value.trim().toLowerCase();for(const a of links)a.style.display=!v||text[a.hash.slice(1)].includes(v)?'':'none'});
+q.addEventListener('keydown',e=>{if(e.key==='Enter'){const a=links.find(a=>a.style.display!=='none');if(a)a.click()}});</script></body></html>

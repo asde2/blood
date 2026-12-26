@@ -1,0 +1,465 @@
+/// A scene is a list of entities, kept as JSON on disk.
+namespace engine
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Shape {
+    Cube
+    Sphere
+    Cylinder
+    Cone
+    /// An .obj file, stretched to the size of the object.
+    Model
+    /// A flat picture.
+    Sprite
+    // Devices: no body, seen only in the editor or through what they do.
+    Camera
+    Sun
+    Lamp
+    Spot
+    Particles
+    Speaker
+    Text
+    /// Only a place, for scripts.
+    Empty
+    /// Holds other objects together.
+    Group
+    /// Many cells with parts of one picture.
+    Tiles
+    /// A square of heights with grounds painted over it.
+    Land
+}
+
+/// Whether an object is a device and has no body of its own.
+pub fn Shape.is_device(s: Shape) -> bool {
+    s is .Camera | .Sun | .Lamp | .Spot | .Particles | .Speaker | .Text | .Empty | .Group
+}
+
+pub fn Shape.title(s: Shape) -> str {
+    match s {
+        .Tiles => "Карта плиток"
+        .Land => "Ландшафт"
+        .Cube => "Куб"
+        .Sphere => "Шар"
+        .Cylinder => "Цилиндр"
+        .Cone => "Конус"
+        .Model => "Модель"
+        .Sprite => "Спрайт"
+        .Camera => "Камера"
+        .Sun => "Солнце"
+        .Lamp => "Лампа"
+        .Spot => "Прожектор"
+        .Particles => "Эффект"
+        .Speaker => "Звук"
+        .Text => "Надпись"
+        .Empty => "Пустой"
+        .Group => "Группа"
+    }
+}
+
+/// How an object takes part in physics.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Body {
+    /// Solid and fixed.
+    Static
+    /// Falls, rolls and can be pushed.
+    Dynamic
+    /// Seen but not felt.
+    Ghost
+    /// Walks: scripts move it with Move and Jump, and it stops at walls.
+    Walker
+}
+
+/// 3D or 2D. The first two are the same 3D since version 3, where cameras choose the view.
+@derive(Copy, Eq, Show, std.Json)
+pub enum View {
+    FirstPerson
+    ThirdPerson
+    /// From the side, moving only along x and y.
+    Flat
+}
+
+/// What a camera does.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Watch {
+    Fixed
+    /// Through the eyes of its target.
+    Eyes
+    Behind
+    /// Keeps its distance to the target.
+    Follow
+}
+
+pub fn Watch.title(w: Watch) -> str {
+    match w {
+        .Fixed => "На месте"
+        .Eyes => "Глаза объекта"
+        .Behind => "За спиной"
+        .Follow => "Следует"
+    }
+}
+
+/// A value the editor gives to a `public` field of a script, as text.
+@derive(Eq, Show, std.Json)
+pub struct Setting {
+    pub name: str
+    pub value: str
+}
+
+/// One more script on an object, with its own values.
+@derive(Eq, Show, std.Json)
+pub struct MoreScript {
+    pub script: str = ""
+    pub settings: Vec<Setting> = []
+}
+
+/// `rotation` is in degrees, applied z first, then x, then y.
+@derive(Eq, Show, std.Json)
+pub struct Entity {
+    pub name: str
+    pub shape: Shape
+    pub position: Vec3
+    pub rotation: Vec3
+    pub scale: Vec3
+    pub color: Vec3
+    pub body: Body = .Static
+    pub speed: f32 = 2.0
+    /// A file name in assets/textures; empty for none.
+    pub texture: str = ""
+    /// Texture repeats per unit; 0 stretches it once over each face.
+    pub tile: f32 = 0.5
+    /// A file name in assets/models, for `Shape.Model`.
+    pub model: str = ""
+    /// A file name in assets/scripts; empty for none.
+    pub script: str = ""
+    pub settings: Vec<Setting> = []
+    /// Scripts after the first one.
+    pub more: Vec<MoreScript> = []
+    /// Not in the level itself; scripts make copies of it with Instantiate.
+    pub prefab: bool = false
+    /// A word scripts know it by: CompareTag, FindWithTag.
+    pub tag: str = ""
+    /// The name of the object a camera looks after.
+    pub target: str = ""
+    pub visible: bool = true
+    /// Brightness of a light, loudness of a sound, particles per second.
+    pub power: f32 = 1.0
+    /// How far a light or a sound reaches; how long a particle lives.
+    pub range: f32 = 10.0
+    /// Degrees: view of a camera, cone of a spotlight, spread of particles.
+    pub angle: f32 = 60.0
+    pub watch: Watch = .Fixed
+    /// Height of the picture of a 2D camera, or its distance behind the target.
+    pub zoom: f32 = 10.0
+    /// Sprites with a higher number are drawn over the others.
+    pub order: i32 = 0
+    /// A sprite that touches others as a circle.
+    pub round: bool = false
+    /// A sheet of animation frames.
+    pub cols: i32 = 1
+    pub rows: i32 = 1
+    pub fps: f32 = 0.0
+    /// The first frame, and how many follow; 0 is all of them.
+    pub frame: i32 = 0
+    pub frames: i32 = 0
+    pub flip: bool = false
+    pub text: str = ""
+    /// A .wav file in assets/sounds, without the ending.
+    pub sound: str = ""
+    pub loops: bool = true
+    /// How particles fall; negative ones rise.
+    pub weight: f32 = 0.0
+    /// Particles that add light to what is behind them, like fire.
+    pub glow: bool = false
+    /// The name of a file in assets/effects, for `Shape.Particles`; empty for simple ones.
+    pub effect: str = ""
+    /// A ribbon behind it for so many seconds; 0 is none.
+    pub trail: f32 = 0.0
+    pub trail_width: f32 = 0.3
+    pub trail_color: Vec3 = Vec3 { x: 1.0, y: 0.8, z: 0.4 }
+    pub trail_glow: bool = true
+    /// 0 is matt, 1 is polished.
+    pub shine: f32 = 0.3
+    pub metal: f32 = 0.0
+    /// How uneven its picture makes it.
+    pub bump: f32 = 0.0
+    /// Light of its own.
+    pub light: f32 = 0.0
+    /// A file in assets/shaders and the values of its settings.
+    pub shader: str = ""
+    pub knobs: Vec<Setting> = []
+    /// The object it belongs to and moves with, by its place in the list; -1 for none.
+    pub parent: i32 = -1
+    /// Whether the list in the editor hides its members.
+    pub folded: bool = false
+    /// Only in the editor: not seen there, and not caught by clicks.
+    pub unseen: bool = false
+    pub locked: bool = false
+    /// The animation that plays from the start; empty for none.
+    pub clip: str = ""
+    /// The cells, for `Shape.Tiles`.
+    pub tiles: TileMap = TileMap {}
+    /// The heights, for `Shape.Land`.
+    pub land: Land = Land {}
+    /// The name of a file in assets/materials that decides its look; empty for its own.
+    pub material: str = ""
+    /// 1 is solid, 0 cannot be seen.
+    pub alpha: f32 = 1.0
+    /// How fast its picture moves, in pictures a second.
+    pub flow_x: f32 = 0.0
+    pub flow_y: f32 = 0.0
+    /// A piece of a tile map that only stops others; made when a level starts.
+    pub block: bool = false
+    /// The name of the hitbox this invisible block is, and whether rays meet it.
+    pub zone: str = ""
+    pub zone_rays: bool = true
+    /// Bumps into things with `body_box` instead of its own shape.
+    pub own_body: bool = false
+    pub body_box: HitBox = HitBox {}
+    /// More figures of the body, for things that one box does not describe: a table, an arch, a chair.
+    pub body_more: Vec<HitBox> = []
+    /// Its shadow, and whether shadows of others fall on it.
+    pub shade: Shade = .Usual
+    pub shaded: bool = true
+    /// For lights: whether they throw shadows, and how soft against the others.
+    pub casts: Casting = .Auto
+    pub shadow_soft: f32 = 1.0
+    pub zones: Vec<HitBox> = []
+    /// What it is in a game with several players, and whether its script runs on every computer.
+    pub online: Online = .Local
+    pub everywhere: bool = false
+    /// What is told about it; nothing is as in the project.
+    pub sync: Option<SyncWhat> = .None
+    /// Which keys or gamepad its script gets, and the part of the window a camera fills.
+    pub hand: Hand = .All
+    pub part: Pane = .Whole
+}
+
+/// An object with ordinary settings.
+pub fn Entity.new(name: str, shape: Shape, position: Vec3) -> Entity {
+    Entity {
+        name: name.clone(), shape, position
+        rotation: vec3(0.0, 0.0, 0.0), scale: vec3(1.0, 1.0, 1.0), color: vec3(0.80, 0.80, 0.82)
+    }
+}
+
+/// A new object of a kind, with settings that show what it does.
+pub fn Entity.fresh(name: str, shape: Shape, position: Vec3, flat: bool) -> Entity {
+    let e = Entity.new(name, shape, position)
+    if shape.is_device() {
+        e.scale = vec3(0.5, 0.5, 0.5)
+        e.body = .Ghost
+        e.color = vec3(1.0, 1.0, 1.0)
+    }
+    match shape {
+        .Sprite => {
+            e.color = vec3(1.0, 1.0, 1.0)
+            e.tile = 0.0
+        }
+        .Sun => {
+            e.rotation = vec3(-50.0, 40.0, 0.0)
+            e.color = vec3(1.0, 0.96, 0.88)
+        }
+        .Lamp => {
+            e.color = vec3(1.0, 0.85, 0.60)
+            e.range = if flat { 6.0 } else { 10.0 }
+            e.power = 2.0
+        }
+        .Spot => {
+            e.rotation = if flat { vec3(0.0, 0.0, 0.0) } else { vec3(-90.0, 0.0, 0.0) }
+            e.range = 15.0
+            e.angle = 45.0
+            e.power = 3.0
+        }
+        .Particles => {
+            e.color = vec3(1.0, 0.60, 0.20)
+            e.scale = vec3(0.3, 0.3, 0.3)
+            e.power = 30.0
+            e.range = 1.5
+            e.angle = 25.0
+            e.speed = 2.0
+        }
+        .Text => {
+            e.text = "Текст"
+            e.scale = vec3(1.0, 0.6, 0.1)
+        }
+        .Group => { e.scale = vec3(1.0, 1.0, 1.0) }
+        .Camera => { if flat { e.watch = .Fixed } }
+        .Land => {
+            e.color = vec3(1.0, 1.0, 1.0)
+            e.scale = vec3(100.0, 1.0, 100.0)
+            e.shine = 0.15
+            e.land = Land.new(128)
+        }
+        _ => {}
+    }
+    e
+}
+
+pub fn radians(degrees: f32) -> f32 { degrees * std.f32.PI / 180.0 }
+
+/// Rotation without position or size.
+pub fn Entity.orientation(e: Entity) -> Mat4 {
+    Mat4.rotation_y(radians(e.rotation.y))
+        .mul(Mat4.rotation_x(radians(e.rotation.x)))
+        .mul(Mat4.rotation_z(radians(e.rotation.z)))
+}
+
+pub fn Entity.model(e: Entity) -> Mat4 {
+    Mat4.translation(e.position).mul(e.orientation()).mul(Mat4.scaling(e.scale))
+}
+
+/// The ray in the entity's own space; distances along it stay the same.
+pub fn Entity.local_ray(e: Entity, ray: Ray) -> Ray {
+    let o = e.orientation()
+    let p = ray.origin.sub(e.position)
+    let x = o.axis(0)
+    let y = o.axis(1)
+    let z = o.axis(2)
+    Ray {
+        origin: vec3(p.dot(x) / e.scale.x, p.dot(y) / e.scale.y, p.dot(z) / e.scale.z)
+        dir: vec3(ray.dir.dot(x) / e.scale.x, ray.dir.dot(y) / e.scale.y, ray.dir.dot(z) / e.scale.z)
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Scene {
+    pub version: u32
+    pub view: View = .FirstPerson
+    pub sky: Vec3 = Vec3 { x: 0.55, y: 0.70, z: 0.86 }
+    /// Light that comes from everywhere; 1 is a bright day.
+    pub ambient: f32 = 1.0
+    /// 0 is a view from above in 2D.
+    pub gravity: f32 = 20.0
+    pub fog: bool = true
+    /// Pictures with sharp pixels.
+    pub pixels: bool = false
+    /// Light that spreads around very bright things.
+    pub bloom: f32 = 0.35
+    pub exposure: f32 = 1.0
+    pub contrast: f32 = 1.0
+    pub saturation: f32 = 1.0
+    pub vignette: f32 = 0.0
+    /// How thick the mist is, and its color when it is not that of the sky.
+    pub fog_power: f32 = 1.0
+    pub fog_own: bool = false
+    pub fog_color: Vec3 = Vec3 { x: 0.7, y: 0.75, z: 0.8 }
+    /// Edges of shadows: 0 is sharp. And how dark they are.
+    pub shadow_soft: f32 = 1.0
+    pub shadow_dark: f32 = 1.0
+    /// How much every sound echoes in the place, how large the place is, and how dull all sounds are.
+    pub reverb: f32 = 0.0
+    pub reverb_size: f32 = 0.6
+    pub muffle: f32 = 0.0
+    /// Sharp where a thing stands and softer further away, as in life.
+    pub shadow_live: bool = false
+    /// How far from the camera the sun throws shadows, and the color of what is in the shadow.
+    pub shadow_far: f32 = 85.0
+    pub shadow_color: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Darker corners between things.
+    pub corners: f32 = 0.6
+    /// Rays of the sun past things in front of it.
+    pub rays: f32 = 0.0
+    /// The soft light and dark of film.
+    pub film: f32 = 0.0
+    /// The picture is multiplied by it.
+    pub tint: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub clouds: f32 = 0.0
+    pub stars: f32 = 0.0
+    /// A picture around everything, from assets/textures.
+    pub sky_picture: str = ""
+    pub sky_turn: f32 = 0.0
+    pub sky_power: f32 = 1.0
+    /// A shader for the whole picture.
+    pub screen: str = ""
+    pub screen_knobs: Vec<Setting> = []
+    pub entities: Vec<Entity>
+}
+
+pub fn Scene.new() -> Scene { Scene { version: 4, entities: [] } }
+
+pub fn Scene.flat(s: Scene) -> bool { s.view is .Flat }
+
+/// An empty 3D scene: a camera and the sun.
+pub fn Scene.new_3d() -> Scene {
+    let s = Scene.new()
+    let camera = Entity.fresh("Камера", .Camera, vec3(0.0, 3.0, 9.0), false)
+    camera.rotation = vec3(-12.0, 0.0, 0.0)
+    s.entities.push(move camera)
+    s.entities.push(Entity.fresh("Солнце", .Sun, vec3(4.0, 7.0, 4.0), false))
+    s.wear(0)
+    s.shadow_live = true
+    s
+}
+
+/// An empty 2D scene: a camera.
+pub fn Scene.new_2d() -> Scene {
+    let s = Scene.new()
+    s.view = .Flat
+    s.fog = false
+    s.entities.push(Entity.fresh("Камера", .Camera, vec3(0.0, 0.0, 0.0), true))
+    s
+}
+
+/// Something to look at when there is no scene file yet.
+pub fn Scene.sample() -> Scene {
+    let s = Scene.new()
+    let zero = vec3(0.0, 0.0, 0.0)
+    let one = vec3(1.0, 1.0, 1.0)
+    s.entities.push(Entity { name: "Пол", shape: .Cube, position: vec3(0.0, -0.1, 0.0), rotation: zero, scale: vec3(20.0, 0.2, 20.0), color: vec3(0.40, 0.52, 0.40) })
+    s.entities.push(Entity { name: "Куб 1", shape: .Cube, position: vec3(-2.0, 0.5, 0.0), rotation: vec3(0.0, 30.0, 0.0), scale: one, color: vec3(0.90, 0.38, 0.30) })
+    s.entities.push(Entity { name: "Шар 2", shape: .Sphere, position: vec3(0.0, 0.75, 0.0), rotation: zero, scale: vec3(1.5, 1.5, 1.5), color: vec3(0.30, 0.55, 0.95) })
+    s.entities.push(Entity { name: "Цилиндр 3", shape: .Cylinder, position: vec3(2.0, 1.0, 0.0), rotation: zero, scale: vec3(1.0, 2.0, 1.0), color: vec3(0.95, 0.78, 0.30) })
+    for e in Scene.new_3d().entities { s.entities.push(e.clone()) }
+    s
+}
+
+pub fn Scene.to_text(s: Scene) -> str fails { std.json.Bad } {
+    std.json.format_pretty(std.json.encode(s))?
+}
+
+/// Refuses sizes that would break picking and lighting.
+pub fn Scene.from_text(text: str) -> Scene fails { std.json.Bad } {
+    let s = std.json.decode<Scene>(text)?
+    for e in mut s.entities {
+        e.scale = sane_scale(e.scale)
+        e.cols = std.num.max(e.cols, 1)
+        e.rows = std.num.max(e.rows, 1)
+        if e.shape is .Land { e.land.mend() }
+    }
+    s.mend_family()
+    s
+}
+
+pub const MIN_SCALE: f32 = 0.01
+
+pub fn sane_scale(v: Vec3) -> Vec3 {
+    vec3(std.f32.max(v.x, MIN_SCALE), std.f32.max(v.y, MIN_SCALE), std.f32.max(v.z, MIN_SCALE))
+}
+
+pub fn Scene.save(s: Scene, path: str) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let text = s.to_text()?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+}
+
+pub fn Scene.load(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text = std.sys.Fs.read_text(path)?
+    Scene.from_text(text)?
+}
+
+
+/// All scripts of an object, the first one first.
+pub fn Entity.scripts(e: Entity) -> Vec<str> {
+    let out: Vec<str> = []
+    if !e.script.is_empty() { out.push(e.script.clone()) }
+    for m in e.more { if !m.script.is_empty() { out.push(m.script.clone()) } }
+    out
+}
+
+/// Changes places of the first script and a later one, so the same code can work on any of them.
+pub fn Entity.swap_script(mut e: Entity, n: u64) {
+    if n == 0 || n > e.more.len() { return }
+    let name = std.mem.replace(mut e.script, "")
+    let values = std.mem.replace(mut e.settings, [])
+    e.script = std.mem.replace(mut e.more[n - 1].script, move name)
+    e.settings = std.mem.replace(mut e.more[n - 1].settings, move values)
+}

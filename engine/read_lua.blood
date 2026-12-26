@@ -1,0 +1,676 @@
+/// Reading scripts in Lua.
+namespace engine
+
+const LUA_SIGNS: [str; 12] = ["...", "..", "==", "~=", "<=", ">=", "//", "::", "+=", "-=", "*=", "/="]
+
+/// The end of `[[ ]]` or `[=[ ]=]` that begins at `i`: where the text begins, ends, and what comes after.
+priv fn long_text(s: str, i: u64) -> Option<(u64, u64, u64)> {
+    if i >= s.len() || s.byte(i) != '[' { return .None }
+    let k = i + 1
+    while k < s.len() && s.byte(k) == '=' { k += 1 }
+    let marks = k - i - 1
+    if k >= s.len() || s.byte(k) != '[' { return .None }
+    let from = k + 1
+    k = from
+    while k < s.len() {
+        if s.byte(k) == ']' {
+            let q = k + 1
+            while q < s.len() && s.byte(q) == '=' { q += 1 }
+            if q - k - 1 == marks && q < s.len() && s.byte(q) == ']' { return .Some((from, k, q + 1)) }
+        }
+        k += 1
+    }
+    .Some((from, s.len(), s.len() + 1))
+}
+
+priv fn lua_tokens(s: str) -> Vec<Token> fails { ScriptError } {
+    let out: Vec<Token> = []
+    let line: u64 = 1
+    let i: u64 = 0
+    let n = s.len()
+    while i < n {
+        let c = s.byte(i)
+        let next: u8 = if i + 1 < n { s.byte(i + 1) } else { 0 }
+        if c == '\n' {
+            line += 1
+            i += 1
+        } else if c == ' ' || c == '\t' || c == '\r' || c == 0xEF || c == 0xBB || c == 0xBF {
+            i += if c == 0xEF && next == 0xBB { 3 } else { 1 }
+        } else if c == '-' && next == '-' {
+            if long_text(s, i + 2) is .Some((from, to, end)) {
+                if end > n { fail ScriptError { line, text: "комментарий --[[ не закрыт" } }
+                for k in from..to { if s.byte(k) == '\n' { line += 1 } }
+                i = end
+            } else { while i < n && s.byte(i) != '\n' { i += 1 } }
+        } else if is_letter(c) {
+            let from = i
+            while i < n && is_letter_or_digit(s.byte(i)) { i += 1 }
+            out.push(Token { mark: .Name, text: s[from..i].clone(), line })
+        } else if is_digit(c) || (c == '.' && is_digit(next)) {
+            let (token, end) = number_token(s, i, line)?
+            out.push(move token)
+            i = end
+        } else if c == '"' || c == '\'' {
+            let k = i + 1
+            while k < n && s.byte(k) != c && s.byte(k) != '\n' { k += if s.byte(k) == '\\' { 2 } else { 1 } }
+            if k >= n || s.byte(k) != c { fail ScriptError { line, text: "текст в кавычках не закрыт" } }
+            out.push(Token { mark: .Text, text: unescaped(s[i + 1..k]), line })
+            i = k + 1
+        } else if c == '[' && (next == '[' || next == '=') && !(long_text(s, i) is .None) {
+            let (from, to, end) = long_text(s, i) ?? (i, i, i + 1)
+            if end > n { fail ScriptError { line, text: "текст [[ не закрыт" } }
+            out.push(Token { mark: .Text, text: s[from..to].clone(), line })
+            for k in from..to { if s.byte(k) == '\n' { line += 1 } }
+            i = end
+        } else {
+            let sign = ""
+            for p in 0..12 { if sign.is_empty() && s[i..n].starts_with(LUA_SIGNS[p]) { sign = LUA_SIGNS[p].clone() } }
+            if sign.is_empty() {
+                let known = "+-*/%^#<>=(){}[];:,."
+                let found = false
+                for k in 0..known.len() { if known.byte(k) == c { found = true } }
+                if !found { fail ScriptError { line, text: "лишний знак в тексте скрипта" } }
+                sign = s[i..i + 1].clone()
+            }
+            i += sign.len()
+            out.push(Token { mark: .Sign, text: sign, line })
+        }
+    }
+    out.push(Token { mark: .End, text: "конец файла", line })
+    out
+}
+
+pub fn read_lua(name: str, text: str) -> Script fails { ScriptError } {
+    let p = Parser { tokens: lua_tokens(text)?, script: blank_script(name, .Lua), tongue: .Lua }
+    let _ = p.make(.Empty, 0, 0, 0)
+    let top: Vec<u64> = []
+    while !(p.tokens[p.at].mark is .End) { p.lua_member(mut top)? }
+    for x in p.known.clone() { if !p.has_field(x) { p.field(x, 0, false, false) } }
+    p.finish(move top)
+    let done = blank_script(name, .Lua)
+    std.mem.swap(mut done, mut p.script)
+    done
+}
+
+/// A variable, a function or a command outside functions. `local` ones are not shown in the editor.
+pub fn Parser.lua_member(mut p: Parser, mut top: Vec<u64>) fails { ScriptError } {
+    let line = p.line()
+    if p.take(";") { return }
+    let own = p.is_word("local")
+    let at = if own { 1u64 } else { 0 }
+    if p.peek(at).mark is .Name && p.peek(at).text == "function" && p.peek(at + 1).mark is .Name && p.peek(at + 2).text == "(" {
+        for _k in 0..at + 1 { p.step() }
+        let name = p.name()?
+        let made = p.lua_function(false)?
+        p.name_function(made, name, line)?
+        return
+    }
+    if p.peek(at).mark is .Name && !lua_word(p.peek(at).text) && p.peek(at + 1).mark is .Sign && (p.peek(at + 1).text == "=" || (own && p.peek(at + 1).text != "," && p.peek(at + 1).text != "<")) || (own && p.peek(at + 1).mark is .Name | .End) {
+        let first = p.peek(at).text.clone()
+        if !p.has_field(first) {
+            if own { p.step() }
+            p.step()
+            let start: u64 = 0
+            if p.take("=") { start = p.lua_expression()? }
+            if start != 0 && p.script.nodes[start].op is .Function {
+                p.name_function(p.script.nodes[start].number.to_u64(), first, line)?
+                return
+            }
+            p.known.push(first.clone())
+            p.field(first, start, !own && start != 0, false)
+            return
+        }
+        if own { p.step() }
+    } else if own {
+        // `local a, b = 1, 2`
+        p.step()
+        let names: Vec<str> = [p.name()?]
+        while p.take(",") { names.push(p.name()?) }
+        let values: Vec<u64> = []
+        if p.take("=") { values = p.lua_several()? }
+        if values.len() > names.len() || (values.len() == 1 && names.len() > 1) { fail ScriptError { line, text: "несколько значений из функции сразу бери внутри функции" } }
+        for k in 0..names.len() {
+            p.known.push(names[k].clone())
+            p.field(names[k], if k < values.len() { values[k] } else { 0 }, false, false)
+        }
+        return
+    }
+    if p.is_word("return") {
+        // A module gives itself back at the end; here nobody takes it.
+        p.step()
+        if !(p.tokens[p.at].mark is .End) { let _ = p.lua_several()? }
+        return
+    }
+    top.push(p.lua_statement()?)
+}
+
+priv fn lua_word(w: str) -> bool {
+    w == "if" || w == "then" || w == "else" || w == "elseif" || w == "end" || w == "for" || w == "while" || w == "do" || w == "repeat" || w == "until" || w == "function" || w == "local" || w == "return" || w == "break" || w == "and" || w == "or" || w == "not" || w == "nil" || w == "true" || w == "false" || w == "in" || w == "goto"
+}
+
+pub fn Parser.lua_ends(p: Parser) -> bool { p.tokens[p.at].mark is .End || p.is_word("end") || p.is_word("else") || p.is_word("elseif") || p.is_word("until") }
+
+pub fn Parser.lua_need(mut p: Parser, word: str, from: u64) fails { ScriptError } {
+    if p.is_word(word) {
+        p.step()
+        return
+    }
+    let got = p.tokens[p.at].text.clone()
+    fail ScriptError { line: p.line(), text: "здесь нужно $word (блок начат в строке $from), а стоит: $got" }
+}
+
+/// Commands up to `end`, `else` or `until`, which stay.
+pub fn Parser.lua_block(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    let base = p.scope.len()
+    let list: Vec<u64> = []
+    while !p.lua_ends() {
+        if p.take(";") { continue }
+        list.push(p.lua_statement()?)
+    }
+    p.scope.truncate(base)
+    p.add(Node { op: .Block, list, line })
+}
+
+/// `(a, b) ... end`; `own` adds `self`.
+pub fn Parser.lua_function(mut p: Parser, own: bool) -> u64 fails { ScriptError } {
+    let from = p.line()
+    let first = p.script.nodes.len()
+    let params: Vec<str> = if own { ["self"] } else { [] }
+    let rest = false
+    p.need("(")?
+    while !p.is_sign(")") {
+        if p.take("...") {
+            params.push("...")
+            rest = true
+            break
+        }
+        params.push(p.name()?)
+        if !p.take(",") { break }
+    }
+    p.need(")")?
+    let base = p.scope.len()
+    let defaults: Vec<u64> = []
+    for x in params {
+        p.scope.push(x.clone())
+        defaults.push(0)
+    }
+    let body = p.lua_block()?
+    p.scope.truncate(base)
+    p.lua_need("end", from)?
+    p.close_function(first, params, defaults, rest, body, false)
+}
+
+pub fn Parser.lua_statement(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    p.depth += 1
+    if p.depth > 60 { fail ScriptError { line, text: "слишком много вложенных блоков" } }
+    let out = p.lua_statement_inside(line)?
+    p.depth -= 1
+    let _ = p.take(";")
+    out
+}
+
+pub fn Parser.lua_statement_inside(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    let word = if p.tokens[p.at].mark is .Name { p.tokens[p.at].text.clone() } else { "" }
+    if word == "if" || word == "elseif" {
+        p.step()
+        let a = p.lua_expression()?
+        p.lua_need("then", line)?
+        let b = p.lua_block()?
+        let c: u64 = 0
+        if p.is_word("elseif") { return p.add(Node { op: .If, a, b, c: p.lua_statement_inside(p.line())?, line, list: [] }) }
+        if p.is_word("else") {
+            p.step()
+            c = p.lua_block()?
+        }
+        p.lua_need("end", line)?
+        return p.add(Node { op: .If, a, b, c, line, list: [] })
+    }
+    if word == "while" {
+        p.step()
+        let a = p.lua_expression()?
+        p.lua_need("do", line)?
+        let b = p.lua_block()?
+        p.lua_need("end", line)?
+        return p.make(.While, a, b, line)
+    }
+    if word == "do" {
+        p.step()
+        let b = p.lua_block()?
+        p.lua_need("end", line)?
+        return b
+    }
+    if word == "repeat" {
+        p.step()
+        let b = p.lua_block()?
+        p.lua_need("until", line)?
+        let a = p.lua_expression()?
+        let no = p.make(.Not, a, 0, line)
+        return p.make(.DoWhile, no, b, line)
+    }
+    if word == "for" { return p.lua_for(line)? }
+    if word == "goto" || p.is_sign("::") { fail ScriptError { line, text: "goto пока не поддерживается" } }
+    if word == "break" {
+        p.step()
+        return p.make(.Break, 0, 0, line)
+    }
+    if word == "return" {
+        p.step()
+        let a: u64 = 0
+        if !p.lua_ends() && !p.is_sign(";") {
+            let all = p.lua_several()?
+            a = if all.len() == 1 { p.lua_all(all[0]) } else { p.help(.Spread, all, line) }
+        }
+        let _ = p.take(";")
+        if !p.lua_ends() { fail ScriptError { line, text: "return должен быть последним в блоке" } }
+        return p.make(.Return, a, 0, line)
+    }
+    if word == "function" {
+        p.step()
+        let of = p.name()?
+        let e = p.word(of, line)
+        let own = false
+        while p.is_sign(".") || p.is_sign(":") {
+            own = p.is_sign(":")
+            p.step()
+            let text = p.name()?
+            e = p.add(Node { op: .Member, text, a: e, line, list: [] })
+        }
+        if p.script.nodes[e].op is .Name { p.lua_gives(of) }
+        let at = p.lua_function(own)?
+        let a = p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+        return p.make(.Set, e, a, line)
+    }
+    if word == "local" {
+        p.step()
+        if p.is_word("function") {
+            p.step()
+            let text = p.name()?
+            p.scope.push(text.clone())
+            let at = p.lua_function(false)?
+            let none = p.add(Node { op: .Declare, text: text.clone(), line, list: [] })
+            let a = p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+            let to = p.word(text, line)
+            let set = p.make(.Set, to, a, line)
+            return p.many([none, set], line)
+        }
+        let names: Vec<str> = [p.lua_new_name()?]
+        while p.take(",") { names.push(p.lua_new_name()?) }
+        let values: Vec<u64> = []
+        if p.take("=") { values = p.lua_several()? }
+        let list: Vec<u64> = []
+        if names.len() > 1 && values.len() == 1 {
+            // One call that gives back several values.
+            let held = p.secret()
+            let n = p.count_node(names.len().to_f32(), line)
+            let all = p.help(.Unpack, [p.lua_all(values[0]), n], line)
+            list.push(p.add(Node { op: .Declare, text: held.clone(), a: all, line, list: [] }))
+            for k in 0..names.len() {
+                let a = p.at_index(held, k, line)
+                list.push(p.add(Node { op: .Declare, text: names[k].clone(), a, line, list: [] }))
+            }
+        } else {
+            for k in 0..names.len() { list.push(p.add(Node { op: .Declare, text: names[k].clone(), a: if k < values.len() { values[k] } else { 0 }, line, list: [] })) }
+        }
+        for x in names { p.scope.push(x.clone()) }
+        return if list.len() == 1 { list[0] } else { p.many(list, line) }
+    }
+    let e = p.lua_postfix()?
+    if !p.is_sign("=") && !p.is_sign(",") && !p.is_sign("+=") && !p.is_sign("-=") && !p.is_sign("*=") && !p.is_sign("/=") {
+        if !(p.script.nodes[e].op is .Call | .Helper) || (p.script.nodes[e].op is .Helper && p.script.nodes[e].number == Help.Item.code()) { fail ScriptError { line, text: "эта строка ничего не делает: нужно присваивание = или вызов ()" } }
+        return e
+    }
+    if !p.is_sign("=") && !p.is_sign(",") {
+        // Not in real Lua, but handy.
+        let op: Op = if p.is_sign("+=") { .Add } else if p.is_sign("-=") { .Subtract } else if p.is_sign("*=") { .Multiply } else { .Divide }
+        p.step()
+        let b = p.lua_expression()?
+        let v = p.make(op, e, b, line)
+        return p.lua_set(e, v, line)?
+    }
+    let targets: Vec<u64> = [e]
+    while p.take(",") { targets.push(p.lua_postfix()?) }
+    p.need("=")?
+    let values = p.lua_several()?
+    if targets.len() == 1 { return p.lua_set(targets[0], values[0], line)? }
+    // All values are taken before the first is given: `a, b = b, a`.
+    let list: Vec<u64> = []
+    let held = p.secret()
+    let n = p.count_node(targets.len().to_f32(), line)
+    let all = if values.len() == 1 { p.help(.Unpack, [p.lua_all(values[0]), n], line) } else { p.add(Node { op: .MakeList, list: values, line, number: 1.0 }) }
+    list.push(p.add(Node { op: .Declare, text: held.clone(), a: all, line, list: [] }))
+    for k in 0..targets.len() {
+        let one = p.at_index(held, k, line)
+        list.push(p.lua_set(targets[k], one, line)?)
+    }
+    p.add(Node { op: .Block, list, line })
+}
+
+/// All the values a call gives back are wanted; otherwise only the first is taken.
+pub fn Parser.lua_all(mut p: Parser, e: u64) -> u64 {
+    if p.script.nodes[e].op is .Call { p.script.nodes[e].c = 1 }
+    e
+}
+
+/// `name <const>`
+pub fn Parser.lua_new_name(mut p: Parser) -> str fails { ScriptError } {
+    let name = p.name()?
+    if p.is_sign("<") && p.peek(2).text == ">" { for _k in 0..3 { p.step() } }
+    name
+}
+
+/// A name that is not `local` belongs to the whole script.
+pub fn Parser.lua_gives(mut p: Parser, name: str) {
+    if !p.scope.contains(name) && !p.known.contains(name) { p.known.push(name.clone()) }
+}
+
+pub fn Parser.lua_set(mut p: Parser, to: u64, value: u64, line: u64) -> u64 fails { ScriptError } {
+    if p.script.nodes[to].op is .Helper && p.script.nodes[to].number == Help.Item.code() {
+        let of = p.script.nodes[to].list[0]
+        let key = p.script.nodes[to].list[1]
+        return p.help(.PutItem, [of, key, value], line)
+    }
+    if !(p.script.nodes[to].op is .Name | .Member) { fail ScriptError { line, text: "слева от = должно стоять имя" } }
+    if p.script.nodes[to].op is .Name { p.lua_gives(p.script.nodes[to].text.clone()) }
+    p.make(.Set, to, value, line)
+}
+
+pub fn Parser.lua_for(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    p.step()
+    let names: Vec<str> = [p.name()?]
+    if p.take("=") {
+        let from = p.lua_expression()?
+        p.need(",")?
+        let end = p.lua_expression()?
+        let by = if p.take(",") { p.lua_expression()? } else { p.count_node(1.0, line) }
+        p.lua_need("do", line)?
+        let to = p.secret()
+        let step = p.secret()
+        let item = p.secret()
+        p.scope.push(names[0].clone())
+        let inside = p.lua_block()?
+        p.scope.truncate(p.scope.len() - 1)
+        p.lua_need("end", line)?
+        let v = p.word(item, line)
+        let own = p.add(Node { op: .Declare, text: names[0].clone(), a: v, line, list: [] })
+        let body = p.add(Node { op: .Block, list: [own, inside], line })
+        let list: Vec<u64> = []
+        for (name, a) in [(to.clone(), end), (step.clone(), by), (item.clone(), from)] { list.push(p.add(Node { op: .Declare, text: name.clone(), a, line, list: [] })) }
+        let first = p.many(list, line)
+        return p.counting(item, to, step, first, body, true, line)
+    }
+    while p.take(",") { names.push(p.name()?) }
+    if !p.is_word("in") { fail ScriptError { line, text: "в for нужно = или in: for i = 1, 10 do, for k, v in pairs(t) do" } }
+    p.step()
+    let from = p.lua_expression()?
+    if !(p.script.nodes[from].op is .Helper && p.script.nodes[from].number == Help.Pairs.code()) { fail ScriptError { line, text: "по таблице ходят через pairs(t) или ipairs(t)" } }
+    p.lua_need("do", line)?
+    let base = p.scope.len()
+    for x in names { p.scope.push(x.clone()) }
+    let inside = p.lua_block()?
+    p.scope.truncate(base)
+    p.lua_need("end", line)?
+    let item = p.secret()
+    let list: Vec<u64> = []
+    for k in 0..std.num.min(names.len(), 2) {
+        let a = p.at_index(item, k, line)
+        list.push(p.add(Node { op: .Declare, text: names[k].clone(), a, line, list: [] }))
+    }
+    list.push(inside)
+    let b = p.add(Node { op: .Block, list, line })
+    p.add(Node { op: .Each, text: item, a: from, b, line, list: [] })
+}
+
+pub fn Parser.lua_several(mut p: Parser) -> Vec<u64> fails { ScriptError } {
+    let list: Vec<u64> = [p.lua_expression()?]
+    while p.take(",") { list.push(p.lua_expression()?) }
+    list
+}
+
+priv fn lua_binding(p: Parser) -> (u64, Op, Option<Help>) {
+    let s = p.tokens[p.at].text.clone()
+    if p.tokens[p.at].mark is .Name { return if s == "or" { (1, .Or, .None) } else if s == "and" { (2, .And, .None) } else { (0, .Empty, .None) } }
+    if !(p.tokens[p.at].mark is .Sign) { return (0, .Empty, .None) }
+    if s == "==" { return (3, .Equal, .None) }
+    if s == "~=" { return (3, .NotEqual, .None) }
+    if s == "<" { return (3, .Less, .None) }
+    if s == ">" { return (3, .Greater, .None) }
+    if s == "<=" { return (3, .LessEqual, .None) }
+    if s == ">=" { return (3, .GreaterEqual, .None) }
+    if s == ".." { return (4, .Empty, .Some(.Glue)) }
+    if s == "+" { return (5, .Add, .None) }
+    if s == "-" { return (5, .Subtract, .None) }
+    if s == "*" { return (6, .Multiply, .None) }
+    if s == "/" { return (6, .Divide, .None) }
+    if s == "//" { return (6, .Empty, .Some(.Floor)) }
+    if s == "%" { return (6, .Empty, .Some(.Modulo)) }
+    if s == "^" { return (8, .Power, .None) }
+    (0, .Empty, .None)
+}
+
+pub fn Parser.lua_expression(mut p: Parser) -> u64 fails { ScriptError } { p.lua_binary(0)? }
+
+pub fn Parser.lua_binary(mut p: Parser, least: u64) -> u64 fails { ScriptError } {
+    let line0 = p.line()
+    p.depth += 1
+    if p.depth > 80 { fail ScriptError { line: line0, text: "слишком много вложенных скобок" } }
+    let left: u64 = 0
+    if p.is_word("not") {
+        p.step()
+        let a = p.lua_binary(7)?
+        left = p.make(.Not, a, 0, line0)
+    } else if p.take("-") {
+        let a = p.lua_binary(7)?
+        left = p.make(.Minus, a, 0, line0)
+    } else if p.take("#") {
+        let a = p.lua_binary(7)?
+        left = p.help(.Length, [a], line0)
+    } else { left = p.lua_postfix()? }
+    while true {
+        let (strength, op, help) = lua_binding(p)
+        if strength == 0 || strength <= least { break }
+        let line = p.line()
+        p.step()
+        // `..` and `^` go from the right.
+        let right = p.lua_binary(if strength == 4 || strength == 8 { strength - 1 } else { strength })?
+        left = if help is .Some(h) { p.help(h, [left, right], line) } else { p.make(op, left, right, line) }
+    }
+    p.depth -= 1
+    left
+}
+
+pub fn Parser.lua_arguments(mut p: Parser) -> Vec<u64> fails { ScriptError } {
+    let line = p.line()
+    if p.tokens[p.at].mark is .Text {
+        let text = p.tokens[p.at].text.clone()
+        p.step()
+        return [p.words(text, line)]
+    }
+    if p.is_sign("{") { return [p.lua_table()?] }
+    p.need("(")?
+    let list: Vec<u64> = []
+    if !p.is_sign(")") { list = p.lua_several()? }
+    p.need(")")?
+    list
+}
+
+priv fn lua_builtin(name: str) -> Option<Help> {
+    if name == "print" { return .Some(.Print) }
+    if name == "tostring" { return .Some(.Words) }
+    if name == "tonumber" { return .Some(.Number) }
+    if name == "type" { return .Some(.Kind) }
+    if name == "pairs" || name == "ipairs" { return .Some(.Pairs) }
+    if name == "unpack" { return .Some(.Spread) }
+    .None
+}
+
+pub fn Parser.lua_postfix(mut p: Parser) -> u64 fails { ScriptError } {
+    let e = p.lua_primary()?
+    while true {
+        let line = p.line()
+        if p.take(".") {
+            let text = p.name()?
+            if p.script.nodes[e].op is .Name && p.script.nodes[e].text == "math" && !p.scope.contains("math") {
+                if text == "pi" {
+                    e = p.math_part("PI", line)
+                    continue
+                }
+                if text == "huge" {
+                    e = p.word("Infinity", line)
+                    continue
+                }
+            }
+            e = p.add(Node { op: .Member, text, a: e, line, list: [] })
+        } else if p.take("[") {
+            let key = p.lua_expression()?
+            p.need("]")?
+            e = p.help(.Item, [e, key], line)
+        } else if p.is_sign(":") {
+            p.step()
+            let text = p.name()?
+            let to = p.add(Node { op: .Member, text, a: e, line, list: [] })
+            let list = p.lua_arguments()?
+            // 2: functions of a table get the table itself first.
+            e = p.add(Node { op: .Call, a: to, list, line, number: 2.0 })
+        } else if (p.is_sign("(") && !p.on_new_line()) || ((p.is_sign("{") || p.tokens[p.at].mark is .Text) && !p.on_new_line() && p.script.nodes[e].op is .Name | .Member) {
+            let list = p.lua_arguments()?
+            e = p.lua_call(e, move list, line)?
+        } else { break }
+    }
+    e
+}
+
+pub fn Parser.lua_call(mut p: Parser, what: u64, move list: Vec<u64>, line: u64) -> u64 fails { ScriptError } {
+    if p.script.nodes[what].op is .Name {
+        let name = p.script.nodes[what].text.clone()
+        if name == "Vector3" || name == "Vector2" || name == "Color" { return p.add(Node { op: .NewVector, text: name, line, list }) }
+        if !p.scope.contains(name) && !p.known.contains(name) && !p.has_function(name) {
+            if name == "ipairs" { list.push(p.make(.True, 0, 0, line)) }
+            if lua_builtin(name) is .Some(h) { return p.help(h, move list, line) }
+            if name == "error" { return p.make(.Throw, if list.is_empty() { p.words("ошибка", line) } else { list[0] }, 0, line) }
+            if name == "setmetatable" || name == "pcall" || name == "require" || name == "coroutine" { fail ScriptError { line, text: "$name пока не поддерживается" } }
+        }
+    }
+    if p.script.nodes[what].op is .Member && p.script.nodes[p.script.nodes[what].a].op is .Name {
+        let owner = p.script.nodes[p.script.nodes[what].a].text.clone()
+        let name = p.script.nodes[what].text.clone()
+        if (owner == "Vector3" || owner == "Vector2" || owner == "Color") && name == "new" { return p.add(Node { op: .NewVector, text: owner, line, list }) }
+        if owner == "string" && !list.is_empty() {
+            // string.upper(s) is s:upper().
+            let to = p.add(Node { op: .Member, text: name, a: list[0], line, list: [] })
+            let rest: Vec<u64> = []
+            for k in 1..list.len() { rest.push(list[k]) }
+            return p.add(Node { op: .Call, a: to, list: rest, line })
+        }
+        if owner == "table" {
+            if name == "insert" {
+                let method = if list.len() == 3 { "insert" } else { "append" }
+                if list.len() < 2 { fail ScriptError { line, text: "нужны таблица и значение: table.insert(t, 5)" } }
+                let to = p.add(Node { op: .Member, text: method, a: list[0], line, list: [] })
+                if list.len() == 2 { return p.add(Node { op: .Call, a: to, list: [list[1]], line }) }
+                let one = p.count_node(1.0, line)
+                let place = p.make(.Subtract, list[1], one, line)
+                return p.add(Node { op: .Call, a: to, list: [place, list[2]], line })
+            }
+            if name == "remove" {
+                let at = if list.len() > 1 { list[1] } else { p.help(.Length, [list[0]], line) }
+                return p.help(.Remove, [list[0], at], line)
+            }
+            if name == "concat" || name == "sort" {
+                let to = p.add(Node { op: .Member, text: if name == "sort" { "sort" } else { "join" }, a: list[0], line, list: [] })
+                return p.add(Node { op: .Call, a: to, list: if list.len() > 1 { [list[1]] } else { [] }, line })
+            }
+            if name == "unpack" { return p.add(Node { op: .MakeList, list: [p.make(.Spread, list[0], 0, line)], line, number: 1.0 }) }
+            fail ScriptError { line, text: "у table есть insert, remove, concat и sort" }
+        }
+        if owner == "math" {
+            if name == "random" { return p.help(.BetweenWhole, move list, line) }
+            if name == "randomseed" { return p.make(.Null, 0, 0, line) }
+            if name == "max" { return p.help(.Most, move list, line) }
+            if name == "min" { return p.help(.Least, move list, line) }
+            if name == "fmod" { return p.make(.Rest, list[0], list[1], line) }
+            if name == "rad" || name == "deg" {
+                let k = p.make(.Number, 0, 0, line)
+                p.script.nodes[k].number = if name == "rad" { std.f32.PI / 180.0 } else { 180.0 / std.f32.PI }
+                return p.make(.Multiply, list[0], k, line)
+            }
+            return p.static_call("Math", name, move list, line)
+        }
+        if owner == "os" && (name == "clock" || name == "time") {
+            let time = p.word("Time", line)
+            return p.add(Node { op: .Member, text: "time", a: time, line, list: [] })
+        }
+    }
+    p.add(Node { op: .Call, a: what, list, line })
+}
+
+pub fn Parser.lua_primary(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    let text = p.tokens[p.at].text.clone()
+    match p.tokens[p.at].mark {
+        .Number => {
+            let number = p.tokens[p.at].number
+            let whole = p.tokens[p.at].whole
+            p.step()
+            p.add(Node { op: .Number, number, whole, line, list: [] })
+        }
+        .Text => {
+            p.step()
+            p.words(text, line)
+        }
+        .Name => {
+            if lua_word(text) && text != "nil" && text != "true" && text != "false" && text != "function" { fail ScriptError { line, text: "здесь нужно значение, а стоит: $text" } }
+            p.step()
+            if text == "true" { return p.make(.True, 0, 0, line) }
+            if text == "false" { return p.make(.False, 0, 0, line) }
+            if text == "nil" { return p.make(.Null, 0, 0, line) }
+            if text == "function" {
+                let at = p.lua_function(false)?
+                return p.add(Node { op: .Function, number: at.to_f32(), line, list: [] })
+            }
+            p.word(text, line)
+        }
+        _ => {
+            if p.take("...") { return p.word("...", line) }
+            if p.take("(") {
+                let e = p.lua_expression()?
+                p.need(")")?
+                return e
+            }
+            if p.is_sign("{") { return p.lua_table()? }
+            fail ScriptError { line, text: "здесь нужно значение, а стоит: $text" }
+        }
+    }
+}
+
+/// `{ 1, 2 }`, `{ hp = 3, ["my key"] = 4 }`, or both.
+pub fn Parser.lua_table(mut p: Parser) -> u64 fails { ScriptError } {
+    let line = p.line()
+    p.need("{")?
+    let items: Vec<u64> = []
+    let pairs: Vec<u64> = []
+    while !p.is_sign("}") {
+        let at = p.line()
+        if p.tokens[p.at].mark is .Name && p.peek(1).mark is .Sign && p.peek(1).text == "=" {
+            let text = p.name()?
+            p.step()
+            let a = p.lua_expression()?
+            pairs.push(p.add(Node { op: .Pair, text, a, line: at, list: [] }))
+        } else if p.take("[") {
+            let b = p.lua_expression()?
+            p.need("]")?
+            p.need("=")?
+            let a = p.lua_expression()?
+            pairs.push(p.add(Node { op: .Pair, a, b, line: at, list: [] }))
+        } else if p.take("...") {
+            let a = p.word("...", at)
+            items.push(p.make(.Spread, a, 0, at))
+        } else { items.push(p.lua_expression()?) }
+        if !p.take(",") && !p.take(";") { break }
+    }
+    p.need("}")?
+    if pairs.is_empty() { return p.add(Node { op: .MakeList, list: items, line, number: 1.0 }) }
+    for k in 0..items.len() { pairs.push(p.add(Node { op: .Pair, text: number_text((k + 1).to_f32()), a: items[k], line, list: [] })) }
+    p.add(Node { op: .MakeObject, line, list: pairs })
+}

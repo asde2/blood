@@ -1,0 +1,280 @@
+/// A server of a game: the level lives in it without a window, and players connect to it.
+namespace engine
+
+pub const SERVER_FILE: str = "server.json"
+
+@derive(std.Json)
+pub struct ServerConfig {
+    /// What players see in the list of games; empty takes the name of the project.
+    pub title: str = ""
+    pub port: i32 = 7777
+    pub players: i32 = 16
+    pub password: str = ""
+    /// The first scene; empty takes the one the game begins with.
+    pub scene: str = ""
+    /// Steps of the game in a second.
+    pub ticks: i32 = 60
+}
+
+pub fn load_server() -> ServerConfig needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(SERVER_FILE) ?? ""
+    let c = std.json.decode<ServerConfig>(text) ?? ServerConfig {}
+    c.port = std.num.max(1, std.num.min(c.port, 65535))
+    c.players = std.num.max(1, std.num.min(c.players, MOST_PLAYERS))
+    c.ticks = std.num.max(10, std.num.min(c.ticks, 240))
+    c
+}
+
+/// A server at work.
+pub struct Host {
+    pub game: Vec<Game>
+    pub scripts: Library
+    pub config: ServerConfig
+    pub project: Project
+    pub file: str = ""
+    pub stop: bool = false
+    /// Lines for the console.
+    pub says: Vec<str> = []
+    /// Who was here in the last step.
+    seen: Vec<u32> = []
+    /// The longest step of the last second, in milliseconds.
+    pub slow: f32 = 0.0
+}
+
+/// Opens a scene; players that are here come along.
+pub fn Host.open(mut h: Host, name: str, seed: u64) -> bool needs { std.sys.Fs } {
+    let .Some(file) = find_level(level_files(), name) else {
+        h.says.push("Нет сцены $name")
+        return false
+    }
+    let scene = Scene.load(level_path(file)) catch { _ => {
+        h.says.push("Сцена $name не открывается")
+        return false
+    } }
+    scene.add_prefabs()
+    scene.dress(load_materials())
+    h.scripts = Library.load(scene)
+    let saved = if h.game.is_empty() { load_saved() } else { h.game[0].saved.clone() }
+    let g = start_game(move scene, file, saved, h.scripts, seed)
+    g.net.name = h.project.name.clone()
+    g.net.dedicated = true
+    g.net.port = h.config.port
+    if !g.net.ruled {
+        g.net.rules = h.project.net.clone()
+        g.net.ruled = true
+    }
+    if !h.config.title.is_empty() { g.net.title = h.config.title.clone() }
+    g.net.limit = h.config.players.to_u64()
+    g.net.password = h.config.password.clone()
+    if h.game.is_empty() { g.net_open() } else { g.take_over(h.game[0]) }
+    h.game = [move g]
+    h.file = file
+    h.says.push("Сцена: ${h.game[0].name}")
+    true
+}
+
+/// One step of the game without its messages.
+pub fn Host.step(mut h: Host, dt: f32) {
+    let input = Input.none()
+    h.game[0].update(Controls {}, dt)
+    h.game[0].think(h.scripts, input, dt)
+    // Nobody hears or sees anything here.
+    h.game[0].sounds.clear()
+    h.game[0].shouts.clear()
+    for x in h.game[0].log { h.says.push(if x.times > 1 { "${x.text} (раз: ${x.times})" } else { x.text.clone() }) }
+    h.game[0].log.clear()
+    let now = h.game[0].net.players.clone()
+    for p in now { if !h.seen.contains(p) { h.says.push("Игрок $p зашёл, всего: ${now.len()}") } }
+    for p in h.seen { if !now.contains(p) { h.says.push("Игрок $p вышел, всего: ${now.len()}") } }
+    h.seen = move now
+}
+
+const SERVER_HELP: str = """
+status           кто играет и как дела
+players          номера игроков
+say текст        сообщение всем на экран
+kick 2           отключить игрока
+scene Имя        открыть другую сцену для всех
+restart          начать сцену заново
+set имя 5        поменять общее значение Network.Set
+stop             выключить сервер
+Остальные слова получает функция OnCommand(слово, список) в скриптах
+"""
+
+/// Does what was typed in the console.
+pub fn Host.command(mut h: Host, line: str, seed: u64) needs { std.sys.Fs } {
+    let words: Vec<str> = []
+    for w in line.trim().split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if words.is_empty() { return }
+    let name = words[0].clone()
+    let rest = line.trim()[name.len()..line.trim().len()].trim().clone()
+    if name == "stop" || name == "exit" || name == "quit" {
+        h.stop = true
+        return
+    }
+    if name == "help" || name == "?" {
+        for l in SERVER_HELP.trim().lines() { h.says.push(l.clone()) }
+        return
+    }
+    if name == "status" || name == "players" {
+        let list: Vec<str> = []
+        for p in h.game[0].net.players { list.push("$p") }
+        h.says.push("Сцена ${h.game[0].name}, играют ${list.len()} из ${h.config.players}: ${if list.is_empty() { "никого" } else { some_of(list, 40) }}")
+        if name == "status" { h.says.push("Идёт ${(h.game[0].handy.real_time / 60.0).to_i32()} мин, самый долгий шаг ${std.text.fmt_f32_fixed(h.slow, 1)} мс, объектов ${h.game[0].scene.entities.len()}") }
+        return
+    }
+    if name == "say" {
+        h.game[0].net_call(0, 0, 0, "UI.Message", [.Text(rest)])
+        return
+    }
+    if name == "kick" && words.len() == 2 {
+        let p = (std.num.parse_f64(words[1]) ?? 0.0).to_u32()
+        if !h.game[0].net.players.contains(p) { h.says.push("Нет игрока ${words[1]}") } else { h.game[0].drop_player(p, "Тебя отключил сервер") }
+        return
+    }
+    if name == "scene" && !rest.is_empty() {
+        let _ = h.open(rest, seed)
+        return
+    }
+    if name == "restart" {
+        let _ = h.open(h.game[0].name.clone(), seed)
+        return
+    }
+    if name == "set" && words.len() >= 3 {
+        let text = rest[words[1].len()..rest.len()].trim().clone()
+        let v: Value = if text == "true" || text == "false" { .Flag(text == "true") } else if (try std.num.parse_f64(text)) is .Ok(n) { .Number(n.to_f32()) } else { .Text(text) }
+        let f = Frame { locals: [], answer: .Null }
+        try { let _ = h.game[0].call_network(h.scripts, Input.none(), "Set", [.Text(words[1].clone()), move v], f)? } catch { ScriptError { text, .. } => h.says.push(text.clone()) }
+        return
+    }
+    // Scripts can have commands of their own.
+    let some = false
+    let items: Vec<Value> = []
+    for w in words[1..words.len()] { items.push(if (try std.num.parse_f64(w)) is .Ok(n) { .Number(n.to_f32()) } else { .Text(w.clone()) }) }
+    let list = h.game[0].loose_list(move items, false)
+    for m in 0..h.game[0].minds.len() {
+        if h.scripts.scripts[h.game[0].minds[m].script].method("OnCommand") is .None { continue }
+        some = true
+        h.game[0].call_with(h.scripts, m, Input.none(), "OnCommand", [.Text(name.clone()), list.clone()])
+    }
+    if !some { h.says.push("Нет команды $name. Все команды: help") }
+}
+
+priv fn Host.print(mut h: Host) needs { net.Wire, std.sys.Stdio } {
+    if h.says.is_empty() { return }
+    let t = net.day_clock().to_i64()
+    let stamp = "${two(t / 3600)}:${two(t / 60 % 60)}:${two(t % 60)}"
+    for line in std.mem.replace(mut h.says, []) { std.sys.Stdio.write_out(std.bytes.of_str("$stamp  $line\n")) catch { std.sys.IoError { .. } => {} } }
+}
+
+/// The whole life of a server; answers the exit code.
+pub fn serve() -> u8 needs { net.Wire, std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
+    net.console_open()
+    let project = load_project()
+    let config = load_server()
+    if !(std.sys.Fs.exists(SERVER_FILE) ?? true) { std.sys.write_text(SERVER_FILE, std.json.format_pretty(std.json.encode(config)) ?? "{}") catch { _ => {} } }
+    let h = Host { game: [], scripts: Library { scripts: [] }, config, project }
+    let first = if h.config.scene.is_empty() { h.project.start.clone() } else { h.config.scene.clone() }
+    if first.is_empty() || find_level(level_files(), first) is .None {
+        let all = level_files()
+        if !all.is_empty() { first = all[0].clone() }
+    }
+    if !h.project.online() { h.says.push("В настройках проекта выключен мультиплеер: включи его в редакторе и собери сервер заново") }
+    if !h.open(first, std.sys.Clock.now()) {
+        h.print()
+        return 1
+    }
+    let wrong = net.host(h.config.port)
+    if wrong != 0 {
+        h.says.push("Порт ${h.config.port} занят: сервер уже запущен? Другой порт можно написать в $SERVER_FILE")
+        h.print()
+        return 1
+    }
+    let title = if h.config.title.is_empty() { h.project.name.clone() } else { h.config.title.clone() }
+    h.says.push("Сервер «$title» работает, порт ${h.config.port}, мест ${h.config.players}${if h.config.password.is_empty() { "" } else { ", с паролем" }}")
+    for a in net.addresses() { h.says.push("Адрес в твоей сети: $a") }
+    h.says.push("Команды: help. Выключить: stop")
+    let step: u64 = 1_000_000_000 / h.config.ticks.to_u64()
+    let dt = 1.0 / h.config.ticks.to_f32()
+    let next = std.sys.Clock.now()
+    let second = next
+    let worst: u64 = 0
+    while !h.stop {
+        let begin = std.sys.Clock.now()
+        h.game[0].exchange(h.scripts, Input.none(), h.project, dt)
+        h.step(dt)
+        h.game[0].send_news(h.scripts, dt)
+        if h.game[0].saved_changed {
+            store_saved(h.game[0].saved)
+            h.game[0].saved_changed = false
+        }
+        while net.console_line() is .Some(line) { h.command(line, begin) }
+        if h.game[0].next_scene.clone() is .Some(name) {
+            h.game[0].next_scene = .None
+            let _ = h.open(name, begin)
+        }
+        if h.game[0].quit {
+            // A script of a player cannot close the server.
+            h.game[0].quit = false
+        }
+        h.print()
+        let now = std.sys.Clock.now()
+        worst = std.num.max(worst, now - begin)
+        if now - second > 1_000_000_000 {
+            h.slow = worst.to_f32() / 1_000_000.0
+            worst = 0
+            second = now
+        }
+        next += step
+        // After a long pause, as when the computer slept, the lost steps are not made up for.
+        if now > next + step * 10 { next = now }
+        if now < next { std.sys.Clock.sleep(std.time.Duration { ns: (next - now).to_i64() }) }
+    }
+    net.close()
+    h.says.push("Сервер выключен")
+    h.print()
+    0
+}
+
+pub const SERVER_DIR: str = "my_game_server"
+
+const SERVER_NOTE: str = """
+Сервер игры
+
+Как запустить на Windows: открой «Запустить сервер.bat».
+На Linux (например на VPS): скопируй туда всю папку и выполни
+    chmod +x server-linux
+    ./server-linux
+
+Сервер пишет в окне, кто зашёл и что происходит. Команды печатают прямо туда: help, status, say, kick, scene, stop.
+
+Настройки лежат в server.json:
+    title      как сервер называется
+    port       порт, обычно 7777
+    players    сколько игроков пускать, до 31
+    password   пароль, пусто: пускать всех
+    scene      с какой сцены начинать, пусто: как в игре
+    ticks      шагов в секунду, обычно 60
+
+Чтобы игроки зашли из интернета, у сервера должен быть открыт порт 7777 (TCP). На домашнем роутере это называется «проброс портов».
+В игре подключаются так: Network.Join("адрес сервера")   или с паролем   Network.Join("адрес сервера", 7777, "пароль")
+
+Чтобы на Linux сервер работал всегда, запусти его через screen:
+    screen -S game ./server-linux
+Выйти, не выключая: Ctrl+A, потом D. Вернуться: screen -r game
+"""
+
+/// Puts everything a server needs into one folder.
+pub fn pack_server(engine_dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for dir in [LEVEL_DIR, "assets"] { if std.sys.Fs.exists("$SERVER_DIR/$dir")? { std.sys.Fs.remove_tree("$SERVER_DIR/$dir")? } }
+    std.sys.Fs.make_dir_all(SERVER_DIR)?
+    // Windows does not start the program without these two, though it draws nothing.
+    for file in ["server.exe", "server-linux", "libEGL.dll", "libGLESv2.dll"] { std.sys.Fs.write("$SERVER_DIR/$file", std.sys.Fs.read("$engine_dir/$file")?)? }
+    if std.sys.Fs.exists(PROJECT_FILE)? { std.sys.Fs.write("$SERVER_DIR/$PROJECT_FILE", std.sys.Fs.read(PROJECT_FILE)?)? }
+    copy_folder(LEVEL_DIR, "$SERVER_DIR/$LEVEL_DIR")?
+    // Pictures and sounds stay at home: a server neither shows nor plays anything.
+    for dir in ["scripts", "prefabs", "animations", "materials", "models", "effects"] { if std.sys.Fs.exists("assets/$dir")? { copy_folder("assets/$dir", "$SERVER_DIR/assets/$dir")? } }
+    if !std.sys.Fs.exists("$SERVER_DIR/$SERVER_FILE")? { std.sys.write_text("$SERVER_DIR/$SERVER_FILE", std.json.format_pretty(std.json.encode(ServerConfig {})) ?? "{}")? }
+    std.sys.write_text("$SERVER_DIR/Как запустить.txt", SERVER_NOTE.trim())?
+    std.sys.write_text("$SERVER_DIR/Запустить сервер.bat", "@echo off\r\ncd /d \"%~dp0\"\r\nserver.exe\r\npause\r\n")?
+}

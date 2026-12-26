@@ -1,0 +1,410 @@
+/// Arrays and lists of scripts, and what texts can do.
+namespace engine
+
+/// An array or a list. Values hold its place in `Game.piles`, so two names can mean the same one.
+pub struct Pile {
+    pub items: Vec<Value>
+    /// What it holds, as in `Slot.kind`.
+    kind: u8
+    whole: bool
+    /// An array, which cannot grow.
+    fixed: bool
+    /// Items in one row of a table `[,]`; 0 for others.
+    wide: u64 = 0
+    free: bool = false
+    marked: bool = false
+    /// Names of the items of an object `{ a: 1 }`, and what a function remembers.
+    pub keys: Vec<str> = []
+    pub map: bool = false
+    /// Made by JavaScript: takes anything, grows, and is null outside its borders.
+    pub loose: bool = false
+    /// Arguments with names, or several values given back at once.
+    pub named: bool = false
+    /// A function: its place in the script, the script, and the object it belongs to.
+    is_code: bool = false
+    /// The class of an object.
+    pub class: str = ""
+    /// What an object answers for a name it does not have.
+    pub other: Vec<Value> = []
+    code: u64 = 0
+    script: u64 = 0
+    owner: u64 = 0
+}
+
+const MOST_ITEMS: u64 = 200_000
+
+/// Keeps a new pile and answers the value for it.
+pub fn Game.keep(mut g: Game, move p: Pile) -> Value {
+    if !g.spare.is_empty() {
+        let i = g.spare[g.spare.len() - 1]
+        g.spare.truncate(g.spare.len() - 1)
+        g.piles[i] = move p
+        return .List(i)
+    }
+    g.piles.push(move p)
+    .List(g.piles.len() - 1)
+}
+
+/// A list of anything.
+pub fn Game.loose_list(mut g: Game, move items: Vec<Value>, fixed: bool) -> Value {
+    g.keep(Pile { items: move items, kind: 0, whole: false, fixed, loose: true })
+}
+
+/// The pile behind a value.
+priv fn pile_of(v: Value) -> Option<u64> {
+    match v {
+        .List(i) => .Some(i)
+        .Func(i) => .Some(i)
+        .Box(i) => .Some(i)
+        _ => .None
+    }
+}
+
+/// Forgets the piles no script can reach. Runs between frames, when only fields hold values.
+pub fn Game.sweep(mut g: Game) {
+    if g.piles.len() - g.spare.len() < g.pile_limit { return }
+    let next: Vec<u64> = []
+    for m in g.minds {
+        for s in m.slots { if pile_of(s.value) is .Some(i) { next.push(i) } }
+        for t in m.glides {
+            if t.then is .Some(i) { next.push(i) }
+            if t.each is .Some(i) { next.push(i) }
+        }
+        for e in m.ears { next.push(e.1) }
+        for t in m.timers { if t.call is .Some(i) { next.push(i) } }
+    }
+    for e in g.news { if pile_of(e.1) is .Some(i) { next.push(i) } }
+    while !next.is_empty() {
+        let i = next[next.len() - 1]
+        next.truncate(next.len() - 1)
+        if g.piles[i].marked { continue }
+        g.piles[i].marked = true
+        for v in g.piles[i].items { if pile_of(v) is .Some(k) { next.push(k) } }
+        for v in g.piles[i].other { if pile_of(v) is .Some(k) { next.push(k) } }
+    }
+    let alive: u64 = 0
+    for i in 0..g.piles.len() {
+        if g.piles[i].marked {
+            g.piles[i].marked = false
+            alive += 1
+        } else if !g.piles[i].free {
+            g.piles[i] = Pile { items: [], kind: 0, whole: false, fixed: true, free: true }
+            g.spare.push(i)
+        }
+    }
+    g.pile_limit = alive * 2 + 256
+}
+
+/// A public list from the text of the editor: `1, 2, 3`.
+pub fn Game.list_from_text(mut g: Game, text: str, i: u64) {
+    let items: Vec<Value> = []
+    if !text.trim().is_empty() {
+        for part in text.split(",") {
+            let t = part.trim().clone()
+            items.push(if g.piles[i].kind == 3 { .Number((std.num.parse_f64(t) ?? 0.0).to_f32()) } else if g.piles[i].kind == 1 { .Flag(t == "true" || t == "да") } else if g.piles[i].loose { loose_value(t) } else { .Text(t) })
+        }
+    }
+    g.piles[i].items = move items
+}
+
+/// A word of the editor as what it looks like.
+priv fn loose_value(t: str) -> Value {
+    if t == "true" || t == "false" { return .Flag(t == "true") }
+    if (try std.num.parse_f64(t)) is .Ok(n) { return .Number(n.to_f32()) }
+    .Text(t.clone())
+}
+
+/// The items of a list, or the children of an object, or the letters of a text.
+pub fn Game.each_of(g: Game, v: Value, f: Frame) -> Vec<Value> fails { ScriptError } {
+    match v {
+        .List(i) => {
+            if g.piles[i].map { fail wrong(f, "это объект, а не список: пройти по нему можно через for (const имя in объект)") }
+            g.piles[i].items.clone()
+        }
+        .Text(t) => letters(t)
+        .Object(i) => {
+            let out: Vec<Value> = []
+            for k in g.children(i) { out.push(.Object(k)) }
+            out
+        }
+        .Null => fail wrong(f, "списка нет (null)")
+        _ => fail wrong(f, "после in нужен список или массив")
+    }
+}
+
+priv fn letters(t: str) -> Vec<Value> {
+    let out: Vec<Value> = []
+    let from: u64 = 0
+    for i in 1..t.len() + 1 {
+        if i == t.len() || t.is_char_boundary(i) {
+            out.push(.Text(t[from..i].clone()))
+            from = i
+        }
+    }
+    out
+}
+
+/// The place in `items` that one or two numbers in `[ ]` mean.
+pub fn Game.spot_in(g: Game, i: u64, at: Vec<f32>, f: Frame) -> u64 fails { ScriptError } {
+    let count = g.piles[i].items.len()
+    let wide = g.piles[i].wide
+    if (wide > 0) != (at.len() == 2) { fail wrong(f, if wide > 0 { "у таблицы два номера: a[x, y]" } else { "здесь один номер: a[i]" }) }
+    let n = std.f32.trunc(at[0])
+    let shown = number_text(n)
+    if wide > 0 {
+        let k = std.f32.trunc(at[1])
+        let tall = count / wide
+        if n < 0.0 || k < 0.0 || n >= tall.to_f32() || k >= wide.to_f32() {
+            let second = number_text(k)
+            fail wrong(f, "нет клетки [$shown, $second]: таблица $tall на $wide")
+        }
+        return n.to_u64() * wide + k.to_u64()
+    }
+    if n < 0.0 || n >= count.to_f32() {
+        if count == 0 { fail wrong(f, "нет элемента [$shown]: список пустой") }
+        let last = count - 1
+        fail wrong(f, "нет элемента [$shown]: номера от 0 до $last")
+    }
+    n.to_u64()
+}
+
+pub fn Game.read_index(g: Game, of: Value, at: Vec<f32>, f: Frame) -> Value fails { ScriptError } {
+    match of {
+        .List(i) => {
+            if g.piles[i].loose && at.len() == 1 && (at[0] < 0.0 || at[0] >= g.piles[i].items.len().to_f32()) { return .Null }
+            let k = g.spot_in(i, at, f)?
+            g.piles[i].items[k].clone()
+        }
+        .Text(t) => {
+            let all = letters(t)
+            let k = std.f32.trunc(at[0])
+            if k < 0.0 || k >= all.len().to_f32() { fail wrong(f, "в тексте нет буквы с таким номером") }
+            all[k.to_u64()].clone()
+        }
+        .Null => fail wrong(f, "списка нет (null): сначала создай его через new")
+        _ => fail wrong(f, "[ ] работает только у массивов и списков")
+    }
+}
+
+/// `v` as an item of pile `i`.
+pub fn Game.item_for(g: Game, i: u64, move v: Value, f: Frame) -> Value fails { ScriptError } { fit(g.piles[i].kind, g.piles[i].whole, "список", move v, f)? }
+
+pub fn Game.grow_check(g: Game, i: u64, more: u64, f: Frame) fails { ScriptError } {
+    if g.piles[i].fixed && !g.piles[i].loose { fail wrong(f, "у массива размер не меняется, для этого нужен List") }
+    if g.piles[i].items.len() + more > MOST_ITEMS { fail wrong(f, "список слишком длинный") }
+}
+
+pub fn Game.index_of(g: Game, i: u64, v: Value) -> i64 {
+    for k in 0..g.piles[i].items.len() { if g.same(g.piles[i].items[k], v) { return k.to_i64() } }
+    -1
+}
+
+/// Whether `a` stands before `b` in a sorted list.
+pub fn Game.before(g: Game, a: Value, b: Value, f: Frame) -> bool fails { ScriptError } {
+    if a is .Text(x) { if b is .Text(y) { return x < y } }
+    as_number(a, f)? < as_number(b, f)?
+}
+
+pub fn Game.sort(mut g: Game, i: u64, f: Frame) fails { ScriptError } {
+    // Merge sort: every pass joins neighbours that are in order.
+    let n = g.piles[i].items.len()
+    let now = g.piles[i].items.clone()
+    let run: u64 = 1
+    while run < n {
+        let next: Vec<Value> = []
+        let from: u64 = 0
+        while from < n {
+            let middle = std.num.min(from + run, n)
+            let end = std.num.min(from + run * 2, n)
+            let a = from
+            let b = middle
+            while a < middle || b < end {
+                let second = a >= middle || (b < end && g.before(now[b], now[a], f)?)
+                if second {
+                    next.push(now[b].clone())
+                    b += 1
+                } else {
+                    next.push(now[a].clone())
+                    a += 1
+                }
+            }
+            from = end
+        }
+        now = move next
+        run *= 2
+    }
+    g.piles[i].items = move now
+}
+
+priv fn need_place(v: Value, most: u64, f: Frame) -> u64 fails { ScriptError } {
+    let n = std.f32.trunc(as_number(v, f)?)
+    if n < 0.0 || n > most.to_f32() {
+        let shown = number_text(n)
+        fail wrong(f, "нет места с номером $shown")
+    }
+    n.to_u64()
+}
+
+/// Calls like `list.Add(x)`.
+pub fn Game.call_list(mut g: Game, i: u64, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    let count = g.piles[i].items.len()
+    if name == "Add" {
+        need_count(args, 1, 1, f, name)?
+        g.grow_check(i, 1, f)?
+        let v = g.item_for(i, args[0].clone(), f)?
+        g.piles[i].items.push(move v)
+    } else if name == "AddRange" {
+        need_count(args, 1, 1, f, name)?
+        let more = g.each_of(args[0], f)?
+        g.grow_check(i, more.len(), f)?
+        for v in more {
+            let fits = g.item_for(i, v.clone(), f)?
+            g.piles[i].items.push(move fits)
+        }
+    } else if name == "Insert" {
+        need_count(args, 2, 2, f, name)?
+        g.grow_check(i, 1, f)?
+        let k = need_place(args[0], count, f)?
+        let v = g.item_for(i, args[1].clone(), f)?
+        let next: Vec<Value> = []
+        for j in 0..count {
+            if j == k { next.push(v.clone()) }
+            next.push(g.piles[i].items[j].clone())
+        }
+        if k == count { next.push(move v) }
+        g.piles[i].items = move next
+    } else if name == "Remove" {
+        need_count(args, 1, 1, f, name)?
+        g.grow_check(i, 0, f)?
+        let k = g.index_of(i, args[0])
+        if k < 0 { return .Flag(false) }
+        let _ = try g.piles[i].items.remove(k.to_u64())
+        return .Flag(true)
+    } else if name == "RemoveAt" {
+        need_count(args, 1, 1, f, name)?
+        g.grow_check(i, 0, f)?
+        let k = g.spot_in(i, [as_number(args[0], f)?], f)?
+        let _ = try g.piles[i].items.remove(k)
+    } else if name == "Clear" {
+        g.grow_check(i, 0, f)?
+        g.piles[i].items.clear()
+    } else if name == "Contains" {
+        need_count(args, 1, 1, f, name)?
+        return .Flag(g.index_of(i, args[0]) >= 0)
+    } else if name == "IndexOf" {
+        need_count(args, 1, 1, f, name)?
+        return .Number(g.index_of(i, args[0]).to_f32())
+    } else if name == "Sort" {
+        g.sort(i, f)?
+    } else if name == "Reverse" {
+        let next: Vec<Value> = []
+        for j in 0..count { next.push(g.piles[i].items[count - 1 - j].clone()) }
+        g.piles[i].items = move next
+    } else if name == "ToArray" || name == "ToList" {
+        return g.keep(Pile { items: g.piles[i].items.clone(), kind: g.piles[i].kind, whole: g.piles[i].whole, fixed: name == "ToArray" })
+    } else if name == "GetLength" {
+        need_count(args, 1, 1, f, name)?
+        let wide = std.num.max(g.piles[i].wide, 1)
+        return .Number((if as_number(args[0], f)? == 0.0 { count / wide } else { wide }).to_f32())
+    } else { fail wrong(f, "у списка нет $name") }
+    .Null
+}
+
+/// `Array.Sort(a)` and `string.Join(", ", a)`.
+pub fn Game.call_on_lists(mut g: Game, owner: str, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    if owner == "Array" {
+        need_count(args, 1, 2, f, name)?
+        let .List(i) = args[0] else { fail wrong(f, "Array.$name нужен массив") }
+        let rest: Vec<Value> = []
+        for k in 1..args.len() { rest.push(args[k].clone()) }
+        return .Some(g.call_list(i, name, rest, f)?)
+    }
+    if (owner == "string" || owner == "String") && name == "Join" {
+        need_count(args, 2, 2, f, name)?
+        let between = as_text(args[0], f)?
+        let b = std.bytes.Bytes.new()
+        let first = true
+        for v in g.each_of(args[1], f)? {
+            if !first { b.push_str(between) }
+            first = false
+            b.push_str(g.text_of(v))
+        }
+        return .Some(.Text(b.to_str() ?? ""))
+    }
+    if (owner == "string" || owner == "String") && name == "IsNullOrEmpty" {
+        need_count(args, 1, 1, f, name)?
+        return .Some(.Flag(args[0] is .Null || args[0] is .Text(t) && t.is_empty()))
+    }
+    if (owner == "int" || owner == "float") && name == "Parse" {
+        need_count(args, 1, 1, f, name)?
+        let t = as_text(args[0], f)?
+        let v = std.num.parse_f64(t.trim()) catch { std.Malformed { .. } => fail wrong(f, "это не число: $t") }
+        return .Some(.Number(if owner == "int" { std.f32.trunc(v.to_f32()) } else { v.to_f32() }))
+    }
+    .None
+}
+
+/// Replaces every `what` by `by`.
+priv fn replaced(t: str, what: str, by: str) -> str {
+    if what.is_empty() { return t.clone() }
+    let b = std.bytes.Bytes.new()
+    let first = true
+    for part in t.split(what) {
+        if !first { b.push_str(by) }
+        first = false
+        b.push_str(part)
+    }
+    b.to_str() ?? t.clone()
+}
+
+/// Latin and Russian letters made large or small.
+pub fn recased(t: str, big: bool) -> str {
+    let b = std.bytes.Bytes.new()
+    let out = b.to_str() ?? ""
+    for code in t.chars() {
+        let c = code + 0
+        if big {
+            if (c >= 'a' && c <= 'z') || (c >= 0x430 && c <= 0x44F) { c -= 32 } else if c == 0x451 { c = 0x401 }
+        } else if (c >= 'A' && c <= 'Z') || (c >= 0x410 && c <= 0x42F) { c += 32 } else if c == 0x401 { c = 0x451 }
+        out = typed_into(out, c, 1_000_000)
+    }
+    out
+}
+
+/// Calls like `text.Contains("a")`.
+pub fn Game.call_text(mut g: Game, t: str, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "ToUpper" { return .Text(recased(t, true)) }
+    if name == "ToLower" { return .Text(recased(t, false)) }
+    if name == "Trim" { return .Text(t.trim().clone()) }
+    if name == "Substring" {
+        need_count(args, 1, 2, f, name)?
+        let all = letters(t)
+        let from = need_place(args[0], all.len(), f)?
+        let count = if args.len() == 2 { need_place(args[1], all.len() - from, f)? } else { all.len() - from }
+        let b = std.bytes.Bytes.new()
+        for k in from..from + count { b.push_str(g.text_of(all[k])) }
+        return .Text(b.to_str() ?? "")
+    }
+    if name == "Replace" {
+        need_count(args, 2, 2, f, name)?
+        return .Text(replaced(t, as_text(args[0], f)?, as_text(args[1], f)?))
+    }
+    need_count(args, 1, 1, f, name)?
+    let other = as_text(args[0], f)?
+    if name == "Contains" { return .Flag(t.contains(other)) }
+    if name == "StartsWith" { return .Flag(t.starts_with(other)) }
+    if name == "EndsWith" { return .Flag(t.ends_with(other)) }
+    if name == "Equals" { return .Flag(t == other) }
+    if name == "IndexOf" {
+        let .Some(at) = spot(t, other) else { return .Number(-1.0) }
+        return .Number(text_length(t[0..at]).to_f32())
+    }
+    if name == "Split" {
+        let items: Vec<Value> = []
+        if other.is_empty() { items.push(.Text(t.clone())) } else {
+            for part in t.split(other) { items.push(.Text(part.clone())) }
+        }
+        return g.keep(Pile { items: move items, kind: 2, whole: false, fixed: true })
+    }
+    fail wrong(f, "у текста нет $name")
+}

@@ -1,0 +1,207 @@
+/// What scripts draw over the picture: words, boxes, buttons and sliders, enough for a menu.
+namespace engine
+
+@derive(Copy, Eq)
+pub enum Drawn {
+    Words
+    Box
+    Button
+    Slider
+    /// A part of it is filled.
+    Bar
+    /// Letters can be typed into it.
+    Field
+    /// `text` is the name of the file.
+    Picture
+}
+
+pub struct Label {
+    pub x: f32
+    pub y: f32
+    pub text: str
+    /// Height of a line in pixels.
+    pub size: f32 = 20.0
+    pub kind: Drawn = .Words
+    pub wide: f32 = 0.0
+    pub high: f32 = 0.0
+    /// The pointer is over it, or the filled part of a slider.
+    pub hot: bool = false
+    pub part: f32 = 0.0
+    pub color: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub clear: f32 = 1.0
+}
+
+/// Everything scripts put on the screen in this frame.
+pub fn Game.script_labels(mut g: Game, assets: Assets, mut u: Ui) {
+    let font = g.handy.font.clone()
+    u.voice = font.clone()
+    g.show_lines(mut u)
+    g.draw_film(mut u)
+    // A cutscene with stripes has the whole picture: health and hints wait.
+    let cinema = g.film.on && g.film.film.bars
+    if !cinema { g.draw_screens(assets, mut u, false) }
+    g.draw_veil(mut u)
+    for l in g.labels {
+        if cinema { break }
+        let tint = Rgba { r: l.color.x, g: l.color.y, b: l.color.z, a: l.clear }
+        match l.kind {
+            // A shadow keeps the words clear on any picture.
+            .Words => {
+                u.words(font, l.x + 1.0, l.y + 1.0, l.text, l.size, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.55 * l.clear })
+                u.words(font, l.x, l.y, l.text, l.size, tint)
+            }
+            .Button | .Slider => {
+                let (body, edge) = control_colors(false, l.hot)
+                if l.hot && !(g.focus.at is .None) { edge = gray(0.95) }
+                let round = std.f32.min(l.high * 0.25, 10.0)
+                u.box(l.x, l.y, l.wide, l.high, round, body, edge)
+                if l.kind is .Slider && l.part > 0.01 { u.box(l.x, l.y, std.f32.max(l.wide * l.part, l.high * 0.5), l.high, round, ACCENT, BRIGHT_EDGE) }
+                u.words(font, l.x + (l.wide - u.words_width(font, l.text, l.size)) * 0.5, l.y + (l.high - l.size * 1.12) * 0.5, l.text, l.size, if l.hot { gray(0.98) } else { gray(0.85) })
+            }
+            .Field => {
+                u.box(l.x, l.y, l.wide, l.high, std.f32.min(l.high * 0.25, 10.0), gray(if l.part > 0.0 { 0.04 } else { 0.09 }), if l.part > 0.0 { gray(0.7) } else { gray(0.3) })
+                let shown = if l.part > 0.0 { u.fitting_end(font, l.text, l.size, l.wide - 20.0) } else { u.shortened_words(font, l.text, l.size, l.wide - 20.0) }
+                let y = l.y + (l.high - l.size * 1.12) * 0.5
+                u.words(font, l.x + 10.0, y, shown, l.size, gray(0.95))
+                if l.part > 0.0 { u.rect(l.x + 11.0 + u.words_width(font, shown, l.size), y, 2.0, l.size * 1.1, gray(0.95)) }
+            }
+            .Bar => {
+                let round = std.f32.min(l.high * 0.3, 8.0)
+                u.box(l.x, l.y, l.wide, l.high, round, Rgba { r: 0.03, g: 0.03, b: 0.03, a: 0.80 * l.clear }, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.18 * l.clear })
+                if l.part > 0.004 { u.box(l.x + 2.0, l.y + 2.0, std.f32.max((l.wide - 4.0) * l.part, 2.0), std.f32.max(l.high - 4.0, 1.0), std.f32.min(round, (l.wide - 4.0) * l.part * 0.5), tint, tint) }
+                let x = l.x + (l.wide - u.words_width(font, l.text, l.size)) * 0.5
+                let y = l.y + (l.high - l.size * 1.12) * 0.5
+                u.words(font, x + 1.0, y + 1.0, l.text, l.size, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 * l.clear })
+                u.words(font, x, y, l.text, l.size, Rgba { r: 0.97, g: 0.97, b: 0.97, a: l.clear })
+            }
+            .Picture => {
+                let (w, h) = assets.picture_size(l.text) ?? (64.0, 64.0)
+                let wide = if l.wide > 0.0 { l.wide } else if l.high > 0.0 { l.high * w / h } else { w }
+                let high = if l.high > 0.0 { l.high } else { wide * h / w }
+                if assets.texture(l.text) is .Some(t) { u.picture(t, l.x, l.y, wide, high, [0.0, 0.0, 1.0, 1.0], tint) }
+            }
+            _ => u.box(l.x, l.y, l.wide, l.high, 8.0, tint, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.10 * l.clear })
+        }
+    }
+    if cinema { g.draw_screens(assets, mut u, true) }
+    g.draw_talk(assets, mut u)
+    g.draw_toasts(mut u)
+}
+
+/// How wide words are with the font of the game.
+pub fn Game.words_wide(g: Game, text: str, size: f32) -> f32 {
+    if g.handy.steps.is_empty() { return text_width(text) * size / LETTER }
+    let w: f32 = 0.0
+    for c in text.chars() { w += if c < 65536 { g.handy.steps[c.to_u64()] } else { 0.6 } }
+    w * size * EM
+}
+
+/// Takes the font of the game from the interface when it has been read.
+pub fn Game.know_font(mut g: Game, mut u: Ui) {
+    if g.handy.font.is_empty() || !g.handy.steps.is_empty() { return }
+    let .Some(i) = u.book.find(g.handy.font) else { return }
+    for c in 0u32..65536 { g.handy.steps.push(u.book.faces[i].step(c)) }
+}
+
+priv fn Game.put_label(mut g: Game, move l: Label) {
+    if l.text.starts_with("#") && !(l.kind is .Picture | .Field) { l.text = g.spoken(l.text) }
+    if g.labels.len() < 400 { g.labels.push(move l) } }
+
+/// `UI.Text(x, y, words, size, color)`, `UI.Box(x, y, w, h, color, clear)`, `UI.Button(x, y, w, h, words)`,
+/// `UI.Slider(x, y, w, h, words, value, least, most)`.
+pub fn Game.call_ui(mut g: Game, name: str, args: Vec<Value>, input: Input, f: Frame) -> Value fails { ScriptError } {
+    let n = args.len()
+    if name == "Text" {
+        if n < 3 || n > 5 { fail wrong(f, "нужны место и слова: UI.Text(20, 20, \"Очки: \" + очки, 30)") }
+        let size = if n > 3 { std.f32.clamp(as_number(args[3], f)?, 5.0, 400.0) } else { 20.0 }
+        let color = if n > 4 { finite(as_vector(args[4], f)?, f)? } else { vec3(0.95, 0.95, 0.95) }
+        g.put_label(Label { x: as_number(args[0], f)?, y: as_number(args[1], f)?, text: g.text_of(args[2]), size, color })
+        return .Null
+    }
+    if name == "Message" {
+        need_count(args, 1, 2, f, name)?
+        g.toast(g.text_of(args[0]), if n > 1 { std.f32.clamp(as_number(args[1], f)?, 0.1, 60.0) } else { 2.5 })
+        return .Null
+    }
+    if name == "Width" {
+        need_count(args, 1, 2, f, name)?
+        return .Number(g.words_wide(g.spoken(g.text_of(args[0])), if n > 1 { std.f32.clamp(as_number(args[1], f)?, 5.0, 400.0) } else { 20.0 }))
+    }
+    if name == "Image" {
+        if n < 3 || n > 7 { fail wrong(f, "нужны картинка и место: UI.Image(\"heart.png\", x, y, ширина, высота, прозрачность, цвет)") }
+        let file = as_text(args[0], f)?
+        if !g.handy.pictures.contains(file) && g.handy.pictures.len() < 200 { g.handy.pictures.push(file.clone()) }
+        let size: [f32; 3] = [0.0, 0.0, 1.0]
+        for k in 3..std.num.min(n, 6) { size[k - 3] = as_number(args[k], f)? }
+        let color = if n > 6 { finite(as_vector(args[6], f)?, f)? } else { vec3(1.0, 1.0, 1.0) }
+        g.put_label(Label { x: as_number(args[1], f)?, y: as_number(args[2], f)?, text: file, kind: .Picture, wide: size[0], high: size[1], clear: std.f32.clamp(size[2], 0.0, 1.0), color })
+        return .Null
+    }
+    if name == "Field" {
+        if n < 5 || n > 6 { fail wrong(f, "нужны место, размер и текст: имя = UI.Field(20, 20, 200, 36, имя)") }
+        let x = as_number(args[0], f)?
+        let y = as_number(args[1], f)?
+        let wide = std.f32.max(as_number(args[2], f)?, 20.0)
+        let high = std.f32.max(as_number(args[3], f)?, 10.0)
+        let limit = if n == 6 { std.f32.clamp(as_number(args[5], f)?, 1.0, 1000.0).to_u64() } else { 60 }
+        let text = g.text_of(args[4])
+        let over = !g.captures() && input.point_x >= x && input.point_x < x + wide && input.point_y >= y && input.point_y < y + high
+        let mine = g.handy.typing == .Some((x, y))
+        if input.hit.contains("mouse 0") {
+            if over { g.handy.typing = .Some((x, y)) } else if mine { g.handy.typing = .None }
+            mine = over
+        }
+        if mine {
+            for c in input.typed {
+                if c == 13 || c == 27 { g.handy.typing = .None } else { text = typed_into(text, c, limit) }
+            }
+        }
+        g.put_label(Label { x, y, text: text.clone(), kind: .Field, wide, high, size: std.f32.clamp(high * 0.5, 10.0, 28.0), part: if mine { 1.0 } else { 0.0 } })
+        return .Text(text)
+    }
+    if name != "Box" && name != "Button" && name != "Slider" && name != "Bar" { fail wrong(f, "у UI нет $name${hinted(name, names_of("UI"))}") }
+    if n < 4 { fail wrong(f, "нужны место и размер: UI.$name(x, y, ширина, высота, ...)") }
+    let x = as_number(args[0], f)?
+    let y = as_number(args[1], f)?
+    let wide = std.f32.max(as_number(args[2], f)?, 0.0)
+    let high = std.f32.max(as_number(args[3], f)?, 0.0)
+    if name == "Box" {
+        if n > 6 { fail wrong(f, "у UI.Box не больше шести значений") }
+        let color = if n > 4 { finite(as_vector(args[4], f)?, f)? } else { vec3(0.03, 0.03, 0.03) }
+        g.put_label(Label { x, y, text: "", kind: .Box, wide, high, color, clear: if n > 5 { std.f32.clamp(as_number(args[5], f)?, 0.0, 1.0) } else { 0.85 } })
+        return .Null
+    }
+    let size = std.f32.clamp(high * 0.5, 10.0, 28.0)
+    if name == "Bar" {
+        if n < 5 || n > 7 { fail wrong(f, "нужны место, размер и доля от 0 до 1: UI.Bar(20, 20, 200, 24, жизни / 100, Color.red, \"Жизни\")") }
+        let color = if n > 5 { finite(as_vector(args[5], f)?, f)? } else { vec3(0.85, 0.25, 0.25) }
+        g.put_label(Label { x, y, text: if n > 6 { g.text_of(args[6]) } else { "" }, kind: .Bar, wide, high, size: std.f32.clamp(high * 0.6, 8.0, 28.0), color, part: std.f32.clamp(as_number(args[4], f)?, 0.0, 1.0) })
+        return .Null
+    }
+    let hot = !g.captures() && input.point_x >= x && input.point_x < x + wide && input.point_y >= y && input.point_y < y + high
+    let pressed = hot && input.hit.contains("mouse 0")
+    if g.areas.len() < 300 { g.areas.push(Area { x, y, w: wide, h: high, slides: name == "Slider" }) }
+    if name == "Button" {
+        if n != 5 { fail wrong(f, "нужно пять значений: UI.Button(x, y, ширина, высота, \"Играть\")") }
+        g.put_label(Label { x, y, text: g.text_of(args[4]), kind: .Button, wide, high, size, hot })
+        return .Flag(pressed)
+    }
+    if n != 8 { fail wrong(f, "нужно восемь значений: UI.Slider(x, y, ширина, высота, \"Звук\", сколько, от, до)") }
+    let value = as_number(args[5], f)?
+    let least = as_number(args[6], f)?
+    let most = as_number(args[7], f)?
+    if !(most > least) { fail wrong(f, "у UI.Slider «до» должно быть больше «от»") }
+    // The one that was pressed keeps hold until the button is let go.
+    if pressed { g.grip = .Some((x, y)) }
+    if !input.held.contains("mouse 0") { g.grip = .None }
+    let held = g.grip == .Some((x, y))
+    if !(g.focus.at is .None) {
+        // A gamepad moves it step by step.
+        held = false
+        if hot && g.nudge != 0.0 { value = std.f32.clamp(value + (most - least) * 0.02 * g.nudge, least, most) }
+    }
+    if held && g.focus.at is .None { value = least + (most - least) * std.f32.clamp((input.point_x - x) / std.f32.max(wide, 1.0), 0.0, 1.0) }
+    let part = std.f32.clamp((value - least) / (most - least), 0.0, 1.0)
+    g.put_label(Label { x, y, text: g.text_of(args[4]), kind: .Slider, wide, high, size, hot: hot || held, part })
+    .Number(value)
+}

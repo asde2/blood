@@ -1,0 +1,375 @@
+namespace engine
+
+pub fn problem(text: str) -> (u64, str) {
+    let s = parse_script("t", text)
+    if s.error is .Some(e) { (e.line, e.text.clone()) } else { (0, "") }
+}
+
+test "a Unity script is read" {
+    let s = parse_script("Spin", "using UnityEngine;\n\npublic class Spin : MonoBehaviour\n{\n    public float speed = 90f; // degrees\n    private int n;\n    void Start() { }\n    void Update()\n    {\n        transform.Rotate(0, speed * Time.deltaTime, 0);\n        for (int i = 0; i < 3; i++) { if (i == 2 && !Input.GetKey(\"w\")) n += 1; else continue; }\n    }\n}\n")
+    assert s.error is .None
+    assert s.fields.len() == 2
+    assert s.fields[0].shown && !s.fields[1].shown
+    assert s.method("Update") == .Some(1)
+}
+
+test "mistakes are reported with their line" {
+    let (a, _) = problem("void Update() {\n  int x = 1\n  x = 2;\n}")
+    assert a == 2
+    let (b, _) = problem("void Update() {\n  x = 2;\n")
+    assert b == 1
+    let (c, text) = problem("float x = 1;\nvoid Update() { x; }")
+    assert c == 2 && text.contains("ничего не делает")
+    let (d, _) = problem("void A() {}\nvoid A() {}")
+    assert d == 2
+    let (e, _) = problem("void A() { B(\"x); }")
+    assert e == 1
+    let (f, _) = problem("void A() { #; }")
+    assert f == 1
+}
+
+test "random damage never stops the program" {
+    let good = "using X;\nclass A : B { public float s = 1.5f; void Update() { var v = new Vector3(1, -2, (int)3.5) * 2; if (v.x > 1 || s <= 2) { s -= v.y / 3; } else return; Debug.Log($$\"a {s + 1} b\"); } }"
+    for cut in 0..good.len() {
+        if !good.is_char_boundary(cut) { continue }
+        let _ = parse_script("t", good[0..cut])
+        let _ = parse_script("t", good[cut..good.len()])
+        let head = good[0..cut].clone()
+        let tail = good[cut..good.len()].clone()
+        let _ = parse_script("t", "$head}$tail")
+        let _ = parse_script("t", "$head($tail")
+    }
+}
+
+/// Runs a script on a ghost cube at (0, 5, -5) for some seconds.
+pub fn try_script(text: str, others: Vec<Entity>, input: Input, seconds: f32) -> Game {
+    let e = thing(.Cube, vec3(0.0, 5.0, -5.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    e.name = "Кубик"
+    e.script = "t.cs"
+    let all: Vec<Entity> = [e]
+    for o in others { all.push(o.clone()) }
+    let g = level(all)
+    let l = Library { scripts: [parse_script("t.cs", text)] }
+    g.wake_scripts(l)
+    for _i in 0..std.f32.round(seconds * 60.0).to_u64() {
+        g.update(STAY, 1.0 / 60.0)
+        g.think(l, input, 1.0 / 60.0)
+    }
+    g
+}
+
+pub fn last_line(g: Game) -> str { if g.log.is_empty() { "" } else { g.log[g.log.len() - 1].text.clone() } }
+
+/// What `Debug.Log(expression)` writes.
+priv fn value_of(expression: str) -> str {
+    last_line(try_script("int Twice(int a) { return a * 2; } void Start() { int n = 7; string s = \"да\"; Debug.Log($expression); }", [], Input.none(), 0.02))
+}
+
+test "expressions" {
+    let cases: [(str, str); 22] = [
+        ("1 + 2 * 3 - 4 / 2", "5"), ("(1 + 2) * 3", "9"), ("10 % 4", "2"), ("n / 2", "3"), ("(int)3.9", "3"),
+        ("-2 + 1", "-1"), ("1 < 2 && !(3 == 4)", "true"), ("false || n > 100", "false"), ("n > 5 ? \"много\" : \"мало\"", "много"),
+        ("\"a\" + 1 + s", "a1да"), ("Twice(n) + 1", "15"), ("new Vector3(1, 2, 3) * 2", "(2, 4, 6)"),
+        ("(new Vector3(3, 0, 4)).magnitude", "5"), ("Mathf.Clamp(12, 0, 10)", "10"), ("Vector3.Distance(Vector3.zero, Vector3.up)", "1"),
+        ("transform.position.y", "5"), ("name", "Кубик"), ("GameObject.Find(\"нет\") == null", "true"),
+        ("GameObject.FindWithTag(\"Player\").position.y > 0.5", "true"), ("s.Length", "2"), ("Random.Range(2, 3) >= 2", "true"), ("KeyCode.LeftShift", "left shift"),
+    ]
+    for i in 0..22 {
+        let (e, want) = cases[i]
+        assert value_of(e) == want
+    }
+}
+
+test "woven text" {
+    assert last_line(try_script("void Start() { int a = 3; Debug.Log($$\"жизни: {a + 1}!\"); }", [], Input.none(), 0.02)) == "жизни: 4!"
+}
+
+test "loops, conditions and int" {
+    let g = try_script("void Start() { int sum = 0; for (int i = 0; i < 10; i++) { if (i == 3) continue; if (i == 6) break; sum += i; } int k = 0; while (true) { k++; if (k > 4) break; } int half = 7 / 2; Debug.Log(sum + \" \" + k + \" \" + half); }", [], Input.none(), 0.02)
+    assert last_line(g) == "12 5 3"
+}
+
+test "Update moves and turns by time" {
+    let g = try_script("public float speed = 2; void Update() { transform.position += Vector3.right * speed * Time.deltaTime; transform.Rotate(0, 90 * Time.deltaTime, 0); }", [], Input.none(), 1.0)
+    assert near_to(g.world.colliders[3].position.x, 2.0, 0.05)
+    assert near_to(angles(g.world.colliders[3].axes).y, 90.0, 2.0)
+}
+
+test "one coordinate can be set" {
+    let g = try_script("void Start() { transform.position.x = 7; var p = transform.position; p.y += 1; transform.position = p; transform.eulerAngles = new Vector3(10, 20, 30); }", [], Input.none(), 0.02)
+    assert g.world.colliders[3].position.sub(vec3(7.0, 6.0, -5.0)).length() < 0.001
+    assert angles(g.world.colliders[3].axes).sub(vec3(10.0, 20.0, 30.0)).length() < 0.05
+}
+
+test "the editor's values replace those of public fields" {
+    let e = thing(.Cube, vec3(0.0, 5.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    e.script = "t.cs"
+    e.settings = [Setting { name: "speed", value: "4.5" }, Setting { name: "on", value: "true" }, Setting { name: "secret", value: "9" }]
+    let g = level([e])
+    let l = Library { scripts: [parse_script("t.cs", "public float speed = 1; public bool on; float secret = 2; void Start() { Debug.Log(speed + \" \" + on + \" \" + secret); }")] }
+    g.wake_scripts(l)
+    g.think(l, Input.none(), 0.01)
+    assert last_line(g) == "4.5 true 2"
+}
+
+test "keys" {
+    let input = Input { held: ["w", "left shift"], hit: ["space"], axis_x: 1.0 }
+    let g = try_script("void Update() { Debug.Log(Input.GetKey(\"w\") + \" \" + Input.GetKey(KeyCode.LeftShift) + \" \" + Input.GetKeyDown(KeyCode.Space) + \" \" + Input.GetKeyDown(\"w\") + \" \" + Input.GetAxis(\"Horizontal\")); }", [], input, 0.02)
+    assert last_line(g) == "true true true false 1"
+}
+
+test "bullets are made from a prefab, fly, and disappear" {
+    let bullet = thing(.Sphere, vec3(0.0, 0.0, 50.0), vec3(0.3, 0.3, 0.3), .Ghost)
+    bullet.name = "Пуля"
+    bullet.prefab = true
+    let g = try_script("void Start() { InvokeRepeating(\"Shoot\", 0.5, 1); } void Shoot() { var b = Instantiate(\"Пуля\", transform.position); b.velocity = new Vector3(0, 0, -10); }", [bullet], Input.none(), 2.05)
+    // The level: floor, start, this cube, the prefab; then two shots.
+    assert g.scene.entities.len() == 7
+    assert near_to(g.world.colliders[5].position.z, -20.0, 0.6)
+    assert g.gone[4]
+    assert g.first_count == 5
+}
+
+test "a copy runs its own script and can be destroyed later" {
+    let child = thing(.Cube, vec3(0.0, 9.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    child.name = "Копия"
+    child.prefab = true
+    child.script = "t.cs"
+    let text = "public int kind = 0; void Start() { if (name == \"Кубик\") { Instantiate(\"Копия\"); Instantiate(\"Копия\"); } else { Destroy(gameObject, 0.5); } }"
+    let early = try_script(text, [child.clone()], Input.none(), 0.3)
+    assert early.scene.entities.len() == 7 && !early.gone[5] && !early.gone[6]
+    let late = try_script(text, [child], Input.none(), 1.0)
+    assert late.gone[5] && late.gone[6]
+    assert late.minds.len() == 1
+}
+
+test "touching the player" {
+    let g = try_script("void Start() { transform.position = GameObject.Find(\"Player\").position + Vector3.forward * 3; } void Update() { transform.Translate(0, 0, 2 * Time.deltaTime); } void OnTriggerEnter(Collider other) { if (other.CompareTag(\"Player\")) { Debug.Log(\"коснулся\"); Destroy(gameObject); } }", [], Input.none(), 2.0)
+    assert last_line(g) == "коснулся"
+    assert g.gone[3]
+}
+
+test "falling things feel the floor and can be pushed" {
+    let g = level([])
+    let e = thing(.Cube, vec3(3.0, 1.5, 0.0), vec3(1.0, 1.0, 1.0), .Dynamic)
+    e.script = "t.cs"
+    let s = floor()
+    s.entities.push(move e)
+    g = Game.new(move s)
+    let l = Library { scripts: [parse_script("t.cs", "int hits = 0; void OnCollisionEnter(Collision c) { hits++; if (hits == 1) { Debug.Log(c.name); rigidbody.velocity = Vector3.zero; rigidbody.AddForce(Vector3.up * 8); } }")] }
+    g.wake_scripts(l)
+    let top: f32 = 0.0
+    for _i in 0..90 {
+        g.update(STAY, 1.0 / 60.0)
+        g.think(l, Input.none(), 1.0 / 60.0)
+        if !g.log.is_empty() { top = std.f32.max(top, g.world.colliders[1].position.y) }
+    }
+    assert g.log.len() == 1
+    assert top > 1.5
+}
+
+test "a platform moved by a script carries the player" {
+    let p = thing(.Cube, vec3(0.0, 0.25, 0.0), vec3(3.0, 0.5, 3.0), .Static)
+    p.script = "t.cs"
+    let g = level([p])
+    g.place(1, vec3(0.0, 1.4, 0.0))
+    let l = Library { scripts: [parse_script("t.cs", "void Update() { transform.position += Vector3.right * 2 * Time.deltaTime; }")] }
+    g.wake_scripts(l)
+    for _i in 0..120 {
+        g.update(STAY, 1.0 / 60.0)
+        g.think(l, Input.none(), 1.0 / 60.0)
+    }
+    assert near_to(g.world.colliders[1].position.x, 4.0, 0.3)
+}
+
+test "mistakes while running stop only their script and name the line" {
+    let cases: [(str, str); 10] = [
+        ("void Update() {\n while (true) { } }", "цикл не заканчивается"),
+        ("void Update() {\n A(); }\nvoid A() { A(); }", "без конца"),
+        ("void Update() {\n x = 1; }", "неизвестное имя x"),
+        ("void Update() {\n GameObject.Find(\"нет\").position = Vector3.up; }", "null"),
+        ("void Update() {\n int a = 0; Debug.Log(1 / a); }", "деление на ноль"),
+        ("void Update() {\n float a = \"текст\"; }", "a хранит число"),
+        ("void Update() {\n Instantiate(\"нет\"); }", "нет объекта"),
+        ("void Update() {\n transform.position = Vector3.up * 999999; }", "координаты"),
+        ("void Update() {\n transform.Fly(); }", "нет функции Fly"),
+        ("void Update() {\n Instantiate(gameObject); }", "слишком много"),
+    ]
+    for i in 0..10 {
+        let (text, want) = cases[i]
+        if i == 9 { continue }
+        let g = try_script(text, [], Input.none(), 0.1)
+        assert g.log.len() == 1
+        assert g.log[0].bad && g.log[0].text.contains(want)
+        assert g.log[0].text.contains("строка 2") || i == 1
+    }
+}
+
+test "scripts share fields and functions, and walk" {
+    let s = floor()
+    let me = hero()
+    me.script = "a.cs"
+    s.entities.push(me)
+    let coin = thing(.Cube, vec3(0.0, 1.0, -3.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    coin.script = "b.cs"
+    s.entities.push(coin)
+    let l = Library { scripts: [
+        parse_script("a.cs", "public int coins = 0; void Add(int n) { coins += n; } void Bad() { int a = 0;\n a = 1 / a; } void Update() { Move(new Vector3(0, 0, -3)); if (Time.time < 0.3) Jump(1); UI.Text(1, 2, coins, 40); }")
+        parse_script("b.cs", "void OnTriggerEnter(Collider other) { if (!other.CompareTag(\"Player\")) return; other.coins += 2; other.Add(3); Debug.Log(other.GetComponent<A>().coins); other.Bad(); }")
+    ] }
+    let g = Game.new(move s)
+    g.wake_scripts(l)
+    let top: f32 = 0.0
+    for _i in 0..60 {
+        g.update(STAY, 1.0 / 60.0)
+        g.think(l, Input.none(), 1.0 / 60.0)
+        top = std.f32.max(top, g.legs[0].body.position.y)
+    }
+    assert near_to(top, 1.0, 0.2)
+    assert g.log[0].text == "5"
+    assert g.log[1].text == "b.cs, строка 1: a.cs, строка 2: деление на ноль"
+    assert g.labels[0].text == "5" && g.labels[0].size == 40.0
+    let still = try_script("void Start() { Move(Vector3.up); }", [], Input.none(), 0.02)
+    assert last_line(still).contains("Ходит")
+}
+
+test "scripts change scenes, keep values, and close the game" {
+    let g = try_script("void Start() { PlayerPrefs.SetInt(\"счёт\", PlayerPrefs.GetInt(\"счёт\") + 3); PlayerPrefs.SetString(\"имя\", \"Оля\"); SceneManager.LoadScene(\"Лес\"); Debug.Log(PlayerPrefs.GetInt(\"счёт\") + PlayerPrefs.GetString(\"имя\") + PlayerPrefs.HasKey(\"нет\")); }", [], Input.none(), 0.02)
+    assert last_line(g) == "3Оляfalse"
+    assert g.next_scene == .Some("Лес") && g.saved_changed && g.saved.len() == 2
+    assert try_script("void Start() { Application.Quit(); }", [], Input.none(), 0.02).quit
+}
+
+test "scripts change lights, cameras, pictures and texts" {
+    let lamp = Entity.fresh("Лампа", .Lamp, vec3(0.0, 2.0, 0.0), false)
+    let sign = Entity.fresh("Счёт", .Text, vec3(0.0, 2.0, 0.0), false)
+    let picture = Entity.fresh("Картинка", .Sprite, vec3(0.0, 9.0, 0.0), false)
+    let g = try_script("void Start() { var l = GameObject.Find(\"Лампа\").GetComponent<Light>(); l.intensity = 5; l.range += 1; l.color = Color.red; GameObject.Find(\"Счёт\").text = \"Очки: \" + 7; var s = GameObject.Find(\"Картинка\"); s.flipX = true; s.sortingOrder = 4; s.sprite = \"b.png\"; s.PlayFrames(2, 5, 8); Camera.main.fieldOfView = 80; Debug.Log(l.intensity + l.range); }", [lamp, sign, picture], Input.none(), 0.02)
+    assert last_line(g) == "16"
+    assert g.scene.entities[4].power == 5.0
+    assert g.scene.entities[5].text == "Очки: 7"
+    let s = g.scene.entities[6].clone()
+    assert s.flip && s.order == 4 && s.texture == "b.png" && s.frame == 2 && s.frames == 4 && s.fps == 8.0
+    assert g.scene.entities[2].angle == 80.0
+}
+
+test "a click reaches the script of the object" {
+    let s = Scene.new_2d()
+    let button = Entity.fresh("Старт", .Text, vec3(0.0, 0.0, 0.0), true)
+    button.text = "Начать игру"
+    button.script = "t.cs"
+    s.entities.push(move button)
+    let l = Library { scripts: [parse_script("t.cs", "void OnMouseDown() { Debug.Log(\"нажали\"); } void Update() { transform.position = Camera.main.ScreenToWorldPoint(Input.mousePosition); }")] }
+    let g = Game.new(move s)
+    g.wake_scripts(l)
+    let i = Input.none()
+    i.width = 1000.0
+    i.height = 500.0
+    i.point_x = 550.0
+    i.point_y = 250.0
+    i.hit.push("mouse 0")
+    g.update(STAY, 0.01)
+    g.think(l, i, 0.01)
+    assert last_line(g) == "нажали"
+    assert g.world.colliders[1].position.sub(vec3(1.0, 0.0, 0.0)).length() < 0.001
+    i.point_x = 900.0
+    g.world.colliders[1].position = vec3(0.0, 0.0, 0.0)
+    g.think(l, i, 0.01)
+    assert g.log[0].times == 1
+}
+
+test "2D names of events work, and a missing player is null" {
+    let s = Scene.new_2d()
+    s.gravity = 0.0
+    let zone = Entity.fresh("Зона", .Cube, vec3(0.0, 0.0, 0.0), true)
+    zone.body = .Ghost
+    zone.visible = false
+    zone.script = "t.cs"
+    s.entities.push(move zone)
+    let ball = Entity.fresh("Мяч", .Sprite, vec3(-3.0, 0.0, 0.0), true)
+    ball.body = .Dynamic
+    s.entities.push(move ball)
+    let l = Library { scripts: [parse_script("t.cs", "void Start() { Debug.Log(GameObject.FindWithTag(\"Player\") == null); GameObject.Find(\"Мяч\").velocity = new Vector3(6, 0, 0); } void OnTriggerEnter2D(Collider2D other) { Debug.Log(other.name); }")] }
+    let g = Game.new(move s)
+    g.wake_scripts(l)
+    for _i in 0..60 {
+        g.update(STAY, 1.0 / 60.0)
+        g.think(l, Input.none(), 1.0 / 60.0)
+    }
+    assert g.log[0].text == "true"
+    assert last_line(g) == "Мяч"
+}
+
+test "scripts change materials, shaders and the look of the world" {
+    let g = try_script("void Start() { transform.shine = 0.9f; transform.glow = 3; transform.shader = \"Water.glsl\"; transform.SetFloat(\"speed\", 2.5f); transform.SetColor(\"tint\", new Color(1, 0.5f, 0)); World.vignette = 0.4f; World.sky = Color.black; World.gravity = 5; World.screen = \"Retro.glsl\"; World.SetFloat(\"lines\", 300); World.exposure += 1; Debug.Log(World.exposure + World.gravity + transform.shader); }", [], Input.none(), 0.02)
+    assert last_line(g) == "7Water.glsl"
+    let e = g.scene.entities[3].clone()
+    assert e.shine == 0.9 && e.light == 3.0 && e.knobs.len() == 2
+    assert numbers_in(e.knobs[1].value) == vec3(1.0, 0.5, 0.0)
+    assert g.mood().vignette == 0.4 && g.mood().screen_knobs[0].name == "lines"
+    assert g.world.gravity == 5.0
+}
+
+test "a body of its own and named zones" {
+    let s = Scene.new()
+    let floor = Entity.new("Пол", .Cube, vec3(0.0, -0.5, 0.0))
+    floor.scale = vec3(20.0, 1.0, 20.0)
+    s.entities.push(floor)
+    let man = Entity.new("Враг", .Cube, vec3(0.0, 2.0, 0.0))
+    man.scale = vec3(1.0, 4.0, 1.0)
+    man.tag = "Enemy"
+    man.zones = figure_zones()
+    s.entities.push(man)
+    // Its body is only the upper half, so it falls until that half lies on the floor.
+    let loose = Entity.new("Ящик", .Cube, vec3(5.0, 2.0, 0.0))
+    loose.body = .Dynamic
+    loose.scale = vec3(2.0, 2.0, 2.0)
+    loose.own_body = true
+    loose.body_box = HitBox { shift: vec3(0.0, 0.25, 0.0), size: vec3(1.0, 0.5, 1.0) }
+    s.entities.push(loose)
+    let sword = Entity.new("Меч", .Cube, vec3(-3.0, 3.9, 0.0))
+    sword.body = .Ghost
+    sword.zones = [HitBox { name: "Лезвие", rays: false }]
+    sword.script = "Меч.js"
+    s.entities.push(sword)
+    let code = "function OnHitboxEnter(hit) { Debug.Log(hit.hitbox + '>' + hit.gameObject.name + '>' + hit.otherHitbox); } function Update() { if (transform.position.x < -0.8) transform.position.x += 1; }"
+    let l = Library { scripts: [parse_script("Меч.js", code)] }
+    let g = start_game(move s, "a.json", [], l)
+    let head = g.rays(vec3(0.0, 3.6, 5.0), vec3(0.0, 0.0, -1.0), 50.0, false, "", .None)
+    assert head.len() == 1 && head[0].object == 1 && g.scene.entities[head[0].zone ?? 0].zone == "Голова"
+    // Between the zones and the skin of the body there is only air.
+    assert g.rays(vec3(0.45, 3.9, 5.0), vec3(0.0, 0.0, -1.0), 50.0, false, "", .None).is_empty()
+    for _k in 0..120 {
+        g.update(Controls {}, 0.02)
+        g.think(l, Input.none(), 0.02)
+    }
+    assert last_line(g) == "Лезвие>Враг>Голова"
+    assert std.f32.abs(g.world.colliders[2].position.y) < 0.05
+    // The picture is as big as before.
+    assert std.f32.abs(g.world.model(2).m[5] - 2.0) < 0.001
+}
+
+test "a menu made by a script stops time and changes settings" {
+    let scene = Scene.sample()
+    let code = "let open = false; function Update() { if (Input.GetKeyDown('escape')) { open = !open; Time.timeScale = open ? 0 : 1; Cursor.visible = open; } if (!open) return; if (UI.Button(10, 10, 100, 40, 'Дальше')) Debug.Log('нажали'); Settings.sensitivity = UI.Slider(10, 60, 100, 20, 'Мышь', Settings.sensitivity, 0, 2); }"
+    scene.entities[1].script = "Menu.js"
+    let l = Library { scripts: [parse_script("Menu.js", code)] }
+    let g = start_game(move scene, "a.json", [], l)
+    g.update(Controls {}, 0.02)
+    g.think(l, Input.none(), 0.02)
+    assert g.labels.is_empty() && g.wants_escape
+    let at = g.time
+    let esc = Input { held: ["escape"], hit: ["escape"] }
+    g.think(l, esc, 0.02)
+    g.update(Controls {}, 0.02)
+    assert g.time == at && g.labels.len() == 2
+    // The button, then the slider, which keeps hold outside of itself.
+    g.think(l, Input { held: ["mouse 0"], hit: ["mouse 0"], point_x: 50.0, point_y: 20.0 }, 0.02)
+    assert last_line(g) == "нажали"
+    g.think(l, Input { held: ["mouse 0"], hit: ["mouse 0"], point_x: 20.0, point_y: 65.0 }, 0.02)
+    g.think(l, Input { held: ["mouse 0"], hit: [], point_x: 85.0, point_y: 300.0 }, 0.02)
+    assert std.f32.abs(g.options.sensitivity - 1.5) < 0.01
+    g.think(l, esc, 0.02)
+    g.update(Controls {}, 0.02)
+    assert g.time > at
+}

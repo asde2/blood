@@ -1,0 +1,316 @@
+/// EGL context setup around a `Window` (ANGLE: OpenGL ES 2.0 or 3.x).
+namespace gles
+
+/// What ANGLE turns OpenGL ES into.
+@derive(Copy, Eq, Show)
+pub enum Backend {
+    /// Vulkan, then Direct3D 11, then whatever ANGLE likes.
+    Auto
+    Vulkan
+    Direct3D11
+    /// The choice of ANGLE itself.
+    Native
+}
+
+@derive(Copy, Show)
+pub struct ContextOptions {
+    pub backend: Backend = .Auto
+    pub red: u8 = 8u8
+    pub green: u8 = 8u8
+    pub blue: u8 = 8u8
+    pub alpha: u8 = 8u8
+    pub depth: u8 = 24u8
+    pub stencil: u8 = 0u8
+    pub samples: u8 = 0u8
+    pub version: u8 = 3u8
+    pub vsync: bool = true
+}
+
+pub fn ContextOptions.default() -> ContextOptions {
+    ContextOptions {
+        backend: .Auto,
+        red: 8u8,
+        green: 8u8,
+        blue: 8u8,
+        alpha: 8u8,
+        depth: 24u8,
+        stencil: 0u8,
+        samples: 0u8,
+        version: 3u8,
+        vsync: true,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ContextError {
+    NoDisplay,
+    Initialize(i32),
+    BindApi(i32),
+    ConfigNotFound,
+    WindowSurface(i32),
+    ContextCreation(i32),
+    MakeCurrent(i32),
+}
+
+@derive(Copy)
+pub struct Context {
+    priv display: u64
+    priv surface: u64
+    priv context: u64
+    priv config: u64
+    priv major: i32
+    priv minor: i32
+}
+
+const EGL_PLATFORM_X11: u32 = 0x31D5u32
+const EGL_PLATFORM_ANGLE_ANGLE: u32 = 0x3202u32
+const EGL_PLATFORM_ANGLE_TYPE_ANGLE: i64 = 0x3203i64
+const EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE: i64 = 0x3208i64
+const EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE: i64 = 0x3450i64
+const EGL_PLATFORM_ANGLE_D3D_LUID_HIGH_ANGLE: i64 = 0x34A0i64
+const EGL_PLATFORM_ANGLE_D3D_LUID_LOW_ANGLE: i64 = 0x34A1i64
+
+/// The display of one backend. On laptops with two video cards the fast one is asked for;
+/// the Vulkan backend prefers it by itself.
+priv fn open_display(backend: Backend) -> u64 needs { Egl, Win } {
+    let list: [i64; 7] = [EGL_NONE.to_i64(); 7]
+    match backend {
+        .Vulkan => {
+            if Win.bring_vulkan() == 0i32 { return 0u64 }
+            list[0] = EGL_PLATFORM_ANGLE_TYPE_ANGLE
+            list[1] = EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE
+        }
+        .Direct3D11 => {
+            list[0] = EGL_PLATFORM_ANGLE_TYPE_ANGLE
+            list[1] = EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE
+            let high: i32 = 0i32
+            let low: i32 = 0i32
+            if Win.fast_adapter(mut high, mut low) != 0i32 {
+                list[2] = EGL_PLATFORM_ANGLE_D3D_LUID_HIGH_ANGLE
+                list[3] = high.to_i64()
+                list[4] = EGL_PLATFORM_ANGLE_D3D_LUID_LOW_ANGLE
+                list[5] = low.to_i64()
+            }
+        }
+        _ => {
+            let x = Win.native_display()
+            if x != 0u64 {
+                let d = Egl.get_platform_display(EGL_PLATFORM_X11, x, list)
+                if d != 0u64 { return d }
+                return Egl.get_display(x)
+            }
+            return Egl.get_display(EGL_DEFAULT_DISPLAY)
+        }
+    }
+    Egl.get_platform_display(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, list)
+}
+
+/// Opens the wanted backend, and others when it does not work on this computer.
+pub fn Context.create(
+    window: Window,
+    options: ContextOptions,
+) -> Context needs { Egl, Win, Gles } fails { ContextError } {
+    // Without ANGLE there is nothing to choose from.
+    if Win.native_display() != 0u64 { return create_on(window, options, .Native)? }
+    let order: [Backend; 3] = match options.backend {
+        .Direct3D11 => [.Direct3D11, .Vulkan, .Native]
+        .Native => [.Native, .Native, .Native]
+        _ => [.Vulkan, .Direct3D11, .Native]
+    }
+    for i in 0..2 {
+        // A failure here only means that the next one is tried.
+        let made: Option<Context> = try { .Some(create_on(window, options, order[i])?) } catch { _ => .None }
+        if made is .Some(c) { return c }
+    }
+    create_on(window, options, order[2])?
+}
+
+priv fn create_on(window: Window, options: ContextOptions, backend: Backend) -> Context needs { Egl, Win, Gles } fails { ContextError } {
+    let display = open_display(backend)
+    if (display == 0u64) {
+        fail ContextError.NoDisplay
+    }
+    let major_buf: [i32; 1] = [0i32]
+    let minor_buf: [i32; 1] = [0i32]
+    if (Egl.initialize(display, mut major_buf, mut minor_buf) == 0u32) {
+        fail ContextError.Initialize(Egl.get_error())
+    }
+    if (Egl.bind_api(EGL_OPENGL_ES_API.to_u32()) == 0u32) {
+        let code = Egl.get_error()
+        let _ = Egl.terminate(display)
+        fail ContextError.BindApi(code)
+    }
+
+    let want_es3: bool = options.version >= 3u8
+    let es_bit: i32 = if want_es3 { EGL_OPENGL_ES3_BIT } else { EGL_OPENGL_ES2_BIT }
+    let attribs: [i32; 21] = [EGL_NONE; 21]
+    let n: i32 = 0i32
+
+    attribs[n.to_u64()] = EGL_SURFACE_TYPE
+    n += 1i32
+    attribs[n.to_u64()] = EGL_WINDOW_BIT
+    n += 1i32
+    attribs[n.to_u64()] = EGL_RENDERABLE_TYPE
+    n += 1i32
+    attribs[n.to_u64()] = es_bit
+    n += 1i32
+    attribs[n.to_u64()] = EGL_RED_SIZE
+    n += 1i32
+    attribs[n.to_u64()] = options.red.to_i32()
+    n += 1i32
+    attribs[n.to_u64()] = EGL_GREEN_SIZE
+    n += 1i32
+    attribs[n.to_u64()] = options.green.to_i32()
+    n += 1i32
+    attribs[n.to_u64()] = EGL_BLUE_SIZE
+    n += 1i32
+    attribs[n.to_u64()] = options.blue.to_i32()
+    n += 1i32
+    attribs[n.to_u64()] = EGL_ALPHA_SIZE
+    n += 1i32
+    // A window of X11 usually has no transparency.
+    let visual = Win.native_visual()
+    attribs[n.to_u64()] = if visual != 0i32 { 0i32 } else { options.alpha.to_i32() }
+    n += 1i32
+    attribs[n.to_u64()] = EGL_DEPTH_SIZE
+    n += 1i32
+    attribs[n.to_u64()] = options.depth.to_i32()
+    n += 1i32
+    attribs[n.to_u64()] = EGL_STENCIL_SIZE
+    n += 1i32
+    attribs[n.to_u64()] = options.stencil.to_i32()
+    n += 1i32
+    if (options.samples > 0u8) {
+        attribs[n.to_u64()] = EGL_SAMPLE_BUFFERS
+        n += 1i32
+        attribs[n.to_u64()] = 1i32
+        n += 1i32
+        attribs[n.to_u64()] = EGL_SAMPLES
+        n += 1i32
+        attribs[n.to_u64()] = options.samples.to_i32()
+        n += 1i32
+    }
+    attribs[n.to_u64()] = EGL_NONE
+
+    let configs: [u64; 64] = [0u64; 64]
+    let num_config: [i32; 1] = [0i32]
+    let ok = Egl.choose_config(display, attribs, mut configs, if visual != 0i32 { 64i32 } else { 1i32 }, mut num_config)
+    if (ok == 0u32 || num_config[0] < 1i32) {
+        let _ = Egl.terminate(display)
+        fail ContextError.ConfigNotFound
+    }
+    let config = configs[0]
+    if visual != 0i32 {
+        // The colors must be laid out as in the window.
+        for k in 0..num_config[0].to_u64() {
+            let of: [i32; 1] = [0i32]
+            let _ = Egl.get_config_attrib(display, configs[k], EGL_NATIVE_VISUAL_ID, mut of)
+            if of[0] == visual {
+                config = configs[k]
+                break
+            }
+        }
+    }
+
+    let surface_attribs: [i32; 1] = [EGL_NONE]
+    let hwnd = Window.hwnd(window)
+    let surface = Egl.create_window_surface(display, config, hwnd, surface_attribs)
+    if (surface == 0u64) {
+        let code = Egl.get_error()
+        let _ = Egl.terminate(display)
+        fail ContextError.WindowSurface(code)
+    }
+
+    let client_version: i32 = if want_es3 { 3i32 } else { 2i32 }
+    let context_attribs: [i32; 3] = [EGL_CONTEXT_CLIENT_VERSION, client_version, EGL_NONE]
+    let context = Egl.create_context(display, config, 0u64, context_attribs)
+    if (context == 0u64) {
+        let code = Egl.get_error()
+        let _ = Egl.destroy_surface(display, surface)
+        let _ = Egl.terminate(display)
+        fail ContextError.ContextCreation(code)
+    }
+    if (Egl.make_current(display, surface, surface, context) == 0u32) {
+        let code = Egl.get_error()
+        let _ = Egl.destroy_context(display, context)
+        let _ = Egl.destroy_surface(display, surface)
+        let _ = Egl.terminate(display)
+        fail ContextError.MakeCurrent(code)
+    }
+    let interval: i32 = if options.vsync { 1i32 } else { 0i32 }
+    let _ = Egl.swap_interval(display, interval)
+
+    let major: i32 = if want_es3 { 3i32 } else { 2i32 }
+    let minor: i32 = 0i32
+    let actual_major: i32 = major
+    let actual_minor: i32 = minor
+    if (want_es3) {
+        let ma: [i32; 1] = [major]
+        let mi: [i32; 1] = [minor]
+        Gles.get_integerv(GL_MAJOR_VERSION, mut ma)
+        Gles.get_integerv(GL_MINOR_VERSION, mut mi)
+        if (ma[0] > 0i32) {
+            actual_major = ma[0]
+            actual_minor = mi[0]
+        }
+    }
+    // Drain any error raised by optional queries during setup.
+    clear_errors()
+    Context {
+        display,
+        surface,
+        context,
+        config,
+        major: actual_major,
+        minor: actual_minor,
+    }
+}
+
+pub fn Context.create_default(window: Window) -> Context needs { Egl, Win, Gles } fails { ContextError } {
+    Context.create(window, ContextOptions.default())?
+}
+
+pub fn Context.display(c: Context) -> u64 {
+    c.display
+}
+
+pub fn Context.surface(c: Context) -> u64 {
+    c.surface
+}
+
+pub fn Context.context(c: Context) -> u64 {
+    c.context
+}
+
+pub fn Context.config(c: Context) -> u64 {
+    c.config
+}
+
+pub fn Context.major(c: Context) -> i32 {
+    c.major
+}
+
+pub fn Context.minor(c: Context) -> i32 {
+    c.minor
+}
+
+pub fn Context.make_current(c: Context) -> bool needs { Egl } {
+    Egl.make_current(c.display, c.surface, c.surface, c.context) != 0u32
+}
+
+/// Presents the back buffer (blocks until vsync when swap interval is 1).
+pub fn Context.swap_buffers(c: Context) -> bool needs { Egl } {
+    Egl.swap_buffers(c.display, c.surface) != 0u32
+}
+
+pub fn Context.set_vsync(c: Context, enabled: bool) -> bool needs { Egl } {
+    let interval: i32 = if enabled { 1i32 } else { 0i32 }
+    Egl.swap_interval(c.display, interval) != 0u32
+}
+
+pub fn Context.destroy(c: Context) needs { Egl } {
+    let _ = Egl.make_current(c.display, 0u64, 0u64, 0u64)
+    let _ = Egl.destroy_surface(c.display, c.surface)
+    let _ = Egl.destroy_context(c.display, c.context)
+    let _ = Egl.terminate(c.display)
+}

@@ -1,0 +1,263 @@
+/// Notes in files .mid, which every program for music reads and writes.
+namespace engine
+
+/// The nearest of `TOOL_NAMES_RU` for the 128 instruments of MIDI, by eights.
+const MIDI_TOOLS: [u64; 16] = [0, 10, 2, 4, 5, 3, 3, 12, 12, 11, 7, 9, 13, 4, 10, 13]
+/// And back: which instrument of MIDI stands for a ready one.
+const TOOL_PROGRAMS: [u8; 16] = [0, 4, 16, 48, 24, 32, 38, 81, 80, 89, 14, 73, 56, 80, 52, 0]
+
+/// The drums of `DRUM_NAMES` as MIDI has them.
+const DRUM_KEYS: [i32; 12] = [36, 37, 38, 39, 42, 41, 46, 47, 49, 50, 56, 70]
+
+/// The nearest of `DRUM_NAMES` for a drum of MIDI.
+priv fn midi_drum(key: u64) -> i32 {
+    match key {
+        35 | 36 => 36
+        37 | 75 | 76 | 77 => 37
+        38 | 40 => 38
+        39 => 39
+        42 | 44 => 40
+        41 | 43 | 45 => 41
+        46 => 42
+        47 | 48 => 43
+        49 | 51 | 52 | 53 | 55 | 57 | 59 => 44
+        50 => 45
+        56 | 67 | 68 => 46
+        _ => 47
+    }
+}
+
+priv struct Bytes256 {
+    all: Vec<u8>
+    at: u64
+}
+
+priv fn Bytes256.next(mut b: Bytes256) -> u64 {
+    b.at += 1
+    if b.at <= b.all.len() { b.all[b.at - 1].to_u64() } else { 0 }
+}
+
+priv fn Bytes256.number(mut b: Bytes256, size: u64) -> u64 {
+    let v: u64 = 0
+    for _k in 0..size { v = v * 256 + b.next() }
+    v
+}
+
+/// A number of seven bits in every byte; the last one is below 128.
+priv fn Bytes256.long(mut b: Bytes256) -> u64 {
+    let v: u64 = 0
+    for _k in 0..4 {
+        let x = b.next()
+        v = v * 128 + (x & 127)
+        if x < 128 { break }
+    }
+    v
+}
+
+priv struct MidiLane {
+    track: u64
+    channel: u64
+    program: u64
+    name: str
+    notes: Vec<Note>
+    /// Pressed now: the key, when, and how strong.
+    held: Vec<(i32, i32, f32)>
+}
+
+/// Reads a .mid file, or answers `None` when it is something else.
+pub fn read_midi(data: Vec<u8>) -> Option<Song> {
+    let b = Bytes256 { all: data.clone(), at: 0 }
+    if b.number(4) != 0x4D546864 { return .None }
+    let head = b.number(4)
+    let _ = b.number(2)
+    let tracks = b.number(2)
+    let parts = b.number(2)
+    b.at = 8 + head
+    // Time in frames of film is rare and has no beats.
+    if parts == 0 || parts >= 0x8000 { return .None }
+    let out = Song { speed: 120.0, beats: 4 }
+    let lanes: Vec<MidiLane> = []
+    let has_speed = false
+    let end: i32 = 0
+    for t in 0..tracks {
+        if b.at + 8 > b.all.len() { break }
+        let kind = b.number(4)
+        let size = b.number(4)
+        let stop = std.num.min(b.at + size, b.all.len())
+        if kind != 0x4D54726B {
+            b.at = stop
+            continue
+        }
+        let time: u64 = 0
+        let status: u64 = 0
+        let name = ""
+        while b.at < stop {
+            time += b.long()
+            // Rounded to our parts of a beat, and a file cannot be longer than the grid.
+            let at = std.num.min((time * TICKS.to_u64() + parts / 2) / parts, 2_000_000).to_i32()
+            let first = b.next()
+            if first < 128 { b.at -= 1 } else { status = first }
+            if status == 0xFF {
+                let what = b.next()
+                let n = b.long()
+                let from = b.at
+                if what == 0x51 && n == 3 && !has_speed {
+                    let v = b.number(3)
+                    if v > 0 { out.speed = std.f32.clamp(std.f32.round(6_000_000_000.0 / v.to_f32()) / 100.0, 30.0, 300.0) }
+                    has_speed = true
+                }
+                if what == 0x58 && n >= 2 && at == 0 { out.beats = std.num.max(2, std.num.min(b.next().to_i32(), 8)) }
+                if what == 3 {
+                    let word: Vec<u8> = []
+                    for i in from..std.num.min(from + n, b.all.len()) { word.push(b.all[i]) }
+                    name = (std.text.from_utf8_slice(word) ?? "").trim().clone()
+                    for l in mut lanes { if l.track == t { l.name = name.clone() } }
+                }
+                b.at = from + n
+                if what == 0x2F { break }
+                status = 0
+                continue
+            }
+            if status == 0xF0 || status == 0xF7 {
+                let n = b.long()
+                b.at += n
+                status = 0
+                continue
+            }
+            if status < 0x80 { break }
+            let channel = status & 15
+            let what = status & 0xF0
+            let one = b.next() & 127
+            let two = if what == 0xC0 || what == 0xD0 { 0 } else { b.next() & 127 }
+            let k = lanes.len()
+            for i in 0..lanes.len() { if lanes[i].track == t && lanes[i].channel == channel { k = i } }
+            if k == lanes.len() { lanes.push(MidiLane { track: t, channel, program: 0, name: name.clone(), notes: [], held: [] }) }
+            if what == 0xC0 && lanes[k].notes.is_empty() { lanes[k].program = one }
+            if what == 0x90 || what == 0x80 {
+                let key = one.to_i32()
+                let kept: Vec<(i32, i32, f32)> = []
+                for h in lanes[k].held.clone() {
+                    if h.0 != key {
+                        kept.push(h)
+                        continue
+                    }
+                    lanes[k].notes.push(Note { at: h.1, long: std.num.max(at - h.1, 1), key, loud: h.2 })
+                    end = std.num.max(end, at)
+                }
+                if what == 0x90 && two > 0 { kept.push((key, at, two.to_f32() / 127.0)) }
+                lanes[k].held = move kept
+            }
+        }
+        b.at = stop
+    }
+    let bar = out.beats * TICKS
+    out.bars = std.num.max(1, std.num.min((end + bar - 1) / bar, 200))
+    out.loops = false
+    for l in lanes {
+        if l.notes.is_empty() || out.tracks.len() >= 16 { continue }
+        let drums = l.channel == 9
+        let kind = if drums { 15 } else { MIDI_TOOLS[l.program / 8] }
+        let lane = Lane { name: if l.name.is_empty() { TOOL_NAMES_RU[kind].clone() } else { l.name.clone() }, tool: ready_tool(kind), loud: 0.6 }
+        // The octave is written in the notes already.
+        lane.tool.octave = 0
+        for n in l.notes {
+            let key = if drums { midi_drum(n.key.to_u64()) } else { std.num.max(12, std.num.min(n.key, 119)) }
+            if n.at < out.ticks() { lane.notes.push(Note { at: n.at, long: n.long, key, loud: n.loud }) }
+        }
+        out.tracks.push(move lane)
+    }
+    if out.tracks.is_empty() { return .None }
+    .Some(out)
+}
+
+priv fn big_end(mut out: Vec<u8>, v: u64, size: u64) { for k in 0..size { out.push(((v >> ((size - 1 - k) * 8)) & 255).to_u8()) } }
+
+priv fn midi_long(mut out: Vec<u8>, v: u64) {
+    let k: u64 = 3
+    while k > 0 {
+        if (v >> (k * 7)) > 0 { out.push((((v >> (k * 7)) & 127) + 128).to_u8()) }
+        k -= 1
+    }
+    out.push((v & 127).to_u8())
+}
+
+priv fn midi_part(mut out: Vec<u8>, inside: Vec<u8>) {
+    big_end(mut out, 0x4D54726B, 4)
+    big_end(mut out, inside.len() + 4, 4)
+    for b in inside { out.push(b) }
+    for b in [0u8, 0xFF, 0x2F, 0] { out.push(b) }
+}
+
+/// The song as a .mid file.
+pub fn write_midi(s: Song) -> Vec<u8> {
+    let out: Vec<u8> = []
+    big_end(mut out, 0x4D546864, 4)
+    big_end(mut out, 6, 4)
+    big_end(mut out, 1, 2)
+    big_end(mut out, s.tracks.len() + 1, 2)
+    // Four of its parts are one of ours: 96 in a beat.
+    big_end(mut out, 96, 2)
+    let first: Vec<u8> = [0, 0xFF, 0x51, 3]
+    big_end(mut first, (60_000_000.0 / std.f32.clamp(s.speed, 20.0, 400.0)).to_u64(), 3)
+    for b in [0u8, 0xFF, 0x58, 4, s.beats.to_u8(), 2, 24, 8] { first.push(b) }
+    midi_part(mut out, first)
+    let next: u64 = 0
+    for t in s.tracks {
+        let drums = t.tool.way is .Drums
+        let channel = if drums { 9 } else { next }
+        if !drums {
+            next = (next + 1) % 16
+            if next == 9 { next = 10 }
+        }
+        let part: Vec<u8> = [0, 0xFF, 3]
+        midi_long(mut part, t.name.len())
+        for k in 0..t.name.len() { part.push(t.name.byte(k)) }
+        let program: u8 = 0
+        for k in 0..15 {
+            let r = ready_tool(k)
+            if r.way == t.tool.way && r.wave == t.tool.wave && r.second == t.tool.second && r.ratio == t.tool.ratio && r.attack == t.tool.attack { program = TOOL_PROGRAMS[k] }
+        }
+        for b in [0u8, 0xC0 + channel.to_u8(), program] { part.push(b) }
+        let all: Vec<(i32, i32, i32, i32)> = []
+        for n in t.notes {
+            let key = std.num.max(0, std.num.min(if drums { DRUM_KEYS[(n.key.to_u64()) % 12] } else { n.key + t.tool.octave * 12 }, 127))
+            all.push((n.at, 1, key, std.num.max(1, (std.f32.clamp(n.loud, 0.0, 1.0) * 127.0).to_i32())))
+            all.push((n.at + n.long, 0, key, 0))
+        }
+        all.sort_by_key { x => x.0 * 2 + x.1 }
+        let was: i32 = 0
+        for x in all {
+            midi_long(mut part, ((std.num.max(x.0, was) - was) * 4).to_u64())
+            was = std.num.max(x.0, was)
+            part.push((if x.1 == 1 { 0x90u8 } else { 0x80 }) + channel.to_u8())
+            part.push(x.2.to_u8())
+            part.push(x.3.to_u8())
+        }
+        midi_part(mut out, part)
+    }
+    out
+}
+
+test "notes come back from a .mid file" {
+    let s = Song { speed: 100.0, bars: 2, beats: 3 }
+    s.tracks = [Lane { name: "Гитара", tool: ready_tool(4), notes: [Note { at: 0, long: 24, key: 60, loud: 1.0 }, Note { at: 24, long: 12, key: 60, loud: 0.5 }, Note { at: 100, long: 300, key: 67 }] }, Lane { name: "Бас", tool: ready_tool(5), notes: [Note { at: 6, long: 6, key: 48 }] }, Lane { name: "Стук", tool: ready_tool(15), notes: [Note { at: 0, long: 6, key: 36 }, Note { at: 12, long: 6, key: 40 }] }]
+    let .Some(r) = read_midi(write_midi(s)) else { assert false
+        return }
+    assert r.speed == 100.0 && r.beats == 3 && r.bars == 6 && r.tracks.len() == 3
+    assert r.tracks[0].name == "Гитара" && r.tracks[0].tool.way is .String && r.tracks[0].notes.len() == 3
+    let n = r.tracks[0].notes[1]
+    assert n.at == 24 && n.long == 12 && n.key == 60 && std.f32.abs(n.loud - 0.5) < 0.01
+    // The bass sounds an octave lower than it is written, and a file says how it sounds.
+    assert r.tracks[1].notes[0].key == 36 && r.tracks[1].tool.octave == 0
+    assert r.tracks[2].tool.way is .Drums && r.tracks[2].notes[0].key == 36 && r.tracks[2].notes[1].key == 40
+    assert read_midi([1, 2, 3]) is .None && read_midi([]) is .None
+}
+
+test "a .mid file of another program" {
+    // One track, short status, tempo in the middle of the head, and a note that is let go by strength 0.
+    let f: Vec<u8> = [77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 224, 77, 84, 114, 107, 0, 0, 0, 27, 0, 255, 81, 3, 7, 161, 32, 0, 192, 40, 0, 144, 64, 100, 131, 96, 64, 0, 0, 67, 90, 129, 112, 67, 0, 0, 255, 47, 0]
+    let .Some(s) = read_midi(f) else { assert false
+        return }
+    assert s.speed == 120.0 && s.tracks.len() == 1 && s.tracks[0].notes.len() == 2
+    assert s.tracks[0].notes[0].long == 24 && s.tracks[0].notes[1].at == 24 && s.tracks[0].notes[1].long == 12
+}

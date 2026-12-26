@@ -1,0 +1,488 @@
+/// Meshes and textures, loaded from `assets/` when first needed.
+namespace engine
+
+pub const TEXTURE_DIR: str = "assets/textures"
+pub const MODEL_DIR: str = "assets/models"
+
+pub struct Model {
+    pub name: str
+    pub data: MeshData
+    pub mesh: Mesh
+    /// Size of the file's shape with the longest side 1.
+    pub proportions: Vec3
+    /// For files with bones or several pictures: the pieces to draw instead of `mesh`.
+    pub parts: Vec<Piece>
+    /// The bones; at most one.
+    pub skeleton: Vec<Glb>
+}
+
+/// A part of a model with a picture of its own.
+pub struct Piece {
+    pub mesh: Mesh
+    pub texture: Option<gles.Texture>
+    pub boned: bool
+}
+
+/// What the bones of a model do.
+pub struct Moves {
+    pub clip: str = ""
+    pub time: f32 = 0.0
+    pub before: str = ""
+    pub before_time: f32 = 0.0
+    pub share: f32 = 1.0
+}
+
+priv struct Picture {
+    name: str
+    texture: Option<gles.Texture>
+    width: f32 = 1.0
+    height: f32 = 1.0
+    /// Parts of it cannot be seen.
+    holes: bool = false
+}
+
+pub struct Assets {
+    pub shapes: Vec<Model>
+    pub models: Vec<Model>
+    priv pictures: Vec<Picture>
+    /// Files that could not be read, for the user to see.
+    pub problems: Vec<str>
+    priv sharp: bool = false
+    /// A soft round spot, for particles.
+    pub blob: gles.Texture
+    /// White, for shaders whose picture is missing.
+    pub blank: gles.Texture
+    /// Users' shaders that make things see-through.
+    pub clear_shaders: Vec<str>
+    /// Places in `pictures` and `models` by file name.
+    priv picture_at: std.Map<str, u64>
+    priv model_at: std.Map<str, u64>
+    /// Bones of everything drawn in this frame, 12 numbers for each.
+    pub bones: Vec<f32>
+    /// Meshes of tile maps, by what they show; those not used in a frame are forgotten.
+    priv maps: Vec<MapMesh>
+}
+
+priv struct MapMesh {
+    stamp: u64
+    picture: str
+    mesh: Mesh
+    used: bool
+}
+
+pub fn shape_data(s: Shape) -> MeshData {
+    match s {
+        .Sphere => sphere_data()
+        .Cylinder => frustum_data(0.5)
+        .Cone => frustum_data(0.0)
+        .Sprite => square_data()
+        _ => cube_data()
+    }
+}
+
+priv fn Shape.index(s: Shape) -> u64 {
+    match s {
+        .Sphere => 1
+        .Cylinder => 2
+        .Cone => 3
+        .Sprite => 4
+        _ => 0
+    }
+}
+
+pub fn Assets.create() -> Assets needs { gles.Gles, gles.Shim } {
+    let all: [Shape; 5] = [.Cube, .Sphere, .Cylinder, .Cone, .Sprite]
+    let pixels: Vec<u8> = []
+    for y in 0..32 {
+        for x in 0..32 {
+            let d = std.f32.hypot((x.to_f32() - 15.5) / 16.0, (y.to_f32() - 15.5) / 16.0)
+            let a = std.f32.clamp(1.0 - d, 0.0, 1.0)
+            for _c in 0..3 { pixels.push(255) }
+            pixels.push((a * a * 255.0).to_u8())
+        }
+    }
+    let blob = gles.Texture.create()
+    blob.bind(.Texture2D)
+    blob.upload_2d(0, .Rgba8, 32, 32, .Rgba, .U8, pixels)
+    blob.set_filter(.Texture2D, .Linear, .Linear)
+    blob.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+    let blank = gles.Texture.create()
+    blank.bind(.Texture2D)
+    blank.upload_2d(0, .Rgba8, 1, 1, .Rgba, .U8, [255, 255, 255, 255])
+    blank.set_filter(.Texture2D, .Nearest, .Nearest)
+    let out = Assets { shapes: [], models: [], pictures: [], problems: [], blob, blank, clear_shaders: [], picture_at: std.Map.new(), model_at: std.Map.new(), bones: [], maps: [] }
+    for i in 0..5 {
+        let data = shape_data(all[i])
+        let mesh = Mesh.upload(data)
+        out.shapes.push(Model { name: "", data, mesh, proportions: vec3(1.0, 1.0, 1.0), parts: [], skeleton: [] })
+    }
+    out
+}
+
+pub fn Assets.destroy(a: Assets) needs { gles.Gles } {
+    a.blob.destroy()
+    for m in a.maps { m.mesh.destroy() }
+    a.blank.destroy()
+    for m in a.shapes { m.mesh.destroy() }
+    for m in a.models {
+        m.mesh.destroy()
+        for p in m.parts {
+            p.mesh.destroy()
+            if p.texture is .Some(t) { t.destroy() }
+        }
+    }
+    for p in a.pictures {
+        if p.texture is .Some(t) { t.destroy() }
+    }
+}
+
+/// Loads what the scene uses and is not loaded yet.
+pub fn Assets.prepare(mut a: Assets, scene: Scene) needs { gles.Gles, gles.Shim, std.sys.Fs } {
+    a.bones.clear()
+    // Maps nobody asked for since the last frame go away.
+    let kept: Vec<MapMesh> = []
+    for m in move std.mem.replace(mut a.maps, []) {
+        if m.used { kept.push(MapMesh { stamp: m.stamp, picture: m.picture.clone(), mesh: m.mesh, used: false }) } else { m.mesh.destroy() }
+    }
+    a.maps = move kept
+    if a.sharp != scene.pixels {
+        a.sharp = scene.pixels
+        for p in a.pictures {
+            if p.texture is .Some(t) { smooth(t, !a.sharp) }
+        }
+        for m in a.maps { m.mesh.destroy() }
+        a.maps.clear()
+    }
+    for e in scene.entities { a.prepare_one(e) }
+    for k in scene.screen_knobs { a.prepare_knob(k) }
+    if !scene.sky_picture.is_empty() && a.picture_index(scene.sky_picture) is .None { a.load_picture(scene.sky_picture) }
+    for e in scene.entities {
+        if e.shape is .Tiles { a.prepare_map(e) }
+        if e.shape is .Land {
+            for g in e.land.grounds { if !g.is_empty() && a.picture_index(g) is .None { a.load_picture(g) } }
+            for k in e.land.looks { if !k.normal.is_empty() && a.picture_index(k.normal) is .None { a.load_picture(k.normal) } }
+            a.prepare_land(e)
+        }
+    }
+}
+
+/// Forgets pictures and models, so that changed files are read again.
+pub fn Assets.reload(mut a: Assets) needs { gles.Gles } {
+    for p in a.pictures { if p.texture is .Some(t) { t.destroy() } }
+    a.pictures.clear()
+    a.picture_at = std.Map.new()
+    for m in a.models {
+        m.mesh.destroy()
+        for p in m.parts {
+            p.mesh.destroy()
+            if p.texture is .Some(t) { t.destroy() }
+        }
+    }
+    a.models.clear()
+    a.model_at = std.Map.new()
+}
+
+/// What one object needs.
+pub fn Assets.prepare_one(mut a: Assets, e: Entity) needs { gles.Gles, gles.Shim, std.sys.Fs } {
+    if !e.texture.is_empty() && a.picture_index(e.texture) is .None { a.load_picture(e.texture) }
+    if e.shape is .Model && !e.model.is_empty() && a.model_index(e.model) is .None { a.load_model(e.model) }
+    for k in e.knobs { a.prepare_knob(k) }
+}
+
+/// Loads the pictures of effects.
+pub fn Assets.want(mut a: Assets, d: Dust) needs { gles.Gles, std.sys.Fs } {
+    for name in d.pictures() { if a.picture_index(name) is .None { a.load_picture(name) } }
+}
+
+/// A model that is not in the scene yet.
+pub fn Assets.want_model(mut a: Assets, name: str) needs { gles.Gles, gles.Shim, std.sys.Fs } { if a.model_index(name) is .None { a.load_model(name) } }
+
+/// Pictures that scripts draw on the screen.
+pub fn Assets.want_named(mut a: Assets, names: Vec<str>) needs { gles.Gles, std.sys.Fs } {
+    for name in names { if !name.is_empty() && a.picture_index(name) is .None { a.load_picture(name) } }
+}
+
+priv fn Assets.prepare_map(mut a: Assets, e: Entity) needs { gles.Gles, gles.Shim } {
+    let stamp = e.tiles.stamp()
+    for m in mut a.maps {
+        if m.stamp == stamp && m.picture == e.texture {
+            m.used = true
+            return
+        }
+    }
+    let (w, h) = a.picture_size(e.texture) ?? (e.tiles.size.to_f32(), e.tiles.size.to_f32())
+    // A smooth picture mixes neighbouring pixels, so it keeps half a pixel away from them.
+    a.maps.push(MapMesh { stamp, picture: e.texture.clone(), mesh: Mesh.upload(e.tiles.mesh_data(w, h, if a.sharp { 0.02 } else { 0.5 })), used: true })
+}
+
+priv fn Assets.prepare_land(mut a: Assets, e: Entity) needs { gles.Gles, gles.Shim } {
+    if e.land.side <= 0 { return }
+    let stamp = e.land.stamp()
+    for m in mut a.maps {
+        if m.stamp == stamp && m.picture == LAND_SHADER {
+            m.used = true
+            return
+        }
+    }
+    a.maps.push(MapMesh { stamp, picture: LAND_SHADER.clone(), mesh: Mesh.upload(e.land.mesh_data()), used: true })
+}
+
+pub fn Assets.land_mesh(a: Assets, e: Entity) -> Option<Mesh> {
+    let stamp = e.land.stamp()
+    for m in a.maps { if m.stamp == stamp && m.picture == LAND_SHADER { return .Some(m.mesh) } }
+    .None
+}
+
+pub fn Assets.map_mesh(a: Assets, e: Entity) -> Option<Mesh> {
+    let stamp = e.tiles.stamp()
+    for m in a.maps { if m.stamp == stamp && m.picture == e.texture { return .Some(m.mesh) } }
+    .None
+}
+
+pub const PICTURE_ENDS: [str; 6] = [".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"]
+
+pub fn is_picture(name: str) -> bool {
+    let low = recased(name, false)
+    for k in 0..6 { if low.ends_with(PICTURE_ENDS[k]) { return true } }
+    false
+}
+
+/// Settings of shaders can name pictures.
+priv fn Assets.prepare_knob(mut a: Assets, k: Setting) needs { gles.Gles, gles.Shim, std.sys.Fs } {
+    if is_picture(k.value) {
+        if a.picture_index(k.value) is .None { a.load_picture(k.value) }
+    }
+}
+
+priv fn Assets.picture_index(a: Assets, name: str) -> Option<u64> {
+    a.picture_at.get_cloned_str(name)
+}
+
+pub fn Assets.model_index(a: Assets, name: str) -> Option<u64> {
+    a.model_at.get_cloned_str(name)
+}
+
+pub fn Assets.texture(a: Assets, name: str) -> Option<gles.Texture> {
+    if name.is_empty() { return .None }
+    let .Some(i) = a.picture_index(name) else { return .None }
+    a.pictures[i].texture
+}
+
+/// Whether light goes through some parts of a picture.
+pub fn Assets.has_holes(a: Assets, name: str) -> bool {
+    if name.is_empty() { return false }
+    let .Some(i) = a.picture_index(name) else { return false }
+    a.pictures[i].holes
+}
+
+priv fn smooth(t: gles.Texture, on: bool) needs { gles.Gles } {
+    t.bind(.Texture2D)
+    if on { t.set_filter(.Texture2D, .LinearMipmapLinear, .Linear) } else { t.set_filter(.Texture2D, .Nearest, .Nearest) }
+}
+
+/// Width and height of a loaded picture in pixels.
+pub fn Assets.picture_size(a: Assets, name: str) -> Option<(f32, f32)> {
+    let .Some(i) = a.picture_index(name) else { return .None }
+    if a.pictures[i].texture is .None { return .None }
+    .Some((a.pictures[i].width, a.pictures[i].height))
+}
+
+priv fn Assets.load_picture(mut a: Assets, name: str) needs { gles.Gles, std.sys.Fs } {
+    let wide: f32 = 1.0
+    let high: f32 = 1.0
+    let holes = false
+    if name.starts_with("save:") {
+        // `save:name#number`: the picture inside a saved game.
+        let words = name[5..name.len()].clone().split("#")
+        let kept: Option<gles.Texture> = .None
+        if read_save(words[0]) is .Some(s) { if shot_picture(s.picture) is .Some(p) { kept = .Some(texture_of(p, true)) } }
+        a.picture_at.insert(name.clone(), a.pictures.len())
+        a.pictures.push(Picture { name: name.clone(), texture: kept, width: 160.0, height: 90.0, holes })
+        return
+    }
+    let loaded: Option<gles.Texture> = try {
+        let bytes = std.sys.Fs.read("$TEXTURE_DIR/$name")?
+        let picture = image.decode(bytes, image.Caps {})?
+        wide = picture.w.to_f32()
+        high = picture.h.to_f32()
+        for k in 0..picture.pixels.len() / 4 { if picture.pixels[k * 4 + 3] < 100u8 { holes = true } }
+        .Some(texture_of(picture, !a.sharp))
+    } catch {
+        std.sys.IoError { .. } => .None
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None
+    }
+    if loaded is .None { a.problems.push("Не открывается картинка $name") }
+    a.picture_at.insert(name.clone(), a.pictures.len())
+    a.pictures.push(Picture { name: name.clone(), texture: loaded, width: wide, height: high, holes })
+}
+
+priv fn texture_of(picture: image.Image, soft: bool) -> gles.Texture needs { gles.Gles } {
+    let t = gles.Texture.create()
+    t.bind(.Texture2D)
+    t.upload_2d(0, .Rgba8, picture.w.to_i32(), picture.h.to_i32(), .Rgba, .U8, picture.pixels)
+    t.generate_mipmap(.Texture2D)
+    smooth(t, soft)
+    t.set_wrap(.Texture2D, .Repeat, .Repeat)
+    t
+}
+
+/// Scripts may call a file in a folder by its last name.
+pub fn same_name(full: str, asked: str) -> bool { full == asked || full.ends_with("/$asked") }
+
+/// The folder in a name with its slash; empty when there is none.
+pub fn folder_part(name: str) -> str {
+    let at: u64 = 0
+    for k in 0..name.len() { if name.byte(k) == '/' { at = k + 1 } }
+    name[0..at].clone()
+}
+
+/// The folder a file lies in, without a slash at the end.
+pub fn folder_of_file(path: str) -> str {
+    let dir = folder_part(path)
+    if dir.is_empty() { "." } else { dir[0..dir.len() - 1].clone() }
+}
+
+pub fn is_glb(name: str) -> bool { name.ends_with(".glb") || name.ends_with(".gltf") || name.ends_with(".GLB") }
+
+priv fn Assets.load_glb_model(mut a: Assets, name: str) needs { gles.Gles, gles.Shim, std.sys.Fs } fails { BadGlb } {
+    let g = load_glb("$MODEL_DIR/$name", folder_of_file("$MODEL_DIR/$name"))?
+    let pictures: Vec<Option<gles.Texture>> = []
+    for bytes in g.images {
+        let t: Option<gles.Texture> = try {
+            .Some(texture_of(image.decode(bytes, image.Caps {})?, true))
+        } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None }
+        pictures.push(t)
+    }
+    let still: Vec<f32> = []
+    g.bones("", 0.0, "", 0.0, 1.0, mut still)
+    // One shape of all parts as they stand, to click on.
+    let all = MeshData { vertices: [], indices: [] }
+    let parts: Vec<Piece> = []
+    for p in g.parts {
+        let base = (all.vertices.len() / VERTEX_FLOATS).to_u32()
+        for i in 0..(p.data.vertices.len() / VERTEX_FLOATS) { push_full_vertex(mut all, p.moved(i, still), vec3(0.0, 1.0, 0.0), 0.0, 0.0, vec3(1.0, 1.0, 1.0)) }
+        for i in p.data.indices { all.indices.push(base + i) }
+        let texture: Option<gles.Texture> = if p.image >= 0 && p.image.to_u64() < pictures.len() { pictures[p.image.to_u64()] } else { .None }
+        let mesh = if p.bones.is_empty() { Mesh.upload(p.data) } else { Mesh.upload_boned(p.data, p.bones) }
+        parts.push(Piece { mesh, texture, boned: !p.bones.is_empty() })
+    }
+    let mesh = Mesh.upload(all)
+    a.model_at.insert(name.clone(), a.models.len())
+    a.models.push(Model { name: name.clone(), data: all, mesh, proportions: g.proportions, parts, skeleton: [g] })
+}
+
+priv fn Assets.load_model(mut a: Assets, name: str) needs { gles.Gles, gles.Shim, std.sys.Fs } {
+    if is_glb(name) {
+        try {
+            a.load_glb_model(name)?
+            return
+        } catch { BadGlb { reason } => a.problems.push("$name: $reason") }
+    }
+    let loaded = try {
+        if is_glb(name) { fail BadObj { line: 0 } }
+        let text = std.sys.Fs.read_text("$MODEL_DIR/$name")?
+        let colors: Vec<ObjColor> = []
+        for line in text.lines() {
+            if line.starts_with("mtllib ") {
+                let file = line[7..line.len()].trim()
+                let mtl = std.sys.Fs.read_text("$MODEL_DIR/${folder_part(name)}$file") ?? ""
+                colors = mtl_colors(mtl)
+            }
+        }
+        parse_obj(text, colors)?
+    } catch {
+        std.sys.IoError { .. } => ObjShape.missing()
+        std.Malformed { .. } => ObjShape.missing()
+        BadObj { .. } => ObjShape.missing()
+    }
+    if loaded.missing && !is_glb(name) { a.problems.push("Не открывается модель $name") }
+    let mesh = Mesh.upload(loaded.data)
+    a.model_at.insert(name.clone(), a.models.len())
+    a.models.push(Model { name: name.clone(), data: loaded.data, mesh, proportions: loaded.proportions, parts: [], skeleton: [] })
+}
+
+/// The model an entity is drawn with; a cube until its file is loaded.
+pub fn Assets.model(a: Assets, e: Entity) -> view Model {
+    if e.shape is .Model {
+        if a.model_index(e.model) is .Some(i) { return a.models[i] }
+    }
+    a.shapes[e.shape.index()]
+}
+
+pub fn Assets.shape(a: Assets, s: Shape) -> Mesh { a.shapes[s.index()].mesh }
+
+/// File names in a folder with one of the endings, sorted. Folders inside `assets` are looked
+/// through too: a file there is called `folder/name`.
+pub fn files_in(dir: str, endings: [str]) -> Vec<str> needs { std.sys.Fs } { search_folder(dir, endings, 0) }
+
+priv fn search_folder(dir: str, endings: [str], deep: u64) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let all = std.sys.Fs.list(dir) ?? []
+    for f in all {
+        if f.kind is std.sys.FileKind.Dir {
+            if deep < 6 && dir.starts_with("assets") { for x in search_folder("$dir/${f.name}", endings, deep + 1) { out.push("${f.name}/$x") } }
+            continue
+        }
+        let name = std.bytes.of_str(f.name)
+        for i in 0..endings.len() {
+            let n = endings[i].len()
+            if name.len() > n && std.bytes.eq_ignore_ascii_case(name, name.len() - n, name.len(), endings[i]) { out.push(f.name.clone()) }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// The entity under a ray: the nearest in 3D, the uppermost in 2D.
+pub fn Scene.pick(scene: Scene, assets: Assets, ray: Ray) -> Option<u64> {
+    let best: Option<u64> = .None
+    let distance = std.f32.INFINITY
+    let order: i32 = -2_000_000_000
+    for i in 0..scene.entities.len() {
+        // A 2D camera is chosen by its sign at the edge of its picture.
+        if scene.entities[i].shape is .Group || (scene.flat() && scene.entities[i].shape is .Camera) || scene.kept_back(i) { continue }
+        if scene.entities[i].shape is .Tiles {
+            // Where the ray crosses the plane of the map.
+            let pose = scene.entities[i].pose()
+            let down = ray.dir.dot(pose.axes[2])
+            if std.f32.abs(down) < 0.00001 { continue }
+            let t = pose.position.sub(ray.origin).dot(pose.axes[2]) / down
+            let (x, y) = tile_cell(pose, ray.at(t))
+            if t < 0.0 || scene.entities[i].tiles.get(x, y) < 0 { continue }
+            if scene.flat() {
+                if scene.entities[i].order >= order {
+                    order = scene.entities[i].order
+                    best = .Some(i)
+                }
+            } else if t < distance {
+                distance = t
+                best = .Some(i)
+            }
+            continue
+        }
+        if scene.entities[i].shape is .Land {
+            if scene.entities[i].collider().meets(ray.origin, ray.dir) is .Some(t) {
+                if t < distance {
+                    distance = t
+                    best = .Some(i)
+                }
+            }
+            continue
+        }
+        let local = scene.entities[i].local_ray(ray)
+        let t = assets.model(scene.entities[i]).data.raycast(local) ?? std.f32.INFINITY
+        if t == std.f32.INFINITY { continue }
+        if scene.flat() {
+            // Devices lie on top, so they can always be reached.
+            let level = if scene.entities[i].shape.is_device() { 1_000_000_000 } else { scene.entities[i].order }
+            if level >= order {
+                order = level
+                best = .Some(i)
+            }
+        } else if t < distance {
+            distance = t
+            best = .Some(i)
+        }
+    }
+    best
+}

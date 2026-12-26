@@ -1,0 +1,724 @@
+/// What lists, dictionaries, texts and numbers can do in Kotlin, Swift, Go, Dart, PHP, Ruby, Haxe, Pascal and Basic.
+/// The languages call the same things by different names; case and `_` do not matter here.
+namespace engine
+
+priv fn small_name(name: str) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == '_' || c == '?' || c == '!' { continue }
+        b.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    b.to_str() ?? ""
+}
+
+/// How many values a function takes.
+priv fn Game.takes(g: Game, l: Library, v: Value) -> u64 {
+    if v is .Func(q) { if g.piles[q].script < l.scripts.len() { return l.scripts[g.piles[q].script].methods[g.piles[q].code].params.len() } }
+    0
+}
+
+/// `size`, `isEmpty`, `first` and others that are written without brackets.
+pub fn Game.turned_member(mut g: Game, l: Library, t: Tongue, mut f: Frame, input: Input, of: Value, name: str) -> Option<Value> fails { ScriptError } {
+    if of is .Vector(_) || of is .Object(_) || of is .Func(_) || of is .Box(_) { return .None }
+    let low = small_name(name)
+    if t is .OneC && of is .List(_) && is_one_of("колонки columns", recased(name, false)) { return .Some(g.loose_list([], false)) }
+    if of is .Null { return if low == "nil" { .Some(.Flag(true)) } else if low == "tos" && t is .Ruby { .Some(.Text("")) } else { .None } }
+    if of is .List(i) {
+        if !(g.map_value(i, name) is .None) && g.piles[i].map { return .None }
+        if low == "indices" || low == "lastindex" || low == "second" || low == "key" || low == "value" {
+            let n = g.piles[i].items.len()
+            if low == "lastindex" { return .Some(.Number(n.to_f32() - 1.0)) }
+            if low == "indices" {
+                let out: Vec<Value> = []
+                for k in 0..n { out.push(.Number(k.to_f32())) }
+                return .Some(g.loose_list(move out, false))
+            }
+            if g.piles[i].map { return .None }
+            let k: u64 = if low == "key" { 0 } else { 1 }
+            return .Some(if k < n { g.piles[i].items[k].clone() } else { .Null })
+        }
+    }
+    let known = is_one_of("size count length len isempty isnotempty empty any none first last keys values entries reversed reverse iseven isodd even odd zero abs absolutevalue magnitude uppercase uppercased upcase lowercase downcase capitalize capitalized strip trim chars tos toi tof toa tolist tosym sum max min sort uniq shuffle shuffled sample pop shift round floor ceil sqrt nil minmax compact flatten tostring toint todouble clear dup clone average positive negative succ pred next inspect lines iter single tosorted freeze lowercased", low)
+    if !known && !t.calls_bare() { return .None }
+    g.turned_call(l, t, mut f, input, of, name, [])?
+}
+
+/// A call that belongs to a value and not to the engine. `None` when there is no such one.
+pub fn Game.turned_call(mut g: Game, l: Library, t: Tongue, mut f: Frame, input: Input, of: Value, name: str, args: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    let low = small_name(name)
+    let n = args.len()
+    if of is .Object(_) || of is .Vector(_) { return .None }
+    if t is .OneC { if g.c1_call(of, name, args, f)? is .Some(v) { return .Some(v) } }
+    if low == "nil" || low == "isnull" { return .Some(.Flag(of is .Null)) }
+    if (low == "let" || low == "also" || low == "tap" || low == "then" || low == "yieldself") && n == 1 {
+        let .Func(q) = args[0] else { fail wrong(f, "$name нужна функция") }
+        let v = g.call_function(l, mut f, input, q, [of.clone()], .None)?
+        return .Some(if low == "also" || low == "tap" { of.clone() } else { v })
+    }
+    if low == "apply" && n == 1 { fail wrong(f, "apply пока не поддерживается: пиши also { it.hp = 3 }") }
+    if (low == "equals" || low == "eql" || low == "sameas") && n == 1 { return .Some(.Flag(g.same(of, args[0]))) }
+    if (low == "tostring" || low == "tos" || low == "inspect") && n == 0 { return .Some(.Text(g.say(t, of))) }
+    match of {
+        .Func(q) => if low == "call" || low == "invoke" || low == "yield" { .Some(g.call_function(l, mut f, input, q, args.clone(), .None)?) } else { .None }
+        .Number(x) => g.number_call(l, t, mut f, input, x, low, args)?
+        .Text(s) => g.text_call(l, t, mut f, input, s, low, args)?
+        .List(i) => {
+            if g.piles[i].map {
+                if g.map_value(i, name) is .Some(v) { if v is .Func(_) { return .None } }
+                return g.map_call(l, t, mut f, input, i, low, args)?
+            }
+            g.list_call(l, t, mut f, input, i, low, args)?
+        }
+        _ => .None
+    }
+}
+
+priv fn Game.number_call(mut g: Game, l: Library, t: Tongue, mut f: Frame, input: Input, x: f32, low: str, args: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    let n = args.len()
+    if low == "times" || low == "upto" || low == "downto" || low == "step" {
+        if n == 0 { return .None }
+        let .Func(q) = args[n - 1] else { fail wrong(f, "здесь нужен блок: 3.times { |i| ... }") }
+        let from: f32 = if low == "times" { 0.0 } else { x }
+        let to: f32 = if low == "times" { x - 1.0 } else { as_number(args[0], f)? }
+        let by: f32 = if low == "downto" { -1.0 } else if low == "step" && n > 2 { as_number(args[1], f)? } else { 1.0 }
+        if by == 0.0 { fail wrong(f, "шаг не может быть нулём") }
+        let k = from
+        while if by > 0.0 { k <= to } else { k >= to } {
+            f.steps += 1
+            if f.steps > MOST_STEPS { fail wrong(f, "цикл не заканчивается") }
+            let _ = g.call_function(l, mut f, input, q, [.Number(k)], .None)?
+            k += by
+        }
+        return .Some(.Number(x))
+    }
+    if low == "toint" || low == "toi" || low == "truncate" || low == "tolong" || low == "tointeger" { return .Some(.Number(std.f32.trunc(x))) }
+    if low == "tofloat" || low == "todouble" || low == "tof" || low == "tosingle" { return .Some(.Number(x)) }
+    if (low == "tostring" || low == "tostringasfixed" || low == "tofixed") && n == 1 {
+        if args[0] is .Text(shape) {
+            // ToString("0.00") and ToString("F2")
+            let digits: u64 = if shape.starts_with("F") { (std.num.parse_f64(shape[1..shape.len()]) ?? 2.0).to_u64() } else if spot(shape, ".") is .Some(at) { shape.len() - at - 1 } else { 0 }
+            return .Some(.Text(std.text.fmt_f32_fixed(x, std.num.min(digits, 8))))
+        }
+        return .Some(.Text(std.text.fmt_f32_fixed(x, std.f32.clamp(as_number(args[0], f)?, 0.0, 8.0).to_u64())))
+    }
+    if low == "round" || low == "rounded" || low == "roundtoint" || low == "roundtodouble" {
+        let k: f32 = if n > 0 { std.f32.pow(10.0, as_number(args[0], f)?) } else { 1.0 }
+        return .Some(.Number(std.f32.floor(x * k + 0.5) / k))
+    }
+    if low == "floor" || low == "ceil" || low == "abs" || low == "absolutevalue" || low == "magnitude" || low == "sqrt" || low == "squareroot" || low == "sign" {
+        return .Some(.Number(if low == "floor" { std.f32.floor(x) } else if low == "ceil" { -std.f32.floor(-x) } else if low == "sqrt" || low == "squareroot" { std.f32.sqrt(std.f32.max(x, 0.0)) } else if low == "sign" { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 } } else { std.f32.abs(x) }))
+    }
+    if low == "even" || low == "iseven" || low == "odd" || low == "isodd" {
+        let odd = std.f32.trunc(x / 2.0) * 2.0 != std.f32.trunc(x)
+        return .Some(.Flag(if low.ends_with("odd") { odd } else { !odd }))
+    }
+    if low == "zero" || low == "positive" || low == "negative" { return .Some(.Flag(if low == "zero" { x == 0.0 } else if low == "positive" { x > 0.0 } else { x < 0.0 })) }
+    if low == "succ" || low == "next" || low == "inc" { return .Some(.Number(x + 1.0)) }
+    if low == "pred" || low == "dec" { return .Some(.Number(x - 1.0)) }
+    if (low == "clamp" || low == "coercein" || low == "between") && n == 2 {
+        let a = as_number(args[0], f)?
+        let b = as_number(args[1], f)?
+        return .Some(if low == "between" { .Flag(x >= a && x <= b) } else { .Number(std.f32.max(a, std.f32.min(x, b))) })
+    }
+    if n == 1 && !(args[0] is .Func(_)) {
+        let y = as_number(args[0], f)?
+        if low == "coerceatleast" { return .Some(.Number(std.f32.max(x, y))) }
+        if low == "coerceatmost" { return .Some(.Number(std.f32.min(x, y))) }
+        if low == "pow" { return .Some(.Number(std.f32.pow(x, y))) }
+        if low == "ismultiple" { return .Some(.Flag(y != 0.0 && std.f32.trunc(x / y) * y == x)) }
+        if low == "compareto" { return .Some(.Number(if x < y { -1.0 } else if x > y { 1.0 } else { 0.0 })) }
+        if low == "mod" { return .Some(.Number(x - std.f32.floor(x / y) * y)) }
+        if low == "div" { return .Some(.Number(std.f32.floor(x / y))) }
+    }
+    let _ = t
+    .None
+}
+
+priv fn Game.text_call(mut g: Game, l: Library, t: Tongue, mut f: Frame, input: Input, s: str, low: str, args: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    let n = args.len()
+    if n == 0 && (low == "length" || low == "size" || low == "count" || low == "len") { return .Some(.Number(text_length(s).to_f32())) }
+    if low == "isempty" || low == "empty" { return .Some(.Flag(s.is_empty())) }
+    if low == "isnotempty" { return .Some(.Flag(!s.is_empty())) }
+    if low == "isblank" || low == "isnullorempty" { return .Some(.Flag(s.trim().is_empty())) }
+    let plain = if is_one_of("uppercase uppercased upcase toupper touppercase", low) { "ToUpper" } else if is_one_of("lowercase lowercased downcase tolower tolowercase", low) { "ToLower" } else if is_one_of("trim strip trimmingcharacters trimindent trimmargin chomp", low) { "Trim" } else { "" }
+    if !plain.is_empty() { return .Some(g.call_text(s, plain, [], f)?) }
+    if low == "capitalize" || low == "capitalized" || low == "capitalizefirst" {
+        let all = letters(s)
+        if all.is_empty() { return .Some(.Text("")) }
+        let head = recased(g.text_of(all[0]), true)
+        return .Some(.Text("$head${g.text_of(g.text_js(s, "slice", [.Number(1.0)], f)? ?? .Text(""))}"))
+    }
+    let way = if is_one_of("contains include includes", low) { "includes" } else if is_one_of("startswith hasprefix startwith", low) { "startsWith" } else if is_one_of("endswith hassuffix endwith", low) { "endsWith" } else if is_one_of("indexof index find firstindex", low) { "indexOf" } else if low == "replace" || low == "replacingoccurrences" || low == "gsub" || low == "replaceall" { "replaceAll" } else if low == "sub" || low == "replacefirst" { "replace" } else if low == "repeat" || low == "repeated" { "repeat" } else if low == "padstart" || low == "padleft" || low == "rjust" || low == "lpad" { "padStart" } else if low == "padend" || low == "padright" || low == "ljust" || low == "rpad" { "padEnd" } else if low == "charat" || low == "at" || low == "get" { "charAt" } else if low == "slice" { "slice" } else { "" }
+    if !way.is_empty() && n > 0 { return g.text_js(s, way, args, f)? }
+    if low == "substring" || low == "substr" {
+        // In Haxe, PHP and Basic the second number is how many letters.
+        if n == 2 && (t is .Basic | .Php || low == "substr") { return g.text_js(s, "slice", [args[0].clone(), .Number(as_number(args[0], f)? + as_number(args[1], f)?)], f)? }
+        return g.text_js(s, "substring", args, f)?
+    }
+    if low == "split" {
+        let by = if n > 0 { g.text_of(args[0]) } else { " " }
+        if by.is_empty() { return .Some(g.loose_list(letters(s), false)) }
+        let out: Vec<Value> = []
+        for part in s.split(by) { if n > 0 || !part.trim().is_empty() { out.push(.Text(part.clone())) } }
+        return .Some(g.loose_list(move out, false))
+    }
+    if low == "lines" {
+        let out: Vec<Value> = []
+        for part in s.split("\n") { out.push(.Text(part.clone())) }
+        return .Some(g.loose_list(move out, false))
+    }
+    if is_one_of("chars characters tochararray eachchar", low) && n == 0 { return .Some(g.loose_list(letters(s), false)) }
+    if is_one_of("toint todouble tofloat toi tof tolong toinornull tointornull tofloatornull todoubleornull tosingle", low) {
+        let whole = low.starts_with("toi") || low == "tolong"
+        let v = number_at_start(s)
+        if v is .None && (low.ends_with("ornull")) { return .Some(.Null) }
+        if v is .None && !(t is .Ruby) { fail wrong(f, "это не число: $s") }
+        let x = v ?? 0.0
+        return .Some(.Number(if whole { std.f32.trunc(x) } else { x }))
+    }
+    if low == "tosym" || low == "clone" || low == "dup" || low == "freeze" { return .Some(.Text(s.clone())) }
+    if low == "slicing" {
+        let made = g.loose_list(letters(s), false)
+        let .List(i) = made else { return .None }
+        let v = g.list_call(l, t, mut f, input, i, low, args)?
+        let b = std.bytes.Bytes.new()
+        if v is .Some(x) { if x is .List(q) { for y in g.piles[q].items { b.push_str(g.text_of(y)) } } }
+        return .Some(.Text(b.to_str() ?? ""))
+    }
+    if low == "strpos" && n > 0 {
+        let v = g.text_js(s, "indexOf", args, f)?
+        if v is .Some(x) { if x is .Number(k) { if k < 0.0 { return .Some(.Flag(false)) } } }
+        return v
+    }
+    if low == "format" { return .Some(.Text(g.percent(t, s, args, f)?)) }
+    if low == "compareto" && n == 1 {
+        let other = g.text_of(args[0])
+        return .Some(.Number(if s < other { -1.0 } else if s == other { 0.0 } else { 1.0 }))
+    }
+    if is_one_of("reversed reverse first last foreach each map filter any all random", low) {
+        let made = g.loose_list(letters(s), false)
+        let .List(i) = made else { return .None }
+        let v = g.list_call(l, t, mut f, input, i, low, args)?
+        if low == "reversed" || low == "reverse" || low == "filter" { if v is .Some(x) { if x is .List(q) {
+            let b = std.bytes.Bytes.new()
+            for y in g.piles[q].items { b.push_str(g.text_of(y)) }
+            return .Some(.Text(b.to_str() ?? ""))
+        } } }
+        return v
+    }
+    .None
+}
+
+/// Calls a function with a key and its value: both, or a pair when it takes one.
+priv fn Game.call_pair(mut g: Game, l: Library, mut f: Frame, input: Input, q: u64, key: Value, v: Value) -> Value fails { ScriptError } {
+    let two = g.takes(l, .Func(q)) > 1
+    let args: Vec<Value> = if two { [key.clone(), v.clone()] } else { [g.loose_list([key.clone(), v.clone()], false)] }
+    g.call_function(l, mut f, input, q, move args, .None)?
+}
+
+priv fn Game.map_call(mut g: Game, l: Library, t: Tongue, mut f: Frame, input: Input, i: u64, low: str, args: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    let n = args.len()
+    let count = g.piles[i].items.len()
+    let func: Option<u64> = if n > 0 { if args[n - 1] is .Func(q) { .Some(q) } else { .None } } else { .None }
+    if n == 0 && is_one_of("size count length len", low) { return .Some(.Number(count.to_f32())) }
+    if low == "isempty" || low == "empty" { return .Some(.Flag(count == 0)) }
+    if low == "isnotempty" || (low == "any" && n == 0) { return .Some(.Flag(count > 0)) }
+    if low == "clear" || (low == "removeall" && n == 0) {
+        g.piles[i].items.clear()
+        g.piles[i].keys.clear()
+        return .Some(.Null)
+    }
+    if is_one_of("contains containskey haskey key exists has include member", low) && n == 1 { return .Some(.Flag(!(g.map_value(i, g.text_of(args[0])) is .None))) }
+    if low == "count" && n == 1 && func is .None { return .Some(.Number(if g.map_value(i, g.text_of(args[0])) is .None { 0.0 } else { 1.0 })) }
+    if low == "end" && n == 0 { return .Some(.Null) }
+    if low == "find" && n == 1 && func is .None {
+        let key = g.text_of(args[0])
+        return .Some(if g.map_value(i, key) is .Some(v) { g.loose_list([.Text(key), v], false) } else { .Null })
+    }
+    if (low == "containsvalue" || low == "hasvalue") && n == 1 { return .Some(.Flag(g.index_of(i, args[0]) >= 0)) }
+    if low == "keys" || low == "keyset" { return .Some(g.loose_list(g.keys_of(.List(i), f)?, false)) }
+    if low == "values" { return .Some(g.loose_list(g.piles[i].items.clone(), false)) }
+    if is_one_of("get getvalue getordefault fetch dig getorput getorelse", low) && n > 0 {
+        let key = g.text_of(args[0])
+        if g.map_value(i, key) is .Some(v) { return .Some(v) }
+        if func is .Some(q) {
+            let v = g.call_function(l, mut f, input, q, [], .None)?
+            if low == "getorput" { g.set_map(i, key, v.clone(), f)? }
+            return .Some(v)
+        }
+        return .Some(if n > 1 { args[1].clone() } else { .Null })
+    }
+    if is_one_of("set put add store updatevalue addorsetvalue", low) && n == 2 {
+        // `updateValue(5, forKey: "a")` of Swift has the value first.
+        let back = low == "updatevalue"
+        let (key, v) = if back { (args[1].clone(), args[0].clone()) } else { (args[0].clone(), args[1].clone()) }
+        g.set_map(i, g.text_of(key), move v, f)?
+        return .Some(.Null)
+    }
+    if low == "putifabsent" && n == 2 {
+        let key = g.text_of(args[0])
+        if g.map_value(i, key) is .Some(v) { return .Some(v) }
+        if func is .Some(q) { g.set_map(i, key, g.call_function(l, mut f, input, q, [], .None)?, f)? } else { g.set_map(i, key, args[1].clone(), f)? }
+        return .Some(g.map_value(i, key) ?? .Null)
+    }
+    if is_one_of("remove delete removevalue", low) && n == 1 {
+        let key = g.text_of(args[0])
+        for k in 0..count {
+            if g.piles[i].keys[k] != key { continue }
+            let v = g.piles[i].items[k].clone()
+            let _ = try g.piles[i].keys.remove(k)
+            let _ = try g.piles[i].items.remove(k)
+            return .Some(v)
+        }
+        return .Some(.Null)
+    }
+    if low == "plus" && n > 0 {
+        // Two dictionaries make a third.
+        let pairs: Vec<(str, Value)> = []
+        for k in 0..count { pairs.push((g.piles[i].keys[k].clone(), g.piles[i].items[k].clone())) }
+        let made = g.map_of(move pairs)
+        if made is .List(o) { for x in args { if x is .List(q) { for k in 0..g.piles[q].keys.len() { g.set_map(o, g.piles[q].keys[k].clone(), g.piles[q].items[k].clone(), f)? } } } }
+        return .Some(made)
+    }
+    if low == "flip" {
+        let made = g.map_of([])
+        if made is .List(o) { for k in 0..count { g.set_map(o, g.text_of(g.piles[i].items[k]), .Text(g.piles[i].keys[k].clone()), f)? } }
+        return .Some(made)
+    }
+    if is_one_of("putall merge update addall", low) && n == 1 {
+        if args[0] is .List(q) {
+            for k in 0..g.piles[q].keys.len() { g.set_map(i, g.piles[q].keys[k].clone(), g.piles[q].items[k].clone(), f)? }
+        }
+        return .Some(.List(i))
+    }
+    if low == "copy" || low == "clone" || low == "dup" || low == "tomutablemap" || low == "tomap" || low == "toh" {
+        let pairs: Vec<(str, Value)> = []
+        for k in 0..count { pairs.push((g.piles[i].keys[k].clone(), g.piles[i].items[k].clone())) }
+        return .Some(g.map_of(move pairs))
+    }
+    if is_one_of("entries tolist toa pairs entryset", low) && n == 0 { return .Some(g.pairs_of(.List(i), 0.0, false, f)?) }
+    let .Some(q) = func else { return .None }
+    if is_one_of("foreach each eachpair any all none count map filter select reject collect mapvalues transformvalues filtervalues maptolist find firstwhere detect sortedby sortby maxby minby maxbyornull minbyornull sumof", low) {
+        let keys = g.piles[i].keys.clone()
+        let items = g.piles[i].items.clone()
+        let out: Vec<Value> = []
+        let kept: Vec<(str, Value)> = []
+        let yes: u64 = 0
+        let sort: Vec<(Value, Value)> = []
+        for k in 0..items.len() {
+            let v = if low == "mapvalues" || low == "transformvalues" || low == "filtervalues" { g.call_function(l, mut f, input, q, [items[k].clone()], .None)? } else { g.call_pair(l, mut f, input, q, .Text(keys[k].clone()), items[k])? }
+            let good = g.truth(t, v)
+            if good { yes += 1 }
+            if low == "find" || low == "detect" || low == "firstwhere" { if good { return .Some(g.loose_list([.Text(keys[k].clone()), items[k].clone()], false)) } }
+            if low == "mapvalues" || low == "transformvalues" { kept.push((keys[k].clone(), v)) } else if low == "map" || low == "collect" || low == "maptolist" { out.push(v) } else if (low == "filter" || low == "select" || low == "filtervalues") == good && (low == "filter" || low == "select" || low == "filtervalues" || low == "reject") { kept.push((keys[k].clone(), items[k].clone())) } else if low.contains("by") || low == "sumof" { sort.push((v, g.loose_list([.Text(keys[k].clone()), items[k].clone()], false))) }
+        }
+        if low == "any" { return .Some(.Flag(yes > 0)) }
+        if low == "all" { return .Some(.Flag(yes == items.len())) }
+        if low == "none" { return .Some(.Flag(yes == 0)) }
+        if low == "count" { return .Some(.Number(yes.to_f32())) }
+        if low == "map" && t is .Dart { return .Some(g.loose_list(move out, false)) }
+        if low == "map" || low == "collect" || low == "maptolist" { return .Some(g.loose_list(move out, false)) }
+        if low == "foreach" || low == "each" || low == "eachpair" || low == "find" || low == "detect" || low == "firstwhere" { return .Some(.Null) }
+        if low == "sumof" {
+            let sum: Value = .Number(0.0)
+            for x in sort { sum = g.combine(.Add, move sum, x.0.clone(), f)? }
+            return .Some(sum)
+        }
+        if low.contains("by") {
+            let row: Vec<Value> = []
+            for x in g.by_marks(move sort, low.starts_with("max"), f)? { row.push(x.clone()) }
+            if low.starts_with("max") || low.starts_with("min") { return .Some(if row.is_empty() { .Null } else { row[0].clone() }) }
+            return .Some(g.loose_list(move row, false))
+        }
+        return .Some(g.map_of(move kept))
+    }
+    .None
+}
+
+/// Things in the order of their marks.
+pub fn Game.by_marks(g: Game, move all: Vec<(Value, Value)>, back: bool, f: Frame) -> Vec<Value> fails { ScriptError } {
+    // Insertion keeps equal ones as they were.
+    let order: Vec<u64> = []
+    for k in 0..all.len() {
+        let at = order.len()
+        while at > 0 && (if back { g.before(all[order[at - 1]].0, all[k].0, f)? } else { g.before(all[k].0, all[order[at - 1]].0, f)? }) { at -= 1 }
+        let next: Vec<u64> = []
+        for q in 0..order.len() + 1 {
+            if q == at { next.push(k) }
+            if q < order.len() { next.push(order[q]) }
+        }
+        order = move next
+    }
+    let out: Vec<Value> = []
+    for k in order { out.push(all[k].1.clone()) }
+    out
+}
+
+/// Takes the thing at `k` out of a list; a place from the end when it is below zero.
+priv fn Game.take_at(mut g: Game, i: u64, k: f32, f: Frame) -> Value fails { ScriptError } {
+    let count = g.piles[i].items.len().to_f32()
+    if count == 0.0 { return .Null }
+    let at = if k < 0.0 { k + count } else { k }
+    if at < 0.0 || at >= count { fail wrong(f, "в списке нет места ${number_text(k)}, в нём элементов: ${number_text(count)}") }
+    g.grow_check(i, 0, f)?
+    let v = g.piles[i].items[at.to_u64()].clone()
+    let _ = try g.piles[i].items.remove(at.to_u64())
+    v
+}
+
+priv fn Game.list_call(mut g: Game, l: Library, t: Tongue, mut f: Frame, input: Input, i: u64, low: str, args: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    let n = args.len()
+    let count = g.piles[i].items.len()
+    let func: Option<u64> = if n > 0 { if args[n - 1] is .Func(q) { .Some(q) } else { .None } } else { .None }
+    if n == 0 {
+        if is_one_of("size count length len", low) { return .Some(.Number(count.to_f32())) }
+        if low == "isempty" || low == "empty" { return .Some(.Flag(count == 0)) }
+        if low == "isnotempty" { return .Some(.Flag(count > 0)) }
+        if low == "clear" || low == "removeall" {
+            g.piles[i].items.clear()
+            return .Some(.Null)
+        }
+        if is_one_of("first firstornull front", low) { return .Some(if count == 0 { .Null } else { g.piles[i].items[0].clone() }) }
+        if is_one_of("last lastornull back peek", low) { return .Some(if count == 0 { .Null } else { g.piles[i].items[count - 1].clone() }) }
+        if is_one_of("pop poplast removelast removelastornull dequeuelast", low) { return .Some(g.take_at(i, -1.0, f)?) }
+        if is_one_of("shift removefirst removefirstornull popfirst dequeue", low) { return .Some(g.take_at(i, 0.0, f)?) }
+        if is_one_of("copy clone dup tolist tomutablelist toa toarray toset collect iter tolistof array values", low) { return .Some(g.loose_list(g.piles[i].items.clone(), false)) }
+        if is_one_of("random randomornull randomelement sample pickrandom", low) { return .Some(if count == 0 { .Null } else { g.piles[i].items[std.num.min((g.dice() * count.to_f32()).to_u64(), count - 1)].clone() }) }
+        if is_one_of("sum sumall", low) {
+            let sum: Value = .Number(0.0)
+            for v in g.piles[i].items { sum = if v is .Vector(_) && sum is .Number(_) { v.clone() } else { g.combine(.Add, move sum, v.clone(), f)? } }
+            return .Some(sum)
+        }
+        if low == "average" {
+            let sum: f32 = 0.0
+            for v in g.piles[i].items { sum += as_number(v, f)? }
+            return .Some(.Number(if count == 0 { 0.0 } else { sum / count.to_f32() }))
+        }
+        if is_one_of("max min maxornull minornull", low) {
+            let best: Value = .Null
+            for v in g.piles[i].items { if best is .Null || (if low.starts_with("max") { g.before(best, v, f)? } else { g.before(v, best, f)? }) { best = v.clone() } }
+            return .Some(best)
+        }
+        if is_one_of("entries withindex enumerated eachwithindex asmap", low) { return .Some(g.pairs_of(.List(i), 0.0, false, f)?) }
+        if low == "compact" || low == "filternotnull" {
+            let out: Vec<Value> = []
+            for v in g.piles[i].items { if !(v is .Null) { out.push(v.clone()) } }
+            return .Some(g.loose_list(move out, false))
+        }
+        if low == "flatten" || low == "flat" {
+            let out: Vec<Value> = []
+            for v in g.piles[i].items { if v is .List(q) { for x in g.piles[q].items { out.push(x.clone()) } } else { out.push(v.clone()) } }
+            return .Some(g.loose_list(move out, false))
+        }
+    }
+    if is_one_of("add append push addlast enqueue pushback", low) && n > 0 && !(n == 2 && t is .Kotlin) {
+        g.grow_check(i, n, f)?
+        for v in args { g.piles[i].items.push(v.clone()) }
+        return .Some(if t is .Ruby { .List(i) } else if t is .Haxe | .Php { .Number((count + n).to_f32()) } else { .Null })
+    }
+    if is_one_of("addall appendall addrange concat extend plus", low) && n == 1 {
+        let more = g.all_of(args[0], f)?
+        if low == "keys" { return .None }
+        if low == "plus" || (low == "concat" && t is .Haxe) {
+            let out = g.piles[i].items.clone()
+            for v in more { out.push(v.clone()) }
+            return .Some(g.loose_list(move out, false))
+        }
+        g.grow_check(i, more.len(), f)?
+        for v in more { g.piles[i].items.push(v.clone()) }
+        return .Some(.Null)
+    }
+    if (is_one_of("insert add insertat", low) && n == 2) || (is_one_of("unshift addfirst prepend pushfront", low) && n == 1) {
+        g.grow_check(i, 1, f)?
+        // Swift: insert(value, at: place).
+        let k = if n == 1 { 0.0 } else { std.f32.trunc(as_number(args[if t is .Swift { 1 } else { 0 }], f)?) }
+        if k < 0.0 { k += count.to_f32() }
+        let place = std.f32.clamp(k, 0.0, count.to_f32()).to_u64()
+        let what = args[if n == 1 || t is .Swift { 0 } else { 1 }].clone()
+        let next: Vec<Value> = []
+        for q in 0..count + 1 {
+            if q == place { next.push(what.clone()) }
+            if q < count { next.push(g.piles[i].items[q].clone()) }
+        }
+        g.piles[i].items = move next
+        return .Some(.Null)
+    }
+    if n == 1 && (is_one_of("removeat deleteat", low) || (low == "remove" && t is .Swift) || (low == "delete" && t is .Pascal)) { return .Some(g.take_at(i, std.f32.trunc(as_number(args[0], f)?), f)?) }
+    if n == 1 && func is .None && is_one_of("remove delete removevalue", low) {
+        let k = g.index_of(i, args[0])
+        if k < 0 { return .Some(if t is .Ruby { .Null } else { .Flag(false) }) }
+        g.grow_check(i, 0, f)?
+        let _ = try g.piles[i].items.remove(k.to_u64())
+        return .Some(if t is .Ruby { args[0].clone() } else { .Flag(true) })
+    }
+    if n == 1 && func is .None && is_one_of("contains include includes has member", low) { return .Some(.Flag(g.index_of(i, args[0]) >= 0)) }
+    if n == 1 && func is .None && is_one_of("indexof index firstindex findindex", low) {
+        let k = g.index_of(i, args[0])
+        return .Some(if k < 0 && t is .Swift | .Ruby { .Null } else { .Number(k.to_f32()) })
+    }
+    if low == "lastindexof" && n == 1 {
+        let at: f32 = -1.0
+        for k in 0..count { if g.same(g.piles[i].items[k], args[0]) { at = k.to_f32() } }
+        return .Some(.Number(at))
+    }
+    if is_one_of("get elementat elementatornull getornull at", low) && n == 1 {
+        let k = std.f32.trunc(as_number(args[0], f)?)
+        if k >= 0.0 && k < count.to_f32() { return .Some(g.piles[i].items[k.to_u64()].clone()) }
+        if low.ends_with("null") || t is .Ruby { return .Some(.Null) }
+        fail wrong(f, "в списке нет места ${number_text(k)}, в нём элементов: $count")
+    }
+    if low == "set" && n == 2 {
+        let k = as_number(args[0], f)?
+        if k < 0.0 || k >= count.to_f32() { fail wrong(f, "в списке нет места ${number_text(k)}, в нём элементов: $count") }
+        g.piles[i].items[k.to_u64()] = args[1].clone()
+        return .Some(.Null)
+    }
+    if low == "swapat" && n == 2 {
+        let a = std.f32.clamp(as_number(args[0], f)?, 0.0, count.to_f32() - 1.0).to_u64()
+        let b = std.f32.clamp(as_number(args[1], f)?, 0.0, count.to_f32() - 1.0).to_u64()
+        if count > 0 { g.piles[i].items.swap(a, b) }
+        return .Some(.Null)
+    }
+    if n == 1 && func is .None && is_one_of("take prefix first drop dropfirst skip suffix last takelast droplast", low) {
+        let k = std.f32.clamp(as_number(args[0], f)?, 0.0, count.to_f32()).to_u64()
+        let none: u64 = 0
+        let (a, b) = if low == "take" || low == "prefix" || low == "first" { (none, k) } else if low == "droplast" { (none, count - k) } else if low == "suffix" || low == "last" || low == "takelast" { (count - k, count) } else { (k, count) }
+        let out: Vec<Value> = []
+        for q in a..b { out.push(g.piles[i].items[q].clone()) }
+        return .Some(g.loose_list(move out, false))
+    }
+    if n == 0 && (low == "dropfirst" || low == "droplast") { return g.list_call(l, t, mut f, input, i, low, [.Number(1.0)])? }
+    if is_one_of("sublist slice subarray getrange", low) && n > 0 {
+        // Dart and Kotlin say where to stop, Ruby and Basic how many.
+        let a = as_number(args[0], f)?
+        let b = if n > 1 { as_number(args[1], f)? } else { count.to_f32() }
+        if t is .Ruby | .Basic | .Php && n > 1 { b += a }
+        return g.list_js(l, mut f, input, i, "slice", [.Number(a), .Number(b)])?
+    }
+    if low == "slicing" && n == 3 {
+        // `list[1..-1]`
+        let a = std.f32.trunc(as_number(args[0], f)?)
+        let b = if args[1] is .Null { -1.0 } else { std.f32.trunc(as_number(args[1], f)?) }
+        if a < 0.0 { a += count.to_f32() }
+        if b < 0.0 { b += count.to_f32() }
+        if args[2] is .Flag(with) && with { b += 1.0 }
+        let out: Vec<Value> = []
+        for q in std.f32.max(a, 0.0).to_u64()..std.num.max(std.f32.clamp(b, 0.0, count.to_f32()).to_u64(), std.f32.max(a, 0.0).to_u64()) { if q < count { out.push(g.piles[i].items[q].clone()) } }
+        return .Some(g.loose_list(move out, false))
+    }
+    if low == "step" && n == 1 {
+        let by = std.num.max(std.f32.max(as_number(args[0], f)?, 1.0).to_u64(), 1)
+        let out: Vec<Value> = []
+        for q in 0..count { if q % by == 0 { out.push(g.piles[i].items[q].clone()) } }
+        return .Some(g.loose_list(move out, false))
+    }
+    if low == "fold" && n == 2 { if args[0] is .Func(q) {
+        // Haxe: fold((x, sum) -> ..., start)
+        let sum = args[1].clone()
+        for v in g.piles[i].items.clone() { sum = g.call_function(l, mut f, input, q, [v.clone(), move sum], .None)? }
+        return .Some(sum)
+    } }
+    if is_one_of("join joined jointostring", low) {
+        let by = if n > 0 && !(args[0] is .Func(_)) { g.text_of(args[0]) } else if t is .Kotlin { ", " } else if t is .Php | .Haxe { "," } else { "" }
+        let b = std.bytes.Bytes.new()
+        let items = g.piles[i].items.clone()
+        for k in 0..items.len() {
+            if k > 0 { b.push_str(by) }
+            b.push_str(if func is .Some(q) { g.say(t, g.call_function(l, mut f, input, q, [items[k].clone()], .None)?) } else { g.say(t, items[k]) })
+        }
+        return .Some(.Text(b.to_str() ?? ""))
+    }
+    if is_one_of("reversed asreversed", low) || (low == "reverse" && t is .Ruby) {
+        let out = g.piles[i].items.clone()
+        out.reverse()
+        return .Some(g.loose_list(move out, false))
+    }
+    if low == "reverse" {
+        g.piles[i].items.reverse()
+        return .Some(.Null)
+    }
+    if is_one_of("shuffle shuffled", low) {
+        let to: Value = if low == "shuffled" || t is .Ruby { g.loose_list(g.piles[i].items.clone(), false) } else { .List(i) }
+        let .List(o) = to else { return .None }
+        let k = count
+        while k > 1 {
+            k -= 1
+            g.piles[o].items.swap(k, std.num.min((g.dice() * (k + 1).to_f32()).to_u64(), k))
+        }
+        return .Some(if o == i { .Null } else { .List(o) })
+    }
+    if is_one_of("distinct uniq unique", low) {
+        let out: Vec<Value> = []
+        for v in g.piles[i].items {
+            let known = false
+            for x in out { if g.same(x, v) { known = true } }
+            if !known { out.push(v.clone()) }
+        }
+        return .Some(g.loose_list(move out, false))
+    }
+    if is_one_of("sort sorted sortdescending sorteddescending sortby sortedby sortbydescending sortedbydescending sortwith sortedwith orderby orderbydescending order", low) {
+        let same = !(low.contains("sorted") || low.starts_with("order")) && !(t is .Ruby)
+        let back = low.ends_with("descending")
+        let items = g.piles[i].items.clone()
+        let out: Vec<Value> = []
+        if func is .Some(q) && (low.contains("by") || t is .Pascal) {
+            let marks: Vec<(Value, Value)> = []
+            for v in items { marks.push((g.call_function(l, mut f, input, q, [v.clone()], .None)?, v.clone())) }
+            out = g.by_marks(move marks, back, f)?
+        } else if func is .Some(q) && t is .Swift { out = g.ordered(l, mut f, input, move items, .None, false, .Some(q))? } else if func is .Some(q) {
+            let made = g.loose_list(move items, false)
+            let _ = q
+            if made is .List(o) {
+                let _ = g.list_js(l, mut f, input, o, "sort", args)?
+                out = g.piles[o].items.clone()
+            }
+        } else { out = g.ordered(l, mut f, input, move items, .None, back, .None)? }
+        if same {
+            g.piles[i].items = move out
+            return .Some(.Null)
+        }
+        return .Some(g.loose_list(move out, false))
+    }
+    if low == "zip" && n > 0 {
+        let other = g.all_of(args[0], f)?
+        let items = g.piles[i].items.clone()
+        let out: Vec<Value> = []
+        for k in 0..std.num.min(items.len(), other.len()) { out.push(g.loose_list([items[k].clone(), other[k].clone()], false)) }
+        return .Some(g.loose_list(move out, false))
+    }
+    if is_one_of("chunked eachslice chunk", low) && n > 0 {
+        let size = std.f32.clamp(as_number(args[0], f)?, 1.0, 1_000_000.0).to_u64()
+        let items = g.piles[i].items.clone()
+        let out: Vec<Value> = []
+        let row: Vec<Value> = []
+        for v in items {
+            row.push(v.clone())
+            if row.len() == size { out.push(g.loose_list(std.mem.replace(mut row, []), false)) }
+        }
+        if !row.is_empty() { out.push(g.loose_list(move row, false)) }
+        return .Some(g.loose_list(move out, false))
+    }
+    if low == "count" && n == 1 && func is .None {
+        let yes: f32 = 0.0
+        for v in g.piles[i].items { if g.same(v, args[0]) { yes += 1.0 } }
+        return .Some(.Number(yes))
+    }
+    if low == "fill" && n > 0 && !(t is .Php) {
+        for k in 0..count { g.piles[i].items[k] = args[0].clone() }
+        return .Some(.List(i))
+    }
+    let .Some(q) = func else { return .None }
+    // Folding: the first value may stand before the function.
+    if is_one_of("reduce fold inject foldleft aggregate", low) {
+        let sum: Value = .Null
+        let from: u64 = 0
+        // Haxe: Lambda.fold(list, f, start) and list.fold(f, start) are written the same way as here.
+        if n > 1 { sum = args[0].clone() } else {
+            if count == 0 { return .Some(.Null) }
+            sum = g.piles[i].items[0].clone()
+            from = 1
+        }
+        let items = g.piles[i].items.clone()
+        for k in from..items.len() { sum = g.call_function(l, mut f, input, q, [move sum, items[k].clone()], .None)? }
+        return .Some(sum)
+    }
+    let first_index = is_one_of("foreachindexed mapindexed filterindexed", low)
+    let second_index = is_one_of("eachwithindex", low)
+    if !first_index && !second_index && !is_one_of("each foreach map collect select where filter filternot reject any some all every none find detect first last firstornull lastornull firstwhere lastwhere firstindex findindex indexwhere indexofirst indexoffirst index contains count sumof sumby sum maxby minby maxbyornull minbyornull maxof minof flatmap expand mapnotnull compactmap removeall removeif removewhere retainwhere retainall deleteif associatewith associateby groupby partition takewhile dropwhile max min", low) { return .None }
+    let items = g.piles[i].items.clone()
+    let out: Vec<Value> = []
+    let other: Vec<Value> = []
+    let marks: Vec<(Value, Value)> = []
+    let yes: u64 = 0
+    let seen: Value = .Null
+    // `select` chooses in Ruby and changes in Basic.
+    let changes = is_one_of("map collect mapindexed flatmap expand mapnotnull compactmap maxof minof sumof sumby sum", low) || (low == "select" && t is .Basic)
+    let chooses = is_one_of("where filter filterindexed retainwhere retainall takewhile", low) || (low == "select" && !(t is .Basic))
+    let drops = is_one_of("reject filternot removeall removeif removewhere deleteif", low)
+    let finds = is_one_of("find detect first firstornull firstwhere last lastornull lastwhere", low)
+    let places = is_one_of("firstindex findindex indexwhere indexoffirst index", low)
+    let sorts = is_one_of("maxby minby maxbyornull minbyornull groupby associateby associatewith", low)
+    let started = false
+    for k in 0..items.len() {
+        let give: Vec<Value> = if first_index { [.Number(k.to_f32()), items[k].clone()] } else if second_index { [items[k].clone(), .Number(k.to_f32())] } else { [items[k].clone()] }
+        // A block with two names gets the parts of a pair.
+        if give.len() == 1 && t is .Ruby && g.takes(l, .Func(q)) > 1 { if items[k] is .List(p) { give = g.piles[p].items.clone() } }
+        let v = g.call_function(l, mut f, input, q, move give, .None)?
+        if changes {
+            if is_one_of("flatmap expand", low) { if v is .List(p) { for x in g.piles[p].items { out.push(x.clone()) } } else { out.push(v) } } else if !(v is .Null) || !is_one_of("mapnotnull compactmap", low) { out.push(v) }
+            continue
+        }
+        let good = g.truth(t, v)
+        if good { yes += 1 }
+        if finds && good {
+            seen = items[k].clone()
+            if !low.starts_with("last") { return .Some(seen) }
+        }
+        if places && good { return .Some(.Number(k.to_f32())) }
+        if low == "takewhile" && !good { break }
+        if low == "dropwhile" {
+            if !good { started = true }
+            if started { out.push(items[k].clone()) }
+        }
+        if chooses && good || drops && !good || low == "partition" && good { out.push(items[k].clone()) }
+        if low == "partition" && !good { other.push(items[k].clone()) }
+        if sorts { marks.push((v, items[k].clone())) }
+    }
+    if first_index && low == "foreachindexed" || second_index || low == "each" || low == "foreach" { return .Some(if t is .Ruby { .List(i) } else { .Null }) }
+    if low == "any" || low == "some" || low == "contains" { return .Some(.Flag(yes > 0)) }
+    if low == "all" || low == "every" { return .Some(.Flag(yes == items.len())) }
+    if low == "none" { return .Some(.Flag(yes == 0)) }
+    if low == "count" { return .Some(.Number(yes.to_f32())) }
+    if finds { return .Some(seen) }
+    if places { return .Some(if t is .Swift | .Ruby { .Null } else { .Number(-1.0) }) }
+    if is_one_of("maxof minof sumof sumby sum", low) {
+        let made = g.loose_list(move out, false)
+        let .List(o) = made else { return .None }
+        return g.list_call(l, t, mut f, input, o, if low.starts_with("max") { "max" } else if low.starts_with("min") { "min" } else { "sum" }, [])?
+    }
+    if low == "groupby" || low == "associateby" || low == "associatewith" {
+        let made = g.map_of([])
+        let .List(o) = made else { return .None }
+        for x in marks {
+            let key = g.text_of(if low == "associatewith" { x.1.clone() } else { x.0.clone() })
+            if low == "groupby" {
+                if g.map_value(o, key) is .None { g.set_map(o, key, g.loose_list([], false), f)? }
+                if g.map_value(o, key) is .Some(row) { if row is .List(p) { g.piles[p].items.push(x.1.clone()) } }
+            } else { g.set_map(o, key, if low == "associatewith" { x.0.clone() } else { x.1.clone() }, f)? }
+        }
+        return .Some(made)
+    }
+    if sorts {
+        let row = g.by_marks(move marks, low.starts_with("max"), f)?
+        return .Some(if row.is_empty() { .Null } else { row[0].clone() })
+    }
+    if low == "partition" {
+        let a = g.loose_list(move out, false)
+        let b = g.loose_list(move other, false)
+        return .Some(g.loose_list([a, b], false))
+    }
+    if is_one_of("removeall removeif removewhere retainwhere retainall deleteif", low) {
+        let less = out.len() != items.len()
+        g.piles[i].items = move out
+        return .Some(.Flag(less))
+    }
+    .Some(g.loose_list(move out, false))
+}
+
+/// `list(3)` of Basic is a place of a list and not a call.
+pub fn Game.basic_index(mut g: Game, of: Value, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    if args.is_empty() { return if of is .List(_) | .Text(_) | .Number(_) | .Flag(_) { .Some(of.clone()) } else { .None } }
+    let at = of.clone()
+    for x in args {
+        if at is .List(i) {
+            if g.piles[i].map {
+                at = g.map_value(i, g.text_of(x)) ?? .Null
+                continue
+            }
+        }
+        if !(at is .List(_) | .Text(_)) { return .None }
+        at = g.read_index(at, [as_number(x, f)?], f)?
+    }
+    .Some(at)
+}

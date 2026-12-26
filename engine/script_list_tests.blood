@@ -1,0 +1,133 @@
+namespace engine
+
+priv fn says(body: str) -> str {
+    let g = try_script("enum State { Idle, Run = 5, Jump }\nState now;\npublic int[] shown;\nList<string> names = new List<string>() { \"а\", \"б\" };\nint Sum(int[] a) { int s = 0; foreach (int x in a) s += x; return s; }\nstring Where(State s) { switch (s) { case State.Idle: return \"стоит\"; case State.Run: case State.Jump: return \"бежит\"; default: return \"?\"; } }\nvoid Start() { $body }", [], Input.none(), 0.02)
+    last_line(g)
+}
+
+test "arrays, lists and loops of scripts" {
+    let cases: [(str, str); 41] = [
+        ("int[] a = { 3, 1, 2 }; Debug.Log(a);", "[3, 1, 2]"),
+        ("int[] a = new int[4]; a[1] = 5; a[1]++; a[3] += 2; Debug.Log(a);", "[0, 6, 0, 2]"),
+        ("var a = new int[] { 1, 2, 3 }; Debug.Log(Sum(a) + a.Length);", "9"),
+        ("var a = new[] { \"x\", \"y\" }; Debug.Log(a[1]);", "y"),
+        ("Vector3[] p = new Vector3[2]; p[1].y = 4; Debug.Log(p[1]);", "(0, 4, 0)"),
+        ("int[,] m = new int[2, 3]; m[1, 2] = 7; Debug.Log(m[1, 2] + m.GetLength(1) + m.Length);", "16"),
+        ("int[,] m = { { 1, 2 }, { 3, 4 } }; Debug.Log(m[1, 0]);", "3"),
+        ("int[][] m = new int[2][]; m[0] = new int[] { 9 }; Debug.Log(m[0][0]);", "9"),
+        ("List<int> l = new List<int>(); l.Add(5); l.Add(3); l.Insert(1, 8); Debug.Log(l);", "[5, 8, 3]"),
+        ("var l = new List<int> { 5, 3, 8, 1 }; l.Sort(); l.Reverse(); Debug.Log(l);", "[8, 5, 3, 1]"),
+        ("var l = new List<int> { 5, 3, 8 }; l.Remove(3); l.RemoveAt(0); Debug.Log(l + \" \" + l.Count);", "[8] 1"),
+        ("var l = new List<int> { 5, 3 }; Debug.Log(l.Contains(3) && l.IndexOf(3) == 1 && l.IndexOf(9) == -1);", "true"),
+        ("names.Add(\"в\"); foreach (string s in names) { if (s == \"б\") continue; Debug.Log(s); }", "в"),
+        ("var a = names; a.Add(\"я\"); Debug.Log(names.Count);", "3"),
+        ("var a = new List<string>(names); a.Clear(); Debug.Log(names.Count + a.Count);", "2"),
+        ("int n = 0; do { n++; } while (n < 5); Debug.Log(n);", "5"),
+        ("int n = 0; do { n++; if (n == 3) break; } while (true); Debug.Log(n);", "3"),
+        ("Debug.Log(now + \" \" + Where(now) + \" \" + Where(State.Jump));", "Idle стоит бежит"),
+        ("now = State.Jump; Debug.Log((int)now);", "2"),
+        ("int k = 7; switch (k % 4) { case 1: Debug.Log(\"a\"); break; case 3: int z = 2; Debug.Log(\"b\" + z); break; }", "b2"),
+        ("string s = \"дверь\"; switch (s) { default: Debug.Log(\"иное\"); break; case \"дверь\": Debug.Log(\"да\"); break; }", "да"),
+        ("for (int i = 0; i < 5; i++) { switch (i) { case 3: Debug.Log(\"три\"); break; } }", "три"),
+        ("int i = 0; int[] a = new int[3]; a[i++] = 4; a[++i] = 6; Debug.Log(a + \" \" + i);", "[4, 0, 6] 2"),
+        ("int x = 17; x %= 5; Debug.Log(x);", "2"),
+        ("bool ok = true; int[] a = { 1, 2, 3 }; for (int i = 0; i < 300; i++) { int n = a[Random.Range(0, a.Length)]; if (n < 1 || n > 3) ok = false; } Debug.Log(ok);", "true"),
+        ("Debug.Log(\"a,b,c\".Split(',')[1] + \"Кот\".ToUpper() + \"КОТ\".ToLower());", "bКОТкот"),
+        ("Debug.Log(\"привет\".Substring(1, 3) + \"привет\"[0]);", "ривп"),
+        ("Debug.Log(\"раз два\".Replace(\"два\", \"три\") + \"abc\".IndexOf(\"c\"));", "раз три2"),
+        ("Debug.Log(string.Join(\"-\", new int[] { 1, 2 }) + int.Parse(\"12\") + float.Parse(\"1.5\"));", "1-2121.5"),
+        ("Debug.Log(shown.Length);", "0"),
+        ("int[] a = { 1 }; Debug.Log(a[1]);", "t.cs, строка 7: нет элемента [1]: номера от 0 до 0"),
+        ("int[] a; Debug.Log(a[0]);", "t.cs, строка 7: списка нет (null): сначала создай его через new"),
+        ("int[] a = { 1 }; a.Add(2);", "t.cs, строка 7: у массива размер не меняется, для этого нужен List"),
+        ("List<int> a = new List<int>(); a.Add(\"x\");", "t.cs, строка 7: список хранит число"),
+        ("int[] a = new int[-1];", "t.cs, строка 7: массив такого размера не создать"),
+        ("while (true) { var a = new List<int>(); a.Add(1); }", "t.cs, строка 7: цикл не заканчивается"),
+        ("Debug.Log(State.Fly);", "t.cs, строка 7: в enum State нет Fly"),
+        ("var a = new List<List<int>>(); a.Add(new List<int> { 1 }); a[0].Add(2); a.Add(a[0]); Debug.Log(a);", "[[1, 2], [1, 2]]"),
+        ("GameObject g = null; Rigidbody2D r = GetComponent<Rigidbody2D>(); Debug.Log(g == null && r != null);", "true"),
+        ("tag = \"Дверь\"; name = \"А\"; var d = GameObject.FindWithTag(\"Дверь\"); d.tag = \"Б\"; Debug.Log(d.name + tag + d.isGrounded);", "АБfalse"),
+        ("const int N = 3; int s = 0; foreach (var c in \"абв\") s += N; Debug.Log(s);", "9"),
+    ]
+    for i in 0..41 {
+        let (body, want) = cases[i]
+        assert says(body) == want
+    }
+}
+
+test "lists nobody needs are forgotten" {
+    let g = try_script("List<int> kept = new List<int> { 1 }; void Update() { for (int i = 0; i < 50; i++) { var a = new int[3]; a[0] = i; } kept.Add(2); } ", [], Input.none(), 2.0)
+    assert g.log.is_empty()
+    assert g.piles.len() < 700
+    assert g.piles[0].items.len() == 121
+}
+
+test "the editor fills public lists, objects and vectors" {
+    let e = thing(.Cube, vec3(0.0, 5.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    e.name = "Главный"
+    e.script = "t.cs"
+    e.settings = [Setting { name: "a", value: "1, 2.5, 3" }, Setting { name: "s", value: "ёж, кот" }, Setting { name: "who", value: "Главный" }, Setting { name: "v", value: "1 2 3" }]
+    let g = level([e])
+    let l = Library { scripts: [parse_script("t.cs", "public float[] a; public List<string> s = new List<string> { \"x\" }; public GameObject who; public GameObject nobody; public Vector3 v; void Start() { Debug.Log(a + \" \" + s + \" \" + who.name + \" \" + v + (nobody == null)); }")] }
+    g.wake_scripts(l)
+    g.think(l, Input.none(), 0.01)
+    assert last_line(g) == "[1, 2.5, 3] [ёж, кот] Главный (1, 2, 3)true"
+}
+
+test "mistakes with types are told" {
+    let (a, text) = problem("void A() {\n  flaot x = 1;\n}")
+    assert a == 2 && text == "неизвестный тип flaot"
+    let (b, _) = problem("IEnumerator d;")
+    assert b == 1
+    let (c, _) = problem("void A() { switch (1) { x = 2; } }")
+    assert c == 1
+}
+
+test "groups move their members" {
+    let s = Scene.new()
+    let g = Entity.fresh("Группа", .Group, vec3(1.0, 0.0, 0.0), false)
+    let a = thing(.Cube, vec3(3.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    a.parent = 0
+    let b = thing(.Cube, vec3(3.0, 1.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    b.parent = 1
+    s.entities = [g, a, b]
+    let was = s.entities[0].pose()
+    s.entities[0].position = vec3(1.0, 5.0, 0.0)
+    s.entities[0].rotation = vec3(0.0, 90.0, 0.0)
+    s.entities[0].scale = vec3(2.0, 2.0, 2.0)
+    s.hand_down(0, was)
+    assert s.entities[1].position.sub(vec3(1.0, 5.0, -4.0)).length() < 0.001
+    assert s.entities[2].position.sub(vec3(1.0, 7.0, -4.0)).length() < 0.001
+    assert s.entities[2].scale.sub(vec3(2.0, 2.0, 2.0)).length() < 0.001
+    assert near_to(s.entities[2].rotation.y, 90.0, 0.01)
+    s.entities[0].parent = 2
+    s.mend_family()
+    let roots: u64 = 0
+    for e in s.entities { if e.parent < 0 { roots += 1 } }
+    assert roots >= 1
+    let t = Scene.new()
+    for i in 0..4 {
+        let e = thing(.Cube, vec3(i.to_f32(), 0.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+        e.parent = i.to_i32() - 1
+        t.entities.push(move e)
+    }
+    t.take_out([1])
+    assert t.entities.len() == 3 && t.entities[1].parent == 0 && t.entities[2].parent == 1
+    t.entities[0].visible = false
+    assert !t.shown(2)
+}
+
+test "scripts work with groups" {
+    // The level puts a floor, a start and the cube with the script first.
+    let part = thing(.Cube, vec3(2.0, 5.0, -5.0), vec3(1.0, 1.0, 1.0), .Static)
+    part.name = "Рука"
+    let tool = thing(.Cube, vec3(3.0, 5.0, -5.0), vec3(1.0, 1.0, 1.0), .Static)
+    tool.name = "Меч"
+    let text = "void Start() { if (name != \"Кубик\") return; var h = GameObject.Find(\"Рука\"); h.transform.parent = transform; GameObject.Find(\"Меч\").transform.SetParent(h); transform.position += Vector3.up; } void Update() { if (name == \"Кубик\" && Time.time > 0.1 && Time.time < 0.12) { var s = transform.Find(\"Меч\"); string all = \"\"; foreach (var c in transform) all += c.name; Debug.Log(s.position + \" \" + s.localPosition + \" \" + s.parent.name + transform.childCount + all); var k = Instantiate(gameObject, Vector3.zero); k.name = \"Копия\"; k.GetChild(0).SetActive(false); } }"
+    let g = try_script(text, [part, tool], Input.none(), 0.2)
+    assert g.log[0].text == "(3, 6, -5) (1, 0, 0) Рука1Рука"
+    let n = g.scene.entities.len()
+    assert n >= 9
+    assert g.gone[7] && g.gone[8] && !g.gone[6]
+    assert g.world.colliders[8].position.sub(vec3(3.0, 0.0, 0.0)).length() < 0.001
+}

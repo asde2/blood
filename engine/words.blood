@@ -1,0 +1,254 @@
+/// The game in several languages: a table of words in `assets/words.json`.
+/// A text that begins with `#` is a name from the table: `#play` is «Играть» or «Play».
+namespace engine
+
+pub const WORDS_FILE: str = "assets/words.json"
+
+@derive(Eq, Show, std.Json)
+pub struct WordRow {
+    pub key: str
+    /// One for every language, in the order of `Words.languages`.
+    pub texts: Vec<str> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Words {
+    /// Short names: ru, en, de.
+    pub languages: Vec<str> = []
+    pub rows: Vec<WordRow> = []
+}
+
+pub const LANGUAGE_NAMES: [(str, str); 24] = [
+    ("ru", "Русский"), ("en", "English"), ("uk", "Українська"), ("be", "Беларуская"), ("kk", "Қазақша"), ("de", "Deutsch"),
+    ("fr", "Français"), ("es", "Español"), ("it", "Italiano"), ("pt", "Português"), ("pl", "Polski"), ("cs", "Čeština"),
+    ("tr", "Türkçe"), ("nl", "Nederlands"), ("sv", "Svenska"), ("fi", "Suomi"), ("ro", "Română"), ("hu", "Magyar"),
+    ("el", "Ελληνικά"), ("bg", "Български"), ("vi", "Tiếng Việt"), ("zh", "中文"), ("ja", "日本語"), ("ko", "한국어"),
+]
+
+/// What a language is called in itself.
+pub fn language_name(code: str) -> str {
+    for k in 0..24 { if LANGUAGE_NAMES[k].0 == code { return LANGUAGE_NAMES[k].1.clone() } }
+    code.clone()
+}
+
+pub fn load_words() -> Words needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(WORDS_FILE) ?? "{}"
+    let w = std.json.decode<Words>(text) ?? Words {}
+    w.even()
+    w
+}
+
+pub fn Words.save(w: Words) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("assets")?
+    std.sys.Fs.write_atomic(WORDS_FILE, std.bytes.of_str(std.json.encode(w)))?
+}
+
+/// Every row has as many texts as there are languages.
+pub fn Words.even(mut w: Words) {
+    let n = w.languages.len()
+    for r in mut w.rows {
+        while r.texts.len() < n { r.texts.push("") }
+        while r.texts.len() > n { let _ = try r.texts.pop() }
+    }
+}
+
+pub fn Words.find(w: Words, key: str) -> Option<u64> {
+    for i in 0..w.rows.len() { if w.rows[i].key == key { return .Some(i) } }
+    .None
+}
+
+pub fn Words.copied(w: Words) -> Words {
+    let out = Words { languages: w.languages.clone() }
+    for r in w.rows { out.rows.push(WordRow { key: r.key.clone(), texts: r.texts.clone() }) }
+    out
+}
+
+/// A text in a language, or in the first one that has it.
+pub fn Words.text(w: Words, key: str, language: u64) -> Option<str> {
+    let .Some(i) = w.find(key) else { return .None }
+    if language < w.rows[i].texts.len() { if !w.rows[i].texts[language].is_empty() { return .Some(w.rows[i].texts[language].clone()) } }
+    for t in w.rows[i].texts { if !t.is_empty() { return .Some(t.clone()) } }
+    .None
+}
+
+/// The language to begin with: the one of the computer when the game has it.
+pub fn Words.first_language(w: Words, own: str) -> u64 {
+    for i in 0..w.languages.len() { if own.starts_with(w.languages[i]) && !w.languages[i].is_empty() { return i } }
+    // English is what more people read, unless the game has only its own.
+    for i in 0..w.languages.len() { if w.languages[i] == "en" && !own.is_empty() && !(own.starts_with("ru") || own.starts_with("be") || own.starts_with("kk") || own.starts_with("uk")) { return i } }
+    0
+}
+
+/// Which language is on now.
+pub fn Game.tongue_now(g: Game) -> u64 {
+    let n = g.words.languages.len()
+    if g.options.language >= 0 && g.options.language.to_u64() < n { return g.options.language.to_u64() }
+    g.words.first_language(g.handy.own_language)
+}
+
+/// The text for a key of the table; other texts stay as they are.
+pub fn Game.said(g: Game, text: str) -> str {
+    if !text.starts_with("#") || text.len() < 2 { return text.clone() }
+    g.words.text(text[1..text.len()].clone(), g.tongue_now()) ?? text.clone()
+}
+
+/// The same, with values put in.
+pub fn Game.spoken(mut g: Game, text: str) -> str {
+    let t = g.said(text)
+    g.filled(t)
+}
+
+/// `Lang.Get("play")`, `Lang.Get("coins", { n: 5 })`, `Lang.Set("en")`, `Lang.Name("en")`.
+pub fn Game.call_lang(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    match name {
+        "Get" => {
+            need_count(args, 1, 2, f, name)?
+            let key = as_text(args[0], f)?
+            let t = g.said(if key.starts_with("#") { key.clone() } else { "#$key" })
+            if t == "#$key" { t = key.clone() }
+            if args.len() < 2 { return .Text(g.filled(t)) }
+            let .List(i) = args[1] else { fail wrong(f, "вторым нужны значения: Lang.Get(\"$key\", { n: 5 })") }
+            // Values given here come before those of the game.
+            let kept: Vec<Setting> = []
+            for x in g.saves.bag { kept.push(Setting { name: x.name.clone(), value: x.value.clone() }) }
+            for k in 0..g.piles[i].keys.len() { g.set_fact(g.piles[i].keys[k].clone(), g.piles[i].items[k].clone()) }
+            let out = g.filled(t)
+            g.saves.bag = move kept
+            .Text(out)
+        }
+        "Set" => {
+            need_count(args, 1, 1, f, name)?
+            let code = as_text(args[0], f)?
+            for i in 0..g.words.languages.len() {
+                if g.words.languages[i] == code {
+                    g.options.language = i.to_i32()
+                    return .Null
+                }
+            }
+            fail wrong(f, "в таблице слов нет языка $code. Есть: ${some_of(g.words.languages, 30)}")
+        }
+        "Name" => {
+            need_count(args, 1, 1, f, name)?
+            .Text(language_name(as_text(args[0], f)?))
+        }
+        "Next" => {
+            let n = g.words.languages.len()
+            if n > 0 { g.options.language = ((g.tongue_now() + 1) % n).to_i32() }
+            .Null
+        }
+        _ => fail wrong(f, "у Lang нет $name${hinted(name, names_of("Lang"))}")
+    }
+}
+
+pub fn Game.read_lang(mut g: Game, name: str) -> Option<Value> {
+    if name == "current" { return .Some(.Text(if g.words.languages.is_empty() { "" } else { g.words.languages[g.tongue_now()].clone() })) }
+    if name == "all" {
+        let items: Vec<Value> = []
+        for c in g.words.languages { items.push(.Text(c.clone())) }
+        return .Some(g.loose_list(move items, false))
+    }
+    .None
+}
+
+/// Whether the font of the engine has every letter of the table.
+pub fn has_all_letters(w: Words) -> bool {
+    for r in w.rows { for t in r.texts { for c in t.chars() { if c != '?' && c != '\n' && glyph_index(c) == 31 { return false } } } }
+    true
+}
+
+// --- Tables for other programs -------------------------------------------------
+
+/// A table that Excel and Google open: with `;`, as the Russian Excel wants.
+pub fn Words.to_csv(w: Words) -> str {
+    let b = std.bytes.Bytes.new()
+    for c in [0xEFu8, 0xBB, 0xBF] { b.push_byte(c) }
+    b.push_str("key")
+    for l in w.languages {
+        b.push_str(";")
+        csv_cell(mut b, l)
+    }
+    b.push_str("\r\n")
+    for r in w.rows {
+        csv_cell(mut b, r.key)
+        for t in r.texts {
+            b.push_str(";")
+            csv_cell(mut b, t)
+        }
+        b.push_str("\r\n")
+    }
+    b.to_str() ?? ""
+}
+
+priv fn csv_cell(mut b: std.bytes.Bytes, t: str) {
+    if !t.contains(";") && !t.contains("\"") && !t.contains("\n") && !t.contains(",") {
+        b.push_str(t)
+        return
+    }
+    b.push_str("\"")
+    b.push_str(replaced(t, "\"", "\"\""))
+    b.push_str("\"")
+}
+
+/// Reads such a table back, with `;`, `,` or tabs.
+pub fn words_from_csv(text: str) -> Option<Words> {
+    let all = std.bytes.of_str(text)
+    let i: u64 = if all.len() > 2 && all[0] == 0xEF { 3 } else { 0 }
+    let head = text.lines()
+    if head.is_empty() { return .None }
+    let by: u8 = if head[0].contains(";") { ';' } else if head[0].contains("\t") { 9 } else { ',' }
+    let table: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let cell = std.bytes.Bytes.new()
+    let quoted = false
+    while i < all.len() {
+        let c = all[i]
+        if quoted {
+            if c == '"' {
+                if i + 1 < all.len() && all[i + 1] == '"' {
+                    cell.push_byte(c)
+                    i += 1
+                } else { quoted = false }
+            } else { cell.push_byte(c) }
+        } else if c == '"' { quoted = true } else if c == by {
+            row.push(cell.to_str() ?? "")
+            cell = std.bytes.Bytes.new()
+        } else if c == '\n' {
+            row.push(cell.to_str() ?? "")
+            cell = std.bytes.Bytes.new()
+            table.push(std.mem.replace(mut row, []))
+        } else if c != '\r' { cell.push_byte(c) }
+        i += 1
+    }
+    let last = cell.to_str() ?? ""
+    if !last.is_empty() || !row.is_empty() {
+        row.push(last)
+        table.push(move row)
+    }
+    if table.is_empty() || table[0].len() < 2 { return .None }
+    let w = Words {}
+    for k in 1..table[0].len() { w.languages.push(table[0][k].trim().clone()) }
+    for n in 1..table.len() {
+        if table[n].is_empty() || table[n][0].is_empty() { continue }
+        let r = WordRow { key: table[n][0].clone() }
+        for k in 1..table[n].len() { r.texts.push(table[n][k].clone()) }
+        w.rows.push(move r)
+    }
+    w.even()
+    .Some(move w)
+}
+
+test "a table of words" {
+    let w = Words { languages: ["ru", "en"], rows: [WordRow { key: "play", texts: ["Играть", "Play"] }, WordRow { key: "coins", texts: ["{n} {n|монета|монеты|монет}; \"да\"", "{n} {n|coin|coins}"] }, WordRow { key: "only", texts: ["Только", ""] }] }
+    assert words_from_csv(w.to_csv()) == .Some(w.copied())
+    assert words_from_csv("key,en\na,\"x, y\"") == .Some(Words { languages: ["en"], rows: [WordRow { key: "a", texts: ["x, y"] }] })
+    assert w.first_language("ru-RU") == 0 && w.first_language("en-US") == 1 && w.first_language("fr-FR") == 1 && w.first_language("kk-KZ") == 0
+    let scene = Scene.new()
+    scene.entities.push(Entity.new("А", .Cube, vec3(0.0, 0.0, 0.0)))
+    scene.entities[0].script = "a.js"
+    let l = Library { words: w.copied(), scripts: [parse_script("a.js", "let a = ''; let b = ''; let c = ''; function Start() { a = Lang.Get('play') + Lang.current; Lang.Set('en'); b = Lang.Get('coins', { n: 2 }) + Lang.all.length; Lang.Next(); c = Lang.Get('coins', { n: 5 }) + Lang.Get('only'); UI.Text(1, 1, '#play'); }")] }
+    let g = start_game(move scene, "a.json", [], l)
+    g.think(l, Input.none(), 0.02)
+    let v = g.variables(0)
+    assert v[0].1 == "Игратьru" && v[1].1 == "2 coins2" && v[2].1 == "5 монет; \"да\"Только"
+    assert g.labels[0].text == "Играть"
+}

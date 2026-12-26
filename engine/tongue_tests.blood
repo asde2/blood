@@ -1,0 +1,474 @@
+/// Every language does the same work here.
+namespace engine
+
+/// Runs a script for some frames; answers the lines it wrote.
+priv fn told(file: str, text: str) -> str {
+    let s = floor()
+    let e = thing(.Cube, vec3(0.0, 0.5, 0.0), vec3(1.0, 1.0, 1.0), .Static)
+    e.name = "Кубик"
+    e.script = file.clone()
+    s.entities.push(move e)
+    let l = Library { scripts: [parse_script(file, text)] }
+    if l.scripts[0].error is .Some(bad) { return "строка ${bad.line}: ${bad.text}" }
+    let g = Game.new(move s)
+    g.wake_scripts(l)
+    for _k in 0..5 {
+        g.update(STAY, 0.02)
+        g.think(l, Input.none(), 0.02)
+    }
+    let b = std.bytes.Bytes.new()
+    for x in g.log {
+        for _k in 0..x.times {
+            if b.len() > 0 { b.push_str("|") }
+            b.push_str(x.text)
+        }
+    }
+    b.to_str() ?? ""
+}
+
+test "Python" {
+    let text = """
+import random
+import math
+
+speed = 5.0
+_hidden = 0
+names = ["а", "б", "в"]
+total: int = 0
+
+
+def start():
+    global total
+    # Считаем
+    for i in range(1, 5):
+        if i % 2 == 0:
+            continue
+        total += i
+    print("сумма", total)
+    squares = [x * x for x in range(5) if x != 2]
+    print(squares, len(squares), squares[-1], squares[1:3])
+    hero = {"hp": 10, "name": "Кот"}
+    hero["hp"] -= 3
+    for key, value in hero.items():
+        print(f"{key}={value}")
+    print(f"{math.pi:.2f} {speed:>5} {{ok}}")
+    a, b = 1, 2
+    a, b = b, a
+    print(a, b, a if a > b else b, 0 < a < 3, not a, None)
+    print(", ".join(names), names.index("б"), "б" in names, "я" not in names)
+    names.append("г")
+    names.sort(reverse=True)
+    print("-".join(names))
+    print(add(2, b=5), add(1), (lambda x: x + 1)(4))
+    counter = make_counter()
+    counter()
+    print(counter(), 7 // 2, -7 // 2, -7 % 3, 2 ** 3)
+    print(sorted([3, 1, 2], key=lambda v: -v), sum([1, 2, 3]), max(4, 9, 2), min([5, 3]))
+    match a:
+        case 1 | 2:
+            print("два")
+        case _:
+            print("другое")
+    if []:
+        print("нет")
+    elif names:
+        print("да")
+    for i, n in enumerate(names):
+        if i == 1: break
+    print(i, n, "x" * 3, "%d из %s" % (3, "пяти"))
+    assert_like(transform.position.y)
+
+
+def add(a, b=10):
+    return a + b
+
+
+def make_counter():
+    n = 0
+    def step():
+        nonlocal n
+        n += 1
+        return n
+    return step
+
+
+def assert_like(y):
+    global _hidden
+    _hidden = y
+    transform.position = Vector3(1, 2, 3)
+    transform.position.x += 1
+    print(transform.position.x, _hidden)
+"""
+    assert told("t.py", text) == "сумма 4|[0, 1, 9, 16] 4 16 [1, 9]|hp=7|name=Кот|3.14     5 {ok}|2 1 2 True False None|а, б, в 1 True True|г-в-б-а|7 11 5|2 3 -4 2 8|[3, 2, 1] 6 9 3|два|да|1 в xxx 3 из пяти|2 0.5"
+    // A class around the script, and what the editor sees.
+    let s = parse_script("t.py", "class Player:\n    speed = 5\n    def start(self):\n        self.hp = 3\n        self.speed += self.hp\n        self.show()\n    def show(self):\n        print(self.speed, self.name)\n    def update(self, dt):\n        self.hp -= dt\n")
+    assert s.error is .None && s.fields[0].name == "speed" && s.fields[0].shown && s.fields[0].kind == "float" && s.fields[1].name == "hp" && !s.fields[1].shown
+    assert told("t.py", "class Player:\n    speed = 5\n    def start(self):\n        self.hp = 3\n        self.speed += self.hp\n        self.show()\n    def show(self):\n        print(self.speed, self.name)\n    def update(self, dt):\n        self.hp -= dt\n") == "8 Кубик"
+    assert told("t.py", "def start():\n    if x == 1\n        pass\n") == "строка 2: здесь нужно двоеточие, а стоит: конец строки"
+    assert told("t.py", "def start():\n    print(nothing)\n") == "t.py, строка 2: неизвестное имя nothing"
+}
+
+test "Lua" {
+    let text = """
+speed = 5
+local total = 0
+local list = { "а", "б" }
+
+function start()
+    for i = 1, 4 do total = total + i end
+    print("сумма", total, #list, list[1])
+    table.insert(list, "в")
+    for i, v in ipairs(list) do io_write(i .. "=" .. v) end
+    local hero = { hp = 10, name = "Кот" }
+    hero.hp = hero.hp - 3
+    hero["mp"] = 2
+    hero.name = nil
+    local count = 0
+    for k, v in pairs(hero) do count = count + v end
+    print(count, hero.name, hero.hp)
+    local a, b = 1, 2
+    a, b = b, a
+    print(a, b, a ~= b, not nil, 0 and "ноль")
+    local x, y = two()
+    print(x + y, (two()))
+    local t = {}
+    t.items = {}
+    t.items[#t.items + 1] = 5
+    t.items[#t.items + 1] = 6
+    print(#t.items, t.items[2], t.items[3])
+    local n = 0
+    repeat n = n + 1 until n >= 3
+    while true do
+        n = n + 1
+        if n == 5 then break elseif n > 9 then return end
+    end
+    print(n, 7 // 2, 2 ^ 3, -7 % 3, math.floor(3.7), math.max(2, 8))
+    local bag = { n = 1 }
+    function bag:add(k) self.n = self.n + k return self end
+    bag:add(4)
+    print(bag.n, string.format("%.1f %s", 1.25, "м"), ("abc"):upper(), string.sub("привет", 2, 3))
+    table.sort(list, function(p, q) return p > q end)
+    print(table.concat(list, ","))
+    transform.position = Vector3(1, 2, 3)
+    transform.position.x = transform.position.x + 1
+    print(transform.position.x)
+end
+
+function two() return 3, 4 end
+
+function io_write(s) print(s) end
+"""
+    let got = told("t.lua", text)
+    assert got == "сумма  10  2  а|1=а|2=б|3=в|9  nil  7|2  1  true  true  ноль|7  3|2  6  nil|5  3  8  2  3  8|5  1.2 м  ABC  ри|в,б,а|2" || got == "сумма  10  2  а|1=а|2=б|3=в|9  nil  7|2  1  true  true  ноль|7  3|2  6  nil|5  3  8  2  3  8|5  1.3 м  ABC  ри|в,б,а|2"
+    assert told("t.lua", "function start()\n if true then\n print(1)\nend\n") == "строка 5: здесь нужно end (блок начат в строке 1), а стоит: конец файла"
+    assert parse_script("t.lua", text).fields[0].shown && !parse_script("t.lua", text).fields[1].shown
+}
+
+test "GDScript" {
+    let text = """
+extends Node3D
+
+@export var speed: float = 5.0
+var items := ["а", "б"]
+const MAX = 3
+enum State { IDLE, RUN }
+var state = State.IDLE
+
+func _ready() -> void:
+    print("скорость ", speed)
+    for i in 3:
+        if i == 1:
+            continue
+        print(i)
+    for x in items:
+        print(x)
+    var d = {"a": 1, "b": 2}
+    d["c"] = MAX
+    print(d.size(), d.has("a"), items.size())
+    position = Vector3(1, 2, 3)
+    position.x += 1
+    print(position.x, " ", "%d очков" % 5)
+    state = State.RUN
+    match state:
+        State.IDLE:
+            print("стоит")
+        State.RUN:
+            print("бежит")
+    var add = func(a, b): return a + b
+    print(add(2, 3) if speed > 1 and not false else 0)
+    print(clamp(15, 0, 10), " ", str(1.5), " ", int("7"))
+
+var frames = 0
+
+func _process(delta):
+    frames += 1
+    if frames == 2 and delta > 0.01: print("кадр ", frames)
+"""
+    assert told("t.gd", text) == "скорость 5|0|2|а|б|3true2|2 5 очков|бежит|5|10 1.5 7|кадр 2"
+}
+
+test "TypeScript" {
+    let text = """
+interface Hero { hp: number; name?: string }
+type Id = string | number;
+enum State { Idle, Run }
+
+export let speed: number = 5;
+let list: Array<number> = [1, 2, 3];
+let state: State = State.Idle;
+let door: GameObject | null = null;
+
+function add(a: number, b?: number): number {
+    return a + (b ?? 10);
+}
+
+const twice = (x: number): number => x * 2;
+
+function Start(): void {
+    const hero: Hero = { hp: 10 };
+    hero.hp -= 3;
+    console.log(add(1), add(1, 2), hero.hp as number, twice(4));
+    for (const x of list) if (x > 2) console.log(`x=$${x}`);
+    const big = list.map((x: number): number => x * 10).filter(x => x > 10);
+    console.log(big.join(","), door == null, list[0]!);
+    state = State.Run;
+    if (state == State.Run) console.log("бежит");
+}
+"""
+    assert told("t.ts", text) == "11 3 7 8|x=3|20,30 true 1|бежит"
+}
+
+test "C# with functions as values" {
+    let text = """
+using UnityEngine;
+public class Cube : MonoBehaviour {
+    public float speed = 5f;
+    int count = 0;
+    void Start() {
+        Action hello = () => { count += 1; };
+        hello();
+        hello();
+        Func<int, int> twice = x => x * 2;
+        Debug.Log($$"{count} {twice(4)}");
+        Events.On("да", x => Debug.Log("пришло " + x));
+        Events.Emit("да", 3);
+        int half = 5;
+        half = half / 2;
+        Debug.Log(half);
+    }
+}
+"""
+    assert told("t.cs", text) == "2 8|2|пришло 3"
+}
+
+test "Java" {
+    let text = """
+import java.util.ArrayList;
+
+public class Player extends Script {
+    public float speed = 5.0f;
+    private int count = 0;
+    private String name2 = "Кот";
+    private final List<Integer> list = new ArrayList<>();
+
+    @Override
+    public void start() {
+        list.add(4);
+        list.add(6);
+        for (int x : list) { count += x; }
+        for (int i = 0; i < list.size(); i++) System.out.println(list.get(i));
+        System.out.println("сумма " + count);
+        boolean yes = name2.equals("Кот") && !list.isEmpty();
+        System.out.println(yes + " " + Math.max(2, 7) + " " + name2.length() + " " + name2.toUpperCase());
+        int half = 7 / 2;
+        System.out.println(half);
+        Events.On("да", x -> System.out.println("пришло " + x));
+        Events.Emit("да", 3);
+        transform.position = new Vector3(1, 2, 3);
+        switch (half) { case 3: System.out.println("три"); break; default: System.out.println("нет"); }
+        show(half);
+    }
+
+    void show(int n) { System.out.println(n + 1); }
+
+    public void update(float dt) { if (count == 10 && dt > 0) { count = 0; System.out.println("кадр"); } }
+}
+"""
+    assert told("t.java", text) == "4|4|6|сумма 10|true 7 3 КОТ|3|три|кадр|пришло 3"
+}
+
+test "C++" {
+    let text = """
+#include <iostream>
+#include <vector>
+using namespace std;
+
+class Player : public Script {
+public:
+    float speed = 5.0f;
+    GameObject* door = nullptr;
+private:
+    int count = 0;
+    std::vector<int> list = {4, 6};
+
+    int add(const int& a, int b) { return a + b; }
+
+public:
+    void start() override {
+        list.push_back(10);
+        for (auto& x : list) count += x;
+        cout << "сумма " << count << " из " << list.size() << endl;
+        auto twice = [&](int x) { return x * 2; };
+        cout << twice(4) << endl;
+        transform->position = Vector3(1, 2, 3);
+        Vector3 p = transform->position;
+        std::cout << p.x * 2 << " " << sqrt(16) << " " << max(3, 5) << std::endl;
+        if (door == nullptr && !list.empty()) print("пусто");
+        int half = 7 / 2;
+        print(add(half, 1));
+    }
+
+    void update(float dt) { if (count == 20 && dt > 0) { count = 0; print("кадр"); } }
+};
+"""
+    assert told("t.cpp", text) == "сумма 20 из 3|8|2 4 5|пусто|4|кадр"
+    let s = parse_script("t.cpp", text)
+    assert s.fields[0].shown && s.fields[1].shown && !s.fields[2].shown
+}
+
+test "Blood" {
+    let text = """
+/// Скрипт на языке движка.
+pub let speed: f32 = 5.0
+let count: i32 = 0
+let list: Vec<i32> = [4, 6]
+
+fn start() {
+    list.push(10)
+    for x in list { count += x }
+    for i in 0..3 {
+        if i == 1 { continue }
+        print("i=$$i")
+    }
+    print("сумма $$count из $${list.len()}, $$$$5")
+    let half = if count > 10 { count / 2 } else { 0 }
+    let word = match half {
+        10 => "десять"
+        1 | 2 => "мало"
+        _ => "другое"
+    }
+    print(word)
+    let twice = { x => x * 2 }
+    print(twice(4) + add(1, 2))
+    transform.position = Vector3(1, 2, 3)
+    let door = .None
+    if door is .None && !list.is_empty() { print("пусто") }
+    let k = 0
+    loop {
+        k += 1
+        if k >= 5 { break }
+    }
+    match k {
+        5 => { print("пять") }
+        _ => print("нет")
+    }
+}
+
+fn add(a: i32, b: i32 = 2i32) -> i32 { a + b }
+
+fn update(dt: f32) {
+    if count == 20 && dt > 0.0 {
+        count = 0
+        print("кадр")
+    }
+}
+"""
+    assert told("t.blood", text) == "i=0|i=2|сумма 20 из 3, $$5|десять|11|пусто|пять|кадр"
+}
+
+test "Rust" {
+    let text = """
+use engine::*;
+
+pub static speed: f32 = 5.0;
+let mut count = 0;
+let list: Vec<i32> = vec![4, 6];
+
+fn start() {
+    list.push(10);
+    for x in list.iter() { count += x; }
+    for (i, x) in list.iter().enumerate() { if i > 1 { println!("{}: {}", i, x); } }
+    println!("сумма {count} из {}", list.len());
+    let half: i32 = if count > 10 { 7 } else { 0 };
+    let twice = |x: i32| x * 2;
+    println!("{:.2} {}", 1.5, twice(half));
+    let word = match half { 1..=6 => "мало", 7 => "семь", _ => "много" };
+    println!("{word}");
+    transform.position = Vector3::new(1.0, 2.0, 3.0);
+    let door = None;
+    if door == None && !list.is_empty() { println!("пусто"); }
+    println!("{}", add(3, 4) as f32);
+}
+
+fn add(a: i32, b: i32) -> i32 {
+    let c = a + b;
+    c
+}
+"""
+    assert told("t.rs", text) == "2: 10|сумма 20 из 3|1.50 14|семь|пусто|7"
+}
+
+test "scripts in different languages work together" {
+    let s = floor()
+    for (n, file) in [("Дверь", "a.py"), ("Игрок", "b.lua"), ("Враг", "c.js"), ("Лифт", "d.rs")] {
+        let e = thing(.Cube, vec3(0.0, 0.5, 0.0), vec3(1.0, 1.0, 1.0), .Static)
+        e.name = n.clone()
+        e.script = file.clone()
+        s.entities.push(move e)
+    }
+    let l = Library { scripts: [
+        parse_script("a.py", "hp = 5\ndef start():\n    Events.On('да', lambda x: print('дверь', x))\ndef hurt(n):\n    global hp\n    hp -= n\n    return hp\n"),
+        parse_script("b.lua", "function start()\n  local d = GameObject.Find('Дверь')\n  print(d.hurt(2))\n  print(d.hp)\nend"),
+        parse_script("c.js", "function Start() { Events.Emit('да', 1); console.log(GameObject.Find('Дверь').hurt(1)); }"),
+        parse_script("d.rs", "fn start() { Tween.Move(gameObject, Vector3::new(0.0, 5.0, 0.0), 0.05, \"linear\", || println!(\"приехал\")); }"),
+    ] }
+    for x in l.scripts { assert x.error is .None }
+    let g = Game.new(move s)
+    g.wake_scripts(l)
+    for _k in 0..5 {
+        g.update(STAY, 0.02)
+        g.think(l, Input.none(), 0.02)
+    }
+    let all: Vec<str> = []
+    for x in g.log { all.push(x.text.clone()) }
+    assert all == ["3", "2", "дверь 1", "приехал"]
+}
+
+test "the first script works in every language" {
+    for t in TONGUES {
+        let file = "new${t.ending()}"
+        let s = parse_script(file, script_template(t))
+        assert s.error is .None && s.fields.len() == 1
+        // In Go a big letter opens a variable to others.
+        assert recased(s.fields[0].name, false) == (if t is .OneC { "скорость" } else { "speed" }) && s.fields[0].shown && s.fields[0].kind == "float"
+        assert told(file, script_template(t)) == "Привет! Я Кубик|Меня коснулся x"
+        assert !(s.method("OnTriggerEnter") is .None) && !(s.method("Update") is .None)
+        assert tongue_of(file) == t
+    }
+}
+
+test "usual ways to write things" {
+    let all: Vec<(str, str, str)> = [
+        ("a.py", "0 1", "import random\nclass Enemy:\n    hp = 3\n    def start(self):\n        self.items = []\n        for i in range(3):\n            self.items.append(i)\n        while self.items:\n            self.items.pop()\n        print(len(self.items), random.randint(1, 1))\n    def take(self, n):\n        self.hp = max(0, self.hp - n)\n        return self.hp <= 0\n    def update(self):\n        if Input.GetKey('w') or Input.GetKeyDown(\"space\"):\n            Move(transform.forward * 3)\n        self.transform.position += Vector3(0, 0.1, 0) * Time.deltaTime\n"),
+        ("b.py", "2 {a: 2} 1, 2 x ПР [a, b]|go", "enemies = []\nstate = 'idle'\n\ndef start():\n    global enemies\n    enemies = GameObject.FindGameObjectsWithTag('Enemy')\n    near = min([5, 2], key=lambda e: abs(e - 3))\n    d = {k: v * 2 for k, v in {'a': 1}.items()}\n    text = ', '.join(str(x) for x in [1, 2])\n    print(near, d, text, [] or 'x', 'Привет'[0:2].upper(), 'a,b'.split(','))\n    Invoke(go, 0.02)\n\ndef go():\n    print('go')\n"),
+        ("c.lua", "Кот  10  5|позже", "local Player = {}\nPlayer.speed = 5\nfunction Player.new(n) local o = { name = n } return o end\nfunction Player:run(k) return self.speed * k end\nfunction start()\n  local p = Player.new('Кот')\n  print(p.name, Player:run(2), Player.speed)\n  setTimeout(function() print('позже') end, 20)\n  for _, e in ipairs(GameObject.FindGameObjectsWithTag('Enemy')) do print(e.name) end\n  for i = 3, 1, -1 do io.x = i end\nend\nio = {}\nfunction update()\n  if Input.GetKey('w') and not dead then Move(transform.forward * 3) end\n  transform.position = transform.position + Vector3.new(0, 0.1, 0) * Time.deltaTime\nend\ndead = false\n"),
+        ("d.gd", "есть", "extends CharacterBody3D\nconst SPEED = 5.0\nvar dir = Vector3.zero\nvar timer := 0.0\n@onready var door = get_node(\"Дверь\")\nfunc _physics_process(delta: float) -> void:\n\tdir.x = Input.GetAxis(\"Horizontal\")\n\tif dir.length() > 0:\n\t\tdir = dir.normalized()\n\tposition += dir * SPEED * delta\n\ttimer += delta\n\tif timer > 0.05:\n\t\ttimer = -100\n\t\tprint(\"есть\" if door == null else \"нет\")\n"),
+        ("e.cs", "4 1|ok", "public class A : MonoBehaviour { public List<int> xs = new List<int> { 3, 1 }; int[] arr = new int[2]; void Start() { xs.Sort(); foreach (var x in xs) arr[0] += x; Debug.Log(arr[0] + \" \" + xs[0]); StartIt(() => Debug.Log(\"ok\")); } void StartIt(Action done) { done(); } }"),
+        ("f.java", "сумма 5|2", "public class A extends Script { int[] arr = new int[3]; public GameObject door; void start() { arr[1] = 5; int s = 0; for (int i = 0; i < arr.length; i++) s += arr[i]; String t = \"сумма \" + s; if (door == null) System.out.println(t); while (s > 0) { s--; if (s == 2) break; } System.out.println(s); } }"),
+        ("g.cpp", "ab120|6|0|1", "struct A : Script { float speed = 3; int fact(int n) { return n < 2 ? 1 : n * fact(n - 1); } void Start() { string s = \"a\"; s += \"b\"; cout << s << fact(5) << endl; float x = speed * 2; float* p = &x; cout << *p; for (int i = 0; i < 2; ++i) cout << i; } void Update() { if (Input::GetKey(\"w\")) Move(transform->forward * speed); } };"),
+        ("h.rs", "6|6|три", "const SPEED: f32 = 5.0;\nlet mut hp: i32 = 10;\nfn start() {\n    let mut v: Vec<i32> = Vec::new();\n    v.push(1); v.push(2);\n    let sum: i32 = v.iter().map(|x| x * 2).sum();\n    println!(\"{}\", sum);\n    let mut i = 0;\n    while i < 3 { i += 1; }\n    if i == 3 { println!(\"три\") } else { println!(\"нет\") }\n    take(4);\n    println!(\"{}\", hp);\n}\nfn take(n: i32) { hp -= n; if hp <= 0 { return; } }\nfn update() { if Input::GetKey(\"w\") { Move(transform.forward * SPEED); } }\n"),
+        ("i.blood", "имя а; имя б|1: имя б|7|жив", "let hp = 10\nconst NAMES: [str; 2] = [\"а\", \"б\"]\nfn start() {\n    let all: Vec<str> = []\n    for n in NAMES { all.push(\"имя $$n\") }\n    print(all.join(\"; \"))\n    for (i, n) in all.enumerate() { if i == 1 { print(\"$$i: $$n\") } }\n    hurt(3)\n    print(hp)\n    let x = if hp > 5 { \"жив\" } else { \"нет\" }\n    print(x)\n}\nfn hurt(n: i32) { hp -= n }\n"),
+        ("j.ts", "5|5|x", "type Cb = (n: number) => void;\nlet cbs: Cb[] = [];\nlet map: { [key: string]: number } = {};\nfunction on(cb: Cb): void { cbs.push(cb); }\nfunction Start() { on((n: number) => console.log(n)); on(n => { map['a'] = n; }); for (const c of cbs) c(5); console.log(map.a); let t: [number, string] = [1, 'x']; console.log(t[1] as string); }"),
+    ]
+    for (file, expected, text) in all { assert told(file, text) == expected }
+}

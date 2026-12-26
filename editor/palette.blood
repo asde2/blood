@@ -1,0 +1,157 @@
+/// Ctrl+P: one line that finds commands, scenes, objects, scripts and prefabs.
+namespace editor
+
+const PALETTE_LINE: u64 = 991
+const PALETTE_ROWS: u64 = 12
+
+pub struct Palette {
+    pub open: bool = false
+    words: str = ""
+    at: u64 = 0
+}
+
+priv struct Found {
+    title: str
+    kind: str
+    keys: str
+    act: Act
+}
+
+pub fn Editor.open_palette(mut e: Editor) needs { std.sys.Fs } {
+    e.refresh_files()
+    e.scenes = engine.level_files()
+    e.menu = .Closed
+    e.palette = Palette { open: true }
+}
+
+/// Whether every word of `words` is somewhere in `text`.
+priv fn has_words(text: str, words: str) -> bool {
+    let low = engine.recased(text, false)
+    for w in engine.recased(words, false).split(" ") { if !w.is_empty() && !low.contains(w) { return false } }
+    true
+}
+
+/// What the words mean now; the best lines first.
+priv fn Editor.look_up(mut e: Editor) -> Vec<Found> {
+    let words = e.palette.words.clone()
+    let out: Vec<Found> = []
+    let menu = e.menu
+    let known: Vec<str> = []
+    for (m, kind) in [(Menu.File, "Файл"), (.Edit, "Правка"), (.Object, "Объект"), (.Arrange, "Расставить"), (.Add, "Добавить"), (.Look, "Вид"), (.Project, "Проект"), (.Help, "Справка")] {
+        e.menu = m
+        for l in e.menu_lines() {
+            if l.off || l.title.is_empty() || l.title.ends_with("...") || known.contains(l.title) || l.act is .Prefab(_) { continue }
+            if !has_words("$kind ${l.title}", words) { continue }
+            known.push(l.title.clone())
+            out.push(Found { title: l.title.clone(), kind: kind.clone(), keys: l.keys.clone(), act: l.act })
+        }
+    }
+    e.menu = menu
+    if has_words("Играть запустить", words) { out.push(Found { title: "Играть", kind: "", keys: "F5", act: .Play }) }
+    for t in TARGETS {
+        let title = "Собрать: ${t.title()}"
+        if !words.trim().is_empty() && has_words("$title игру телефон", words) { out.push(Found { title, kind: "Сборка", keys: "", act: .PackFor(t) }) }
+    }
+    for i in 0..e.prefabs.len() { if has_words("Добавить заготовка ${e.prefabs[i]}", words) { out.push(Found { title: "Добавить: ${e.prefabs[i]}", kind: "Заготовка", keys: "", act: .Prefab(i) }) } }
+    for i in 0..e.scenes.len() {
+        let title = engine.level_title(e.scenes[i])
+        if has_words("Сцена $title", words) { out.push(Found { title: title.clone(), kind: "Сцена", keys: "", act: .Open(i) }) }
+    }
+    // Lists that can be long wait for the first letter.
+    if words.trim().is_empty() { return out }
+    for i in 0..e.scene.entities.len() {
+        if out.len() > 200 { break }
+        let x = "${e.scene.entities[i].name} ${e.scene.entities[i].tag}"
+        if has_words("Объект $x", words) { out.push(Found { title: e.scene.entities[i].name.clone(), kind: "Объект", keys: "", act: .Take(i) }) }
+    }
+    for i in 0..e.script_files.len() {
+        if has_words("Скрипт ${e.script_files[i]}", words) { out.push(Found { title: e.script_files[i].clone(), kind: "Скрипт", keys: "", act: .Code(i) }) }
+    }
+    // Those that begin with the words come first.
+    let low = engine.recased(words.trim(), false)
+    let first: Vec<Found> = []
+    let rest: Vec<Found> = []
+    for x in move out { if engine.recased(x.title, false).starts_with(low) { first.push(move x) } else { rest.push(move x) } }
+    for x in move rest { first.push(move x) }
+    first
+}
+
+/// The whole window while it is open; answers whether it is.
+pub fn Editor.palette_frame(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, wheel: i32) -> bool needs { std.sys.Fs } {
+    if !e.palette.open { return false }
+    let wide = std.f32.min(620.0, u.width - 40.0)
+    let x = (u.width - wide) * 0.5
+    let y = std.f32.max(e.top() + 20.0, 60.0)
+    let list = e.look_up()
+    let rows = std.num.min(list.len(), PALETTE_ROWS)
+    let high = 48.0 + rows.to_f32() * 26.0 + if rows == 0 { 30.0 } else { 6.0 }
+    if keys.hit(gles.KEY_ESCAPE) || (u.pressed && !u.over(x, y, wide, high)) {
+        e.palette.open = false
+        u.typing = 0
+        u.pressed = false
+        return true
+    }
+    u.rect(0.0, 0.0, u.width, u.height, engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.35 })
+    u.box(x, y, wide, high, 10.0, engine.RAISED, engine.BRIGHT_EDGE)
+    let enter = keys.hit(gles.KEY_ENTER)
+    if e.palette.at > 0 && list.is_empty() { e.palette.at = 0 }
+    if keys.hit(gles.KEY_DOWN) || wheel < 0 { e.palette.at += 1 }
+    if (keys.hit(gles.KEY_UP) || wheel > 0) && e.palette.at > 0 { e.palette.at -= 1 }
+    if !list.is_empty() { e.palette.at = std.num.min(e.palette.at, list.len() - 1) }
+    u.typing = PALETTE_LINE
+    let now = u.long_field(PALETTE_LINE, x + 12.0, y + 12.0, wide - 24.0, e.palette.words)
+    if now.is_empty() { u.text(x + 24.0, y + 14.0, "Что сделать или найти?", engine.DIM) }
+    let fresh = now != e.palette.words
+    if fresh {
+        e.palette.words = now
+        e.palette.at = 0
+    }
+    if rows == 0 { u.text(x + 20.0, y + 46.0, "Ничего не нашлось", engine.DIM) }
+    let first = if e.palette.at >= rows && rows > 0 { e.palette.at + 1 - rows } else { 0 }
+    let act: Option<Act> = .None
+    for n in 0..rows {
+        let i = first + n
+        let ry = y + 46.0 + n.to_f32() * 26.0
+        let hot = u.over(x + 6.0, ry, wide - 12.0, 26.0)
+        if i == e.palette.at || hot { u.box(x + 6.0, ry, wide - 12.0, 26.0, 5.0, if i == e.palette.at { engine.ACCENT } else { engine.HOVER }, if i == e.palette.at { engine.ACCENT } else { engine.HOVER }) }
+        u.text(x + 18.0, ry + 3.0, short_name(list[i].title, 44), engine.TEXT)
+        let right = if list[i].keys.is_empty() { list[i].kind.clone() } else { "${list[i].kind}   ${list[i].keys}" }
+        u.text(x + wide - 18.0 - engine.text_width(right), ry + 3.0, right, engine.DIM)
+        if hot && u.pressed { act = .Some(list[i].act) }
+    }
+    if enter && e.palette.at < list.len() && !fresh { act = .Some(list[e.palette.at].act) }
+    u.typing = PALETTE_LINE
+    if act is .Some(a) {
+        e.palette.open = false
+        u.typing = 0
+        u.pressed = false
+        u.active = 1
+        e.run(a)
+    }
+    true
+}
+
+test "the line finds commands, scenes and objects" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new(engine.Scene.sample())
+        e.palette = Palette { open: true, words: "кам" }
+        let l = e.look_up()
+        let add = false
+        let thing = false
+        for x in l {
+            if x.kind == "Добавить" && x.title == "Камера" { add = true }
+            if x.kind == "Объект" && x.title == "Камера" { thing = true }
+        }
+        assert add && thing
+        e.palette.words = "сохр"
+        assert e.look_up()[0].title == "Сохранить" && e.look_up()[0].act == .Save
+        e.palette.words = "щщщ"
+        assert e.look_up().is_empty()
+        // Those that cannot be used now are left out.
+        e.palette.words = "сгруппировать"
+        assert e.look_up().is_empty()
+        e.selected = .Some(1)
+        assert e.look_up()[0].act == .Group
+        assert e.menu is .Closed
+    }
+}

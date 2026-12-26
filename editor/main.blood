@@ -1,0 +1,612 @@
+/// The scene editor. Works on the files in `levels/` of the current folder.
+namespace editor
+
+priv fn start_editor() -> Editor needs { std.sys.Fs } {
+    engine.bring_old_scene()
+    let e = Editor.new(engine.Scene.sample())
+    e.refresh_files()
+    bring_effects()
+    e.load_effects()
+    e.project = engine.load_project()
+    let files = engine.level_files()
+    let first = e.project.first(files) ?? ""
+    if first.is_empty() {
+        e.file = engine.new_level_file()
+        e.title = engine.level_title(e.file)
+        e.dirty = true
+    } else if !e.open(first) {
+        // Leave the damaged file alone and work on a new one.
+        e.file = engine.new_level_file()
+        e.title = engine.level_title(e.file)
+        e.dirty = true
+    }
+    e
+}
+
+/// All files dropped on the window since the last frame.
+priv fn take_drops(w: gles.Window) -> Vec<str> needs { gles.Win } {
+    let out: Vec<str> = []
+    while true {
+        let path = w.take_file()
+        if path.is_empty() { break }
+        out.push(path)
+    }
+    out
+}
+
+/// The place in the scene a ray meets first.
+pub fn Editor.point_under(e: Editor, ray: engine.Ray) -> engine.Vec3 {
+    if e.camera.flat > 0.0 { return engine.vec3(ray.origin.x, ray.origin.y, 0.0) }
+    let w = engine.World.new(e.scene)
+    let best: f32 = 200.0
+    let found = false
+    for k in 0..w.colliders.len() {
+        if !w.colliders[k].solid || e.scene.entities[k].shape.is_device() { continue }
+        if w.colliders[k].meets(ray.origin, ray.dir) is .Some(t) {
+            if t < best {
+                best = t
+                found = true
+            }
+        }
+    }
+    if !found {
+        let ground = ray.plane(engine.vec3(0.0, 0.0, 0.0), engine.vec3(0.0, 1.0, 0.0))
+        if ground is .Some(hit) { if hit.sub(ray.origin).length() < 60.0 { return hit.add(engine.vec3(0.0, 0.5, 0.0)) } }
+        return ray.at(8.0)
+    }
+    ray.at(best).add(engine.vec3(0.0, 0.5, 0.0))
+}
+
+/// One frame of trying the level; answers whether to go back to editing.
+priv fn Editor.play_frame(mut e: Editor, assets: engine.Assets, mut ui: engine.Ui, window: gles.Window, keys: engine.Keys, mouse: [bool; 4], dt: f32) -> bool needs { gles.Win, net.Wire, std.sys.Fs } {
+    let controls = engine.read_controls(window, keys, e.game[0].options.sensitivity, dt)
+    e.watch_running(dt)
+    if keys.hit(gles.KEY_F6) { e.paused = !e.paused }
+    e.one = keys.hit(gles.KEY_F7)
+    if e.one { e.paused = true }
+    if e.paused && !e.one {
+        gles.buzz_pad(0.0)
+        e.game[0].exchange(e.library, engine.Input.none(), e.project, dt)
+        e.game[0].send_news(e.library, dt)
+        e.game[0].view_texts(mut ui)
+        e.game[0].script_labels(assets, mut ui)
+        e.game[0].console(mut ui)
+        e.look_inside(mut ui)
+        ui.text(16.0, ui.height - 28.0, "Пауза. F6: дальше, F7: один кадр, Esc: назад в редактор", engine.TEXT)
+        return keys.hit(gles.KEY_ESCAPE) || keys.hit(gles.KEY_F5)
+    }
+    // A single frame is as long as at 60 FPS.
+    let dt = if e.one { 0.01667 } else { dt }
+    let input = engine.read_input(keys, controls, mouse)
+    input.point(ui)
+    e.game[0].exchange(e.library, input, e.project, dt)
+    e.game[0].pad_menu(mut input, keys, dt)
+    if keys.hit(gles.KEY_F4) { e.show_hits = !e.show_hits }
+    if e.show_hits { e.game[0].show_boxes = true } else if keys.hit(gles.KEY_F4) { e.game[0].show_boxes = false }
+    e.game[0].share_keys(keys, input, controls, e.game[0].options.sensitivity, dt)
+    e.game[0].update(controls, dt)
+    let before = e.game[0].options
+    e.game[0].think(e.library, input, dt)
+    e.game[0].send_news(e.library, dt)
+    if e.game[0].options != before {
+        e.quality_changed = true
+        let now = e.game[0].options
+        if now.width != before.width || now.height != before.height || now.fullscreen != before.fullscreen { e.game[0].write_log("Окно меняется только в готовой игре, не в редакторе", false) }
+    }
+    if e.game[0].saved_changed {
+        engine.store_saved(e.game[0].saved)
+        e.game[0].saved_changed = false
+    }
+    let wish = e.game[0].next_scene.clone()
+    if wish is .Some(name) {
+        e.game[0].next_scene = .None
+        e.play_scene(name)
+    }
+    e.game[0].view_texts(mut ui)
+    e.game[0].script_labels(assets, mut ui)
+    e.game[0].console(mut ui)
+    gles.buzz_pad(if e.game[0].buzz_left > 0.0 { e.game[0].buzz } else { 0.0 })
+    ui.text(16.0, ui.height - 28.0, if e.game[0].wants_escape { "F5: назад в редактор, F6: пауза" } else { "Esc: назад в редактор, F6: пауза" }, engine.TEXT)
+    e.game[0].quit || (keys.hit(gles.KEY_ESCAPE) && !e.game[0].wants_escape) || keys.hit(gles.KEY_F5)
+}
+
+/// While the level stands still: the object under the mouse and the variables of its script.
+priv fn Editor.look_inside(e: Editor, mut u: engine.Ui) {
+    let .Some(i) = e.game[0].under(u.mouse_x, u.mouse_y, u.width, u.height) else {
+        u.text(16.0, 12.0, "Наведи мышь на объект, чтобы увидеть его переменные", engine.DIM)
+        return
+    }
+    let p = e.game[0].world.colliders[i].position
+    let place = "${std.text.fmt_f32_fixed(p.x, 2)}, ${std.text.fmt_f32_fixed(p.y, 2)}, ${std.text.fmt_f32_fixed(p.z, 2)}"
+    let lines: Vec<(str, str)> = [("место", place)]
+    if !e.game[0].scene.entities[i].script.is_empty() { lines.push(("скрипт", e.game[0].scene.entities[i].script.clone())) }
+    for v in e.game[0].variables(i) { if lines.len() < 26 { lines.push(v.clone()) } }
+    let high = lines.len().to_f32() * 22.0 + 40.0
+    let x = std.f32.min(u.mouse_x + 18.0, u.width - 330.0)
+    let y = std.f32.max(std.f32.min(u.mouse_y + 10.0, u.height - high - 40.0), 4.0)
+    u.box(x, y, 320.0, high, 8.0, engine.PANEL, engine.BRIGHT_EDGE)
+    u.text(x + 12.0, y + 6.0, short_name(e.game[0].scene.entities[i].name, 34), engine.TEXT)
+    for k in 0..lines.len() {
+        let row = y + 32.0 + k.to_f32() * 22.0
+        u.text(x + 12.0, row, short_name(lines[k].0, 16), engine.DIM)
+        u.text(x + 146.0, row, short_name(lines[k].1, 20), engine.TEXT)
+    }
+}
+
+/// What stays the same in both windows.
+priv struct Tools {
+    window: gles.Window
+    context: gles.Context
+    renderer: engine.Renderer
+    meter: engine.Meter
+    clock: f32 = 0.0
+    ui: engine.Ui
+    keys: engine.Keys
+}
+
+/// Shows the projects until one is opened; `None` when the window is closed.
+priv fn hub_window(mut t: Tools) -> Option<str> needs { gles.Win, gles.Egl, gles.Gles, gles.Shim, std.sys.Clock, std.sys.Fs } {
+    let h = Hub.new()
+    t.ui.typing = 0
+    let last = std.sys.Clock.now()
+    t.window.set_title("Blood engine")
+    t.window.capture_mouse(false)
+    let empty = engine.Scene.new().mood()
+    let assets = engine.Assets.create()
+    defer assets.destroy()
+    let screen = t.window.refresh_rate()
+    let _ = t.context.set_vsync(t.meter.plan(60, true, screen))
+    while t.window.poll() {
+        let now = std.sys.Clock.now()
+        let dt = std.f32.min((now - last).to_f32() / 1_000_000_000.0, 0.05)
+        last = now
+        t.keys.update(t.window, false)
+        t.ui.begin(t.window)
+        t.ui.areas.clear()
+        h.frame(mut t.ui, t.window.take_wheel(), dt)
+        let camera = engine.Camera { position: engine.vec3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0 }
+        t.renderer.render(engine.Shot { camera, width: t.window.width(), height: t.window.height(), time: 0.0 }, empty, [], assets)
+        t.ui.finish()
+        let _ = t.context.swap_buffers()
+        if t.window.minimized() { gles.rest(100_000) }
+        t.meter.pace()
+        if h.show is .Some(path) {
+            if !gles.open_folder(path) { h.message = "Windows не смог это открыть" }
+            h.show = .None
+        }
+        let wish = h.open.clone()
+        if wish is .Some(name) {
+            h.open = .None
+            touch_project(name)
+            if gles.enter_folder(project_path(name)) {
+                return .Some(name)
+            }
+            h.message = "Папка проекта не открывается"
+        }
+    }
+    .None
+}
+
+/// What a scene that is being edited looks like.
+priv fn put_scene(s: engine.Scene, clock: f32, mut assets: engine.Assets, mut items: Vec<engine.Item>) {
+    for i in 0..s.entities.len() {
+        if s.entities[i].shape.is_device() || !s.shown(i) || s.unseen(i) { continue }
+        let moves = engine.Moves { clip: s.entities[i].clip.clone(), time: clock }
+        assets.put(s.entities[i], s.entities[i].model(), clock, moves, mut items)
+    }
+}
+
+/// What the inspector shows about shaders.
+priv fn looks_of(r: engine.Renderer) -> Vec<Look> {
+    let out: Vec<Look> = []
+    for c in r.customs {
+        let error = ""
+        if c.error is .Some(bad) {
+            let line = bad.line
+            let text = bad.text.clone()
+            error = if line == 0 { text } else { "Строка $line: $text" }
+        }
+        let knobs: Vec<engine.Knob> = []
+        for k in c.text.knobs { knobs.push(engine.Knob { name: k.name.clone(), kind: k.kind, start: k.start.clone() }) }
+        out.push(Look { name: c.name.clone(), knobs, error })
+    }
+    out
+}
+
+/// Works on the project in the current folder; answers whether to go back to the list.
+priv fn project_window(mut t: Tools, name: str) -> bool needs {
+    gles.Win, gles.Egl, gles.Gles, gles.Shim, sound.Mixer, sound.Decoder, net.Wire, rack.Plugins, rack.Keyboards, std.sys.Clock, std.sys.Fs, std.sys.Random
+} {
+    t.ui.typing = 0
+    let assets = engine.Assets.create()
+    let audio = engine.Audio.create()
+    let clouds = engine.Clouds.new()
+    let ribbons = engine.Ribbons.new()
+    let e = start_editor()
+    t.ui.book.reload()
+    for f in ["segoeui.ttf", "msyh.ttc", "malgun.ttf", "YuGothM.ttc", "msgothic.ttc", "simsun.ttc"] { t.ui.book.more.push("C:/Windows/Fonts/$f") }
+    e.own_language = gles.user_language()
+    e.sound_names = audio.names()
+    e.prefs = load_prefs(ENGINE_DIR)
+    e.programs = find_programs()
+    // Zed gets its settings when it is here.
+    let zed = !e.prefs.code.is_empty() && likes_folders(e.prefs.code)
+    for x in e.programs { if x.title == "Zed" { zed = true } }
+    e.studio.rack.home = gles.full_path("$ENGINE_DIR/plugins").replace("\\", "/")
+    if zed { let _ = connect_zed(gles.full_path("$ENGINE_DIR/blood-lsp.exe")) }
+    let mouse_x = t.window.mouse_x()
+    let mouse_y = t.window.mouse_y()
+    let last = std.sys.Clock.now()
+    let shown_dirty = false
+    t.window.set_title(name)
+    let back_to_list = false
+    let was_looking = false
+    let was_mouse: [bool; 4] = [false; 4]
+    let screen_age: f32 = 100.0
+    let vsync = false
+    let _ = t.context.set_vsync(false)
+    let was_playing = false
+    let was_front = true
+    let nothing = engine.World.new(engine.Scene.new())
+    rack.Plugins.home(1)
+    while !back_to_list && t.window.poll() {
+        // Windows of plugins have done something while messages were read.
+        rack.Plugins.tick()
+        let now = std.sys.Clock.now()
+        let real = (now - last).to_f32() / 1_000_000_000.0
+        let dt = std.f32.min(t.meter.even(real), 0.05)
+        screen_age += real
+        let playing = !e.game.is_empty()
+        if playing != was_playing { e.quality_changed = true }
+        let options = if playing { e.game[0].options } else { e.project.options() }
+        if screen_age > 1.0 || e.quality_changed {
+            screen_age = 0.0
+            was_playing = playing
+            let screen = t.window.refresh_rate()
+            // Editing needs no more than the monitor shows, or half of a very fast one.
+            let target = if playing { options.fps } else if !t.window.focused() { 30 } else if screen > 170 { screen / 2 } else if screen > 0 { screen } else { 120 }
+            let wait = t.meter.plan(target, if playing { options.vsync } else { true }, screen)
+            if wait != vsync {
+                vsync = wait
+                let _ = t.context.set_vsync(wait)
+            }
+        }
+        last = now
+        e.seed = now
+        t.meter.begin()
+        t.keys.update(t.window, !e.game.is_empty())
+        if t.keys.hit(gles.KEY_F3) { e.show_fps = !e.show_fps }
+        if e.quality_changed {
+            e.quality_changed = false
+            t.renderer.set_quality(options.quality)
+            audio.set_volumes(options.effects, options.music)
+        }
+        t.ui.begin(t.window)
+        t.ui.areas.clear()
+        let wheel = t.ui.turn_list(t.window.take_wheel(), t.keys.hit(gles.KEY_UP), t.keys.hit(gles.KEY_DOWN))
+        t.keys.wheel = wheel
+        let x = t.window.mouse_x()
+        let y = t.window.mouse_y()
+        let mouse: [bool; 4] = [t.ui.down, t.window.mouse_down(.Right), was_mouse[0], was_mouse[1]]
+        was_mouse = mouse
+        let items: Vec<engine.Item> = []
+        let drawn = false
+        let camera = e.camera
+        let steers = false
+        if !e.game.is_empty() { steers = e.game[0].captures() && !e.paused }
+        t.window.capture_mouse(steers)
+        let mood = e.scene.still_mood()
+        if !e.game.is_empty() {
+            e.game[0].know_font(mut t.ui)
+            let back = e.play_frame(assets, mut t.ui, t.window, t.keys, mouse, dt)
+            assets.prepare(e.game[0].scene)
+            assets.want(e.game[0].dust)
+            assets.want_named(e.game[0].handy.pictures)
+            t.renderer.prepare(e.game[0].scene, true, dt)
+            assets.clear_shaders = t.renderer.clear_names()
+            audio.hear(mut e.game[0])
+            e.game[0].draw(mut t.renderer, mut assets, mut clouds, mut ribbons, t.window.width(), t.window.height())
+            if e.game[0].has_saves_to_tend() { e.game[0].tend_saves(e.library, engine.small_shot(t.window.width(), t.window.height())) }
+            if e.game[0].saves.load.clone() is .Some(slot) {
+                e.game[0].saves.load = .None
+                if engine.read_save(slot) is .Some(kept) {
+                    audio.quiet()
+                    e.play_scene(kept.scene.clone())
+                    if e.game[0].name == kept.scene { e.game[0].restore(e.library, kept) }
+                } else { e.game[0].write_log("Сохранение $slot не читается", true) }
+            }
+            if !e.game[0].handy.link.is_empty() {
+                let _ = gles.open_link(e.game[0].handy.link)
+                e.game[0].handy.link = ""
+            }
+            drawn = true
+            was_looking = false
+            if back {
+                net.close()
+                e.game = []
+                e.texts = []
+                gles.buzz_pad(0.0)
+                audio.hush()
+                t.ui.voice = ""
+            }
+        } else {
+            e.right_pressed = mouse[1] && !mouse[3]
+            e.right_down = mouse[1]
+            let looking = mouse[1] && e.panel is .Closed && (was_looking || e.in_view(t.ui))
+            // The way to the point where the button went down is not a turn.
+            if looking && e.camera.flat > 0.0 {
+                let unit = e.camera.flat / std.num.max(t.window.height(), 1).to_f32()
+                if was_looking {
+                    e.camera.position.x -= (x - mouse_x).to_f32() * unit
+                    e.camera.position.y += (y - mouse_y).to_f32() * unit
+                }
+            } else if looking {
+                if was_looking { e.camera.turn((x - mouse_x).to_f32() * 0.004, (mouse_y - y).to_f32() * 0.004) }
+                e.camera.fly(t.window, dt)
+            }
+            was_looking = looking
+            e.looks = looks_of(t.renderer)
+            e.frame(mut t.ui, t.keys, assets, looking, wheel, dt)
+            let files = take_drops(t.window)
+            if e.browser.asks_files {
+                e.browser.asks_files = false
+                files = gles.choose_files()
+            }
+            // Pictures chosen for the ground of the land.
+            let for_land = e.land_pad.asks_picture && e.on_land()
+            e.land_pad.asks_picture = false
+            if for_land && !files.is_empty() {
+                let land = e.selected
+                e.take_files(files, land, .Some(engine.vec3(0.0, 0.0, 0.0)))
+                files = []
+            }
+            if !files.is_empty() && e.panel is .Closed {
+                let ray = e.camera.ray(t.ui.mouse_x, t.ui.mouse_y, t.window.width(), t.window.height())
+                let over = t.ui.mouse_x > e.left() && t.ui.mouse_x < t.ui.width - e.right() && t.ui.mouse_y > e.top() && t.ui.mouse_y < e.bottom(t.ui)
+                e.take_files(files, if over { e.scene.pick(assets, ray) } else { .None }, if over { .Some(e.point_under(ray)) } else { .None })
+                e.sound_names = audio.look_again()
+            } else if !files.is_empty() {
+                e.take_files(files, .None, .None)
+                e.sound_names = audio.look_again()
+            }
+            e.studio_work(mut audio)
+            e.rack_work(mut audio, dt)
+            e.git_work()
+            if !e.browser.play.is_empty() {
+                let _ = audio.try_out(e.browser.play)
+                e.browser.play = ""
+            }
+            if e.browser.sounds_changed {
+                e.browser.sounds_changed = false
+                audio.reload()
+                e.sound_names = audio.names()
+            }
+            // Back from another program: what was changed there is read again.
+            let front = t.window.focused()
+            if front && !was_front && e.browser.open { e.browser.reload = true }
+            was_front = front
+            if e.browser.reload {
+                e.browser.reload = false
+                assets.reload()
+                e.thumbs.look_again()
+                e.refresh_files()
+                e.sound_names = audio.look_again()
+            }
+            if e.browser.stale {
+                e.browser.stale = false
+                e.thumbs.look_again()
+            }
+            if e.browser.open || e.panel is .Materials | .Studio | .Screens | .Talks {
+                assets.want_named(e.thumbs.pictures)
+                e.thumbs.pictures = []
+                e.thumbs.listen()
+                e.thumbs.work(mut t.renderer, mut assets, e.lab.all)
+            }
+            assets.prepare(e.scene)
+            assets.want(e.dust)
+            if e.on_land() && is_model(e.land_pad.what) { assets.want_model(e.land_pad.what) }
+            t.renderer.prepare(e.scene, true, dt)
+            assets.clear_shaders = t.renderer.clear_names()
+            e.apply_fit(assets)
+            e.apply_figures(assets)
+            back_to_list = e.leave
+            if e.asks_program {
+                e.asks_program = false
+                let path = gles.choose_program()
+                if !path.is_empty() {
+                    e.prefs.code = path
+                    e.prefs.save(ENGINE_DIR)
+                }
+            }
+            e.build_now()
+            if e.packed {
+                e.packed = false
+                if engine.load_icon(e.project.icon) is .Some(pixels) {
+                    let dir = engine.PACKED_DIR
+                    let exe = e.project.exe_name()
+                    if !gles.set_exe_icon("$dir/$exe", pixels) { e.say("Игра собрана, но иконка не записалась") }
+                }
+            }
+            if e.wants is .Some(w) {
+                if likes_folders(e.prefs.code) { let _ = connect_zed(gles.full_path("$ENGINE_DIR/blood-lsp.exe")) }
+                let done = if w.folder { gles.open_folder(w.path) } else if e.prefs.code.is_empty() { gles.edit_file(w.path) } else { gles.open_with(e.prefs.code, w.path, if likes_folders(e.prefs.code) { "." } else { "" }) }
+                if !done { e.say("Windows не смог это открыть") }
+                e.wants = .None
+            }
+            if e.second_game {
+                e.second_game = false
+                if !gles.open_with(gles.full_path("$ENGINE_DIR/game.exe"), engine.PROJECT_FILE, "") { e.say("Не нашёлся game.exe рядом с редактором") }
+            }
+            if !assets.problems.is_empty() {
+                e.say(assets.problems[0].clone())
+                assets.problems.clear()
+            }
+            if !audio.problems.is_empty() {
+                e.say(audio.problems[0].clone())
+                audio.problems.clear()
+            }
+            if e.reel_on() && looking && e.reel.through {
+                // Whoever flies away goes on from where the camera of the cutscene was.
+                if e.film_eye() is .Some(c) { e.camera = c }
+                e.reel.through = false
+                e.reel.playing = false
+            }
+            camera = e.camera
+            if e.reel_on() && (e.reel.through || e.reel.playing) { camera = e.film_eye() ?? camera }
+            e.clock += dt
+            items = []
+            if e.preview.is_empty() { put_scene(e.scene, e.clock, mut assets, mut items) } else { put_scene(e.preview[0], e.clock, mut assets, mut items) }
+            e.dust.live(e.scene, nothing, dt)
+            clouds.show(e.dust, assets, camera, mut items)
+            mood = e.scene.still_mood()
+            if !e.preview.is_empty() { mood = e.preview[0].still_mood() }
+            e.dust.lights(mut mood.lights)
+            if e.prefs.layout.grid { items.push(engine.grid_item(assets, e.camera)) }
+            // An open window hides the scene, so it is not drawn.
+            if !(e.panel is .Closed) { items = [] }
+            if e.panel is .Materials {
+                assets.prepare_one(e.lab.study.entities[0])
+                for m in e.lab.graph.nodes { for v in m.values { if engine.is_picture(v) { assets.want_named([v.clone()]) } } }
+                if e.lab.hurry {
+                    e.lab.hurry = false
+                    t.renderer.hurry()
+                }
+                t.renderer.prepare(e.lab.study, true, dt)
+                assets.clear_shaders = t.renderer.clear_names()
+                if !e.lab.name.is_empty() { put_scene(e.lab.study, e.clock, mut assets, mut items) }
+                camera = e.lab.camera()
+                mood = e.lab.study.still_mood()
+            }
+        }
+        mouse_x = x
+        mouse_y = y
+
+        let time = if e.game.is_empty() { e.clock } else { e.game[0].time }
+        let shot = engine.Shot { camera, width: t.window.width(), height: t.window.height(), time }
+        if !drawn && e.panel is .Materials {
+            // Only the part of the window that the panels leave free.
+            let k = t.ui.zoom
+            let v = e.lab.view
+            shot = engine.Shot { camera, width: std.num.max((v[2] * k).to_i32(), 16), height: std.num.max((v[3] * k).to_i32(), 16), time, left: (v[0] * k).to_i32(), low: t.window.height() - ((v[1] + v[3]) * k).to_i32(), slot: 6, several: true }
+        }
+        let film = !drawn && e.panel is .Closed && e.reel_on() && (e.reel.through || e.reel.playing)
+        if film {
+            // The same part of the picture that the player will see.
+            let k = t.ui.zoom
+            let (x0, y0) = (e.left(), e.top())
+            let (w0, h0) = (t.ui.width - e.left() - e.right(), e.bottom(t.ui) - e.top())
+            shot = engine.Shot { camera, width: std.num.max((w0 * k).to_i32(), 16), height: std.num.max((h0 * k).to_i32(), 16), time, left: (x0 * k).to_i32(), low: t.window.height() - ((y0 + h0) * k).to_i32(), slot: 6, several: true }
+        }
+        if !drawn { t.renderer.render(shot, mood, items, assets) }
+        if film || e.panel is .Materials { gles.viewport(0, 0, t.window.width(), t.window.height()) }
+        if e.show_fps {
+            let edits = e.game.is_empty() && e.panel is .Closed
+            t.meter.show(mut t.ui, t.renderer.stats, t.renderer.picture_note(), if edits { t.ui.width - e.right() } else { t.ui.width }, if edits { e.top() } else { 0.0 })
+        }
+        t.ui.draw_list()
+        t.ui.finish()
+        t.ui.book.fetch()
+        let shot = t.keys.hit(gles.KEY_F12)
+        if !e.game.is_empty() {
+            shot = shot || e.game[0].handy.wants_shot
+            e.game[0].handy.wants_shot = false
+        }
+        if shot {
+            let done = engine.save_shot(engine.level_title(e.file), t.window.width(), t.window.height())
+            let text = if done is .Some(path) { "Снимок в папке проекта: $path" } else { "Снимок не записался" }
+            if e.game.is_empty() { e.say(text) } else { e.game[0].toast(text, 2.5) }
+        }
+        t.meter.end()
+        let _ = t.context.swap_buffers()
+        if t.window.minimized() { gles.rest(150_000) }
+        t.meter.pace()
+        if e.dirty != shown_dirty {
+            shown_dirty = e.dirty
+            t.window.set_title(if e.dirty { "$name — есть несохранённые изменения" } else { name })
+        }
+    }
+    e.autosave()
+    e.prefs.save(ENGINE_DIR)
+    e.thumbs.destroy()
+    clouds.destroy()
+    ribbons.destroy()
+    assets.destroy()
+    audio.destroy()
+    e.close_plugins()
+    back_to_list
+}
+
+priv fn run() needs {
+    gles.Win, gles.Egl, gles.Gles, gles.Shim, sound.Mixer, sound.Decoder, net.Wire, rack.Plugins, rack.Keyboards, std.sys.Clock, std.sys.Fs, std.sys.Random
+} fails { gles.WindowError, gles.ContextError, gles.ProgramError } {
+    gles.drop_console()
+    let window = gles.Window.open("Blood engine", 1360, 820)?
+    defer window.destroy()
+    window.accept_files()
+    let options = gles.ContextOptions.default()
+    options.backend = load_prefs(".").api.backend()
+    for name in ["nvngx_dlss.dll", "amd_fidelityfx_upscaler_dx12.dll"] { join_parts(name) }
+    let context = gles.Context.create(window, options)?
+    defer context.destroy()
+    let renderer = engine.Renderer.create()?
+    let ui = engine.Ui.create()?
+    let t = Tools { window, context, renderer, meter: engine.Meter.create(), ui, keys: engine.Keys.new() }
+    while hub_window(mut t) is .Some(name) {
+        if !project_window(mut t, name) { break }
+        if !gles.enter_folder(ENGINE_DIR) { break }
+    }
+    t.ui.destroy()
+    t.renderer.destroy()
+}
+
+priv fn report(reason: str) -> u8 needs { gles.Win } {
+    gles.complain("Blood engine", reason)
+    1
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    provide { gles.Win, gles.Egl, gles.Gles, gles.Shim, sound.Mixer, sound.Decoder, net.Wire, rack.Plugins, rack.Keyboards } {
+        try {
+            run()?
+            0
+        } catch {
+            gles.WindowError.CreateFailed => report("Не удалось открыть окно")
+            gles.ProgramError { log } => report("Видеокарта не приняла шейдер: $log")
+            gles.ContextError.NoDisplay
+                | gles.ContextError.ConfigNotFound
+                | gles.ContextError.Initialize(_)
+                | gles.ContextError.BindApi(_)
+                | gles.ContextError.WindowSurface(_)
+                | gles.ContextError.ContextCreation(_)
+                | gles.ContextError.MakeCurrent(_) => report("Не удалось запустить графику. Обнови драйвер видеокарты")
+        }
+    }
+}
+
+/// Large files come in parts: `name.1`, `name.2` and so on. Makes one file of them.
+pub fn join_parts(name: str) needs { std.sys.Fs } {
+    try {
+        if !std.sys.Fs.exists("$name.1")? { return }
+        let all: Vec<u8> = []
+        let n: u64 = 1
+        while std.sys.Fs.exists("$name.$n")? {
+            let part = std.sys.Fs.read("$name.$n")?
+            for b in part { all.push(b) }
+            n += 1
+        }
+        std.sys.Fs.write_atomic(name, all)?
+        for k in 1..n { std.sys.Fs.remove("$name.$k")? }
+    } catch { std.sys.IoError { .. } => {} }
+}
+
+test "a file in parts becomes one" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("big.dll.1", "one ")?
+        std.sys.write_text("big.dll.2", "two")?
+        join_parts("big.dll")
+        assert std.sys.Fs.read_text("big.dll")? == "one two"
+        assert !std.sys.Fs.exists("big.dll.1")? && !std.sys.Fs.exists("big.dll.2")?
+        join_parts("big.dll")
+        assert std.sys.Fs.read_text("big.dll")? == "one two"
+    }
+}

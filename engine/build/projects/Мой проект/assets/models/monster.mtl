@@ -1,0 +1,8 @@
+newmtl body
+Kd 0.62 0.24 0.62
+newmtl eye
+Kd 1.00 1.00 1.00
+newmtl pupil
+Kd 0.08 0.05 0.10
+newmtl horn
+Kd 0.95 0.88 0.70

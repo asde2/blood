@@ -1,0 +1,36 @@
+/// Undo and redo by keeping whole scenes.
+namespace editor
+
+const HISTORY_LIMIT: u64 = 200
+
+pub struct History {
+    priv past: Vec<engine.Scene>
+    priv future: Vec<engine.Scene>
+}
+
+pub fn History.new() -> History { History { past: [], future: [] } }
+
+pub fn History.can_undo(h: History) -> bool { !h.past.is_empty() }
+
+pub fn History.can_redo(h: History) -> bool { !h.future.is_empty() }
+
+/// Remembers how the scene was before a change; answers whether there was one.
+pub fn History.record(mut h: History, move before: engine.Scene, now: engine.Scene) -> bool {
+    if before == now { return false }
+    if h.past.len() >= HISTORY_LIMIT { let _ = try h.past.remove(0) }
+    h.past.push(move before)
+    h.future.clear()
+    true
+}
+
+pub fn History.undo(mut h: History, mut scene: engine.Scene) -> bool {
+    let old = h.past.pop() catch { NotFound { .. } => return false }
+    h.future.push(std.mem.replace(mut scene, move old))
+    true
+}
+
+pub fn History.redo(mut h: History, mut scene: engine.Scene) -> bool {
+    let next = h.future.pop() catch { NotFound { .. } => return false }
+    h.past.push(std.mem.replace(mut scene, move next))
+    true
+}

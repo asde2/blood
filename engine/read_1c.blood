@@ -1,0 +1,923 @@
+/// 1C: its words, Russian or English, are turned into those of JavaScript. Commands end with `;`, lines mean nothing.
+namespace engine
+
+/// Words of the language: Russian, English, and the sign they become. No name can begin with `#`.
+const C1_WORDS: [(str, str, str); 38] = [
+    ("процедура", "procedure", "#sub"), ("конецпроцедуры", "endprocedure", "#endsub"), ("функция", "function", "#fun"), ("конецфункции", "endfunction", "#endfun"),
+    ("перем", "var", "#var"), ("экспорт", "export", "#export"), ("знач", "val", "#val"), ("если", "if", "#if"), ("тогда", "then", "#then"), ("иначеесли", "elsif", "#elsif"),
+    ("иначе", "else", "#else"), ("конецесли", "endif", "#endif"), ("для", "for", "#for"), ("каждого", "each", "#each"), ("из", "in", "#in"), ("по", "to", "#to"),
+    ("цикл", "do", "#do"), ("конеццикла", "enddo", "#enddo"), ("пока", "while", "#while"), ("попытка", "try", "#try"), ("исключение", "except", "#except"), ("конецпопытки", "endtry", "#endtry"),
+    ("возврат", "return", "#return"), ("прервать", "break", "#break"), ("продолжить", "continue", "#continue"), ("вызватьисключение", "raise", "#raise"), ("новый", "new", "#new"),
+    ("и", "and", "#and"), ("или", "or", "#or"), ("не", "not", "#not"), ("истина", "true", "#true"), ("ложь", "false", "#false"), ("неопределено", "undefined", "#null"), ("null", "null", "#null"),
+    ("перейти", "goto", "#goto"), ("выполнить", "execute", "#execute"), ("асинх", "async", "#async"), ("ждать", "await", "#await"),
+]
+
+/// Events of the engine by their Russian names.
+const C1_EVENTS: [(str, str); 24] = [
+    ("приначале", "Start"), ("призапуске", "Start"), ("припробуждении", "Awake"), ("приобновлении", "Update"), ("каждыйкадр", "Update"), ("прифизике", "FixedUpdate"), ("послеобновления", "LateUpdate"),
+    ("прикасании", "OnTriggerEnter"), ("покакасается", "OnTriggerStay"), ("послекасания", "OnTriggerExit"), ("пристолкновении", "OnCollisionEnter"), ("послестолкновения", "OnCollisionExit"),
+    ("принажатиимыши", "OnMouseDown"), ("припоявлении", "OnSpawn"), ("приудалении", "OnDestroy"), ("присохранении", "OnSave"), ("призагрузке", "OnLoad"),
+    ("принажатиикнопки", "OnMenuClick"), ("прикомандесервера", "OnCommand"), ("приподключении", "OnConnected"), ("присообщении", "OnMessage"),
+    ("привходеигрока", "OnPlayerJoined"), ("привыходеигрока", "OnPlayerLeft"), ("приготовностиигрока", "OnPlayerReady"),
+]
+
+/// Things of the engine by their Russian names.
+const C1_THINGS: [(str, str); 23] = [
+    ("этотобъект", "gameObject"), ("преобразование", "transform"), ("тело", "rigidbody"), ("вектор", "Vector3"), ("вектор3", "Vector3"), ("вектор2", "Vector2"), ("цвет", "Color"),
+    ("ввод", "Input"), ("время", "Time"), ("звук", "Sound"), ("сцена", "SceneManager"), ("объекты", "GameObject"), ("случайно", "Random"), ("экран", "UI"), ("события", "Events"),
+    ("игра", "Game"), ("сохранения", "Save"), ("настройки", "Settings"), ("меню", "Menu"), ("создать", "Instantiate"), ("уничтожить", "Destroy"), ("сеть", "Network"), ("диалог", "Dialog"),
+]
+
+/// What stands after the dot of one thing.
+const C1_OWNED: [(str, str, str); 36] = [
+    ("Input", "клавиша", "GetKey"), ("Input", "клавишанажата", "GetKeyDown"), ("Input", "клавишаотпущена", "GetKeyUp"), ("Input", "ось", "GetAxis"), ("Input", "мышь", "GetMouseButton"),
+    ("Input", "мышьнажата", "GetMouseButtonDown"), ("Input", "мышьотпущена", "GetMouseButtonUp"), ("Time", "шагкадра", "deltaTime"), ("Time", "секунды", "time"), ("Time", "ход", "timeScale"),
+    ("Sound", "играть", "Play"), ("Sound", "музыка", "Music"), ("Sound", "тишина", "StopMusic"), ("SceneManager", "загрузить", "LoadScene"), ("GameObject", "найти", "Find"),
+    ("GameObject", "найтипотегу", "FindWithTag"), ("GameObject", "создать", "Create"), ("Random", "число", "value"), ("Random", "между", "Range"), ("Random", "выбрать", "Pick"),
+    ("UI", "текст", "Text"), ("UI", "кнопка", "Button"), ("UI", "полоска", "Bar"), ("UI", "сообщение", "Message"), ("Events", "послать", "Emit"), ("Events", "слушать", "On"),
+    ("Game", "заново", "Restart"), ("Save", "записать", "Set"), ("Save", "прочитать", "Get"), ("Menu", "открыть", "Open"), ("Menu", "закрыть", "Close"), ("Dialog", "начать", "Start"),
+    ("Network", "создатьигру", "Host"), ("Network", "войти", "Join"), ("Network", "послать", "Send"), ("Network", "послатьбыстро", "SendFast"),
+]
+
+/// What stands after the dot of any thing.
+const C1_MEMBERS: [(str, str); 27] = [
+    ("позиция", "position"), ("поворот", "eulerAngles"), ("масштаб", "localScale"), ("цвет", "color"), ("имя", "name"), ("тег", "tag"), ("преобразование", "transform"), ("тело", "rigidbody"),
+    ("видим", "enabled"), ("родитель", "parent"), ("повернуть", "Rotate"), ("сдвинуть", "Translate"), ("смотретьна", "LookAt"), ("толкнуть", "AddForce"), ("включить", "SetActive"),
+    ("естьтег", "CompareTag"), ("прыгнуть", "Jump"), ("проиграть", "Play"), ("описание", "message"), ("ключ", "key"), ("значение", "value"), ("скрипт", "GetComponent"), ("х", "x"), ("у", "y"),
+    ("message", "message"), ("key", "key"), ("value", "value"),
+]
+
+/// Functions of 1C that are the same under another name here.
+const C1_CALLS: [(str, str, str); 21] = [
+    ("сообщить", "message", "·Print"), ("стрдлина", "strlen", "·Length"), ("строка", "string", "·Words"), ("число", "number", "·Number"), ("булево", "boolean", "·Truth"), ("цел", "int", "·WholeNumber"),
+    ("окр", "round", "·Round"), ("символ", "char", "·Character"), ("кодсимвола", "charcode", "·Code"), ("макс", "max", "Math . max"), ("мин", "min", "Math . min"), ("типзнч", "typeof", "·Kind"),
+    ("значениезаполнено", "valueisfilled", "·Truth"), ("sin", "sin", "Math . sin"), ("cos", "cos", "Math . cos"), ("tan", "tan", "Math . tan"), ("atan", "atan", "Math . atan"), ("sqrt", "sqrt", "Math . sqrt"),
+    ("pow", "pow", "Math . pow"), ("exp", "exp", "Mathf . Exp"), ("log", "log", "Mathf . Log"),
+]
+
+/// Functions of 1C whose first value has the same as a method here.
+const C1_METHODS: [(str, str, str); 10] = [
+    ("врег", "upper", "toUpper"), ("нрег", "lower", "toLower"), ("сокрлп", "trimall", "trim"), ("сокрл", "triml", "trim"), ("сокрп", "trimr", "trim"), ("стрзаменить", "strreplace", "replaceAll"),
+    ("стрначинаетсяс", "strstartswith", "startsWith"), ("стрзаканчиваетсяна", "strendswith", "endsWith"), ("пустаястрока", "isblankstring", "isBlank"), ("стрсоединить", "strconcat", "join"),
+]
+
+/// Every word where a command cannot go on.
+const C1_STOPS: [str; 25] = [
+    ";", "#endif", "#else", "#elsif", "#enddo", "#except", "#endtry", "#endsub", "#endfun", "#then", "#do", "#if", "#for", "#while", "#try", "#return", "#break", "#continue", "#raise", "#var", "#sub", "#fun", "#goto", "#execute", "#async",
+]
+
+/// A word as it is written in a script.
+priv fn c1_said(x: str) -> str {
+    let big = match x {
+        "#endsub" => "КонецПроцедуры"
+        "#endfun" => "КонецФункции"
+        "#elsif" => "ИначеЕсли"
+        "#endif" => "КонецЕсли"
+        "#enddo" => "КонецЦикла"
+        "#endtry" => "КонецПопытки"
+        "#raise" => "ВызватьИсключение"
+        "#null" => "Неопределено"
+        _ => ""
+    }
+    if !big.is_empty() { return big }
+    for (ru, _en, sign) in C1_WORDS { if sign == x { return "${recased(ru[0..2], true)}${ru[2..ru.len()]}" } }
+    if x == "\"" { "текст" } else { x.clone() }
+}
+
+priv fn Turn.c1_low(w: Turn, k: u64) -> str { if w.is_name(k) { recased(w.at(k), false) } else { w.at(k) } }
+
+priv fn Turn.c1_member(w: Turn, k: u64) -> bool { k > 0 && w.all[k - 1].mark is .Sign && w.at(k - 1) == "." }
+
+/// Finds words of the language and gives every name one spelling: that of its first place.
+pub fn Turn.c1_words(mut w: Turn) {
+    let first: Vec<(str, str)> = []
+    // Those that stand after a dot are apart.
+    let members: Vec<(str, str)> = []
+    for k in 0..w.all.len() {
+        if !w.is_name(k) {
+            if w.all[k].mark is .Text && k > 1 && w.at(k - 1) == "(" {
+                // Names of what a structure holds stand in a text.
+                if is_one_of("структура structure вставить insert добавить add", w.c1_low(k - 2)) {
+                    for x in w.all[k].text.clone().split(",") {
+                        let name = x.trim().clone()
+                        let low = recased(name, false)
+                        if !name.is_empty() && !w.kept.contains(low) {
+                            w.kept.push(low.clone())
+                            members.push((low, name))
+                        }
+                    }
+                }
+            }
+            continue
+        }
+        let low = w.c1_low(k)
+        if !w.c1_member(k) {
+            let sign = ""
+            for (ru, en, s) in C1_WORDS { if low == ru || low == en { sign = s.clone() } }
+            if !sign.is_empty() {
+                w.all[k].mark = .Sign
+                w.all[k].text = sign
+                continue
+            }
+        }
+    }
+    for k in 0..w.all.len() {
+        if !w.is_name(k) { continue }
+        let low = w.c1_low(k)
+        let foreign = low.byte(0) >= 128
+        // `transform.Rotate` stays as it is.
+        if !foreign && w.c1_member(k) { continue }
+        let known = false
+        let inside = w.c1_member(k)
+        for (a, b) in (if inside { members } else { first }) { if a == low {
+            known = true
+            w.all[k].text = b.clone()
+            break
+        } }
+        if !known { if inside { members.push((low, w.at(k))) } else { first.push((low, w.at(k))) } }
+    }
+}
+
+pub fn Turn.turn_one_c(mut w: Turn) fails { ScriptError } {
+    w.c1_words()
+    w.owns = []
+    // What is outside functions, and the names the script has of its own.
+    let inside = false
+    let plain = true
+    let starts: Vec<(str, u64, u64)> = []
+    for k in 0..w.all.len() {
+        let x = w.at(k)
+        if !(w.all[k].mark is .Sign) {
+            if w.c1_assigned(k) {
+                w.c1_own(w.at(k))
+                if !inside && !w.globals.contains(w.at(k)) { w.globals.push(w.at(k)) }
+                if !inside && plain && w.at(k + 1) == "=" { starts.push((w.at(k), k, w.find(k, w.all.len(), [";"]))) }
+            }
+            continue
+        }
+        if x == "#sub" || x == "#fun" {
+            inside = true
+            w.c1_own(w.at(k + 1))
+            if w.at(k + 2) == "(" { for q in k + 3..w.close(k + 2) { if w.is_name(q) && is_one_of("( , #val", w.at(q - 1)) { w.c1_own(w.at(q)) } } }
+        } else if x == "#endsub" || x == "#endfun" { inside = false } else if !inside && is_one_of("#if #for #while #try", x) { plain = false }
+        if x == "#var" {
+            let q = k + 1
+            while w.is_name(q) {
+                w.c1_own(w.at(q))
+                if !inside && !w.globals.contains(w.at(q)) { w.globals.push(w.at(q)) }
+                q += 1
+                if w.at(q) == "#export" { q += 1 }
+                if w.at(q) == "=" { q = w.find(q, w.all.len(), [",", ";"]) }
+                if w.at(q) != "," { break }
+                q += 1
+            }
+        }
+    }
+    let declared: Vec<str> = []
+    let used: Vec<u64> = []
+    let late: Vec<Token> = []
+    while !w.is_end(w.i) {
+        if w.skip(";") || w.skip("#async") { continue }
+        if w.here() == "#sub" || w.here() == "#fun" {
+            w.c1_function()?
+            continue
+        }
+        if w.skip("#var") {
+            while true {
+                let name = w.take_name()?
+                declared.push(name.clone())
+                let shown = w.skip("#export")
+                if shown { w.put("export") }
+                w.put("let")
+                w.put_name(name)
+                w.put("=")
+                if w.skip("=") {
+                    let end = w.find(w.i, w.all.len(), [",", ";"])
+                    w.expr_to(w.i, end)?
+                    w.i = end
+                } else {
+                    // The value is given at the end of the file, as 1C wants it.
+                    let given = false
+                    if shown { for (a, k, end) in starts { if a == name && !given {
+                        given = true
+                        used.push(k)
+                        w.expr_to(k + 2, end)?
+                    } } }
+                    if !given { w.put("null") }
+                }
+                w.put(";")
+                if !w.skip(",") { break }
+            }
+            if w.here() != ";" { fail w.wrong("после Перем нужно имя и ; а стоит: ${c1_said(w.here())}") }
+            continue
+        }
+        if used.contains(w.i) {
+            w.i = w.find(w.i, w.all.len(), [";"])
+            continue
+        }
+        for x in w.globals.clone() { if !declared.contains(x) {
+            declared.push(x.clone())
+            w.put("let")
+            w.put_name(x)
+            w.put("= null ;")
+        } }
+        // Commands outside functions run once, before everything else.
+        let around = std.mem.replace(mut w.out, move late)
+        w.c1_statement()?
+        late = std.mem.replace(mut w.out, move around)
+    }
+    if !late.is_empty() {
+        w.put("let ·first = ·do {")
+        w.add_all(late)
+        w.put("return null ; } ;")
+    }
+}
+
+priv fn Turn.c1_own(mut w: Turn, name: str) {
+    let low = recased(name, false)
+    if !w.owns.contains(low) { w.owns.push(low) }
+}
+
+/// Whether the name at `k` gets a value here for itself.
+priv fn Turn.c1_assigned(w: Turn, k: u64) -> bool {
+    if !w.is_name(k) { return false }
+    if k > 0 && (w.at(k - 1) == "#for" || w.at(k - 1) == "#each") { return true }
+    if w.at(k + 1) != "=" || w.c1_member(k) { return false }
+    if k == 0 { return true }
+    let last = w.at(k - 1)
+    if last == ")" {
+        // The first command of a function.
+        let q = k - 1
+        while q > 0 && !(w.at(q) == "(" && w.close(q) == k - 1) { q -= 1 }
+        return q > 1 && (w.at(q - 2) == "#sub" || w.at(q - 2) == "#fun")
+    }
+    is_one_of("; #then #do #else #try #except #export #endsub #endfun #endif #enddo #endtry", last)
+}
+
+priv fn Turn.c1_function(mut w: Turn) fails { ScriptError } {
+    let from = w.i
+    let last = if w.here() == "#sub" { "#endsub" } else { "#endfun" }
+    w.i += 1
+    let name = w.take_name()?
+    if w.here() != "(" { fail w.wrong("после имени $name нужны скобки: Процедура $name()") }
+    let end = w.close(w.i)
+    w.put("function")
+    w.put_name(w.c1_event(name))
+    w.put("(")
+    let params: Vec<str> = []
+    let empty: Vec<(str, Vec<Token>)> = []
+    for (a, b) in w.pieces(w.i + 1, end) {
+        let k = if w.at(a) == "#val" { a + 1 } else { a }
+        if !w.is_name(k) { fail w.wrong("в скобках у $name нужны имена") }
+        if !params.is_empty() { w.put(",") }
+        params.push(w.at(k))
+        w.put_name(w.at(k))
+        if w.at(k + 1) == "=" {
+            let value = w.piece(k + 2, b)?
+            w.put("=")
+            w.add_all(value)
+            // `Ф(, 5)` leaves a place empty.
+            empty.push((w.at(k), move value))
+        }
+    }
+    w.put(") {")
+    for (x, value) in empty {
+        w.put("if (")
+        w.put_name(x)
+        w.put("=== null ) {")
+        w.put_name(x)
+        w.put("=")
+        w.add_all(value)
+        w.put("; }")
+    }
+    w.i = end + 1
+    let _ = w.skip("#export")
+    let stop = w.find(w.i, w.all.len(), ["#endsub", "#endfun", "#sub", "#fun"])
+    if w.at(stop) != last { fail ScriptError { line: w.all[from].line, text: "$name не закрыта: нужно ${c1_said(last)}" } }
+    // A variable begins where it gets its first value.
+    let made: Vec<str> = []
+    for k in w.i..stop {
+        if !w.c1_assigned(k) { continue }
+        let x = w.at(k)
+        if params.contains(x) || w.globals.contains(x) || made.contains(x) { continue }
+        w.put("let")
+        w.put_name(x)
+        w.put("= null ;")
+        made.push(x)
+    }
+    let old = std.mem.replace(mut w.locals, move made)
+    w.deep = true
+    while w.i < stop { w.c1_statement()? }
+    w.deep = false
+    w.locals = move old
+    w.put("}")
+    w.i = stop + 1
+}
+
+priv fn Turn.c1_event(w: Turn, name: str) -> str {
+    let low = recased(name, false)
+    for (ru, en) in C1_EVENTS { if ru == low { return en.clone() } }
+    name.clone()
+}
+
+/// Commands up to one of the words.
+priv fn Turn.c1_block(mut w: Turn, stops: str, from: u64) fails { ScriptError } {
+    while !is_one_of(stops, w.here()) {
+        if w.is_end(w.i) || w.here() == "#endsub" || w.here() == "#endfun" {
+            let last = stops.split(" ")
+            let word = last[last.len() - 1].clone()
+            fail ScriptError { line: w.all[from].line, text: "${c1_said(w.at(from))} не закрыто: нужно ${c1_said(word)}" }
+        }
+        w.c1_statement()?
+    }
+}
+
+/// Where a word of the language has to stand.
+priv fn Turn.c1_until(mut w: Turn, word: str) -> u64 fails { ScriptError } {
+    let end = w.find(w.i, w.all.len(), C1_STOPS)
+    if w.at(end) != word { fail w.wrong("здесь нужно ${c1_said(word)}") }
+    end
+}
+
+priv fn Turn.c1_statement(mut w: Turn) fails { ScriptError } {
+    w.depth += 1
+    if w.depth > 60 { fail w.wrong("слишком много вложенных блоков") }
+    w.c1_command()?
+    w.depth -= 1
+}
+
+priv fn Turn.c1_command(mut w: Turn) fails { ScriptError } {
+    if w.skip(";") { return }
+    let x = w.here()
+    let from = w.i
+    if x == "#if" {
+        w.i += 1
+        let then = w.c1_until("#then")?
+        w.put("if (")
+        w.expr_to(w.i, then)?
+        w.put(") {")
+        w.i = then + 1
+        while true {
+            w.c1_block("#elsif #else #endif", from)?
+            w.put("}")
+            if w.skip("#elsif") {
+                let next = w.c1_until("#then")?
+                w.put("else if (")
+                w.expr_to(w.i, next)?
+                w.put(") {")
+                w.i = next + 1
+                continue
+            }
+            if w.skip("#else") {
+                w.put("else {")
+                w.c1_block("#endif", from)?
+                w.put("}")
+            }
+            break
+        }
+        return w.need("#endif")?
+    }
+    if x == "#for" {
+        w.i += 1
+        let each = w.skip("#each")
+        let name = w.take_name()?
+        if each {
+            if !w.skip("#in") { fail w.wrong("пишут так: Для Каждого $name Из Список Цикл") }
+            let line = w.c1_until("#do")?
+            let one = w.secret()
+            w.put("for ( const")
+            w.put_name(one)
+            w.put("of ·Each (")
+            w.expr_to(w.i, line)?
+            w.put(") ) {")
+            w.put_name(name)
+            w.put("=")
+            w.put_name(one)
+            w.put(";")
+            w.i = line + 1
+        } else {
+            if !w.skip("=") { fail w.wrong("пишут так: Для $name = 0 По 9 Цикл") }
+            let line = w.c1_until("#do")?
+            let mid = w.find(w.i, line, ["#to"])
+            if mid >= line { fail w.wrong("пишут так: Для $name = 0 По 9 Цикл") }
+            w.put("for (")
+            w.put_name(name)
+            w.put("=")
+            w.expr_to(w.i, mid)?
+            w.put(";")
+            w.put_name(name)
+            w.put("<= (")
+            w.expr_to(mid + 1, line)?
+            w.put(") ;")
+            w.put_name(name)
+            w.put("+= 1 ) {")
+            w.i = line + 1
+        }
+        w.c1_block("#enddo", from)?
+        w.i += 1
+        w.put("}")
+        return
+    }
+    if x == "#while" {
+        w.i += 1
+        let line = w.c1_until("#do")?
+        w.put("while (")
+        w.expr_to(w.i, line)?
+        w.put(") {")
+        w.i = line + 1
+        w.c1_block("#enddo", from)?
+        w.i += 1
+        w.put("}")
+        return
+    }
+    if x == "#try" {
+        w.i += 1
+        w.put("try {")
+        w.c1_block("#except", from)?
+        w.i += 1
+        w.put("} catch ( ·error ) {")
+        w.c1_block("#endtry", from)?
+        w.i += 1
+        w.put("}")
+        return
+    }
+    if x == "#return" || x == "#raise" {
+        w.i += 1
+        let end = w.c1_end()?
+        if x == "#return" {
+            w.put("return")
+            if end > w.i { w.expr_to(w.i, end)? }
+        } else if end > w.i {
+            w.put("throw new Exception (")
+            w.expr_to(w.i, end)?
+            w.put(")")
+        } else { w.put("throw ·error") }
+        w.put(";")
+        w.i = end
+        return
+    }
+    if x == "#break" || x == "#continue" {
+        w.i += 1
+        w.put(if x == "#break" { "break ;" } else { "continue ;" })
+        w.i = w.c1_end()?
+        return
+    }
+    if x == "#var" {
+        w.i += 1
+        while true {
+            let name = w.take_name()?
+            if !w.locals.contains(name) {
+                w.put("let")
+                w.put_name(name)
+                w.put("= null ;")
+            }
+            if w.skip("=") {
+                let end = w.find(w.i, w.all.len(), [",", ";"])
+                w.put_name(name)
+                w.put("=")
+                w.expr_to(w.i, end)?
+                w.put(";")
+                w.i = end
+            }
+            if !w.skip(",") { break }
+        }
+        return
+    }
+    if x == "#goto" { fail w.wrong("Перейти не поддерживается: сделай цикл") }
+    if x == "#execute" { fail w.wrong("Выполнить не поддерживается: вызови процедуру по имени") }
+    if x.starts_with("#") && x != "#new" && x != "#await" && w.all[w.i].mark is .Sign && x.len() > 1 { fail w.wrong("здесь не к месту: ${c1_said(x)}") }
+    let end = w.c1_end()?
+    let op = w.find(w.i, end, ["=", "+=", "-=", "*=", "/="])
+    if op < end && op > w.i {
+        w.expr_to(w.i, op)?
+        w.put(w.at(op))
+        if op + 1 >= end { fail w.wrong("после = нужно значение") }
+        w.expr_to(op + 1, end)?
+    } else { w.expr_to(w.i, end)? }
+    w.put(";")
+    w.i = end
+}
+
+/// The end of a command. What begins the next one without `;` is a mistake.
+priv fn Turn.c1_end(mut w: Turn) -> u64 fails { ScriptError } {
+    let end = w.find(w.i, w.all.len(), C1_STOPS)
+    if is_one_of("#if #for #while #try #return #break #continue #raise #var #sub #fun #goto #execute #async", w.at(end)) { fail w.c1_forgotten(end) }
+    if w.at(end) == "#then" || w.at(end) == "#do" {
+        w.i = end
+        fail w.wrong("здесь не к месту: ${c1_said(w.at(end))}")
+    }
+    end
+}
+
+priv fn Turn.c1_forgotten(w: Turn, k: u64) -> ScriptError {
+    if w.all[k].line > w.all[k - 1].line { return ScriptError { line: w.all[k - 1].line, text: "в конце строки забыта ;" } }
+    ScriptError { line: w.all[k].line, text: "перед ${c1_said(w.at(k))} не хватает знака или ;" }
+}
+
+// --- Values --------------------------------------------------------------------------
+
+pub fn Turn.c1_expr(mut w: Turn, end: u64) fails { ScriptError } {
+    // Whether a value has just ended, so that another cannot begin.
+    let full = false
+    while w.i < end {
+        let x = w.here()
+        let word = !(w.all[w.i].mark is .Sign)
+        if full && (word || is_one_of("#new #true #false #null #not ?", x)) { fail w.c1_forgotten(w.i) }
+        if !word {
+            if x == "(" || x == "[" {
+                let stop = w.close(w.i)
+                w.put(x)
+                if x == "(" && w.i + 1 == stop { fail w.wrong("в скобках нужно значение") }
+                w.expr_to(w.i + 1, stop)?
+                w.put(if x == "(" { ")" } else { "]" })
+                w.i = stop + 1
+                full = true
+                continue
+            }
+            if x == "?" {
+                let stop = w.close(w.i + 1)
+                let parts = w.pieces(w.i + 2, stop)
+                if w.after(1) != "(" || parts.len() != 3 { fail w.wrong("пишут так: ?(Условие, Если да, Если нет)") }
+                w.put("( (")
+                w.expr_to(parts[0].0, parts[0].1)?
+                w.put(") ? (")
+                w.expr_to(parts[1].0, parts[1].1)?
+                w.put(") : (")
+                w.expr_to(parts[2].0, parts[2].1)?
+                w.put(") )")
+                w.i = stop + 1
+                full = true
+                continue
+            }
+            if x == "#not" {
+                let stop = w.find(w.i + 1, end, ["#and", "#or", ","])
+                w.put("( ! (")
+                w.expr_to(w.i + 1, stop)?
+                w.put(") )")
+                w.i = stop
+                full = true
+                continue
+            }
+            if x == "#new" {
+                w.c1_new(end)?
+                full = true
+                continue
+            }
+            let way = match x {
+                "=" => "==="
+                "<>" => "!=="
+                "#and" => "&&"
+                "#or" => "||"
+                "#true" => "true"
+                "#false" => "false"
+                "#null" => "null"
+                _ => ""
+            }
+            if !way.is_empty() {
+                w.i += 1
+                w.put(way)
+                full = is_one_of("true false null", way)
+                continue
+            }
+            if x == "#await" { fail w.wrong("Ждать не поддерживается: вызови процедуру позже через Invoke") }
+            if x.starts_with("#") && x.len() > 1 { fail w.wrong("здесь не к месту: ${c1_said(x)}") }
+            full = false
+            w.pass()
+            continue
+        }
+        full = true
+        if !w.is_name(w.i) {
+            w.pass()
+            continue
+        }
+        let member = w.before() == "."
+        let low = w.c1_low(w.i)
+        let called = w.after(1) == "("
+        if member {
+            let owner = if w.out.len() > 1 { text_at(w.out, w.out.len() - 2) } else { "" }
+            let name = x.clone()
+            if !w.kept.contains(low) || (!owner.is_empty() && is_letter(owner.byte(0)) && owner.byte(0) < 128) { for (ru, en) in C1_MEMBERS { if ru == low { name = en.clone() } } }
+            for (thing, ru, en) in C1_OWNED { if thing == owner && ru == low { name = en.clone() } }
+            w.i += 1
+            w.put_name(name)
+        } else {
+            if called && !w.owns.contains(low) { if w.c1_builtin(low)? { continue } }
+            if (low == "символы" || low == "chars") && w.after(1) == "." {
+                let what = w.c1_low(w.i + 2)
+                w.put_text(if what == "пс" || what == "lf" { "\n" } else { " " })
+                w.i += 3
+                continue
+            }
+            let name = w.c1_event(x)
+            if !w.owns.contains(low) { for (ru, en) in C1_THINGS { if ru == low { name = en.clone() } } }
+            w.i += 1
+            w.put_name(name)
+        }
+        if called && w.i < end { w.c1_arguments()? }
+    }
+}
+
+/// `(a, , b)`: a value may be left out.
+priv fn Turn.c1_arguments(mut w: Turn) fails { ScriptError } {
+    let end = w.close(w.i)
+    w.put("(")
+    let k = w.i + 1
+    while k < end {
+        let stop = w.find(k, end, [","])
+        if stop > k { w.expr_to(k, stop)? } else { w.put("undefined") }
+        if stop < end { w.put(",") }
+        k = stop + 1
+    }
+    w.put(")")
+    w.i = end + 1
+}
+
+/// `Новый Массив(3)`, `Новый Структура("Имя, Сила", "Кот", 5)`
+priv fn Turn.c1_new(mut w: Turn, end: u64) fails { ScriptError } {
+    w.i += 1
+    let low = w.c1_low(w.i)
+    let name = w.take_name()?
+    let open = w.i < end && w.here() == "("
+    let stop = if open { w.close(w.i) } else { w.i }
+    let parts = if open { w.pieces(w.i + 1, stop) } else { w.pieces(w.i, w.i) }
+    let next = if open { stop + 1 } else { w.i }
+    if is_one_of("массив array", low) {
+        for _p in parts { w.put("·Times ( [") }
+        if parts.is_empty() { w.put("[ ]") } else { w.put("null") }
+        let k = parts.len()
+        while k > 0 {
+            k -= 1
+            w.put("] , (")
+            w.expr_to(parts[k].0, parts[k].1)?
+            w.put(") )")
+        }
+    } else if is_one_of("структура structure", low) {
+        w.put("·Dict ( [")
+        if !parts.is_empty() {
+            let at = parts[0].0
+            if !(w.all[at].mark is .Text) || parts[0].1 != at + 1 { fail w.wrong("имена полей пишут текстом: Новый Структура(\"Имя, Сила\", \"Кот\", 5)") }
+            let k: u64 = 0
+            for x in w.all[at].text.clone().split(",") {
+                k += 1
+                if x.trim().is_empty() { continue }
+                w.put("[")
+                w.put_text(x.trim())
+                w.put(",")
+                if k < parts.len() { w.expr_to(parts[k].0, parts[k].1)? } else { w.put("null") }
+                w.put("] ,")
+            }
+        }
+        w.put("] )")
+    } else if is_one_of("соответствие map", low) { w.put("·Dict ( [ ] )") } else if is_one_of("таблицазначений valuetable списокзначений valuelist", low) { w.put("[ ]") } else if is_one_of("фиксированныймассив fixedarray", low) {
+        w.put("·List (")
+        for (a, b) in parts { w.expr_to(a, b)? }
+        w.put(")")
+    } else if is_one_of("генераторслучайныхчисел randomnumbergenerator", low) {
+        let word = if low == "randomnumbergenerator" { "RandomNumber" } else { "СлучайноеЧисло" }
+        for k in 0..w.all.len() { if is_one_of("случайноечисло randomnumber", w.c1_low(k)) { word = w.at(k) } }
+        w.put("{")
+        w.put_name(word)
+        w.put(": ( a , b ) => ·BetweenWhole ( a , b ) }")
+    } else {
+        let made = name.clone()
+        for (ru, en) in C1_THINGS { if ru == low { made = en.clone() } }
+        if made != "Vector3" && made != "Vector2" && made != "Color" { fail w.wrong("Новый $name не поддерживается. Есть: Массив, Структура, Соответствие, ТаблицаЗначений, Вектор3, Цвет") }
+        w.put_name(made)
+        if open { return w.c1_arguments()? }
+        w.put("( )")
+    }
+    w.i = next
+}
+
+/// Functions of the language itself.
+priv fn Turn.c1_builtin(mut w: Turn, low: str) -> bool fails { ScriptError } {
+    let open = w.i + 1
+    let stop = w.close(open)
+    let parts = w.pieces(open + 1, stop)
+    let n = parts.len()
+    for (ru, en, way) in C1_CALLS { if low == ru || low == en {
+        if n == 0 { fail w.wrong("в скобках нужно значение") }
+        w.as_call(way, open)?
+        return true
+    } }
+    for (ru, en, way) in C1_METHODS { if low == ru || low == en {
+        w.as_method(way, open)?
+        return true
+    } }
+    if is_one_of("описаниеошибки errordescription", low) {
+        w.put("·error . message")
+        w.i = stop + 1
+        return true
+    }
+    if is_one_of("информацияобошибке errorinfo", low) {
+        w.put("·error")
+        w.i = stop + 1
+        return true
+    }
+    if n == 0 { return false }
+    if is_one_of("краткоепредставлениеошибки подробноепредставлениеошибки brieferrordescription detailerrordescription", low) {
+        w.put("(")
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(") . message")
+    } else if is_one_of("тип type", low) && w.all[parts[0].0].mark is .Text {
+        let kind = recased(w.all[parts[0].0].text, false)
+        w.put_text(if is_one_of("число number", kind) { "number" } else if is_one_of("строка string", kind) { "string" } else if is_one_of("булево boolean", kind) { "boolean" } else if is_one_of("неопределено undefined", kind) { "nil" } else if is_one_of("структура соответствие structure map", kind) { "dict" } else { "list" })
+    } else if is_one_of("формат format", low) {
+        // `Формат(x, "ЧДЦ=2")`: digits after the point.
+        let digits: Option<f32> = .None
+        if n > 1 && w.all[parts[1].0].mark is .Text { for x in w.all[parts[1].0].text.clone().split(";") {
+            let y = recased(x.trim(), false)
+            if y.starts_with("чдц=") { digits = .Some((std.num.parse_f64(y["чдц=".len()..y.len()]) ?? 0.0).to_f32()) }
+            if y.starts_with("nfd=") { digits = .Some((std.num.parse_f64(y[4..y.len()]) ?? 0.0).to_f32()) }
+        } }
+        if digits is .Some(k) {
+            w.put("(")
+            w.expr_to(parts[0].0, parts[0].1)?
+            w.put(") . toString (")
+            w.put_number(k)
+            w.put(")")
+        } else {
+            w.put("·Words (")
+            w.expr_to(parts[0].0, parts[0].1)?
+            w.put(")")
+        }
+    } else if is_one_of("стршаблон strtemplate", low) {
+        w.put("(")
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(")")
+        for k in 1..n {
+            w.put(". replaceAll (")
+            w.put_text("%$k")
+            w.put(", ·Words (")
+            w.expr_to(parts[k].0, parts[k].1)?
+            w.put(") )")
+        }
+    } else if is_one_of("стрчисловхождений stroccurrencecount", low) && n == 2 {
+        w.put("( (")
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(") . split (")
+        w.expr_to(parts[1].0, parts[1].1)?
+        w.put(") . length - 1 )")
+    } else if is_one_of("стрразделить strsplit", low) && n > 1 {
+        w.put("(")
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(") . split (")
+        w.expr_to(parts[1].0, parts[1].1)?
+        w.put(")")
+    } else if is_one_of("стрнайти найти strfind find", low) && n > 1 {
+        w.put("( (")
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(") . indexOf (")
+        w.expr_to(parts[1].0, parts[1].1)?
+        w.put(") + 1 )")
+    } else if is_one_of("лев left", low) && n == 2 {
+        w.put("(")
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(") . substr ( 0 ,")
+        w.expr_to(parts[1].0, parts[1].1)?
+        w.put(")")
+    } else if is_one_of("прав right", low) && n == 2 {
+        w.put("(")
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(") . slice ( - (")
+        w.expr_to(parts[1].0, parts[1].1)?
+        w.put(") )")
+    } else if is_one_of("сред mid", low) && n > 1 {
+        w.put("(")
+        w.expr_to(parts[0].0, parts[0].1)?
+        w.put(") . substr ( (")
+        w.expr_to(parts[1].0, parts[1].1)?
+        w.put(") - 1")
+        if n > 2 {
+            w.put(",")
+            w.expr_to(parts[2].0, parts[2].1)?
+        }
+        w.put(")")
+    } else { return false }
+    w.i = stop + 1
+    true
+}
+
+// --- What lists, structures and tables can do ------------------------------------------
+
+/// A column of a row.
+priv fn Game.c1_cell(g: Game, row: Value, name: str) -> Value {
+    if row is .List(i) { if g.piles[i].map { return g.map_value(i, name) ?? .Null } }
+    .Null
+}
+
+pub fn Game.c1_call(mut g: Game, of: Value, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    let .List(i) = of else { return .None }
+    let low = recased(name, false)
+    let n = args.len()
+    let count = g.piles[i].items.len()
+    if is_one_of("количество count", low) && n == 0 { return .Some(.Number(count.to_f32())) }
+    if is_one_of("очистить clear", low) {
+        g.piles[i].items.clear()
+        g.piles[i].keys.clear()
+        return .Some(.Null)
+    }
+    if g.piles[i].map {
+        if is_one_of("вставить insert установить", low) && n > 0 {
+            g.set_map(i, g.text_of(args[0]), if n > 1 { args[1].clone() } else { .Null }, f)?
+            return .Some(.Null)
+        }
+        if is_one_of("получить get", low) && n == 1 { return .Some(g.map_value(i, g.text_of(args[0])) ?? .Null) }
+        if is_one_of("свойство property", low) && n > 0 { return .Some(.Flag(!(g.map_value(i, g.text_of(args[0])) is .None))) }
+        if is_one_of("удалить delete", low) && n == 1 {
+            let key = g.text_of(args[0])
+            for k in 0..count { if g.piles[i].keys[k] == key {
+                let _ = try g.piles[i].keys.remove(k)
+                let _ = try g.piles[i].items.remove(k)
+                break
+            } }
+            return .Some(.Null)
+        }
+        return .None
+    }
+    if is_one_of("добавить add", low) {
+        g.grow_check(i, 1, f)?
+        // Without a value it is a new row of a table.
+        let v = if n > 0 { args[0].clone() } else { g.map_of([]) }
+        g.piles[i].items.push(v.clone())
+        return .Some(if n > 0 { .Null } else { v })
+    }
+    if is_one_of("вставить insert", low) && n > 0 {
+        g.grow_check(i, 1, f)?
+        let place = std.f32.clamp(as_number(args[0], f)?, 0.0, count.to_f32()).to_u64()
+        let v = if n > 1 { args[1].clone() } else { g.map_of([]) }
+        let next: Vec<Value> = []
+        for q in 0..count + 1 {
+            if q == place { next.push(v.clone()) }
+            if q < count { next.push(g.piles[i].items[q].clone()) }
+        }
+        g.piles[i].items = move next
+        return .Some(if n > 1 { .Null } else { v })
+    }
+    if is_one_of("вграница ubound", low) { return .Some(.Number(count.to_f32() - 1.0)) }
+    if is_one_of("найти find найтипозначению findbyvalue индекс indexof", low) && n > 0 {
+        if n > 1 {
+            // In a table: the row whose column has the value.
+            let name = g.text_of(args[1])
+            for row in g.piles[i].items { if g.same(g.c1_cell(row, name), args[0]) { return .Some(row.clone()) } }
+            return .Some(.Null)
+        }
+        let k = g.index_of(i, args[0])
+        if k < 0 { return .Some(if low == "индекс" { .Number(-1.0) } else { .Null }) }
+        return .Some(.Number(k.to_f32()))
+    }
+    if is_one_of("удалить delete", low) && n == 1 {
+        let k = if args[0] is .Number(x) { std.f32.trunc(x) } else { g.index_of(i, args[0]).to_f32() }
+        if k < 0.0 || k >= count.to_f32() { fail wrong(f, "удалять нечего: такого места в списке нет, в нём элементов: $count") }
+        g.grow_check(i, 0, f)?
+        let _ = try g.piles[i].items.remove(k.to_u64())
+        return .Some(.Null)
+    }
+    if (is_one_of("получить get", low) && n == 1) || (is_one_of("установить set", low) && n == 2) {
+        let k = std.f32.trunc(as_number(args[0], f)?)
+        if k < 0.0 || k >= count.to_f32() { fail wrong(f, "в списке нет места ${number_text(k)}, в нём элементов: $count") }
+        if n == 1 { return .Some(g.piles[i].items[k.to_u64()].clone()) }
+        g.piles[i].items[k.to_u64()] = args[1].clone()
+        return .Some(.Null)
+    }
+    if is_one_of("сортировать sort сортироватьпозначению sortbyvalue", low) {
+        let ways: Vec<(str, bool)> = []
+        if n > 0 { if args[0] is .Text(s) { for x in s.split(",") {
+            let words = x.trim().split(" ")
+            ways.push((words[0].clone(), words.len() > 1 && is_one_of("убыв desc", recased(words[words.len() - 1], false))))
+        } } }
+        if ways.is_empty() { ways.push(("", false)) }
+        // The last column goes first: equal rows keep their order.
+        ways.reverse()
+        for (column, back) in ways {
+            let marks: Vec<(Value, Value)> = []
+            for v in g.piles[i].items { marks.push((if column.is_empty() { v.clone() } else { g.c1_cell(v, column) }, v.clone())) }
+            g.piles[i].items = g.by_marks(move marks, back, f)?
+        }
+        return .Some(.Null)
+    }
+    if is_one_of("итог total", low) && n == 1 {
+        let sum: f32 = 0.0
+        let name = g.text_of(args[0])
+        for v in g.piles[i].items { if g.c1_cell(v, name) is .Number(x) { sum += x } }
+        return .Some(.Number(sum))
+    }
+    if is_one_of("выгрузитьколонку unloadcolumn", low) && n == 1 {
+        let name = g.text_of(args[0])
+        let out: Vec<Value> = []
+        for v in g.piles[i].items { out.push(g.c1_cell(v, name)) }
+        return .Some(g.loose_list(move out, false))
+    }
+    if is_one_of("найтистроки findrows", low) && n == 1 {
+        let .List(q) = args[0] else { fail wrong(f, "НайтиСтроки нужна Структура: какие поля чему равны") }
+        let out: Vec<Value> = []
+        for v in g.piles[i].items {
+            let good = true
+            for k in 0..g.piles[q].keys.len() { if !g.same(g.c1_cell(v, g.piles[q].keys[k]), g.piles[q].items[k]) { good = false } }
+            if good { out.push(v.clone()) }
+        }
+        return .Some(g.loose_list(move out, false))
+    }
+    if is_one_of("скопировать copy выгрузить unload выгрузитьзначения unloadvalues", low) { return .Some(g.loose_list(g.piles[i].items.clone(), false)) }
+    .None
+}

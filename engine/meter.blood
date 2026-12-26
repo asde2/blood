@@ -1,0 +1,191 @@
+/// Counts frames, and keeps their number in bounds.
+namespace engine
+
+pub struct Meter {
+    /// Seconds and frames since the numbers were last shown.
+    priv seconds: f32 = 0.0
+    priv frames: u64 = 0
+    /// Nanoseconds the processor worked in these frames.
+    priv busy: u64 = 0
+    pub fps: f32 = 0.0
+    pub work: f32 = 0.0
+    /// When this frame began, and when the next one may.
+    priv began: u64 = 0
+    priv next: u64 = 0
+    pub card: str = ""
+    /// Seconds between two pictures; 0 when nothing keeps them even.
+    priv period: f32 = 0.0
+    /// Nanoseconds to wait after a picture was shown, and between the beginnings of frames.
+    priv rest: u64 = 0
+    priv frame: u64 = 0
+    /// Time that passed but was not given to the game yet.
+    priv behind: f32 = 0.0
+    priv usual: f32 = 0.0
+}
+
+/// Reads the name of the video card.
+pub fn Meter.create() -> Meter needs { gles.Shim } { Meter { card: short_card(gles.info_string(.Renderer)) } }
+
+/// `ANGLE (NVIDIA, Vulkan 1.3.277 (NVIDIA GeForce RTX 4050 (0x28A1)), NVIDIA-552)` is long.
+priv fn short_card(full: str) -> str {
+    let api = if full.contains("Vulkan") { "Vulkan" } else if full.contains("Direct3D11") || full.contains("D3D11") { "Direct3D 11" } else if full.contains("Direct3D9") { "Direct3D 9" } else { "OpenGL" }
+    let name = full.clone()
+    if !full.starts_with("ANGLE") {
+        // `AMD Radeon RX 6750 GRE (radeonsi, navi22, LLVM 17)` or `NVIDIA GeForce RTX 4050/PCIe/SSE2`.
+        if spot(name, " (") is .Some(b) { name = name[0..b].clone() }
+        if spot(name, "/PCIe") is .Some(b) { name = name[0..b].clone() }
+        return "OpenGL: $name"
+    }
+    if api == "Vulkan" {
+        // The name is in the inner brackets.
+        let .Some(v) = spot(full, "Vulkan") else { return "$api: $full" }
+        let rest = full[v..full.len()].clone()
+        if spot(rest, "(") is .Some(a) {
+            name = rest[a + 1..rest.len()].clone()
+            if spot(name, " (0x") is .Some(b) { name = name[0..b].clone() } else if spot(name, ")") is .Some(b) { name = name[0..b].clone() }
+        }
+    } else if spot(full, ", ") is .Some(a) {
+        name = full[a + 2..full.len()].clone()
+        if spot(name, " (0x") is .Some(b) { name = name[0..b].clone() } else if spot(name, " Direct3D") is .Some(b) { name = name[0..b].clone() }
+    }
+    "$api: $name"
+}
+
+pub fn Meter.begin(mut m: Meter) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if m.began > 0 { m.seconds += (now - m.began).to_f32() / 1_000_000_000.0 }
+    m.began = now
+    m.frames += 1
+    if m.seconds >= 0.5 {
+        m.fps = m.frames.to_f32() / m.seconds
+        m.work = (m.busy / m.frames).to_f32() / 1_000_000.0
+        m.seconds = 0.0
+        m.frames = 0
+        m.busy = 0
+    }
+}
+
+/// Called when everything is drawn and only showing the picture is left.
+pub fn Meter.end(mut m: Meter) needs { std.sys.Clock } { m.busy += std.sys.Clock.now() - m.began }
+
+/// Decides how frames are spread. `target` is the wanted number in a second (0 is no limit) and
+/// `screen` is what the monitor shows. Answers whether to wait for the monitor: two clocks that
+/// both hold the frames back, the monitor's and our own, never agree and make the picture jerk.
+pub fn Meter.plan(mut m: Meter, target: i32, vsync: bool, screen: i32) -> bool {
+    m.rest = 0
+    m.frame = 0
+    m.period = 0.0
+    let s = screen.to_f32()
+    let t = target.to_f32()
+    if vsync && (target <= 0 || (screen > 0 && t >= s * 0.97)) {
+        if screen > 0 { m.period = 1.0 / s }
+        return true
+    }
+    if target <= 0 { return false }
+    if vsync && screen > 0 {
+        // Every second or third picture of the monitor.
+        let n = std.f32.round(s / t)
+        if std.f32.abs(s / t - n) < 0.05 * n {
+            m.period = n / s
+            m.rest = ((n - 0.9) / s * 1_000_000_000.0).to_u64()
+            return true
+        }
+    }
+    m.period = 1.0 / t
+    m.frame = (1_000_000_000 / target.to_i64()).to_u64()
+    false
+}
+
+/// Seconds the game should move on by. A clock read a little early or late must not make the
+/// game run in jerks, so frames count as evenly long and the difference is given back slowly.
+pub fn Meter.even(mut m: Meter, dt: f32) -> f32 {
+    m.usual = if m.usual == 0.0 { dt } else { m.usual + (dt - m.usual) * 0.1 }
+    // A long stop is not caught up.
+    if dt >= 0.05 {
+        m.behind = 0.0
+        m.usual = 0.0
+        return dt
+    }
+    let fair = if m.period > 0.0 { m.period * std.f32.max(std.f32.round(dt / m.period), 1.0) } else { m.usual }
+    m.behind += dt - fair
+    let part = m.behind * 0.1
+    m.behind -= part
+    std.f32.max(fair + part, 0.0002)
+}
+
+/// Waits for the next frame as `plan` has decided; call it after the picture is shown.
+pub fn Meter.pace(mut m: Meter) needs { std.sys.Clock, gles.Win } {
+    let now = std.sys.Clock.now()
+    if m.rest > 0 {
+        m.next = now + m.rest
+    } else if m.frame > 0 {
+        if m.next + m.frame * 4 < now { m.next = now }
+        m.next += m.frame
+    } else { return }
+    if m.next > now {
+        // Sleep most of the time and watch the clock for the rest.
+        let left = m.next - now
+        if left > 1_500_000 { gles.rest(((left - 1_000_000) / 1000).to_i64()) }
+        while std.sys.Clock.now() < m.next {}
+    }
+}
+
+test "frames are spread by one clock only" {
+    let m = Meter {}
+    // The limit of the game and the monitor are the same.
+    assert m.plan(144, true, 144) && m.frame == 0 && m.rest == 0
+    assert m.plan(240, true, 144) && m.frame == 0
+    assert m.plan(0, true, 60) && m.frame == 0
+    assert m.plan(60, true, 120) && m.frame == 0 && m.rest > 0
+    // 144 of 240 cannot be even with the monitor, so the monitor is not waited for.
+    assert !m.plan(144, true, 240) && m.frame > 0
+    assert !m.plan(144, false, 144) && m.frame > 0
+    assert !m.plan(0, false, 144) && m.frame == 0
+}
+
+test "time passes evenly and none of it is lost" {
+    let m = Meter {}
+    let _ = m.plan(144, true, 144)
+    let given: f32 = 0.0
+    let real: f32 = 0.0
+    let least: f32 = 1.0
+    let most: f32 = 0.0
+    for i in 0..1000 {
+        // The clock is read up to 1.5 ms early or late.
+        let late: f32 = if i % 3 == 0 { 0.0015 } else if i % 3 == 1 { -0.0015 } else { 0.0 }
+        let dt = 1.0 / 143.9 + late
+        real += dt
+        let e = m.even(dt)
+        given += e
+        if i > 50 {
+            least = std.f32.min(least, e)
+            most = std.f32.max(most, e)
+        }
+    }
+    assert std.f32.abs(real - given) < 0.02
+    assert most - least < 0.0005
+}
+
+/// Shows the numbers in the corner.
+/// `note` is about how the picture is made; it can be empty.
+pub fn Meter.show(m: Meter, mut u: Ui, s: Stats, note: str, right: f32, top: f32) {
+    let fps = std.text.fmt_f32_fixed(m.fps, 0)
+    let work = std.text.fmt_f32_fixed(m.work, 1)
+    let calls = s.calls
+    let shown = s.shown
+    let total = s.total
+    let a = "$fps FPS   процессор $work мс   вызовов $calls   видно $shown из $total"
+    let w = std.f32.max(text_width(a), std.f32.max(text_width(m.card), text_width(note))) + 20.0
+    u.box(right - w - 8.0, top + 8.0, w, if note.is_empty() { 48.0 } else { 68.0 }, 6.0, Rgba { r: 0.03, g: 0.03, b: 0.03, a: 0.85 }, Rgba { r: 0.3, g: 0.3, b: 0.3, a: 0.5 })
+    u.text(right - w + 2.0, top + 12.0, a, TEXT)
+    u.text(right - w + 2.0, top + 32.0, m.card, DIM)
+    u.text(right - w + 2.0, top + 52.0, note, DIM)
+}
+
+test "names of video cards" {
+    assert short_card("ANGLE (NVIDIA, Vulkan 1.3.277 (NVIDIA GeForce RTX 4050 Laptop GPU (0x000028A1)), NVIDIA-552.44.0.0)") == "Vulkan: NVIDIA GeForce RTX 4050 Laptop GPU"
+    assert short_card("AMD Radeon RX 6750 GRE (radeonsi, navi22, LLVM 17.0.6, DRM 3.57)") == "OpenGL: AMD Radeon RX 6750 GRE"
+    assert short_card("NVIDIA GeForce RTX 4050 Laptop GPU/PCIe/SSE2") == "OpenGL: NVIDIA GeForce RTX 4050 Laptop GPU"
+    assert short_card("ANGLE (AMD, AMD Radeon RX 6750 GRE 10GB (0x000073DF) Direct3D11 vs_5_0 ps_5_0, D3D11)") == "Direct3D 11: AMD Radeon RX 6750 GRE 10GB"
+    assert short_card("Mesa llvmpipe") == "OpenGL: Mesa llvmpipe"
+}

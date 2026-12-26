@@ -1,0 +1,218 @@
+/// Lists that open under a control: a click shows everything there is, and typing finds.
+namespace engine
+
+/// Answered by `Ui.list` when it was clicked and needs `Ui.open_list`.
+pub const LIST_ASKS: i32 = -1_000_000
+/// What `Ui.typing` is while a list is open, so that keys do nothing else.
+pub const LIST_LINE: u64 = 880_001
+
+const LIST_ROW: f32 = 24.0
+const LIST_MOST: u64 = 14
+
+/// The open list; `x` and `y` say whose it is.
+pub struct Dropdown {
+    open: bool = false
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 0.0
+    names: Vec<str> = []
+    now: u64 = 0
+    find: str = ""
+    /// The first row to be seen.
+    first: u64 = 0
+    /// The row that Enter takes.
+    at: u64 = 0
+    mouse_x: f32 = 0.0
+    mouse_y: f32 = 0.0
+    pressed: bool = false
+    /// Its control was drawn in this frame.
+    seen: bool = false
+    picked: Option<u64> = .None
+}
+
+priv struct ListPlace { x: f32, y: f32, w: f32, rows: u64, head: f32 }
+
+/// The rows that contain what was typed.
+priv fn Dropdown.found(d: Dropdown) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let want = recased(d.find, false)
+    for k in 0..d.names.len() { if want.is_empty() || recased(d.names[k], false).contains(want) { out.push(k) } }
+    out
+}
+
+priv fn Ui.list_place(u: Ui) -> ListPlace {
+    let d = u.dropdown
+    let head: f32 = if d.names.len() > 8 { 30.0 } else { 0.0 }
+    let widest = d.w
+    for n in d.names { widest = std.f32.max(widest, text_width(n) + 36.0) }
+    let w = std.f32.min(widest, std.f32.min(420.0, u.width - 8.0))
+    let x = std.f32.clamp(d.x + d.w - w, 4.0, std.f32.max(u.width - w - 4.0, 4.0))
+    let below = u.height - d.y - 32.0
+    let above = d.y - 6.0
+    let rows = std.num.min(std.num.max(if d.find.is_empty() { d.names.len() } else { d.found().len() }, 1), LIST_MOST)
+    let want = head + rows.to_f32() * LIST_ROW + 8.0
+    let down = below >= want || below >= above
+    let room = if down { below } else { above }
+    if want > room { rows = std.f32.max((room - head - 8.0) / LIST_ROW, 1.0).to_u64() }
+    let high = head + rows.to_f32() * LIST_ROW + 8.0
+    ListPlace { x, y: if down { d.y + 28.0 } else { d.y - high - 2.0 }, w, rows, head }
+}
+
+/// Before everything else in a frame: an open list takes the mouse and the letters.
+pub fn Ui.feed_list(mut u: Ui) {
+    if !u.dropdown.open { return }
+    u.dropdown.mouse_x = u.mouse_x
+    u.dropdown.mouse_y = u.mouse_y
+    u.dropdown.seen = false
+    let p = u.list_place()
+    let found = u.dropdown.found()
+    let over = u.mouse_x >= p.x && u.mouse_x < p.x + p.w && u.mouse_y >= p.y + p.head + 4.0 && u.mouse_y < p.y + p.head + 4.0 + p.rows.to_f32() * LIST_ROW
+    if over && (u.delta_x != 0.0 || u.pressed) {
+        let row = u.dropdown.first + ((u.mouse_y - p.y - p.head - 4.0) / LIST_ROW).to_u64()
+        if row < found.len() { u.dropdown.at = row }
+    }
+    if u.pressed {
+        let on_head = u.mouse_x >= p.x && u.mouse_x < p.x + p.w && u.mouse_y >= p.y && u.mouse_y < p.y + p.head
+        if over && u.dropdown.at < found.len() { u.dropdown.picked = .Some(found[u.dropdown.at]) } else if !on_head { u.dropdown.open = false }
+    }
+    for c in u.typed.clone() {
+        if c == 27 { u.dropdown.open = false } else if c == 13 {
+            if u.dropdown.at < found.len() { u.dropdown.picked = .Some(found[u.dropdown.at]) }
+        } else {
+            u.dropdown.find = typed_into(u.dropdown.find, c, 40)
+            u.dropdown.at = 0
+            u.dropdown.first = 0
+        }
+    }
+    u.typed.clear()
+    u.typing = LIST_LINE
+    u.leaving = 0
+    // Nothing under the list may feel the mouse.
+    u.pressed = false
+    u.mouse_x = -10_000.0
+    u.mouse_y = -10_000.0
+}
+
+/// Up, down and the wheel in an open list; answers what is left of the wheel for others.
+pub fn Ui.turn_list(mut u: Ui, wheel: i32, up: bool, down: bool) -> i32 {
+    if !u.dropdown.open { return wheel }
+    let count = u.dropdown.found().len()
+    let rows = u.list_place().rows
+    let most = if count > rows { count - rows } else { 0u64 }
+    if wheel > 0 { u.dropdown.first = u.dropdown.first - std.num.min(u.dropdown.first, 3) }
+    if wheel < 0 { u.dropdown.first = std.num.min(u.dropdown.first + 3, most) }
+    if up && u.dropdown.at > 0 { u.dropdown.at -= 1 }
+    if down && u.dropdown.at + 1 < count { u.dropdown.at += 1 }
+    if up || down {
+        if u.dropdown.at < u.dropdown.first { u.dropdown.first = u.dropdown.at }
+        if u.dropdown.at >= u.dropdown.first + rows { u.dropdown.first = u.dropdown.at + 1 - rows }
+    }
+    0
+}
+
+/// A control with a list. Answers 0, or how far the chosen row is from the one that was,
+/// or `LIST_ASKS` after a click: then call `open_list`.
+pub fn Ui.list(mut u: Ui, x: f32, y: f32, w: f32, value: str) -> i32 {
+    let mine = u.dropdown.open && u.dropdown.x == x && u.dropdown.y == y
+    let hover = u.active == 0 && u.over(x, y, w, 26.0)
+    u.box(x, y, w, 26.0, 5.0, gray(if mine { 0.03 } else { 0.045 }), if mine { gray(0.55) } else if hover { BRIGHT_EDGE } else { EDGE })
+    u.text(x + 9.0, y + 3.0, shortened(value, w - 34.0), TEXT)
+    let c = if hover || mine { TEXT } else { DIM }
+    let at = x + w - 14.0
+    u.line(Point { x: at - 4.0, y: y + 11.0 }, Point { x: at, y: y + 15.0 }, 1.5, c)
+    u.line(Point { x: at, y: y + 15.0 }, Point { x: at + 4.0, y: y + 11.0 }, 1.5, c)
+    if mine {
+        u.dropdown.seen = true
+        if u.dropdown.picked is .Some(k) {
+            u.dropdown.open = false
+            u.dropdown.picked = .None
+            return k.to_i32() - u.dropdown.now.to_i32()
+        }
+    }
+    if hover && u.pressed {
+        u.active = 1
+        u.dropdown.x = x
+        u.dropdown.y = y
+        u.dropdown.w = w
+        return LIST_ASKS
+    }
+    0
+}
+
+/// Shows the rows for the control that has just asked.
+pub fn Ui.open_list(mut u: Ui, names: [str], now: u64) {
+    if names.is_empty() { return }
+    let all: Vec<str> = []
+    for n in names { all.push(n.clone()) }
+    u.dropdown.names = move all
+    u.dropdown.now = now
+    u.dropdown.at = now
+    u.dropdown.find = ""
+    u.dropdown.picked = .None
+    u.dropdown.seen = true
+    u.dropdown.open = true
+    u.dropdown.mouse_x = -1.0
+    let rows = u.list_place().rows
+    u.dropdown.first = if now >= rows { std.num.min(now + 1 - rows / 2, names.len() - rows) } else { 0 }
+}
+
+/// The same when all rows are known: answers how far the choice moved.
+pub fn Ui.pick(mut u: Ui, x: f32, y: f32, w: f32, names: [str], now: u64) -> i32 {
+    let k = std.num.min(now, std.num.max(names.len(), 1) - 1)
+    let go = u.list(x, y, w, if names.is_empty() { "" } else { names[k] })
+    if go == LIST_ASKS {
+        u.open_list(names, k)
+        return 0
+    }
+    go
+}
+
+/// After everything else in a frame: draws the open list over it.
+pub fn Ui.draw_list(mut u: Ui) {
+    if !u.dropdown.open || !u.dropdown.seen {
+        if u.typing == LIST_LINE { u.typing = 0 }
+        u.dropdown.open = false
+        u.dropdown.picked = .None
+        return
+    }
+    let p = u.list_place()
+    let found = u.dropdown.found()
+    let high = p.head + p.rows.to_f32() * LIST_ROW + 8.0
+    u.box(p.x, p.y, p.w, high, 6.0, RAISED, BRIGHT_EDGE)
+    if p.head > 0.0 {
+        let find = u.dropdown.find.clone()
+        if find.is_empty() { u.text(p.x + 11.0, p.y + 6.0, "Печатай, чтобы найти", DIM) } else { u.text(p.x + 11.0, p.y + 6.0, fitting(find, p.w - 24.0, true), TEXT) }
+        u.rect(p.x + 1.0, p.y + p.head, p.w - 2.0, 1.0, LINE)
+    }
+    if found.is_empty() { u.text(p.x + 11.0, p.y + p.head + 6.0, "Ничего нет", DIM) }
+    for row in 0..p.rows {
+        let k = u.dropdown.first + row
+        if k >= found.len() { break }
+        let y = p.y + p.head + 4.0 + row.to_f32() * LIST_ROW
+        let chosen = found[k] == u.dropdown.now
+        if k == u.dropdown.at { u.box(p.x + 4.0, y, p.w - 8.0, LIST_ROW, 4.0, ACCENT, ACCENT) }
+        let name = shortened(u.dropdown.names[found[k]], p.w - 36.0)
+        u.text(p.x + 11.0, y + 2.0, name, if chosen || k == u.dropdown.at { TEXT } else { gray(0.75) })
+        if chosen {
+            let cx = p.x + p.w - 20.0
+            u.line(Point { x: cx, y: y + 12.0 }, Point { x: cx + 3.0, y: y + 15.0 }, 1.6, TEXT)
+            u.line(Point { x: cx + 3.0, y: y + 15.0 }, Point { x: cx + 9.0, y: y + 8.0 }, 1.6, TEXT)
+        }
+    }
+    // How far it is scrolled.
+    if found.len() > p.rows {
+        let all = p.rows.to_f32() * LIST_ROW
+        let part = p.rows.to_f32() / found.len().to_f32()
+        u.rect(p.x + p.w - 5.0, p.y + p.head + 4.0 + all * u.dropdown.first.to_f32() / found.len().to_f32(), 2.0, std.f32.max(all * part, 10.0), gray(0.4))
+    }
+    u.typing = LIST_LINE
+}
+
+test "a list finds by letters" {
+    let d = Dropdown { names: ["нет", "Coin.js", "Door.js", "Монета.js"] }
+    assert d.found().len() == 4
+    d.find = "o"
+    assert d.found() == [1, 2]
+    d.find = "мон"
+    assert d.found() == [3]
+}

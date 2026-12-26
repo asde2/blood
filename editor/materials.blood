@@ -1,0 +1,853 @@
+/// The window of materials: a list, the material on a turning shape, and everything that can be changed.
+namespace editor
+
+pub struct Lab {
+    /// Materials of the project.
+    pub all: Vec<engine.Named> = []
+    pub name: str = ""
+    /// The shape that wears the material, alone in a scene of its own.
+    pub study: engine.Scene
+    pub shape: u64 = 0
+    fresh: str = ""
+    renaming: bool = false
+    typed: str = ""
+    doomed: f32 = 0.0
+    /// Changed and not written yet.
+    unsaved: bool = false
+    scroll: u64 = 0
+    pub turn: f32 = 0.0
+    /// What the material has besides the look of an object.
+    pub maps: engine.Maps = engine.Maps {}
+    pub graph: engine.Graph = engine.Graph {}
+    pub by_nodes: bool = false
+    pub kinds: Vec<engine.NodeKind>
+    pub canvas: Canvas = Canvas {}
+    /// The text of the shader as it was written last, its mistake and the node with it.
+    written: str = ""
+    pub mistake: str = ""
+    pub bad: i32 = 0
+    /// The renderer must read shaders again at once.
+    pub hurry: bool = false
+    /// The place of the window where the shape is seen, and how the camera stands.
+    pub view: [f32; 4] = [0.0, 55.0, 100.0, 100.0]
+    yaw: f32 = 0.0
+    pitch: f32 = -0.17
+    far: f32 = 2.7
+    spins: bool = true
+    light: u64 = 0
+    model: str = ""
+    pub ground: bool = false
+}
+
+const LAB_SHAPES: [(engine.Shape, str); 6] = [(.Sphere, "Шар"), (.Cube, "Куб"), (.Cylinder, "Цилиндр"), (.Cone, "Конус"), (.Cube, "Пол"), (.Model, "Модель")]
+const LAB_LIGHTS: [str; 4] = ["День", "Закат", "Студия", "Ночь"]
+const LAB_LIST: f32 = 236.0
+const LAB_SIDE: f32 = 300.0
+
+pub fn Lab.new() -> Lab {
+    let s = engine.Scene.new_3d()
+    let sun = engine.Entity.fresh("Солнце", .Sun, engine.vec3(4.0, 7.0, 4.0), false)
+    sun.rotation = engine.vec3(-42.0, 32.0, 0.0)
+    sun.power = 1.2
+    s.entities = [engine.Entity.new("Образец", .Sphere, engine.vec3(0.0, 0.0, 0.0)), move sun]
+    // A quiet evening sky shows metal and glass better than a bright day.
+    s.sky = engine.vec3(0.30, 0.36, 0.44)
+    s.clouds = 0.35
+    s.fog = false
+    Lab { study: s, kinds: engine.node_kinds() }
+}
+
+/// The material as it is now, with all it has.
+pub fn Lab.full(l: Lab) -> engine.Material {
+    let m = l.study.entities[0].look()
+    m.maps = l.maps.clone()
+    m.graph = l.graph.clone()
+    m.by_nodes = l.by_nodes
+    m
+}
+
+/// Light around the shape.
+priv fn Lab.set_light(mut l: Lab) {
+    let (sky, sun, power, turn, ambient, clouds): (engine.Vec3, engine.Vec3, f32, engine.Vec3, f32, f32) = match l.light {
+        1 => (engine.vec3(0.62, 0.36, 0.30), engine.vec3(1.0, 0.58, 0.30), 1.8, engine.vec3(-14.0, 50.0, 0.0), 0.7, 0.5)
+        2 => (engine.vec3(0.36, 0.36, 0.38), engine.vec3(1.0, 1.0, 1.0), 1.1, engine.vec3(-55.0, 20.0, 0.0), 1.2, 0.0)
+        3 => (engine.vec3(0.03, 0.04, 0.07), engine.vec3(0.5, 0.65, 1.0), 0.35, engine.vec3(-40.0, -40.0, 0.0), 0.5, 0.2)
+        _ => (engine.vec3(0.30, 0.36, 0.44), engine.vec3(1.0, 0.97, 0.9), 1.2, engine.vec3(-42.0, 32.0, 0.0), 1.0, 0.35)
+    }
+    l.study.sky = sky
+    l.study.clouds = clouds
+    l.study.stars = if l.light == 3 { 1.0 } else { 0.0 }
+    l.study.ambient = ambient
+    l.study.entities[1].color = sun
+    l.study.entities[1].power = power
+    l.study.entities[1].rotation = turn
+    while l.study.entities.len() > 2 { let _ = try l.study.entities.pop() }
+    if l.light == 2 || l.light == 3 {
+        for (x, y, z, c) in [(-2.2f32, 1.4f32, 1.8f32, engine.vec3(1.0, 0.75, 0.45)), (2.4, 0.6, 1.2, engine.vec3(0.4, 0.6, 1.0))] {
+            let lamp = engine.Entity.fresh("Лампа", .Lamp, engine.vec3(x, y, z), false)
+            lamp.color = c
+            lamp.power = if l.light == 3 { 1.6 } else { 0.7 }
+            lamp.range = 9.0
+            l.study.entities.push(move lamp)
+        }
+    }
+}
+
+pub fn Editor.read_materials(mut e: Editor) needs { std.sys.Fs } { e.lab.all = engine.load_materials() }
+
+/// Opens the window with a material in it.
+pub fn Editor.open_lab(mut e: Editor, name: str) needs { std.sys.Fs } {
+    // A project from before materials gets the ready ones.
+    if !(std.sys.Fs.exists(engine.MATERIAL_DIR) ?? true) {
+        for f in engine.files_in("$ENGINE_DIR/${engine.MATERIAL_DIR}", [".json"]) { borrow_file(engine.MATERIAL_DIR, f) }
+        e.bring_ground()
+        for t in ["brick.png", "wood.png", "stone.png", "lava.png"] { borrow_file(engine.TEXTURE_DIR, t) }
+    }
+    e.refresh_files()
+    e.read_materials()
+    e.panel = .Materials
+    e.menu = .Closed
+    e.brush = false
+    e.inspector_scroll = 0.0
+    let first = if name.is_empty() && !e.lab.all.is_empty() { e.lab.all[0].name.clone() } else { name.clone() }
+    e.choose_material(first)
+}
+
+pub fn Editor.choose_material(mut e: Editor, name: str) needs { std.sys.Fs } {
+    e.keep_material()
+    e.lab.name = name.clone()
+    e.lab.renaming = false
+    let found: Option<engine.Material> = .None
+    for m in e.lab.all { if m.name == name { found = .Some(m.material.clone()) } }
+    let .Some(m) = found else { return }
+    e.lab.study.entities[0].dress(m)
+    e.lab.maps = m.maps.clone()
+    e.lab.by_nodes = m.by_nodes
+    e.lab.written = ""
+    e.put_graph(m.graph.clone(), true)
+    // The shader is made again: its file may be lost, or belong to the one this was copied from.
+    let bare = engine.Maps {}
+    if e.lab.by_nodes || e.lab.maps != bare { e.remake_shader() }
+}
+
+/// Makes the shader of the material from its pictures or nodes, and writes it when it is not the same.
+priv fn Editor.remake_shader(mut e: Editor) needs { std.sys.Fs } {
+    let mine = "${engine.MADE_SHADERS}/${engine.latin_name(e.lab.name)}.glsl"
+    let made = e.lab.full().made(e.lab.kinds)
+    if e.lab.by_nodes && !(e.lab.canvas.peek is .None) { made = .Some(e.lab.graph.shader(e.lab.kinds, e.lab.canvas.peek)) }
+    let .Some(m) = made else {
+        e.lab.mistake = ""
+        e.lab.bad = 0
+        if e.lab.study.entities[0].shader.starts_with("${engine.MADE_SHADERS}/") {
+            e.lab.study.entities[0].shader = ""
+            e.lab.study.entities[0].knobs = []
+        }
+        return
+    }
+    e.lab.mistake = m.error.clone()
+    e.lab.bad = m.bad
+    // With a mistake the last good look stays.
+    if !m.error.is_empty() { return }
+    e.lab.study.entities[0].knobs = m.knobs.clone()
+    e.lab.study.entities[0].shader = mine.clone()
+    if m.text == e.lab.written { return }
+    e.lab.written = m.text.clone()
+    e.lab.hurry = true
+    let path = "${engine.SHADER_DIR}/$mine"
+    try {
+        std.sys.Fs.make_dir_all("${engine.SHADER_DIR}/${engine.MADE_SHADERS}")?
+        if (std.sys.Fs.read_text(path) ?? "") != m.text { std.sys.Fs.write_atomic(path, std.bytes.of_str(m.text))? }
+    } catch { std.sys.IoError { .. } => e.say("Не удалось записать шейдер материала") }
+}
+
+/// Writes the material being changed, and gives its look to everything that wears it.
+pub fn Editor.keep_material(mut e: Editor) needs { std.sys.Fs } {
+    if !e.lab.unsaved || e.lab.name.is_empty() { return }
+    e.lab.unsaved = false
+    e.browser.stale = true
+    let name = e.lab.name.clone()
+    // A look at one node is only for the eyes.
+    if !(e.lab.canvas.peek is .None) {
+        e.lab.canvas.peek = .None
+        e.remake_shader()
+    }
+    e.lab.full().save(name) catch {
+        std.sys.IoError { .. } => e.say("Не удалось записать материал")
+        std.json.Bad { .. } => e.say("Не удалось записать материал: в нём недопустимые числа")
+    }
+}
+
+pub fn Editor.make_material(mut e: Editor, name: str, look: engine.Material) -> bool needs { std.sys.Fs } {
+    if !engine.good_name(name) {
+        e.say("Такое имя не подходит")
+        return false
+    }
+    if std.sys.Fs.exists("${engine.MATERIAL_DIR}/$name.json") ?? true {
+        e.say("Материал $name уже есть")
+        return false
+    }
+    let done = try {
+        look.save(name)?
+        true
+    } catch { _ => false }
+    if !done {
+        e.say("Не удалось записать материал")
+        return false
+    }
+    e.read_materials()
+    true
+}
+
+priv fn free_material(name: str) -> str needs { std.sys.Fs } {
+    let all = engine.material_names()
+    if !all.contains(name) { return name.clone() }
+    let n: u64 = 2
+    while all.contains("$name $n") { n += 1 }
+    "$name $n"
+}
+
+/// Changes the name of a material in all scenes; an empty new name takes it off and leaves the look.
+priv fn Editor.reword_material(mut e: Editor, from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    for x in mut e.scene.entities { if x.material == from { x.material = to.clone() } }
+    e.dirty = true
+    for f in engine.level_files() {
+        if f == e.file { continue }
+        let s = engine.Scene.load(engine.level_path(f)) ?? engine.Scene.new()
+        let found = false
+        for x in mut s.entities {
+            if x.material != from { continue }
+            x.material = to.clone()
+            found = true
+        }
+        if found { s.save(engine.level_path(f))? }
+    }
+}
+
+priv fn Editor.rename_material(mut e: Editor, to: str) needs { std.sys.Fs } {
+    let from = e.lab.name.clone()
+    if to == from { return }
+    e.keep_material()
+    if !e.make_material(to, e.lab.full()) { return }
+    try {
+        std.sys.Fs.remove("${engine.MATERIAL_DIR}/$from.json")?
+        e.reword_material(from, to)?
+        e.say("Теперь это $to, объекты во всех сценах поправлены")
+    } catch { _ => e.say("Не удалось переименовать материал") }
+    e.read_materials()
+    e.lab.name = to.clone()
+}
+
+priv fn Editor.delete_material(mut e: Editor) needs { std.sys.Fs } {
+    let name = e.lab.name.clone()
+    try {
+        std.sys.Fs.remove("${engine.MATERIAL_DIR}/$name.json")?
+        e.reword_material(name, "")?
+        e.say("Материал $name удалён, объекты сохранили свой вид")
+    } catch { _ => e.say("Не удалось удалить материал") }
+    e.lab.unsaved = false
+    e.read_materials()
+    e.lab.name = ""
+    if !e.lab.all.is_empty() { e.choose_material(e.lab.all[0].name.clone()) }
+}
+
+/// Where the camera of the shape stands.
+pub fn Lab.camera(l: Lab) -> engine.Camera {
+    let c = engine.Camera { position: engine.vec3(0.0, 0.0, 0.0), yaw: l.yaw, pitch: l.pitch, fov: 42.0 }
+    c.position = c.forward().scale(-l.far)
+    c
+}
+
+/// The list of materials on the left and what can be done with the chosen one.
+priv fn Editor.lab_list(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    u.rect(0.0, top, LAB_LIST, bottom - top, engine.PANEL)
+    u.rect(LAB_LIST - 1.0, top, 1.0, bottom - top, engine.LINE)
+    // The list.
+    let enter = u.typing == 962 && was_typed(u.typed, 13)
+    e.lab.fresh = u.field(962, 12.0, top + 12.0, LAB_LIST - 110.0, e.lab.fresh)
+    if e.lab.fresh.is_empty() && u.typing != 962 { u.text(20.0, top + 14.0, "Имя", engine.DIM) }
+    if u.main_button(LAB_LIST - 92.0, top + 11.0, 80.0, "Создать") || enter {
+        let name = if e.lab.fresh.is_empty() { free_material("Материал") } else { e.lab.fresh.clone() }
+        if e.make_material(name, engine.Material {}) {
+            e.choose_material(name)
+            e.lab.fresh = ""
+        }
+    }
+    let y0 = top + 50.0
+    let fit = std.f32.max((bottom - y0 - 150.0) / 38.0, 1.0).to_u64()
+    let count = e.lab.all.len()
+    if u.over(0.0, y0, LAB_LIST, bottom - y0) {
+        if wheel > 0 { e.lab.scroll -= std.num.min(e.lab.scroll, 2) }
+        if wheel < 0 { e.lab.scroll += 2 }
+    }
+    e.lab.scroll = std.num.min(e.lab.scroll, if count > fit { count - fit } else { 0 })
+    let picked: Option<str> = .None
+    for row in 0..std.num.min(fit, count) {
+        let i = row + e.lab.scroll
+        let y = y0 + row.to_f32() * 38.0
+        let on = e.lab.all[i].name == e.lab.name
+        let hot = u.active == 0 && u.over(8.0, y, LAB_LIST - 16.0, 38.0)
+        if on || hot { u.box(8.0, y, LAB_LIST - 16.0, 37.0, 5.0, if on { engine.ACCENT } else { engine.HOVER }, if on { engine.BRIGHT_EDGE } else { engine.HOVER }) }
+        let name = e.lab.all[i].name.clone()
+        if e.thumbs.find(.Material, name) is .Some(t) { u.picture(t, 12.0, y + 2.0, 33.0, 33.0, [0.0, 1.0, 1.0, -1.0], engine.gray(1.0)) } else { u.box(12.0, y + 2.0, 33.0, 33.0, 4.0, engine.gray(0.05), engine.LINE) }
+        u.text(54.0, y + 8.0, short_name(name, 20), engine.TEXT)
+        if hot && u.pressed {
+            u.active = 1
+            picked = .Some(e.lab.all[i].name.clone())
+        }
+    }
+    if count == 0 { u.text(16.0, y0 + 2.0, "Пока ни одного", engine.DIM) }
+    if picked is .Some(name) { e.choose_material(name) }
+    if e.lab.name.is_empty() { return }
+    // What can be done with the chosen one.
+    let by = bottom - 138.0
+    e.lab.doomed -= dt
+    if e.lab.renaming {
+        let done = u.typing == 963 && was_typed(u.typed, 13)
+        e.lab.typed = u.field(963, 12.0, by, LAB_LIST - 24.0, e.lab.typed)
+        if u.main_button(12.0, by + 30.0, 104.0, "Готово") || done {
+            e.lab.renaming = false
+            e.rename_material(e.lab.typed.clone())
+        }
+        if u.button(120.0, by + 30.0, 104.0, "Отмена", false) { e.lab.renaming = false }
+    } else {
+        let some = !(e.selected is .None)
+        if u.button(12.0, by, LAB_LIST - 24.0, if some { "Надеть на выбранные" } else { "Сначала выбери объект" }, false) && some { e.wear_material(e.lab.name.clone()) }
+        if u.button(12.0, by + 30.0, 104.0, "Имя", false) {
+            e.lab.renaming = true
+            e.lab.typed = e.lab.name.clone()
+            u.typing = 963
+        }
+        if u.button(120.0, by + 30.0, 104.0, "Копия", false) {
+            e.keep_material()
+            let name = free_material(e.lab.name)
+            if e.make_material(name, e.lab.full()) { e.choose_material(name) }
+        }
+        if u.button(12.0, by + 60.0, LAB_LIST - 24.0, if e.lab.doomed > 0.0 { "Точно удалить?" } else { "Удалить" }, e.lab.doomed > 0.0) {
+            if e.lab.doomed > 0.0 {
+                e.lab.doomed = 0.0
+                e.delete_material()
+                return
+            }
+            e.lab.doomed = 3.0
+        }
+    }
+}
+
+/// Turning the shape with the mouse, and its buttons.
+priv fn Editor.lab_view(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32, h: f32, wheel: i32, small: bool) {
+    e.lab.view = [x, y, w, h]
+    let inside = u.over(x, y, w, h - 34.0)
+    if inside && u.pressed && u.active == 0 {
+        u.active = 5030
+        e.lab.spins = false
+    }
+    if u.active == 5030 && u.down {
+        e.lab.yaw -= u.delta_x * 0.008
+        e.lab.pitch = std.f32.clamp(e.lab.pitch - (u.mouse_y - e.lab_y) * 0.008, -1.45, 1.45)
+    }
+    e.lab_y = u.mouse_y
+    if inside && wheel != 0 { e.lab.far = std.f32.clamp(e.lab.far * std.f32.exp(-0.1 * wheel.to_f32()), 1.2, 9.0) }
+    let by = y + h - 32.0
+    let names: Vec<str> = []
+    for k in 0..6 { names.push(LAB_SHAPES[k].1.clone()) }
+    let wide = if small { (w - 20.0) / 3.0 } else { 110.0 }
+    let bx = if small { x + 6.0 } else { x + (w - wide * 3.0 - 8.0) * 0.5 }
+    let turn = u.pick(bx, by, wide, names, e.lab.shape)
+    if turn != 0 {
+        e.lab.shape = (e.lab.shape.to_i32() + turn).to_u64()
+        if e.lab.shape == 5 && e.lab.model.is_empty() {
+            if e.models.is_empty() {
+                e.lab.shape = 0
+                e.say("В проекте нет моделей")
+            } else { e.lab.model = if e.models.contains("monster.obj") { "monster.obj" } else { e.models[0].clone() } }
+        }
+    }
+    let lights: Vec<str> = []
+    for k in 0..4 { lights.push(LAB_LIGHTS[k].clone()) }
+    let next = u.pick(bx + wide + 4.0, by, wide, lights, e.lab.light)
+    if next != 0 {
+        e.lab.light = (e.lab.light.to_i32() + next).to_u64()
+        e.lab.set_light()
+    }
+    if u.button(bx + wide * 2.0 + 8.0, by, wide, if small { "Крутить" } else { "Крутится" }, e.lab.spins) { e.lab.spins = !e.lab.spins }
+}
+
+pub fn Editor.lab_panel(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, assets: engine.Assets, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    if e.lab.spins { e.lab.yaw -= dt * 0.35 }
+    let top: f32 = 55.0
+    let bottom = u.height
+    let was = e.lab.full()
+    if e.lab.name.is_empty() {
+        u.rect(LAB_LIST, top, u.width - LAB_LIST, bottom - top, engine.BACK)
+        u.text(LAB_LIST + 24.0, top + 14.0, "Создай материал слева", engine.DIM)
+        e.lab_list(mut u, top, bottom, wheel, dt)
+        return
+    }
+    let mid = u.width - LAB_LIST - LAB_SIDE
+    let side = u.width - LAB_SIDE
+    if e.lab.by_nodes {
+        e.knot_canvas(mut u, keys, assets, LAB_LIST, top + 38.0, mid, bottom - top - 38.0, wheel)
+        e.node_bar(mut u, LAB_LIST, top, mid)
+        e.lab_view(mut u, side, top, LAB_SIDE, 250.0, wheel, true)
+        e.node_side(mut u, side, top + 250.0, bottom, wheel)
+    } else {
+        u.rect(LAB_LIST, bottom - 34.0, mid, 34.0, engine.BACK)
+        u.title(LAB_LIST + 20.0, top + 12.0, short_name(e.lab.name, 30), 1.5, engine.TEXT)
+        if u.button(LAB_LIST + mid - 172.0, top + 10.0, 160.0, "Перейти к узлам", false) { e.to_nodes() }
+        e.lab_view(mut u, LAB_LIST, top, mid, bottom - top - 34.0, wheel, false)
+        e.simple_side(mut u, side, top, bottom, wheel)
+    }
+    let kind = LAB_SHAPES[e.lab.shape]
+    e.lab.study.entities[0].shape = kind.0
+    e.lab.study.entities[0].model = if kind.0 is .Model { e.lab.model.clone() } else { "" }
+    e.lab.study.entities[0].rotation = engine.vec3(0.0, 0.0, 0.0)
+    e.lab.study.entities[0].scale = if e.lab.shape == 1 { engine.vec3(0.85, 0.85, 0.85) } else if e.lab.shape == 4 { engine.vec3(2.6, 0.1, 2.6) } else if e.lab.shape == 5 {
+        let k = if assets.model_index(e.lab.model) is .Some(m) { assets.models[m].proportions } else { engine.vec3(1.0, 1.0, 1.0) }
+        k.scale(1.35)
+    } else { engine.vec3(1.15, 1.15, 1.15) }
+    let now = e.lab.full()
+    if now.maps != was.maps || now.graph != was.graph || now.by_nodes != was.by_nodes { e.remake_shader() }
+    now = e.lab.full()
+    if now != was && e.lab.canvas.peek is .None {
+        e.lab.unsaved = true
+        for m in mut e.lab.all { if m.name == e.lab.name { m.material = now.clone() } }
+        e.scene.dress(e.lab.all)
+        e.dirty = true
+    }
+    e.lab_list(mut u, top, bottom, wheel, dt)
+    if e.lab.unsaved && !u.down && u.typing == 0 { e.keep_material() }
+}
+
+/// Numbers, pictures and layers of a material without nodes.
+priv fn Editor.simple_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, bottom: f32, wheel: i32) needs { std.sys.Fs } {
+    u.rect(left, top, LAB_SIDE, bottom - top, engine.PANEL)
+    u.rect(left, top, 1.0, bottom - top, engine.LINE)
+    let x = left + 14.0
+    let y = top + 12.0 - e.inspector_scroll
+    u.wide = LAB_SIDE - 28.0
+    u.clip = top
+    if !e.lab.mistake.is_empty() { complaint(mut u, x, mut y, e.lab.mistake) }
+    for l in 0..e.looks.len() { if e.looks[l].name == e.lab.study.entities[0].shader && !e.looks[l].error.is_empty() && e.looks[l].name.starts_with(engine.MADE_SHADERS) { complaint(mut u, x, mut y, e.looks[l].error) } }
+    // The same rows the objects have, working on the shape.
+    let empty = engine.Scene.new()
+    let real = std.mem.replace(mut e.scene, std.mem.replace(mut e.lab.study, move empty))
+    e.look_rows(mut u, 0, x, mut y)
+    e.lab.study = std.mem.replace(mut e.scene, move real)
+    y += 6.0
+    if part(mut u, x, mut y, "Карты", mut e.closed, 30) {
+        let half = u.half()
+        if u.button(x, y, half, "Найти набор", false) { e.find_set() }
+        if u.button(x + half + 4.0, y, half, "Сделать самому", false) { e.bake_maps() }
+        y += 32.0
+        if e.map_row(mut u, x, mut y, "Рельеф", e.lab.maps.normal.clone()) is .Some(f) { e.lab.maps.normal = f }
+        if !e.lab.maps.normal.is_empty() {
+            e.lab.maps.normal_power = row(mut u, 1300, x, mut y, "Сила рельефа", e.lab.maps.normal_power, 0.01, 0.0, 6.0)
+            e.lab.maps.flip = switch(mut u, x, mut y, if e.lab.maps.flip { "Карта для DirectX" } else { "Карта для OpenGL" }, e.lab.maps.flip)
+        }
+        if e.map_row(mut u, x, mut y, "Шероховатость", e.lab.maps.rough.clone()) is .Some(f) { e.lab.maps.rough = f }
+        if e.map_row(mut u, x, mut y, "Металл", e.lab.maps.metal.clone()) is .Some(f) { e.lab.maps.metal = f }
+        if e.map_row(mut u, x, mut y, "Затенение", e.lab.maps.open.clone()) is .Some(f) { e.lab.maps.open = f }
+        if !e.lab.maps.open.is_empty() { e.lab.maps.open_power = row(mut u, 1301, x, mut y, "Сила затенения", e.lab.maps.open_power, 0.005, 0.0, 1.0) }
+        if e.map_row(mut u, x, mut y, "Высота", e.lab.maps.height.clone()) is .Some(f) { e.lab.maps.height = f }
+        if !e.lab.maps.height.is_empty() { e.lab.maps.deep = row(mut u, 1302, x, mut y, "Глубина", e.lab.maps.deep, 0.001, 0.0, 0.3) }
+        if e.map_row(mut u, x, mut y, "Свечение", e.lab.maps.glow.clone()) is .Some(f) { e.lab.maps.glow = f }
+        if !e.lab.maps.glow.is_empty() {
+            e.lab.maps.glow_power = row(mut u, 1303, x, mut y, "Сила свечения", e.lab.maps.glow_power, 0.01, 0.0, 20.0)
+            e.lab.maps.glow_color = clamp_color(vector(mut u, 1304, x, y, "Цвет свечения", e.lab.maps.glow_color, 0.005))
+            y += 56.0
+        }
+        if e.map_row(mut u, x, mut y, "Мелкий узор", e.lab.maps.detail.clone()) is .Some(f) { e.lab.maps.detail = f }
+        if !e.lab.maps.detail.is_empty() {
+            e.lab.maps.detail_tile = row(mut u, 1308, x, mut y, "Повтор узора", e.lab.maps.detail_tile, 0.05, 0.1, 100.0)
+            e.lab.maps.detail_power = row(mut u, 1309, x, mut y, "Сила узора", e.lab.maps.detail_power, 0.005, 0.0, 1.0)
+        }
+    }
+    if part(mut u, x, mut y, "Слои поверх", mut e.closed, 31) {
+        for k in 0..e.lab.maps.covers.len() {
+            if k >= e.lab.maps.covers.len() { break }
+            let c = e.lab.maps.covers[k].clone()
+            let id = 1320 + k * 12
+            let half = u.half()
+            if u.button(x, y, half, if c.on { "Слой ${k + 1}: есть" } else { "Слой ${k + 1}: спрятан" }, c.on) { c.on = !c.on }
+            if u.button(x + half + 4.0, y, half, "Убрать", false) {
+                let _ = try e.lab.maps.covers.remove(k)
+                break
+            }
+            y += 30.0
+            u.text(x, y + 3.0, "Где", engine.DIM)
+            let now: u64 = match c.by { .Top => 0, .Low => 1, .Spots => 2, .Mask => 3 }
+            let turn = u.pick(x + 100.0, y, u.wide - 100.0, ["сверху", "в ямках", "пятнами", "по картинке"], now)
+            if turn != 0 { c.by = [engine.Spread.Top, .Low, .Spots, .Mask][(now.to_i32() + turn).to_u64() % 4] }
+            y += 30.0
+            if c.by is .Mask { if e.map_row(mut u, x, mut y, "Маска", c.mask.clone()) is .Some(f) { c.mask = f } }
+            if e.map_row(mut u, x, mut y, "Картинка", c.texture.clone()) is .Some(f) { c.texture = f }
+            c.color = clamp_color(vector(mut u, id, x, y, "Цвет слоя", c.color, 0.005))
+            y += 56.0
+            c.amount = row(mut u, id + 3, x, mut y, "Сколько", c.amount, 0.004, 0.0, 2.0)
+            c.soft = row(mut u, id + 4, x, mut y, "Мягкость края", c.soft, 0.004, 0.0, 1.0)
+            c.ragged = row(mut u, id + 5, x, mut y, "Рваный край", c.ragged, 0.004, 0.0, 2.0)
+            if !c.texture.is_empty() { c.tile = row(mut u, id + 6, x, mut y, "Повтор", c.tile, 0.01, 0.01, 50.0) }
+            c.shine = row(mut u, id + 7, x, mut y, "Блеск слоя", c.shine, 0.005, 0.0, 1.0)
+            c.metal = row(mut u, id + 8, x, mut y, "Металл слоя", c.metal, 0.005, 0.0, 1.0)
+            y += 6.0
+            if e.lab.maps.covers[k] != c { e.lab.maps.covers[k] = c }
+        }
+        if e.lab.maps.covers.len() < 4 {
+            let act = u.pick(x, y, u.wide, ["Добавить слой", "Снег", "Мох", "Ржавчина", "Пыль", "Пустой"], 0)
+            if act != 0 { e.lab.maps.covers.push(ready_cover(act)) }
+            y += 34.0
+        }
+    }
+    if part(mut u, x, mut y, "Особое", mut e.closed, 32) {
+        e.lab.maps.coat = row(mut u, 1310, x, mut y, "Лак", e.lab.maps.coat, 0.005, 0.0, 1.0)
+        e.lab.maps.soft = row(mut u, 1311, x, mut y, "Просвечивает", e.lab.maps.soft, 0.005, 0.0, 3.0)
+        e.lab.maps.sway = row(mut u, 1312, x, mut y, "Качается на ветру", e.lab.maps.sway, 0.005, 0.0, 5.0)
+        e.lab.maps.sheen = clamp_color(vector(mut u, 1313, x, y, "Бархат", e.lab.maps.sheen, 0.005))
+        y += 56.0
+        e.lab.maps.rim = clamp_color(vector(mut u, 1316, x, y, "Светится по краю", e.lab.maps.rim, 0.005))
+        y += 56.0
+        e.lab.maps.three_sides = switch(mut u, x, mut y, if e.lab.maps.three_sides { "Картинка с трёх сторон: да" } else { "Картинка с трёх сторон: нет" }, e.lab.maps.three_sides)
+    }
+    u.clip = 0.0
+    let hidden = y + e.inspector_scroll + 10.0 - bottom
+    let to = if u.over(left, top, LAB_SIDE, bottom - top) { e.inspector_scroll - wheel.to_f32() * 40.0 } else { e.inspector_scroll }
+    e.inspector_scroll = std.f32.clamp(to, 0.0, std.f32.max(hidden, 0.0))
+}
+
+priv fn ready_cover(k: i32) -> engine.Cover {
+    match k {
+        1 => engine.Cover { color: engine.vec3(0.92, 0.95, 1.0), amount: 0.55, ragged: 0.6, shine: 0.35 }
+        2 => engine.Cover { color: engine.vec3(0.20, 0.34, 0.10), amount: 0.5, soft: 0.2, ragged: 1.0, shine: 0.05 }
+        3 => engine.Cover { color: engine.vec3(0.42, 0.18, 0.07), by: .Spots, amount: 0.45, soft: 0.1, ragged: 0.5, shine: 0.05 }
+        4 => engine.Cover { color: engine.vec3(0.55, 0.50, 0.42), amount: 0.7, soft: 0.6, ragged: 0.5, shine: 0.0 }
+        _ => engine.Cover {}
+    }
+}
+
+/// A row with the name of a map and its picture.
+priv fn Editor.map_row(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32, title: str, now: str) -> Option<str> needs { std.sys.Fs } {
+    u.text(x, y + 3.0, title, engine.DIM)
+    let out = e.take_from(mut u, x + 112.0, y, u.wide - 112.0, .Pictures, now)
+    y += 30.0
+    out
+}
+
+/// Looks for pictures that belong together with the one of the material.
+priv fn Editor.find_set(mut e: Editor) needs { std.sys.Fs } {
+    e.refresh_files()
+    let m = e.lab.full()
+    if m.texture.is_empty() {
+        e.say("Сначала выбери картинку материала")
+        return
+    }
+    let n = m.find_maps(e.textures)
+    e.lab.maps = m.maps.clone()
+    e.say(if n == 0 { "Рядом нет карт. Они называются так же, а в конце _normal, _roughness, _height..." } else { "Нашлось карт: $n" })
+}
+
+/// Makes maps out of the color picture and puts them beside it.
+priv fn Editor.bake_maps(mut e: Editor) needs { std.sys.Fs } {
+    let file = e.lab.study.entities[0].texture.clone()
+    if file.is_empty() {
+        e.say("Сначала выбери картинку материала")
+        return
+    }
+    let end = file.len()
+    for k in 1..file.len() { if file.byte(k) == '.' { end = k } }
+    let stem = file[0..end].clone()
+    let done = try {
+        let p = image.decode(std.sys.Fs.read(Goods.Picture.path(file))?, image.Caps {})?
+        let (n, r, h) = engine.maps_of(p)
+        std.sys.Fs.write_atomic(Goods.Picture.path("${stem}_normal.png"), image.png.encode(n)?)?
+        std.sys.Fs.write_atomic(Goods.Picture.path("${stem}_roughness.png"), image.png.encode(r)?)?
+        std.sys.Fs.write_atomic(Goods.Picture.path("${stem}_height.png"), image.png.encode(h)?)?
+        true
+    } catch { _ => false }
+    if !done {
+        e.say("Карты не получились: картинка не читается")
+        return
+    }
+    e.lab.maps.normal = "${stem}_normal.png"
+    e.lab.maps.flip = false
+    e.lab.maps.rough = "${stem}_roughness.png"
+    // The relief is in the map now.
+    e.lab.study.entities[0].bump = 0.0
+    e.refresh_files()
+    e.say("Готово: рельеф и шероховатость надеты, карта высоты лежит рядом")
+}
+
+// --- Nodes ---------------------------------------------------------------------------
+
+/// Turns the simple material into nodes that look the same, or brings back those that were.
+priv fn Editor.to_nodes(mut e: Editor) {
+    e.lab.by_nodes = true
+    e.inspector_scroll = 0.0
+    if !e.lab.graph.nodes.is_empty() {
+        e.lab.canvas.wants_fit = true
+        return
+    }
+    let m = e.lab.full()
+    let t = "n 1 own 0 0\nn 9 out 560 40 shine=${engine.number_text(m.shine)};metal=${engine.number_text(m.metal)};alpha=${engine.number_text(m.alpha)};coat=${engine.number_text(m.maps.coat)};soft=${engine.number_text(m.maps.soft)}\nw 1.0 9.0"
+    if !m.maps.normal.is_empty() { t = "$t\nn 2 normalmap 0 120 pic=${m.maps.normal};power=${engine.number_text(m.maps.normal_power)}\nw 2.0 9.3" }
+    if !m.maps.rough.is_empty() { t = "$t\nn 3 picture 0 330 pic=${m.maps.rough}\nn 4 invert 260 330\nw 3.3 4.0\nw 4.0 9.1" }
+    if !m.maps.metal.is_empty() { t = "$t\nn 5 picture 0 560 pic=${m.maps.metal}\nw 5.2 9.2" }
+    if !m.maps.open.is_empty() { t = "$t\nn 6 picture 0 790 pic=${m.maps.open}\nw 6.2 9.6" }
+    if !m.maps.glow.is_empty() { t = "$t\nn 7 picture 260 560 pic=${m.maps.glow}\nw 7.0 9.4" }
+    let g = engine.read_graph(t, e.lab.kinds)
+    e.put_graph(move g, true)
+}
+
+/// Buttons over the canvas.
+priv fn Editor.node_bar(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32) {
+    u.rect(x, y, w, 38.0, engine.PANEL)
+    u.rect(x, y + 37.0, w, 1.0, engine.LINE)
+    let at = x + 8.0
+    let names: Vec<str> = ["Готовые"]
+    for g in engine.READY_GRAPHS { names.push(g.0.clone()) }
+    let act = u.pick(at, y + 6.0, 150.0, names, 0)
+    if act > 0 {
+        let g = engine.read_graph(engine.READY_GRAPHS[(act - 1).to_u64()].1, e.lab.kinds)
+        e.put_graph(move g, false)
+        e.say("Прежние узлы вернёт Ctrl+Z")
+    }
+    at += 156.0
+    if u.button(at, y + 6.0, 74.0, "+ Узел", false) { e.open_knot_menu(mut u, (60.0 - e.lab.canvas.pan_x) / e.lab.canvas.zoom, (60.0 - e.lab.canvas.pan_y) / e.lab.canvas.zoom, .None) }
+    at += 78.0
+    if u.button(at, y + 6.0, 96.0, "Разложить", false) { e.arrange_knots() }
+    at += 100.0
+    if u.button(at, y + 6.0, 92.0, "Всё видно", false) { e.lab.canvas.wants_fit = true }
+    at += 96.0
+    if at + 110.0 < x + w && u.button(x + w - 106.0, y + 6.0, 98.0, "Без узлов", false) {
+        e.lab.by_nodes = false
+        e.lab.canvas.peek = .None
+        e.inspector_scroll = 0.0
+    }
+    if !e.lab.mistake.is_empty() { u.text(x + 14.0, y + 46.0, e.lab.mistake, engine.RED) }
+    for l in e.looks { if l.name == e.lab.study.entities[0].shader && !l.error.is_empty() { u.text(x + 14.0, y + 46.0, engine.shortened(l.error, w - 30.0), engine.RED) } }
+}
+
+/// The chosen node: what its inputs have.
+priv fn Editor.node_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, bottom: f32, wheel: i32) needs { std.sys.Fs } {
+    u.rect(left, top, LAB_SIDE, bottom - top, engine.PANEL)
+    u.rect(left, top, LAB_SIDE, 1.0, engine.LINE)
+    u.rect(left, 55.0, 1.0, bottom - 55.0, engine.LINE)
+    let x = left + 14.0
+    let y = top + 10.0 - e.inspector_scroll
+    u.wide = LAB_SIDE - 28.0
+    u.clip = top
+    let one: Option<u64> = if e.lab.canvas.picked.len() == 1 { e.lab.graph.at(e.lab.canvas.picked[0]) } else { .None }
+    let pair: Option<(u64, u64)> = if one is .Some(n) { if engine.kind_at(e.lab.kinds, e.lab.graph.nodes[n].kind) is .Some(k) { .Some((n, k)) } else { .None } } else { .None }
+    if pair is .Some((n, k)) {
+        let id = e.lab.graph.nodes[n].id
+        let key = e.lab.kinds[k].key.clone()
+        u.text(x, y, e.lab.kinds[k].title, engine.TEXT)
+        y += 22.0
+        for part in lines_of(e.lab.kinds[k].help, u.wide) {
+            u.text(x, y, part, engine.DIM)
+            y += 20.0
+        }
+        y += 6.0
+        if key == "number" || key == "color" || key == "picture" {
+            u.text(x, y + 3.0, "Имя", engine.DIM)
+            e.lab.graph.nodes[n].name = u.field(986, x + 76.0, y, u.wide - 76.0, e.lab.graph.nodes[n].name)
+            y += 30.0
+            if !e.lab.graph.nodes[n].name.is_empty() {
+                u.text(x, y, "В скрипте: ${engine.latin_name(e.lab.graph.nodes[n].name)}", engine.DIM)
+                y += 24.0
+            }
+        }
+        for i in 0..e.lab.kinds[k].inputs.len() {
+            let title = e.lab.kinds[k].inputs[i].title.clone()
+            let now = e.lab.graph.nodes[n].value(e.lab.kinds[k], i)
+            let next = now.clone()
+            let own = 1500 + (id.to_u64() % 400) * 40 + i * 4
+            if !(e.lab.graph.wire_to(id, i.to_i32()) is .None) {
+                u.text(x, y + 3.0, title, engine.DIM)
+                if u.button(x + u.wide - 110.0, y, 110.0, "Отцепить", false) {
+                    let gone = e.lab.graph.wire_to(id, i.to_i32())
+                    e.lab.graph.wires.retain { w => gone != .Some(w) }
+                }
+                y += 30.0
+                continue
+            }
+            if now.starts_with("@") {
+                u.text(x, y + 3.0, title, engine.DIM)
+                u.text(x + u.wide - 90.0, y + 3.0, if now == "@uv" { "по картинке" } else { "как есть" }, engine.gray(0.4))
+                y += 28.0
+                continue
+            }
+            match e.lab.kinds[k].inputs[i].kind {
+                .Number | .Any | .Pair => {
+                    let v = (std.num.parse_f64(now) ?? 0.0).to_f32()
+                    let to = row(mut u, own, x, mut y, title, v, std.f32.max(std.f32.abs(v) * 0.006, 0.004), -10_000.0, 10_000.0)
+                    if to != v { next = engine.number_text(to) }
+                }
+                .Color | .Vector => {
+                    let v = engine.numbers_in(now)
+                    let to = vector(mut u, own, x, y, title, v, 0.005)
+                    y += 54.0
+                    if e.lab.kinds[k].inputs[i].kind is .Color {
+                        for c in 0..8 {
+                            let q = SWATCHES[c]
+                            let px = x + c.to_f32() * 33.0
+                            u.box(px, y, 27.0, 18.0, 4.0, engine.Rgba { r: q.x, g: q.y, b: q.z }, engine.gray(0.4))
+                            if u.pressed && u.over(px, y, 27.0, 18.0) { to = q }
+                        }
+                        y += 26.0
+                    }
+                    if to != v { next = "${engine.number_text(to.x)} ${engine.number_text(to.y)} ${engine.number_text(to.z)}" }
+                }
+                .Picture => { if e.map_row(mut u, x, mut y, title, now) is .Some(f) { next = f } }
+                .Formula => {
+                    u.text(x, y + 3.0, title, engine.DIM)
+                    y += 24.0
+                    next = u.long_field(987, x, y, u.wide, now)
+                    y += 32.0
+                }
+            }
+            if next != now { e.lab.graph.nodes[n].set_value(e.lab.kinds[k], i, next) }
+        }
+        y += 6.0
+        if key != engine.OUT_NODE {
+            let on = if e.lab.canvas.peek is .Some((p, _)) { p == id } else { false }
+            if u.button(x, y, u.wide, if on { "Вернуть материал на образец" } else { "Показать этот узел на образце" }, on) {
+                e.lab.canvas.peek = if on { .None } else { .Some((id, 0)) }
+                e.remake_shader()
+            }
+            y += 30.0
+            let half = u.half()
+            if u.button(x, y, half, "Копия", false) {
+                e.copy_knots()
+                e.paste_knots(40.0, 40.0)
+            }
+            if u.button(x + half + 4.0, y, half, "Удалить", false) {
+                e.lab.graph.remove(id)
+                e.lab.canvas.picked = []
+            }
+            y += 34.0
+        }
+    } else {
+        for t in ["Правая кнопка или пробел: новый узел", "Тяни от кружка к кружку: линия", "Правой кнопкой двигай поле", "Колесо: ближе и дальше", "Alt и тяни: копия", "Delete: удалить", "Ctrl+Z: отмена", "F: всё видно"] {
+            u.text(x, y, t, engine.DIM)
+            y += 22.0
+        }
+        y += 10.0
+        u.text(x, y, "У самого объекта", engine.TEXT)
+        y += 26.0
+        let empty = engine.Scene.new()
+        let real = std.mem.replace(mut e.scene, std.mem.replace(mut e.lab.study, move empty))
+        e.color_rows(mut u, 0, x, mut y)
+        e.picture_rows(mut u, 0, x, mut y)
+        e.lab.study = std.mem.replace(mut e.scene, move real)
+    }
+    u.clip = 0.0
+    let hidden = y + e.inspector_scroll + 10.0 - bottom
+    let to = if u.over(left, top, LAB_SIDE, bottom - top) { e.inspector_scroll - wheel.to_f32() * 40.0 } else { e.inspector_scroll }
+    e.inspector_scroll = std.f32.clamp(to, 0.0, std.f32.max(hidden, 0.0))
+}
+
+const SWATCHES: [engine.Vec3; 8] = [engine.Vec3 { x: 0.95, y: 0.95, z: 0.95 }, engine.Vec3 { x: 0.05, y: 0.05, z: 0.06 }, engine.Vec3 { x: 0.80, y: 0.12, z: 0.10 }, engine.Vec3 { x: 0.95, y: 0.50, z: 0.12 }, engine.Vec3 { x: 0.95, y: 0.80, z: 0.20 }, engine.Vec3 { x: 0.20, y: 0.60, z: 0.22 }, engine.Vec3 { x: 0.12, y: 0.40, z: 0.90 }, engine.Vec3 { x: 0.50, y: 0.22, z: 0.75 }]
+
+/// Breaks a text into lines that fit.
+pub fn lines_of(text: str, wide: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        let next = if line.is_empty() { word.clone() } else { "$line $word" }
+        if engine.text_width(next) > wide && !line.is_empty() {
+            out.push(line)
+            line = word.clone()
+        } else { line = next }
+    }
+    if !line.is_empty() { out.push(line) }
+    out
+}
+
+/// Gives a material to all chosen objects; an empty name takes it off and leaves the look.
+pub fn Editor.wear_material(mut e: Editor, name: str) needs { std.sys.Fs } {
+    if e.lab.all.is_empty() { e.read_materials() }
+    let before = e.scene.clone()
+    let n: u64 = 0
+    for i in e.chosen() {
+        if e.scene.entities[i].shape.is_device() || e.scene.entities[i].shape is .Tiles | .Land | .Sprite { continue }
+        e.scene.entities[i].material = name.clone()
+        n += 1
+    }
+    e.scene.dress(e.lab.all)
+    e.commit(move before)
+    if !name.is_empty() { e.say(if n == 0 { "На такие объекты материал не надеть" } else { "Материал $name надет, объектов: $n" }) }
+}
+
+/// The material of an object in the panel on the right; answers whether the look is decided by it.
+pub fn Editor.wear_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) -> bool needs { std.sys.Fs } {
+    u.text(x, y + 3.0, "Материал", engine.DIM)
+    let turn = u.list(x + 76.0, y, u.wide - 76.0, if e.scene.entities[i].material.is_empty() { "свой вид" } else { e.scene.entities[i].material.clone() })
+    if e.caught(mut u, x + 76.0, y, u.wide - 76.0, [.Material]) is .Some(name) {
+        turn = 0
+        e.read_materials()
+        e.scene.entities[i].material = name
+        e.scene.dress(e.lab.all)
+    }
+    if turn == engine.LIST_ASKS {
+        turn = 0
+        e.read_materials()
+        let names: Vec<str> = ["свой вид"]
+        let at: u64 = 0
+        for m in e.lab.all {
+            if m.name == e.scene.entities[i].material { at = names.len() }
+            names.push(m.name.clone())
+        }
+        if names.len() == 1 { e.say("Материалов ещё нет: «Проект», «Материалы»") }
+        u.open_list(names, at)
+    }
+    y += 30.0
+    if turn != 0 {
+        e.read_materials()
+        let names: Vec<str> = []
+        for m in e.lab.all { names.push(m.name.clone()) }
+        let next = cycle(names, e.scene.entities[i].material, turn)
+        e.scene.entities[i].material = next
+        e.scene.dress(e.lab.all)
+    }
+    if e.scene.entities[i].material.is_empty() {
+        if u.button(x, y, u.wide, "Сделать из вида материал", false) {
+            let name = free_material(e.scene.entities[i].name)
+            if e.make_material(name, e.scene.entities[i].look()) {
+                e.scene.entities[i].material = name.clone()
+                e.open_lab(name)
+            }
+        }
+        y += 34.0
+        return false
+    }
+    if u.button(x, y, u.half(), "Править", false) { e.open_lab(e.scene.entities[i].material.clone()) }
+    if u.button(x + u.half() + 4.0, y, u.half(), "Свой вид", false) { e.scene.entities[i].material = "" }
+    y += 34.0
+    true
+}
+
+test "materials are made, worn, renamed and deleted" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new(engine.Scene.sample())
+        e.save()
+        assert e.make_material("Лёд", engine.Material { alpha: 0.4, shine: 0.9 }) && !e.make_material("Лёд", engine.Material {})
+        e.open_lab("Лёд")
+        assert e.panel is .Materials && e.lab.study.entities[0].alpha == 0.4
+        e.selected = .Some(1)
+        e.also = [2]
+        e.wear_material("Лёд")
+        assert e.scene.entities[1].alpha == 0.4 && e.scene.entities[2].material == "Лёд" && e.scene.entities[3].material.is_empty()
+        // The other scene wears it too.
+        let other = engine.Scene.sample()
+        other.entities[3].material = "Лёд"
+        other.save("levels/Зима.json")?
+        e.lab.study.entities[0].metal = 1.0
+        e.lab.unsaved = true
+        e.rename_material("Стекло")
+        assert e.scene.entities[1].material == "Стекло" && engine.material_names() == ["Стекло"]
+        assert engine.Scene.load("levels/Зима.json")?.entities[3].material == "Стекло"
+        assert engine.load_material("Стекло") is .Some(m) && m.metal == 1.0
+        e.delete_material()
+        assert e.scene.entities[1].material.is_empty() && e.scene.entities[1].alpha == 0.4 && engine.material_names().is_empty()
+    }
+}

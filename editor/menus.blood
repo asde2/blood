@@ -1,0 +1,630 @@
+/// The menus: the bar at the top, the buttons under it, and the menu of the right button.
+namespace editor
+
+pub const BAR: f32 = 28.0
+const TOOLS: f32 = 38.0
+
+@derive(Copy, Eq)
+pub enum Menu {
+    Closed
+    Add
+    Scenes
+    File
+    Edit
+    Object
+    Look
+    Project
+    Help
+    /// At the mouse, over the list of objects.
+    Context
+    /// From the menu of the object.
+    Arrange
+}
+
+@derive(Copy, Eq)
+pub enum Act {
+    Nothing
+    New3d
+    New2d
+    Save
+    Reload
+    CopyScene
+    Scenes
+    Pack
+    Builds
+    NetRules
+    PackFor(Target)
+    Leave
+    Undo
+    Redo
+    Copy
+    Paste
+    Twice
+    Delete
+    All
+    Free
+    AddMenu
+    Shape(engine.Shape)
+    Zone
+    Group
+    Ungroup
+    Out
+    Focus
+    Template
+    Move
+    Turn
+    Scale
+    Brush
+    List
+    Values
+    Desk
+    Buttons
+    Tips
+    Grid
+    Fps
+    Usual
+    Settings
+    Scripts
+    Shaders
+    Folder
+    HelpScripts
+    HelpCommands
+    HelpAnimation
+    HelpTiles
+    HelpLook
+    HelpEffects
+    HelpBoxes
+    HelpMenu
+    HelpScreens
+    HelpTalks
+    HelpFilms
+    HelpWords
+    HelpMore
+    HelpLanguages
+    HelpDeck
+    HelpBuild
+    Ground
+    Find
+    Rows
+    Scatter
+    HelpShaders
+    HelpZed
+    Open(u64)
+    Play
+    Palette
+    /// Chooses an object; opens a script; adds a prefab: by their place in the lists.
+    Take(u64)
+    Code(u64)
+    Prefab(u64)
+    KeepPrefab
+    ArrangeMenu
+    AlignTo(u64)
+    SpaceOut
+    AnyTurn
+    Straight
+    SameSize
+    TakeLook
+    PutLook
+    Lock
+    Unseen
+    FreeAll
+    Snap
+    Step
+    Angle
+    Above
+    Front
+    Side
+    HelpHandy
+    HelpLand
+    HelpSmooth
+    HelpNet
+    SecondGame
+    SecondPlayer
+    Materials
+    Files
+    Studio
+    Git
+    Screens
+    Talks
+    Speech
+    Reel
+}
+
+pub struct Line {
+    pub title: str
+    pub keys: str = ""
+    pub act: Act
+    /// Marked as switched on.
+    on: bool = false
+    /// Cannot be used now.
+    pub off: bool = false
+}
+
+priv fn line(title: str, keys: str, act: Act) -> Line { Line { title: title.clone(), keys: keys.clone(), act } }
+
+priv fn mark(title: str, keys: str, act: Act, on: bool) -> Line { Line { title: title.clone(), keys: keys.clone(), act, on } }
+
+priv fn maybe(title: str, keys: str, act: Act, can: bool) -> Line { Line { title: title.clone(), keys: keys.clone(), act, off: !can } }
+
+/// A thin space between parts of a menu.
+priv fn gap() -> Line { Line { title: "", act: .Nothing, off: true } }
+
+const TITLES: [(Menu, str); 6] = [(.File, "Файл"), (.Edit, "Правка"), (.Object, "Объект"), (.Look, "Вид"), (.Project, "Проект"), (.Help, "Справка")]
+
+const FLAT_KINDS: [engine.Shape; 12] = [.Sprite, .Tiles, .Cube, .Sphere, .Model, .Text, .Camera, .Lamp, .Spot, .Particles, .Speaker, .Empty]
+const SOLID_KINDS: [engine.Shape; 16] = [.Land, .Cube, .Sphere, .Cylinder, .Cone, .Model, .Sprite, .Tiles, .Text, .Camera, .Sun, .Lamp, .Spot, .Particles, .Speaker, .Empty]
+const MENU_ROW: f32 = 25.0
+
+/// How much of the window the bar and the buttons take.
+pub fn Editor.top(e: Editor) -> f32 { if e.prefs.layout.buttons { BAR + TOOLS } else { BAR } }
+
+pub fn Editor.open_menu(mut e: Editor, m: Menu) needs { std.sys.Fs } {
+    if e.menu == m {
+        e.menu = .Closed
+        return
+    }
+    e.menu = m
+    e.refresh_files()
+    e.scenes = engine.level_files()
+}
+
+pub fn Editor.menu_lines(e: Editor) -> Vec<Line> {
+    let some = !(e.selected is .None)
+    let flat = e.scene.flat()
+    let l = e.prefs.layout
+    let out: Vec<Line> = []
+    match e.menu {
+        .Closed => {}
+        .Add => {
+            if flat { for i in 0..11 { out.push(line(shape_title(FLAT_KINDS[i], true), "", .Shape(FLAT_KINDS[i]))) } } else {
+                for i in 0..15 { out.push(line(shape_title(SOLID_KINDS[i], false), "", .Shape(SOLID_KINDS[i]))) }
+            }
+            out.push(line("Зона (невидимая)", "", .Zone))
+            out.push(line("Пустая группа", "", .Shape(.Group)))
+            if !e.prefabs.is_empty() { out.push(gap()) }
+            for i in 0..std.num.min(e.prefabs.len(), 60) { out.push(line(short_name(e.prefabs[i], 26).clone(), "", .Prefab(i))) }
+        }
+        .Scenes => {
+            out.push(line("+ Новая 3D-сцена", "", .New3d))
+            out.push(line("+ Новая 2D-сцена", "", .New2d))
+            out.push(gap())
+            for i in 0..e.scenes.len() {
+                let title = short_name(engine.level_title(e.scenes[i]), 24)
+                out.push(mark(if e.scenes[i] == e.project.start { "$title (первая)" } else { title.clone() }, "", .Open(i), e.scenes[i] == e.file))
+            }
+        }
+        .File => {
+            out.push(line("Новая 3D-сцена", "", .New3d))
+            out.push(line("Новая 2D-сцена", "", .New2d))
+            out.push(line("Открыть сцену...", "", .Scenes))
+            out.push(line("Копия сцены", "", .CopyScene))
+            out.push(gap())
+            out.push(line("Сохранить", "Ctrl+S", .Save))
+            out.push(line("Вернуть сохранённое", "", .Reload))
+            out.push(gap())
+            out.push(line("Собрать игру для Windows", "", .Pack))
+            out.push(line("Собрать для телефона, Mac, браузера...", "", .Builds))
+            out.push(line("К списку проектов", "", .Leave))
+        }
+        .Edit => {
+            out.push(maybe("Отмена", "Ctrl+Z", .Undo, e.history.can_undo() || e.desk.can_undo()))
+            out.push(maybe("Повтор", "Ctrl+Y", .Redo, e.history.can_redo() || e.desk.can_redo()))
+            out.push(gap())
+            out.push(maybe("Копировать", "Ctrl+C", .Copy, some))
+            out.push(maybe("Вставить", "Ctrl+V", .Paste, !e.pocket.is_empty()))
+            out.push(maybe("Копия рядом", "Ctrl+D", .Twice, some))
+            out.push(maybe("Удалить", "Del", .Delete, some))
+            out.push(gap())
+            out.push(line("Выбрать всё", "Ctrl+A", .All))
+            out.push(maybe("Снять выбор", "Esc", .Free, some))
+            out.push(line("Найти объект", "Ctrl+F", .Find))
+            out.push(line("Найти команду или что угодно", "Ctrl+P", .Palette))
+            out.push(gap())
+            out.push(maybe("Копировать вид", "Ctrl+Shift+C", .TakeLook, some))
+            out.push(maybe("Вставить вид", "Ctrl+Shift+V", .PutLook, some && !e.dress.is_empty()))
+        }
+        .Object | .Context => {
+            if e.menu is .Object {
+                out.push(line("Добавить...", "", .AddMenu))
+                out.push(gap())
+            }
+            out.push(maybe("Сгруппировать", "Ctrl+G", .Group, some))
+            out.push(maybe("Разгруппировать", "Ctrl+Shift+G", .Ungroup, e.can_ungroup()))
+            out.push(maybe("Вынести из группы", "", .Out, e.in_group()))
+            out.push(gap())
+            out.push(maybe("Показать", "F", .Focus, some))
+            out.push(maybe("Поставить на землю", "End", .Ground, some))
+            out.push(maybe("Размножить рядами", "", .Rows, some))
+            out.push(maybe("Второй игрок на этом экране", "", .SecondPlayer, some))
+            out.push(maybe("Разбросать копии вокруг", "", .Scatter, some))
+            out.push(maybe("Расставить...", "", .ArrangeMenu, some))
+            out.push(gap())
+            let locked = false
+            let unseen = false
+            if e.selected is .Some(i) {
+                locked = e.scene.entities[i].locked
+                unseen = e.scene.entities[i].unseen
+            }
+            out.push(Line { title: "Запереть от щелчков", keys: "L", act: .Lock, on: locked, off: !some })
+            out.push(Line { title: "Спрятать в редакторе", keys: "H", act: .Unseen, on: unseen, off: !some })
+            out.push(maybe("Сохранить заготовку в проект", "", .KeepPrefab, some))
+            let template = false
+            if e.selected is .Some(i) { template = e.scene.entities[i].prefab }
+            out.push(Line { title: "Заготовка этой сцены", act: .Template, on: template, off: !some })
+            out.push(gap())
+            if e.menu is .Object {
+                out.push(mark("Двигать", "W", .Move, e.tool is .Move && !e.brush))
+                out.push(mark("Вращать", "E", .Turn, e.tool is .Rotate && !e.brush))
+                out.push(mark("Размер", "R", .Scale, e.tool is .Scale && !e.brush))
+                out.push(Line { title: "Кисть", keys: "B", act: .Brush, on: e.brush, off: !flat && !e.on_land() })
+            } else {
+                out.push(maybe("Копировать", "Ctrl+C", .Copy, some))
+                out.push(maybe("Вставить", "Ctrl+V", .Paste, !e.pocket.is_empty()))
+                out.push(maybe("Копия рядом", "Ctrl+D", .Twice, some))
+                out.push(maybe("Удалить", "Del", .Delete, some))
+            }
+        }
+        .Arrange => {
+            let many = e.chosen_roots().len()
+            out.push(maybe("Одинаково по X", "", .AlignTo(0), many > 1))
+            out.push(maybe("Одинаково по Y", "", .AlignTo(1), many > 1))
+            if !flat { out.push(maybe("Одинаково по Z", "", .AlignTo(2), many > 1)) }
+            out.push(maybe("Равные промежутки", "", .SpaceOut, many > 2))
+            out.push(gap())
+            out.push(maybe("Поставить на землю", "End", .Ground, some))
+            out.push(maybe("Повернуть как попало", "", .AnyTurn, some))
+            out.push(maybe("Убрать поворот", "", .Straight, some))
+            out.push(maybe("Размер как у главного", "", .SameSize, many > 1))
+        }
+        .Look => {
+            let step = engine.number_text(l.step)
+            let turn = engine.number_text(l.turn)
+            out.push(mark("Прилипание к сетке", "G", .Snap, l.snap))
+            out.push(line("Шаг сетки: $step", "сменить", .Step))
+            out.push(line("Шаг поворота: $turn°", "сменить", .Angle))
+            out.push(gap())
+            out.push(maybe("Смотреть сверху", "Num 7", .Above, !flat))
+            out.push(maybe("Смотреть спереди", "Num 1", .Front, !flat))
+            out.push(maybe("Смотреть сбоку", "Num 3", .Side, !flat))
+            out.push(line("Показать спрятанное и отпереть всё", "", .FreeAll))
+            out.push(gap())
+            out.push(mark("Список объектов", "F6", .List, l.list))
+            out.push(mark("Свойства", "F7", .Values, l.values))
+            out.push(mark("Файлы проекта", "Ctrl+Пробел", .Files, e.browser.open))
+            out.push(mark("Анимация", "F8", .Desk, e.desk.open))
+            out.push(mark("Катсцены", "", .Reel, e.reel.open))
+            out.push(mark("Кнопки сверху", "F9", .Buttons, l.buttons))
+            out.push(mark("Подсказки снизу", "", .Tips, l.tips))
+            out.push(mark("Сетка", "", .Grid, l.grid))
+            out.push(mark("FPS", "F3", .Fps, e.show_fps))
+            out.push(gap())
+            out.push(line("Вернуть размеры панелей", "", .Usual))
+        }
+        .Project => {
+            out.push(line("Настройки проекта", "", .Settings))
+            out.push(line("Скрипты", "", .Scripts))
+            out.push(line("Интерфейс", "", .Screens))
+            out.push(line("Диалоги", "", .Talks))
+            out.push(line("Катсцены", "", .Reel))
+            out.push(line("Переводы", "", .Speech))
+            out.push(line("Материалы", "", .Materials))
+            out.push(line("Шейдеры", "", .Shaders))
+            out.push(line("Звук и музыка", "", .Studio))
+            out.push(line("Версии (Git)", "", .Git))
+            out.push(gap())
+            if e.project.online() { out.push(line("Сеть: что делает движок", "", .NetRules)) }
+            if e.project.online() { out.push(line("Запустить ещё одну копию игры", "", .SecondGame)) }
+            out.push(line("Открыть папку проекта", "", .Folder))
+            out.push(line("Сборка игры", "", .Builds))
+        }
+        .Help => {
+            out.push(line("Как писать скрипты", "F1", .HelpScripts))
+            out.push(line("Python, Lua, C# и другие языки", "", .HelpLanguages))
+            out.push(line("Все команды", "", .HelpCommands))
+            out.push(line("Анимации", "", .HelpAnimation))
+            out.push(line("Красивая картинка", "", .HelpLook))
+            out.push(line("Эффекты", "", .HelpEffects))
+            out.push(line("Хитбоксы", "", .HelpBoxes))
+            out.push(line("Интерфейс мышкой", "", .HelpScreens))
+            out.push(line("Диалоги", "", .HelpTalks))
+            out.push(line("Катсцены", "", .HelpFilms))
+            out.push(line("Переводы", "", .HelpWords))
+            out.push(line("Меню из скрипта", "", .HelpMenu))
+            out.push(line("Ландшафт и материалы", "", .HelpLand))
+            out.push(line("Сглаживание, DLSS и FSR", "", .HelpSmooth))
+            out.push(line("Игра по сети и вдвоём", "", .HelpNet))
+            out.push(line("Удобства и мелочи", "", .HelpHandy))
+            out.push(line("Умные враги, движения, сигналы", "", .HelpMore))
+            out.push(line("Сборка: Windows, Linux, браузер", "", .HelpBuild))
+            out.push(line("Steam Deck", "", .HelpDeck))
+            out.push(line("Карты из плиток", "", .HelpTiles))
+            out.push(line("Шейдеры", "", .HelpShaders))
+            out.push(line("Подсказки в Zed", "", .HelpZed))
+        }
+    }
+    out
+}
+
+/// Where a title of the bar begins, and how wide it is.
+priv fn title_place(at: u64) -> (f32, f32) {
+    let x: f32 = 4.0
+    for i in 0..at { x += engine.text_width(TITLES[i].1) + 24.0 }
+    (x, engine.text_width(TITLES[at].1) + 24.0)
+}
+
+/// Left, top, width of a column, and rows in it.
+priv fn Editor.menu_place(e: Editor, u: engine.Ui, lines: Vec<Line>) -> (f32, f32, f32, u64) {
+    let wide: f32 = 200.0
+    for l in lines { wide = std.f32.max(wide, engine.text_width(l.title) + engine.text_width(l.keys) + 64.0) }
+    let x: f32 = 6.0
+    let y: f32 = e.top()
+    if e.menu is .Scenes { x = 134.0 }
+    if e.menu is .Context {
+        x = std.f32.min(e.menu_x, u.width - wide - 4.0)
+        y = std.f32.max(BAR, std.f32.min(e.menu_y, u.height - lines.len().to_f32() * MENU_ROW - 4.0))
+    }
+    for i in 0..6 {
+        if TITLES[i].0 == e.menu {
+            let (from, _) = title_place(i)
+            x = from
+            y = BAR
+        }
+    }
+    if e.menu is .Arrange {
+        let (from, _) = title_place(2)
+        x = from
+        y = BAR
+    }
+    if (e.menu is .Add | .Scenes) && !e.prefs.layout.buttons { x = 4.0 }
+    (x, y, wide, std.f32.max((u.height - y - 8.0) / MENU_ROW, 4.0).to_u64())
+}
+
+/// Takes the click while a menu is open, before anything under it does.
+pub fn Editor.menu_click(mut e: Editor, mut u: engine.Ui) needs { std.sys.Fs } {
+    // The bar works at once and while another menu is open.
+    for i in 0..6 {
+        let (x, w) = title_place(i)
+        if !u.over(x, 0.0, w, BAR) { continue }
+        let m = TITLES[i].0
+        if u.pressed {
+            e.open_menu(m)
+            u.pressed = false
+            u.active = 1
+            return
+        }
+        if !(e.menu is .Closed | .Context | .Add | .Scenes | .Arrange) && e.menu != m { e.menu = m }
+    }
+    if e.menu is .Closed || !u.pressed { return }
+    let lines = e.menu_lines()
+    let (x, y, w, fit) = e.menu_place(u, lines)
+    let hit: Option<u64> = .None
+    for i in 0..lines.len() {
+        if u.over(x + (i / fit).to_f32() * w, y + (i % fit).to_f32() * MENU_ROW, w, MENU_ROW) { hit = .Some(i) }
+    }
+    let on_button = (e.menu is .Add | .Scenes) && e.prefs.layout.buttons && u.over(0.0, BAR, 330.0, TOOLS)
+    let .Some(i) = hit else {
+        // A second click on the button closes the menu by itself.
+        if !on_button {
+            e.menu = .Closed
+            u.pressed = false
+            u.active = 1
+        }
+        return
+    }
+    u.pressed = false
+    u.active = 1
+    if lines[i].off { return }
+    e.menu = .Closed
+    e.run(lines[i].act)
+}
+
+pub fn Editor.run(mut e: Editor, a: Act) needs { std.sys.Fs } {
+    let before = e.scene.clone()
+    match a {
+        .Nothing => {}
+        .New3d => {
+            e.new_scene(false)
+            return
+        }
+        .New2d => {
+            e.new_scene(true)
+            return
+        }
+        .Open(i) => {
+            e.go(e.scenes[i].clone())
+            return
+        }
+        .Save => e.save()
+        .Reload => {
+            e.reload()
+            return
+        }
+        .CopyScene => e.copy_scene()
+        .Scenes => e.open_menu(.Scenes)
+        .Pack => e.build(.Windows)
+        .Builds => e.open_panel(.Build)
+        .NetRules => e.open_panel(.Net)
+        .PackFor(t) => e.build(t)
+        .Leave => { e.leave = true }
+        .Undo => {
+            if !e.undo_film(true) && !e.undo_clip(true) { e.undo() }
+            return
+        }
+        .Redo => {
+            if !e.undo_film(false) && !e.undo_clip(false) { e.redo() }
+            return
+        }
+        .Copy => e.take_copy()
+        .Paste => e.paste()
+        .Twice => e.duplicate()
+        .Delete => e.delete()
+        .All => e.choose_all()
+        .Free => e.choose_none()
+        .AddMenu => e.open_menu(.Add)
+        .Shape(s) => { if s is .Model && e.models.is_empty() { e.say("Положи файлы .glb или .obj в папку assets/models") } else {
+            if s is .Land { e.bring_ground() }
+            e.add(s)
+        } }
+        .Zone => e.add_zone()
+        .Group => e.group()
+        .Ungroup => e.ungroup()
+        .Out => e.move_under(.None)
+        .Focus => e.focus()
+        .Template => { if e.selected is .Some(i) { e.scene.entities[i].prefab = !e.scene.entities[i].prefab } }
+        .Move => e.pick_tool(.Move)
+        .Turn => e.pick_tool(.Rotate)
+        .Scale => e.pick_tool(.Scale)
+        .Brush => e.toggle_brush()
+        .List => { e.prefs.layout.list = !e.prefs.layout.list }
+        .Values => { e.prefs.layout.values = !e.prefs.layout.values }
+        .Desk => e.toggle_desk()
+        .Files => e.toggle_files()
+        .Studio => e.open_studio("")
+        .Git => e.open_git()
+        .Screens => e.open_screens("")
+        .Talks => e.open_talks("")
+        .Speech => e.open_speech()
+        .Reel => e.toggle_reel()
+        .Buttons => { e.prefs.layout.buttons = !e.prefs.layout.buttons }
+        .Tips => { e.prefs.layout.tips = !e.prefs.layout.tips }
+        .Grid => { e.prefs.layout.grid = !e.prefs.layout.grid }
+        .Fps => { e.show_fps = !e.show_fps }
+        .Usual => { e.prefs.layout = Layout {} }
+        .Settings => e.open_panel(.Settings)
+        .Scripts => e.open_panel(.Scripts)
+        .Shaders => e.open_panel(.Shaders)
+        .Folder => { e.wants = .Some(Wanted { path: ".", folder: true }) }
+        .HelpScripts => e.help("scripts")
+        .HelpCommands => e.help("commands")
+        .HelpAnimation => e.help("animation")
+        .HelpTiles => e.help("tiles")
+        .HelpLook => e.help("graphics")
+        .HelpEffects => e.help("effects")
+        .HelpBoxes => e.help("hitboxes")
+        .HelpMenu => e.help("menu")
+        .HelpScreens => e.help("screens")
+        .HelpTalks => e.help("dialogs")
+        .HelpFilms => e.help("cutscenes")
+        .HelpWords => e.help("translate")
+        .HelpMore => e.help("more")
+        .HelpLanguages => e.help("languages")
+        .HelpDeck => e.help("deck")
+        .HelpBuild => e.help("build")
+        .Ground => e.to_ground()
+        .Find => {
+            e.prefs.layout.list = true
+            e.wants_search = true
+        }
+        .Rows => e.multiply(false)
+        .Scatter => e.multiply(true)
+        .HelpShaders => e.help("shaders")
+        .HelpZed => e.help("zed")
+        .Play => e.play()
+        .Palette => e.open_palette()
+        .Take(i) => {
+            e.choose(.Some(i))
+            e.focus()
+        }
+        .Code(i) => { if i < e.script_files.len() { e.open_script(e.script_files[i].clone()) } }
+        .Prefab(i) => { if i < e.prefabs.len() { e.add_prefab(e.prefabs[i].clone()) } }
+        .KeepPrefab => e.keep_prefab()
+        .ArrangeMenu => { e.menu = .Arrange }
+        .AlignTo(axis) => e.align(axis)
+        .SpaceOut => e.space_out()
+        .AnyTurn => e.turn_at_random()
+        .Straight => e.straighten()
+        .SameSize => {
+            let all = e.chosen_roots()
+            for i in all { e.scene.entities[i].scale = e.scene.entities[all[0]].scale }
+        }
+        .TakeLook => e.take_look()
+        .PutLook => e.put_look()
+        .Lock => { if e.selected is .Some(i) { e.toggle_lock(i) } }
+        .Unseen => { if e.selected is .Some(i) { e.toggle_unseen(i) } }
+        .FreeAll => e.free_all()
+        .Snap => { e.prefs.layout.snap = !e.prefs.layout.snap }
+        .Step => {
+            e.next_step()
+            e.menu = .Look
+        }
+        .Angle => {
+            e.next_turn()
+            e.menu = .Look
+        }
+        .Above => e.look_from(0.0, -1.5)
+        .Front => e.look_from(0.0, 0.0)
+        .Side => e.look_from(-std.f32.PI * 0.5, 0.0)
+        .HelpHandy => e.help("handy")
+        .HelpLand => e.help("land")
+        .HelpSmooth => e.help("smooth")
+        .HelpNet => e.help("network")
+        .SecondPlayer => e.second_player()
+        .SecondGame => {
+            e.save()
+            e.second_game = true
+        }
+        .Materials => e.open_lab("")
+    }
+    e.commit(move before)
+}
+
+pub fn Editor.help(mut e: Editor, page: str) { e.wants = .Some(Wanted { path: "$ENGINE_DIR/docs/$page.html", folder: true }) }
+
+pub fn Editor.menu_picture(e: Editor, mut u: engine.Ui) {
+    if e.menu is .Closed { return }
+    let lines = e.menu_lines()
+    let (x, y, w, fit) = e.menu_place(u, lines)
+    let columns = (lines.len() + fit - 1) / fit
+    let rows = std.num.min(lines.len(), fit)
+    u.box(x - 5.0, y - 5.0, w * columns.to_f32() + 10.0, rows.to_f32() * MENU_ROW + 10.0, 8.0, engine.RAISED, engine.gray(0.23))
+    for i in 0..lines.len() {
+        let px = x + (i / fit).to_f32() * w
+        let py = y + (i % fit).to_f32() * MENU_ROW
+        let hot = u.over(px, py, w, MENU_ROW) && !lines[i].off
+        if hot { u.box(px, py, w, MENU_ROW, 4.0, engine.ACCENT, engine.ACCENT) }
+        if lines[i].title.is_empty() {
+            u.rect(px + 8.0, py + 12.0, w - 16.0, 1.0, engine.gray(0.18))
+            continue
+        }
+        if lines[i].on { u.rect(px + 8.0, py + 9.0, 7.0, 7.0, if hot { engine.TEXT } else { engine.ACCENT }) }
+        u.text(px + 24.0, py + 2.0, lines[i].title, if lines[i].off { engine.gray(0.32) } else { engine.TEXT })
+        u.text(px + w - 10.0 - engine.text_width(lines[i].keys), py + 2.0, lines[i].keys, if hot { engine.TEXT } else { engine.gray(0.50) })
+    }
+}
+
+/// The bar with menus, and the buttons that are needed most.
+pub fn Editor.top_bar(mut e: Editor, mut u: engine.Ui) needs { std.sys.Fs } {
+    u.rect(0.0, 0.0, u.width, BAR, engine.gray(0.045))
+    for i in 0..6 {
+        let (x, w) = title_place(i)
+        if TITLES[i].0 == e.menu { u.box(x + 1.0, 3.0, w - 2.0, BAR - 6.0, 4.0, engine.ACCENT, engine.ACCENT) } else if u.active == 0 && u.over(x, 0.0, w, BAR) { u.box(x + 1.0, 3.0, w - 2.0, BAR - 6.0, 4.0, engine.HOVER, engine.HOVER) }
+        u.text(x + 12.0, 4.0, TITLES[i].1, engine.TEXT)
+    }
+    let title = engine.level_title(e.file)
+    let where = if e.dirty { "$title *" } else { title }
+    if u.width > 700.0 { u.text(u.width - 12.0 - engine.text_width(where), 4.0, where, engine.DIM) }
+    u.rect(0.0, BAR - 1.0, u.width, 1.0, engine.LINE)
+    if !e.prefs.layout.buttons { return }
+    let y = BAR + 6.0
+    u.rect(0.0, BAR, u.width, TOOLS, engine.PANEL)
+    u.rect(0.0, BAR + TOOLS - 1.0, u.width, 1.0, engine.LINE)
+    if u.button(6.0, y, 120.0, "+ Добавить", e.menu is .Add) { e.open_menu(.Add) }
+    if u.button(132.0, y, 190.0, short_name(engine.level_title(e.file), 18), e.menu is .Scenes) { e.open_menu(.Scenes) }
+    let x: f32 = 340.0
+    if u.button(x, y, 84.0, "Двигать", e.tool is .Move && !e.brush) { e.pick_tool(.Move) }
+    if u.button(x + 88.0, y, 84.0, "Вращать", e.tool is .Rotate && !e.brush) { e.pick_tool(.Rotate) }
+    if u.button(x + 176.0, y, 84.0, "Размер", e.tool is .Scale && !e.brush) { e.pick_tool(.Scale) }
+    x += 264.0
+    if e.scene.flat() {
+        if u.button(x, y, 70.0, "Кисть", e.brush) { e.toggle_brush() }
+        x += 74.0
+    }
+    let step = engine.number_text(e.prefs.layout.step)
+    if u.button(x + 4.0, y, 96.0, "Сетка $step", e.prefs.layout.snap) { e.prefs.layout.snap = !e.prefs.layout.snap }
+    x += 114.0
+    if u.main_button(x, y, 110.0, "Играть F5") { e.play() }
+    if u.button(x + 114.0, y, 80.0, "Файлы", e.browser.open) { e.toggle_files() }
+    if u.button(x + 198.0, y, 100.0, "Анимация", e.desk.open) { e.toggle_desk() }
+    x += 302.0
+    if x + 130.0 < u.width && u.button(x, y, 126.0, "Найти Ctrl+P", e.palette.open) { e.open_palette() }
+}

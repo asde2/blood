@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "length": 8,
+  "loops": true,
+  "tracks": [
+    {
+      "target": "",
+      "what": "Position",
+      "keys": [
+        {
+          "time": 0,
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 1,
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 4,
+          "value": {
+            "x": 0,
+            "y": 3,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 5,
+          "value": {
+            "x": 0,
+            "y": 3,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        },
+        {
+          "time": 8,
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "ease": "Smooth",
+          "text": ""
+        }
+      ]
+    },
+    {
+      "target": "Огонёк",
+      "what": "Color",
+      "keys": [
+        {
+          "time": 0,
+          "value": {
+            "x": 0.3,
+            "y": 1,
+            "z": 0.4
+          },
+          "ease": "Step",
+          "text": ""
+        },
+        {
+          "time": 1,
+          "value": {
+            "x": 1,
+            "y": 0.3,
+            "z": 0.2
+          },
+          "ease": "Step",
+          "text": ""
+        },
+        {
+          "time": 4,
+          "value": {
+            "x": 0.3,
+            "y": 1,
+            "z": 0.4
+          },
+          "ease": "Step",
+          "text": ""
+        },
+        {
+          "time": 5,
+          "value": {
+            "x": 1,
+            "y": 0.3,
+            "z": 0.2
+          },
+          "ease": "Step",
+          "text": ""
+        }
+      ]
+    }
+  ],
+  "calls": []
+}

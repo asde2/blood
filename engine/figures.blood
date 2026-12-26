@@ -1,0 +1,189 @@
+/// Several boxes that together look like a model, for its body.
+namespace engine
+
+/// Cells along the longest side.
+const CELLS: f32 = 18.0
+
+priv struct Cells {
+    x: u64
+    y: u64
+    z: u64
+    /// 1 where there is something.
+    full: Vec<u8>
+}
+
+priv fn Cells.at(c: Cells, x: u64, y: u64, z: u64) -> u64 { (y * c.z + z) * c.x + x }
+
+/// The corner of a box of cells and the first cell after it.
+@derive(Copy)
+priv struct Brick { a: [u64; 3], b: [u64; 3] }
+
+priv fn Brick.count(b: Brick) -> u64 { (b.b[0] - b.a[0]) * (b.b[1] - b.a[1]) * (b.b[2] - b.a[2]) }
+
+/// Cells touched by the skin of a mesh, and those inside it. Also the points that were looked at.
+priv fn cells_of(d: MeshData, size: Vec3, mut points: Vec<Vec3>) -> Cells {
+    let longest = std.f32.max(size.x, std.f32.max(size.y, size.z))
+    let n: [u64; 3] = [1, 1, 1]
+    let s: [f32; 3] = [size.x, size.y, size.z]
+    for k in 0..3 { n[k] = std.num.max((CELLS * s[k] / std.f32.max(longest, 0.0001) + 0.5).to_u64(), 1) }
+    let c = Cells { x: n[0], y: n[1], z: n[2], full: [] }
+    for _k in 0..c.x * c.y * c.z { c.full.push(0u8) }
+    // Between two points there must be no whole cell.
+    let count = vec3(c.x.to_f32(), c.y.to_f32(), c.z.to_f32())
+    for t in 0..d.indices.len() / 3 {
+        let a = d.position(d.indices[t * 3])
+        let b = d.position(d.indices[t * 3 + 1]).sub(a)
+        let e = d.position(d.indices[t * 3 + 2]).sub(a)
+        let long = std.f32.max(vec3(b.x * count.x, b.y * count.y, b.z * count.z).length(), vec3(e.x * count.x, e.y * count.y, e.z * count.z).length())
+        let steps = std.num.min((long * 2.0).to_u64() + 1, 60)
+        for i in 0..steps + 1 {
+            for j in 0..steps + 1 - i {
+                let p = a.add(b.scale(i.to_f32() / steps.to_f32())).add(e.scale(j.to_f32() / steps.to_f32()))
+                // A little inside, so that a side on the border belongs to one cell.
+                let x = (std.f32.clamp(p.x * 0.9999 + 0.5, 0.0, 0.99999) * count.x).to_u64()
+                let y = (std.f32.clamp(p.y * 0.9999 + 0.5, 0.0, 0.99999) * count.y).to_u64()
+                let z = (std.f32.clamp(p.z * 0.9999 + 0.5, 0.0, 0.99999) * count.z).to_u64()
+                let k = c.at(x, y, z)
+                c.full[k] = 1u8
+                points.push(p)
+            }
+        }
+    }
+    c.fill_inside()
+    c
+}
+
+/// What cannot be reached from outside is inside.
+priv fn Cells.fill_inside(mut c: Cells) {
+    let queue: Vec<u64> = []
+    for y in 0..c.y {
+        for z in 0..c.z {
+            for x in 0..c.x {
+                let edge = x == 0 || y == 0 || z == 0 || x + 1 == c.x || y + 1 == c.y || z + 1 == c.z
+                let k = c.at(x, y, z)
+                if edge && c.full[k] == 0u8 {
+                    c.full[k] = 2u8
+                    queue.push(k)
+                }
+            }
+        }
+    }
+    let next: u64 = 0
+    while next < queue.len() {
+        let k = queue[next]
+        next += 1
+        let x = k % c.x
+        let z = (k / c.x) % c.z
+        let y = k / c.x / c.z
+        for side in 0..6 {
+            if (side == 0 && x == 0) || (side == 1 && x + 1 == c.x) || (side == 2 && z == 0) || (side == 3 && z + 1 == c.z) || (side == 4 && y == 0) || (side == 5 && y + 1 == c.y) { continue }
+            let j = if side == 0 { k - 1 } else if side == 1 { k + 1 } else if side == 2 { k - c.x } else if side == 3 { k + c.x } else if side == 4 { k - c.x * c.z } else { k + c.x * c.z }
+            if c.full[j] == 0u8 {
+                c.full[j] = 2u8
+                queue.push(j)
+            }
+        }
+    }
+    for v in mut c.full { v = if v == 2u8 { 0u8 } else { 1u8 } }
+}
+
+priv fn Cells.solid(c: Cells, b: Brick) -> bool {
+    for y in b.a[1]..b.b[1] { for z in b.a[2]..b.b[2] { for x in b.a[0]..b.b[0] { if c.full[c.at(x, y, z)] == 0u8 { return false } } } }
+    true
+}
+
+/// The biggest box that grows from a cell, one side after another in this order.
+priv fn Cells.grow(c: Cells, x: u64, y: u64, z: u64, order: [u64; 3]) -> Brick {
+    let b = Brick { a: [x, y, z], b: [x + 1, y + 1, z + 1] }
+    let most: [u64; 3] = [c.x, c.y, c.z]
+    for axis in order {
+        while b.b[axis] < most[axis] {
+            let slice = b
+            slice.a[axis] = b.b[axis]
+            slice.b[axis] = b.b[axis] + 1
+            if !c.solid(slice) { break }
+            b.b[axis] += 1
+        }
+        while b.a[axis] > 0 {
+            let slice = b
+            slice.b[axis] = b.a[axis]
+            slice.a[axis] = b.a[axis] - 1
+            if !c.solid(slice) { break }
+            b.a[axis] -= 1
+        }
+    }
+    b
+}
+
+/// Not more than `most` boxes in the places of a mesh whose sides are `size` long.
+pub fn figures_from(d: MeshData, size: Vec3, most: u64) -> Vec<HitBox> {
+    let points: Vec<Vec3> = []
+    let c = cells_of(d, size, mut points)
+    let open = c.full.clone()
+    let left: u64 = 0
+    for v in open { if v == 1u8 { left += 1 } }
+    let whole = left
+    let out: Vec<HitBox> = []
+    let orders: [[u64; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+    while out.len() < most && left * 100 > whole * 2 {
+        let best = Brick { a: [0, 0, 0], b: [0, 0, 0] }
+        let gain: u64 = 0
+        for y in 0..c.y {
+            for z in 0..c.z {
+                for x in 0..c.x {
+                    if open[c.at(x, y, z)] != 1u8 { continue }
+                    // Neighbours grow into the same boxes, so every other cell is enough.
+                    if whole > 600 && (x + y + z) % 2 == 1 { continue }
+                    for order in orders {
+                        let b = c.grow(x, y, z, order)
+                        if b.count() <= gain { continue }
+                        let new: u64 = 0
+                        for j in b.a[1]..b.b[1] { for k in b.a[2]..b.b[2] { for i in b.a[0]..b.b[0] { if open[c.at(i, j, k)] == 1u8 { new += 1 } } } }
+                        if new > gain {
+                            gain = new
+                            best = b
+                        }
+                    }
+                }
+            }
+        }
+        if gain == 0 { break }
+        for j in best.a[1]..best.b[1] { for k in best.a[2]..best.b[2] { for i in best.a[0]..best.b[0] { open[c.at(i, j, k)] = 0u8 } } }
+        left -= gain
+        out.push(tight(best, c, points))
+    }
+    for k in 0..out.len() { out[k].name = "Фигура ${k + 1}" }
+    out
+}
+
+/// A box of cells as a hitbox, drawn in to the points of the mesh where they are near its sides.
+priv fn tight(b: Brick, c: Cells, points: Vec<Vec3>) -> HitBox {
+    let n: [f32; 3] = [c.x.to_f32(), c.y.to_f32(), c.z.to_f32()]
+    let low: [f32; 3] = [0.0, 0.0, 0.0]
+    let high: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 {
+        low[k] = b.a[k].to_f32() / n[k] - 0.5
+        high[k] = b.b[k].to_f32() / n[k] - 0.5
+    }
+    let least: [f32; 3] = [9.0, 9.0, 9.0]
+    let last: [f32; 3] = [-9.0, -9.0, -9.0]
+    for p in points {
+        let v: [f32; 3] = [p.x, p.y, p.z]
+        let inner = true
+        for k in 0..3 { inner = inner && v[k] >= low[k] - 0.0001 && v[k] <= high[k] + 0.0001 }
+        if !inner { continue }
+        for k in 0..3 {
+            least[k] = std.f32.min(least[k], v[k])
+            last[k] = std.f32.max(last[k], v[k])
+        }
+    }
+    for k in 0..3 {
+        let cell = 1.0 / n[k]
+        if least[k] - low[k] < cell && last[k] > least[k] { low[k] = std.f32.max(least[k], low[k]) }
+        if high[k] - last[k] < cell && last[k] > least[k] { high[k] = std.f32.min(last[k], high[k]) }
+    }
+    HitBox {
+        shift: vec3((low[0] + high[0]) * 0.5, (low[1] + high[1]) * 0.5, (low[2] + high[2]) * 0.5)
+        size: vec3(std.f32.max(high[0] - low[0], 0.02), std.f32.max(high[1] - low[1], 0.02), std.f32.max(high[2] - low[2], 0.02))
+    }
+}

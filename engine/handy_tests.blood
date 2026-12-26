@@ -1,0 +1,124 @@
+namespace engine
+
+test "more mathematics, colors and chance" {
+    let cases: [(str, str); 16] = [
+        ("console.log(Mathf.InverseLerp(10, 20, 15), Mathf.SmoothStep(0, 10, 0.5), Mathf.Repeat(-1, 5), Mathf.PingPong(7, 5))", "0.5 5 4 3"),
+        ("console.log(Mathf.DeltaAngle(350, 10), Mathf.LerpAngle(350, 10, 0.5), Mathf.Approximately(0.1 + 0.2, 0.3), Mathf.Fract(2.25))", "20 360 true 0.25"),
+        ("console.log(Mathf.Round(Mathf.Acos(0) * Mathf.Rad2Deg), Mathf.Atan(0), Mathf.Exp(0), Mathf.Tan(0))", "90 0 1 0"),
+        ("const a = Mathf.PerlinNoise(1.3, 7.7); let ok = a >= 0 && a <= 1; let far = 0; for (let i = 0; i < 400; i++) { const b = Mathf.PerlinNoise(i * 0.05, -2.5); const c = Mathf.PerlinNoise(i * 0.05 + 0.05, -2.5); far = Math.max(far, Math.abs(b - c)); if (b < 0 || b > 1) ok = false } console.log(ok, far < 0.12, far > 0.01)", "true true true"),
+        ("console.log(Vector3.Angle(Vector3.up, Vector3.right), Vector3.Reflect(new Vector3(1, -1, 0), Vector3.up), Vector3.ClampMagnitude(new Vector3(0, 9, 0), 2))", "90 (1, 1, 0) (0, 2, 0)"),
+        ("console.log(Vector3.Normalize(new Vector3(0, 0, 5)), Vector3.Project(new Vector3(3, 4, 0), Vector3.right), Vector3.Scale(new Vector3(1, 2, 3), new Vector3(2, 2, 2)))", "(0, 0, 1) (3, 0, 0) (2, 4, 6)"),
+        ("console.log(Color.HSV(0, 1, 1), Color.HSV(0.3333333, 1, 1).g, Color.HSV(0.6666667, 1, 1).b, Color.Lerp(Color.white, Color.white, 0.5))", "(1, 0, 0) 1 1 (1, 1, 1)"),
+        ("const c = Color.Random(); console.log(c.r <= 1 && c.g <= 1 && c.b <= 1 && c.r >= 0)", "true"),
+        ("Random.Seed(7); const a = [Random.value, Random.value]; Random.Seed(7); console.log(a[0] === Random.value, a[1] === Random.value, a[0] != a[1])", "true true true"),
+        ("const all = [1, 2, 3, 4, 5]; const s = Random.Shuffle(all); console.log(s.length, s.reduce((a, b) => a + b, 0), all.join(''), all.includes(Random.Pick(all)), Random.Pick([]))", "5 15 12345 true null"),
+        ("let n = 0; for (let i = 0; i < 1000; i++) if (Random.Chance(0.25)) n++; console.log(n > 180 && n < 320, Random.Chance(0), Random.insideUnitSphere.magnitude <= 1, Mathf.Round(Random.onUnitSphere.magnitude), Random.insideUnitCircle.z)", "true false true 1 0"),
+        ("const o = { name: 'Кот \\\"М\\\"', hp: 7.5, on: true, no: null, bag: ['меч', { n: 2 }], at: new Vector3(1, 2, 3) }; const t = JSON.stringify(o); const p = JSON.parse(t); console.log(p.name, p.hp, p.on, p.no, p.bag[1].n, p.at.y, JSON.stringify(p) === t)", "Кот \"М\" 7.5 true null 2 2 true"),
+        ("console.log(JSON.parse(' [1, -2.5e1, \"a\\\\u0416\\\\n\", {}, []] ')[1], JSON.parse('[\"\\\\u0416\"]')[0], JSON.stringify([]), JSON.stringify({}))", "-25 Ж [] {}"),
+        ("PlayerPrefs.SetObject('save', { level: 3, items: ['ключ'] }); const s = PlayerPrefs.GetObject('save'); console.log(s.level, s.items[0], PlayerPrefs.GetObject('нет', 5))", "3 ключ 5"),
+        ("console.log(Time.frameCount, Time.unscaledDeltaTime > 0, UI.Width('ааа', 20) > 10, Input.GetKeyUp('w'), Input.mouseWheel)", "1 true true false 0"),
+        ("const m = { a: 1 }; m.me = m; console.log(JSON.stringify(m))", "строка"),
+    ]
+    for i in 0..16 {
+        let (body, want) = cases[i]
+        let got = js_say(body)
+        if want == "строка" { assert got.contains("бесконечный") } else {
+            dbg(got.clone())
+            assert got == want
+        }
+    }
+}
+
+priv fn js_say(body: str) -> str { last_line(js_run("function Start() { $body }", [], 0.02)) }
+
+test "notes, fading and music" {
+    let g = js_run("function Start() { UI.Message('Привет', 0.5); Sound.Music('win', 0.5, 0); Sound.Play('coin', 0.5, 2); Sound.PlayAt('door', Vector3.zero, 12); Game.LoadScene('два', 0.4) }", [], 0.1)
+    assert g.handy.toasts.len() == 1 && g.handy.tune == "win" && g.handy.tune_power == 0.5
+    // One of the level itself is not there, so only the two.
+    assert g.shouts.len() == 2 && g.shouts[0].pitch == 2.0 && g.shouts[1].range == 12.0
+    assert g.next_scene is .None && g.handy.veil.now > 0.3 && g.handy.veil.now < 0.7
+    for _k in 0..20 { g.handy_step(0.05) }
+    assert g.next_scene == .Some("два") && g.handy.toasts.is_empty() && g.handy.veil.now == 1.0
+    let next = level([])
+    next.take_over(g)
+    assert next.handy.tune == "win" && next.handy.veil.now == 1.0
+    for _k in 0..20 { next.handy_step(0.05) }
+    assert next.handy.veil.now == 0.0 && next.next_scene is .None
+}
+
+test "the small commands work in every language" {
+    let cases: [(str, str); 6] = [
+        ("t.py", "def start():\n    bag = {\"n\": 2}\n    s = JSON.parse(JSON.stringify(bag))\n    print(s[\"n\"], Mathf.PingPong(7, 5), Random.Chance(1.1))\n    Screen.Flash(Color.red, 0.3)\n"),
+        ("t.lua", "function start()\n  local s = JSON.parse('{\"n\": 2}')\n  print(s.n, Mathf.PingPong(7, 5), Random.Chance(1.1))\n  Screen.Flash(Color.red, 0.3)\nend\n"),
+        ("t.gd", "func _ready():\n    var s = JSON.parse('{\"n\": 2}')\n    print(s.n, \" \", Mathf.PingPong(7, 5), \" \", Random.Chance(1.1))\n    Screen.Flash(Color.red, 0.3)\n"),
+        ("t.cs", "void Start() { Screen.Flash(Color.red, 0.3f); Debug.Log(2 + \" \" + Mathf.PingPong(7f, 5f) + \" \" + Random.Chance(1.1f)); }"),
+        ("t.java", "class T extends Script { void start() { Screen.Flash(Color.red, 0.3f); print(2 + \" \" + Mathf.PingPong(7f, 5f) + \" \" + Random.Chance(1.1f)); } }"),
+        ("t.cpp", "void start() { Screen::Flash(Color::red, 0.3f); print(to_string(2) + \" \" + to_string(Mathf::PingPong(7, 5)) + \" \" + (Random::Chance(1.1f) ? \"true\" : \"false\")); }"),
+    ]
+    for i in 0..6 {
+        let (file, text) = cases[i]
+        let got = engine.recased(told(file, text), false).replace("\t", " ").replace("  ", " ").replace(".000000", "")
+        dbg(got.clone())
+        assert got == "2 3 true"
+    }
+}
+
+test "chance differs from game to game" {
+    let roll = "function Start() { console.log(Random.Range(0, 1000000)) }"
+    let seen: Vec<str> = []
+    for seed in [0u64, 5_000_000_123, 5_000_000_124, 98_765_432_100_123] {
+        let s = floor()
+        let e = thing(.Cube, vec3(0.0, 0.5, 0.0), vec3(1.0, 1.0, 1.0), .Static)
+        e.script = "t.js"
+        s.entities.push(move e)
+        let l = Library { scripts: [parse_script("t.js", roll)] }
+        let g = start_game(move s, "a.json", [], l, seed)
+        g.think(l, Input.none(), 0.02)
+        assert !seen.contains(last_line(g))
+        seen.push(last_line(g))
+    }
+}
+
+test "bars and pictures of scripts" {
+    let g = js_run("function Update() { UI.Bar(10, 20, 200, 24, 0.25, Color.red, 'Жизни'); UI.Image('heart.png', 5, 5, 32); Screen.Flash(Color.white, 1) }", [], 0.05)
+    assert g.labels.len() == 2 && g.labels[0].kind is .Bar && g.labels[0].part == 0.25
+    assert g.labels[1].kind is .Picture && g.labels[1].wide == 32.0 && g.handy.pictures == ["heart.png"]
+    assert g.handy.flash.now > 0.4
+    assert last_line(js_run("function Start() { UI.Bar(1, 2) }", [], 0.02)).contains("UI.Bar")
+    assert last_line(js_run("function Start() { Screen.Dark() }", [], 0.02)).contains("Fade")
+}
+
+test "letting a key go" {
+    let g = js_run("function Update() { if (Input.GetKeyUp('space')) console.log('отпущен'); if (Input.GetMouseButtonUp(0)) console.log('мышь'); if (Input.mouseWheel > 0) console.log('колесо') }", [], 0.0)
+    let l = Library { scripts: [parse_script("t.js", "function Update() { if (Input.GetKeyUp('space')) console.log('отпущен'); if (Input.GetMouseButtonUp(0)) console.log('мышь'); if (Input.mouseWheel > 0) console.log('колесо') }")] }
+    let i = Input.none()
+    i.freed = ["space", "mouse 0"]
+    i.wheel = 1.0
+    g.think(l, i, 0.02)
+    assert g.log.len() == 3 && g.log[2].text == "колесо"
+}
+
+test "prefabs of the project come into every scene" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(PREFAB_DIR)?
+        let a = Entity.new("Враг", .Cube, vec3(4.0, 0.0, 0.0))
+        let b = Entity.new("Шляпа", .Sphere, vec3(4.0, 1.0, 0.0))
+        b.parent = 0
+        std.sys.write_text("$PREFAB_DIR/Враг.json", std.json.encode(Prefab { entities: [a, b] }))?
+        std.sys.write_text("$PREFAB_DIR/Плохой.json", "{ не то")?
+        assert prefab_names().len() == 2 && load_prefab("Плохой") is .None
+        let s = floor()
+        let maker = thing(.Cube, vec3(0.0, 0.5, 0.0), vec3(1.0, 1.0, 1.0), .Static)
+        maker.script = "t.js"
+        s.entities.push(move maker)
+        let count = s.entities.len()
+        s.add_prefabs()
+        s.add_prefabs()
+        assert s.entities.len() == count + 2 && s.is_template(count) && s.is_template(count + 1)
+        let g = Game.new(move s)
+        let l = Library { scripts: [parse_script("t.js", "function Start() { const e = Instantiate('Враг', new Vector3(0, 3, 0)); console.log(e.name, e.position, e.GetChild(0).position) }")] }
+        g.wake_scripts(l)
+        g.think(l, Input.none(), 0.02)
+        assert last_line(g) == "Враг (0, 3, 0) (0, 4, 0)"
+    }
+}

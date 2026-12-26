@@ -1,0 +1,30 @@
+namespace engine
+
+test "bytes written as text" {
+    assert from_base64("aGk=") == [104, 105]
+    assert from_base64("AAECAwQ=") == [0, 1, 2, 3, 4]
+}
+
+test "turns and matrices agree" {
+    let j = Joint { place: vec3(1.0, 2.0, 3.0), turn: Quat { x: 0.0, y: 0.7071068, z: 0.0, w: 0.7071068 }, size: vec3(1.0, 2.0, 1.0) }
+    let p = j.matrix().point(vec3(1.0, 1.0, 0.0))
+    assert p.sub(vec3(1.0, 4.0, 2.0)).length() < 0.001
+    let k = joint_from(j.matrix())
+    assert k.turn.y > 0.7 && k.size.sub(j.size).length() < 0.001
+}
+
+priv fn refused(bytes: [u8]) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.write_atomic("a.glb", bytes) catch { std.sys.IoError { .. } => return false }
+    try {
+        let _ = load_glb("a.glb", ".")?
+        false
+    } catch { BadGlb { .. } => true }
+}
+
+test "damaged files are refused" {
+    provide { std.sys.MemFs } {
+        assert refused([1, 2, 3, 4, 5, 6, 7, 8])
+        assert refused([0x67, 0x6C, 0x54, 0x46, 2, 0, 0, 0, 24, 0, 0, 0, 200, 0, 0, 0, 0x4A, 0x53, 0x4F, 0x4E, 32, 32, 32, 32])
+        assert refused([])
+    }
+}

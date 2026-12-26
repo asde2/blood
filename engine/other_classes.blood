@@ -1,0 +1,299 @@
+/// Classes in Python and GDScript, structs in Rust and Blood.
+namespace engine
+
+/// Finds the classes of a Python or GDScript file that are not the script itself.
+pub fn Parser.snake_classes(mut p: Parser) {
+    let all: Vec<(str, bool)> = []
+    let outside = false
+    let depth: u64 = 0
+    for i in 0..p.tokens.len() {
+        let t = p.tokens[i].text.clone()
+        if p.tokens[i].mark is .Sign && t == BLOCK_IN { depth += 1 }
+        if p.tokens[i].mark is .Sign && t == BLOCK_OUT { depth -= std.num.min(depth, 1) }
+        if !(p.tokens[i].mark is .Name) || depth > 0 || i + 1 >= p.tokens.len() { continue }
+        if (t == "def" || t == "func") && p.tokens[i + 1].mark is .Name { outside = true }
+        if t != "class" || !(p.tokens[i + 1].mark is .Name) { continue }
+        let own = p.tokens[i + 1].text == script_stem(p.script.name)
+        let k = i + 2
+        while k < p.tokens.len() && p.tokens[k].text != ":" {
+            if is_script_parent(p.tokens[k].text) { own = true }
+            k += 1
+        }
+        all.push((p.tokens[i + 1].text.clone(), own))
+    }
+    let chosen = p.tongue is .GDScript || outside
+    for x in all { if x.1 { chosen = true } }
+    if !chosen && all.len() > 1 {
+        // The class with `start` or `update` is the script.
+        let name = ""
+        for i in 1..p.tokens.len() {
+            if p.tokens[i].mark is .Name && p.tokens[i - 1].text == "class" && p.tokens[i - 1].mark is .Name { name = p.tokens[i].text.clone() }
+            if p.tokens[i - 1].text == "def" && (p.tokens[i].text == "start" || p.tokens[i].text == "update") {
+                for x in mut all { if x.0 == name { x.1 = true } }
+                chosen = true
+                break
+            }
+        }
+    }
+    for x in all { if !x.1 && (chosen || all.len() > 1) { p.class_names.push(x.0.clone()) } }
+}
+
+/// `class Item(Parent):` that is not the script; the word `class` is here.
+pub fn Parser.snake_class(mut p: Parser, data: bool) fails { ScriptError } {
+    let line = p.line()
+    let gd = p.tongue is .GDScript
+    p.step()
+    let name = p.name()?
+    let parent = ""
+    if p.take("(") {
+        if p.tokens[p.at].mark is .Name { parent = p.name()? }
+        while !p.is_sign(")") && !(p.tokens[p.at].mark is .End) { p.step() }
+        p.need(")")?
+    } else if p.is_word("extends") {
+        p.step()
+        parent = p.name()?
+    }
+    if parent == "object" || parent == "ABC" || parent == "RefCounted" || parent == "Resource" || parent == "Object" { parent = "" }
+    p.need(":")?
+    let c = Class { name: name.clone(), parent: parent.clone(), fields: [], line, spans: [] }
+    for x in p.script.classes { if x.name == name { fail ScriptError { line, text: "класс $name уже есть" } } }
+    let outer = std.mem.replace(mut p.inside, name.clone())
+    let _ = p.take(LINE_END)
+    if !p.take(BLOCK_IN) {
+        // `class Broken(Exception): pass`
+        if p.is_word("pass") { p.step() } else { fail ScriptError { line, text: "после class нужны строки с отступом" } }
+        p.inside = move outer
+        p.script.classes.push(move c)
+        return
+    }
+    let mode = ""
+    while !p.is_sign(BLOCK_OUT) && !(p.tokens[p.at].mark is .End) {
+        let at = p.line()
+        if p.take(LINE_END) || p.take(";") { continue }
+        if p.tokens[p.at].mark is .Text {
+            // Words about the class.
+            p.step()
+            continue
+        }
+        if p.take("@") {
+            mode = p.name()?
+            if p.is_sign("(") { p.at = closing(p.tokens, p.at) + 1 }
+            let _ = p.take(LINE_END)
+            continue
+        }
+        let still = p.is_word("static")
+        if still { p.step() }
+        let first = p.script.nodes.len()
+        let from = p.script.methods.len()
+        if p.is_word("def") || p.is_word("func") {
+            p.step()
+            let typed = p.name()?
+            let k = p.snake_function()?
+            let short = if typed == "__init__" || typed == "_init" { "constructor" } else if mode == "property" { "get $typed" } else if mode == typed { "set $typed" } else { typed }
+            let full = "$name.$short"
+            p.js_no_twin(full, at)?
+            p.script.methods[k].name = full
+            mode = ""
+        } else if p.is_word("pass") { p.step() } else {
+            let fixed = false
+            if gd {
+                if !p.is_word("var") && !p.is_word("const") { fail ScriptError { line: at, text: "внутри class может быть только var, const или func" } }
+                fixed = p.is_word("const")
+                p.step()
+            }
+            let field = p.name()?
+            let start: u64 = 0
+            if gd { start = p.gd_start()? } else {
+                if p.take(":") { p.skip_type() }
+                if p.take("=") { start = p.snake_expression()? }
+            }
+            // `Unit.made` belongs to the class and not to its things.
+            if still || fixed || p.is_told_of(name, field) { p.field("$name.$field", start, false, false) } else { c.fields.push((field, start)) }
+            p.snake_end()?
+        }
+        c.spans.push((first, p.script.nodes.len(), from, p.script.methods.len()))
+    }
+    let _ = p.take(BLOCK_OUT)
+    p.inside = move outer
+    if data && !c.fields.is_empty() {
+        // `@dataclass` takes its variables in brackets.
+        let params: Vec<str> = []
+        let defaults: Vec<u64> = []
+        let list: Vec<u64> = []
+        for f in c.fields {
+            params.push(f.0.clone())
+            defaults.push(f.1)
+            let own = p.word("this", line)
+            let to = p.add(Node { op: .Member, text: f.0.clone(), a: own, line, list: [] })
+            let v = p.word(f.0.clone(), line)
+            list.push(p.make(.Set, to, v, line))
+        }
+        let body = p.add(Node { op: .Block, list, line })
+        let k = p.close_function(p.script.nodes.len() - 1, params, defaults, false, body, false)
+        p.script.methods[k].name = "$name.constructor"
+    }
+    p.script.classes.push(move c)
+}
+
+/// Whether `Class.name` stands somewhere in the file.
+priv fn Parser.is_told_of(p: Parser, class: str, name: str) -> bool {
+    for i in 2..p.tokens.len() { if p.tokens[i].mark is .Name && p.tokens[i].text == name && p.tokens[i - 1].text == "." && p.tokens[i - 2].text == class { return true } }
+    false
+}
+
+/// `super().go(1)` of Python and `super.go(1)`, `super(1)` of GDScript, after the word.
+pub fn Parser.snake_super(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    let name = "constructor"
+    if p.is_sign("(") && p.peek(1).text == ")" && p.peek(2).text == "." { for _k in 0..2 { p.step() } }
+    if p.take(".") { name = p.name()? }
+    if name == "__init__" || name == "_init" { name = "constructor" }
+    let list = p.snake_arguments()?
+    let a = p.words(p.inside.clone(), line)
+    p.add(Node { op: .Super, text: name, a, line, list })
+}
+
+/// `try:` with `except` and `finally`, after the word.
+pub fn Parser.snake_try(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    let a = p.snake_block()?
+    let b: u64 = 0
+    let c: u64 = 0
+    let text = "·error"
+    if p.is_word("except") {
+        p.step()
+        while !p.is_sign(":") && !p.is_sign(LINE_END) && !(p.tokens[p.at].mark is .End) {
+            if p.is_word("as") { text = p.peek(1).text.clone() }
+            p.step()
+        }
+        b = p.snake_block()?
+        if p.is_word("except") { fail ScriptError { line: p.line(), text: "второй except пока не поддерживается: проверь вид ошибки внутри одного" } }
+    }
+    if p.is_word("finally") {
+        p.step()
+        c = p.snake_block()?
+    }
+    if b == 0 && c == 0 { fail ScriptError { line, text: "после try нужно except" } }
+    p.add(Node { op: .Try, text, a, b, c, line, list: [] })
+}
+
+// --- Rust and Blood ------------------------------------------------------------------
+
+/// Finds the structs before they are used.
+pub fn Parser.find_structs(mut p: Parser) {
+    for i in 1..p.tokens.len() { if p.tokens[i].mark is .Name && p.tokens[i - 1].mark is .Name && p.tokens[i - 1].text == "struct" { p.class_names.push(p.tokens[i].text.clone()) } }
+}
+
+pub fn Parser.is_struct(p: Parser, name: str) -> bool { p.class_names.contains(name) }
+
+/// `struct Name { hp: i32, name: String }` from the word.
+pub fn Parser.rust_struct(mut p: Parser) fails { ScriptError } {
+    let line = p.line()
+    p.step()
+    let name = p.name()?
+    p.skip_angles()
+    let c = Class { name: name.clone(), fields: [], line, spans: [] }
+    if p.take(";") {
+        p.script.classes.push(move c)
+        return
+    }
+    if p.is_sign("(") { fail ScriptError { line, text: "struct без имён полей пока не поддерживается: пиши struct $name { x: f32 }" } }
+    p.need("{")?
+    while !p.is_sign("}") {
+        if p.tokens[p.at].mark is .End { fail ScriptError { line, text: "скобка { у struct $name не закрыта" } }
+        if p.take(",") || p.take(";") { continue }
+        if p.is_word("pub") {
+            p.step()
+            if p.is_sign("(") { p.at = closing(p.tokens, p.at) + 1 }
+            continue
+        }
+        let field = p.name()?
+        let kind = p.peek(1).text.clone()
+        p.maybe_shape()
+        let start: u64 = 0
+        if p.take("=") { start = p.js_expression()? } else if kind.len() > 1 && (kind.starts_with("i") || kind.starts_with("u") || kind.starts_with("f")) && is_digit(kind.byte(1)) { start = p.count_node(0.0, line) } else if kind == "bool" { start = p.make(.False, 0, 0, line) } else if kind == "Vec" { start = p.add(Node { op: .MakeList, list: [], line, number: 1.0 }) }
+        c.fields.push((field, start))
+    }
+    p.need("}")?
+    p.script.classes.push(move c)
+}
+
+/// `impl Name { fn go(&self) { } }` and `trait Name { }` from the word.
+pub fn Parser.rust_impl(mut p: Parser) fails { ScriptError } {
+    let line = p.line()
+    let bare = p.is_word("trait")
+    p.step()
+    p.skip_angles()
+    let name = p.name()?
+    p.skip_angles()
+    if p.is_word("for") {
+        p.step()
+        name = p.name()?
+        p.skip_angles()
+    }
+    if bare {
+        while !p.is_sign("{") && !(p.tokens[p.at].mark is .End) { p.step() }
+        p.at = std.num.min(closing(p.tokens, p.at) + 1, p.tokens.len() - 1)
+        return
+    }
+    p.need("{")?
+    let outer = std.mem.replace(mut p.inside, name.clone())
+    while !p.is_sign("}") {
+        let at = p.line()
+        if p.tokens[p.at].mark is .End { fail ScriptError { line, text: "скобка { у impl $name не закрыта" } }
+        if p.take(";") || p.skip_shapes_line()? { continue }
+        if p.is_word("pub") {
+            p.step()
+            if p.is_sign("(") { p.at = closing(p.tokens, p.at) + 1 }
+        }
+        let fixed = p.is_word("const")
+        if fixed {
+            // `const MOST: i32 = 5;`
+            p.step()
+            let field = p.name()?
+            p.maybe_shape()
+            p.need("=")?
+            let start = p.js_expression()?
+            p.field("$name.$field", start, false, true)
+            p.js_end()?
+            continue
+        }
+        if !p.is_word("fn") { fail ScriptError { line: at, text: "внутри impl может быть только fn или const, а стоит: ${p.tokens[p.at].text}" } }
+        p.step()
+        let short = p.name()?
+        let k = p.js_function(false)?
+        let full = "$name.$short"
+        p.js_no_twin(full, at)?
+        p.script.methods[k].name = full
+    }
+    p.need("}")?
+    p.inside = move outer
+}
+
+/// `fn Unit.hit(mut u: Unit, n: i32)` of Blood after `Unit.`: the first parameter may be the thing itself.
+pub fn Parser.blood_method(mut p: Parser, class: str, line: u64) fails { ScriptError } {
+    let short = p.name()?
+    let own = ""
+    // `(mut u: Unit` or `(u: Unit`
+    let k: u64 = 1
+    while is_one_of("mut move view", p.peek(k).text) { k += 1 }
+    if p.peek(k + 1).text == ":" && p.peek(k + 2).text == class { own = p.peek(k).text.clone() }
+    let outer = std.mem.replace(mut p.inside, class.clone())
+    let first = p.script.nodes.len()
+    let from = p.script.methods.len()
+    let at = p.js_function(false)?
+    p.inside = move outer
+    let full = "$class.$short"
+    p.js_no_twin(full, line)?
+    p.script.methods[at].name = full
+    if own.is_empty() { return }
+    let _ = try p.script.methods[at].params.remove(0)
+    let _ = try p.script.methods[at].defaults.remove(0)
+    for q in first..p.script.nodes.len() { if p.script.nodes[q].op is .Name && p.script.nodes[q].text == own { p.script.nodes[q].text = "this" } }
+    for m in from..p.script.methods.len() { for u in mut p.script.methods[m].uses { if u == own { u = "this" } } }
+}
+
+/// `Unit { name: "x", hp }` after the name.
+pub fn Parser.rust_thing(mut p: Parser, name: str, line: u64) -> u64 fails { ScriptError } {
+    let made = p.add(Node { op: .Build, text: name.clone(), line, list: [] })
+    let given = p.js_object()?
+    p.help(.Fill, [made, given], line)
+}

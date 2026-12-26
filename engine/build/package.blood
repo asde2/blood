@@ -1,0 +1,8 @@
+/// Not a part of the engine: this file tells the compiler to leave this folder alone,
+/// because game scripts written in Blood (`assets/scripts/*.blood`, `projects/`) live here.
+Package {
+    name: "scripts"
+    version: "0.1.0"
+    entry: "scripts.main"
+    deps: []
+}

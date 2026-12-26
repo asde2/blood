@@ -1,0 +1,304 @@
+/// The game: starts with the first scene of the project. Its own menu on Escape is optional.
+namespace engine
+
+priv struct Shell {
+    levels: Vec<str>
+    /// The file of the running scene.
+    file: str = ""
+    first: str = ""
+    paused: bool = false
+    /// The running scene, if any; a list so it can be changed in place.
+    game: Vec<Game>
+    scripts: Library
+    project: Project
+    options: Options
+    message: str = ""
+    quit: bool = false
+    /// What the gamepad has chosen in the ready menu.
+    focus: Focus = Focus {}
+    on_deck: bool = false
+    own_language: str = ""
+    /// The clock when the scene starts.
+    seed: u64 = 0
+}
+
+/// Starts a scene; what scripts have saved stays.
+priv fn Shell.start(mut s: Shell, file: str) needs { std.sys.Fs } {
+    let title = level_title(file)
+    let saved = if s.game.is_empty() { load_saved() } else { s.game[0].saved.clone() }
+    try {
+        let scene = Scene.load(level_path(file))?
+        scene.add_prefabs()
+        scene.dress(load_materials())
+        s.scripts = Library.load(scene)
+        s.scripts.own_language = s.own_language.clone()
+        let fresh = start_game(move scene, file, saved, s.scripts, s.seed)
+        if s.game.is_empty() { fresh.saves.all = saved_games() } else { fresh.take_over(s.game[0]) }
+        s.game = [move fresh]
+        s.game[0].on_deck = s.on_deck
+        s.game[0].options = s.options
+        s.game[0].first_options = s.project.options()
+        s.file = file.clone()
+        s.paused = false
+    } catch {
+        std.sys.IoError { .. } => { s.message = "Не открывается: $title" }
+        std.Malformed { .. } => { s.message = "Файл повреждён: $title" }
+        std.json.Bad { .. } => { s.message = "Файл повреждён: $title" }
+    }
+}
+
+/// A game from a scene, with its scripts awake.
+pub fn start_game(move scene: Scene, file: str, saved: Vec<Setting>, l: Library, seed: u64 = 0) -> Game {
+    let g = Game.new(move scene)
+    // Chance is different in every game.
+    if seed != 0 { g.random = (((seed ^ (seed >> 21) ^ (seed >> 43)) % 4_000_000_000) + 1).to_u32() }
+    for _k in 0..8 { let _ = g.dice() }
+    g.name = if file.ends_with(".json") { file[0..file.len() - 5].clone() } else { file.clone() }
+    g.saved = saved.clone()
+    for m in l.materials { g.materials.push(Named { name: m.name.clone(), material: m.material.clone() }) }
+    g.words = l.words.copied()
+    g.handy.font = l.font.clone()
+    g.take_screens(l.screens)
+    g.handy.own_language = l.own_language.clone()
+    for n in l.effects { g.dust.book.push(n.copy_of()) }
+    if g.camera_index() is .None { g.write_log("В сцене нет камеры: добавь её в редакторе", true) }
+    g.wake_scripts(l)
+    g.first_film(l)
+    g
+}
+
+const MENU_WIDTH: f32 = 300.0
+
+priv fn Shell.pause(mut s: Shell, mut u: Ui) needs { std.sys.Fs } {
+    u.rect(0.0, 0.0, u.width, u.height, Rgba { r: 0.02, g: 0.02, b: 0.02, a: 0.65 })
+    let x = (u.width - MENU_WIDTH) * 0.5
+    u.title((u.width - text_width("Пауза") * 3.0) * 0.5, 110.0, "Пауза", 3.0, TEXT)
+    if u.main_button(x, 200.0, MENU_WIDTH, "Продолжить") { s.paused = false }
+    if u.button(x, 232.0, MENU_WIDTH, "Начать сцену заново", false) { s.start(s.file.clone()) }
+    if s.file != s.first && u.button(x, 264.0, MENU_WIDTH, "В начало игры", false) { s.start(s.first.clone()) }
+    if u.button(x, 296.0, MENU_WIDTH, "Выход", false) { s.quit = true }
+    s.options.effects = u.slider(50, x, 344.0, MENU_WIDTH, "Звуки", s.options.effects)
+    s.options.music = u.slider(51, x, 376.0, MENU_WIDTH, "Музыка", s.options.music)
+    s.options.sensitivity = u.bar(52, x, 408.0, MENU_WIDTH, "Чувствительность мыши", s.options.sensitivity, 0.05, 5.0)
+    if u.button(x, 448.0, MENU_WIDTH, "На весь экран (F11)", s.options.fullscreen) { s.options.fullscreen = !s.options.fullscreen }
+    u.text(x, 486.0, "Качество", DIM)
+    let titles: [str; 4] = ["Низко", "Средне", "Высоко", "Ультра"]
+    for k in 0..4 {
+        if u.button(x + k.to_f32() * 76.0, 508.0, 72.0, titles[k], s.options.quality == quality_level(k)) { s.options.quality = quality_level(k) }
+    }
+}
+
+priv fn run() needs {
+    gles.Win, gles.Egl, gles.Gles, gles.Shim, sound.Mixer, sound.Decoder, net.Wire, std.sys.Clock, std.sys.Fs
+} fails { gles.WindowError, gles.ContextError, gles.ProgramError } {
+    gles.drop_console()
+    bring_old_scene()
+    let project = load_project()
+    let on_deck = gles.on_steam_deck()
+    if on_deck { project = project.for_deck() }
+    let window = gles.Window.open_with(project.name, project.width.to_u32(), project.height.to_u32(), project.resizable)?
+    defer window.destroy()
+    window.center()
+    if load_icon(project.icon) is .Some(pixels) { window.set_icon(pixels) }
+    let options = gles.ContextOptions.default()
+    options.backend = load_options(project).backend(project)
+    options.vsync = project.vsync
+    let context = gles.Context.create(window, options)?
+    defer context.destroy()
+    let renderer = Renderer.create()?
+    let meter = Meter.create()
+    let clock: f32 = 0.0
+    let ui = Ui.create()?
+    defer ui.destroy()
+    let assets = Assets.create()
+    let clouds = Clouds.new()
+    let ribbons = Ribbons.new()
+    let audio = Audio.create()
+
+    let s = Shell { levels: level_files(), game: [], scripts: Library { scripts: [] }, project: project.clone(), options: load_options(project), on_deck, seed: std.sys.Clock.now(), own_language: gles.user_language() }
+    if project.first(s.levels) is .Some(f) {
+        s.first = f.clone()
+        s.start(f)
+    } else {
+        s.message = "Сцен пока нет. Сделай первую в editor.exe"
+    }
+    let keys = Keys.new()
+    let last = std.sys.Clock.now()
+    let vsync = project.vsync
+    let done = s.options
+    let kept = s.options
+    if done.width != project.width || done.height != project.height { window.resize(done.width, done.height) }
+    let screen_age: f32 = 100.0
+    let was_mouse: [bool; 4] = [false; 4]
+    if done.fullscreen { window.fullscreen(true) }
+    let writing = false
+    // The window may get the keyboard only after some frames.
+    let seen = false
+    while window.poll() && !s.quit {
+        let now = std.sys.Clock.now()
+        let real = (now - last).to_f32() / 1_000_000_000.0
+        let dt = std.f32.min(meter.even(real), 0.05)
+        last = now
+        s.seed = now
+        screen_age += real
+        if s.options != done {
+            if s.options.fullscreen != done.fullscreen { window.fullscreen(s.options.fullscreen) }
+            if !s.options.fullscreen && (s.options.width != done.width || s.options.height != done.height) { window.resize(s.options.width, s.options.height) }
+            done = s.options
+            screen_age = 100.0
+        }
+        renderer.set_quality(s.options.inner_quality(project, window.height()))
+        if screen_age > 2.0 {
+            // The window can move to another monitor.
+            screen_age = 0.0
+            let wait = meter.plan(if window.minimized() { 10 } else { s.options.fps }, s.options.vsync, window.refresh_rate())
+            if wait != vsync {
+                vsync = wait
+                let _ = context.set_vsync(wait)
+            }
+        }
+        clock += dt
+        meter.begin()
+        keys.update(window, true)
+        keys.wheel = window.take_wheel()
+        if keys.hit(gles.KEY_F3) { s.options.show_fps = !s.options.show_fps }
+        if keys.hit(gles.KEY_F11) { s.options.fullscreen = !s.options.fullscreen }
+        ui.begin(window)
+        if s.paused { ui.take_pad(mut s.focus, keys, dt) } else { ui.areas.clear() }
+        let mouse: [bool; 4] = [window.mouse_down(.Left), window.mouse_down(.Right), was_mouse[0], was_mouse[1]]
+        was_mouse = mouse
+        if s.game.is_empty() {
+            ui.text((ui.width - text_width(s.message)) * 0.5, ui.height * 0.45, s.message, TEXT)
+            let camera = Camera { position: vec3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0 }
+            renderer.render(Shot { camera, width: window.width(), height: window.height(), time: clock }, Scene.new().mood(), [], assets)
+            ui.finish()
+            let _ = context.swap_buffers()
+            if keys.hit(gles.KEY_ESCAPE) { s.quit = true }
+            continue
+        }
+        if window.focused() { seen = true } else if seen && project.menu { s.paused = true }
+        // Without the menu the game waits quietly while another window is in front.
+        let away = seen && !window.focused() && !project.menu
+        // With others the game never stops; only our keys do.
+        let online = !(s.game[0].net.mode is .Off)
+        let still = s.paused || away
+        window.capture_mouse(!s.paused && !away && s.game[0].captures())
+        audio.set_volumes(s.options.effects, s.options.music)
+        assets.prepare(s.game[0].scene)
+        assets.want(s.game[0].dust)
+        assets.want_named(s.game[0].handy.pictures)
+        renderer.prepare(s.game[0].scene, false, dt)
+        assets.clear_shaders = renderer.clear_names()
+        let go: Option<str> = .None
+        if still && !online {
+            s.game[0].exchange(s.scripts, Input.none(), project, real)
+            s.game[0].send_news(s.scripts, real)
+            audio.quiet()
+            gles.buzz_pad(0.0)
+        } else {
+            let controls = read_controls(window, keys, s.options.sensitivity, dt)
+            if still { controls = Controls {} }
+            let input = if still { Input.none() } else { read_input(keys, controls, mouse) }
+            input.point(ui)
+            s.game[0].exchange(s.scripts, input, project, real)
+            if !still { s.game[0].pad_menu(mut input, keys, dt) }
+            if !still { s.game[0].share_keys(keys, input, controls, s.options.sensitivity, dt) }
+            s.game[0].update(controls, dt)
+            s.game[0].options = s.options
+            s.game[0].think(s.scripts, input, dt)
+            s.game[0].send_news(s.scripts, real)
+            s.options = s.game[0].options
+            if s.game[0].next_scene is .Some(name) {
+                go = find_level(s.levels, name)
+                if go is .None { s.game[0].write_log("Нет сцены $name", true) }
+                s.game[0].next_scene = .None
+            }
+            audio.hear(mut s.game[0])
+            if s.game[0].quit { s.quit = true }
+            gles.buzz_pad(if s.game[0].buzz_left > 0.0 { s.game[0].buzz } else { 0.0 })
+        }
+        if s.game[0].saved_changed {
+            store_saved(s.game[0].saved)
+            s.game[0].saved_changed = false
+        }
+        s.game[0].know_font(mut ui)
+        s.game[0].view_texts(mut ui)
+        s.game[0].script_labels(assets, mut ui)
+        s.game[0].draw(mut renderer, mut assets, mut clouds, mut ribbons, window.width(), window.height())
+        if s.game[0].has_saves_to_tend() { s.game[0].tend_saves(s.scripts, small_shot(window.width(), window.height())) }
+        if s.game[0].saves.load.clone() is .Some(slot) {
+            s.game[0].saves.load = .None
+            if read_save(slot) is .Some(kept) {
+                audio.quiet()
+                s.start("${kept.scene}.json")
+                if s.game[0].name == kept.scene { s.game[0].restore(s.scripts, kept) }
+            } else { s.game[0].write_log("Сохранение $slot не читается", true) }
+        }
+        if s.paused {
+            s.pause(mut ui)
+            if keys.hit(gles.KEY_ESCAPE) || keys.pad_hit(11) { s.paused = false }
+        } else if project.menu && keys.hit(gles.KEY_ESCAPE) {
+            s.paused = true
+        }
+        if s.options.show_fps { meter.show(mut ui, renderer.stats, renderer.picture_note(), ui.width, 0.0) }
+        ui.finish()
+        ui.book.fetch()
+        if !s.game[0].handy.link.is_empty() {
+            let _ = gles.open_link(s.game[0].handy.link)
+            s.game[0].handy.link = ""
+        }
+        let writes = !(s.game[0].handy.typing is .None)
+        if writes != writing {
+            writing = writes
+            gles.show_keyboard(writes)
+        }
+        if keys.hit(gles.KEY_F12) || s.game[0].handy.wants_shot {
+            s.game[0].handy.wants_shot = false
+            if save_shot(s.game[0].name, window.width(), window.height()) is .Some(path) { s.game[0].toast("Снимок: $path", 2.5) }
+        }
+        meter.end()
+        let _ = context.swap_buffers()
+        // Nobody looks at a hidden window.
+        if window.minimized() { gles.rest(50_000) }
+        meter.pace()
+        if go is .Some(file) {
+            audio.quiet()
+            s.start(file)
+        }
+    }
+    if s.options != kept { store_options(project, s.options) }
+    gles.buzz_pad(0.0)
+    renderer.destroy()
+    clouds.destroy()
+    ribbons.destroy()
+    assets.destroy()
+    audio.destroy()
+}
+
+/// Shows the reason and answers the exit status of a failed run.
+priv fn report(reason: str) -> u8 needs { gles.Win } {
+    gles.complain("Игра", reason)
+    1
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
+    provide { gles.Win, gles.Egl, gles.Gles, gles.Shim, sound.Mixer, sound.Decoder, net.Wire } { play() }
+}
+
+/// The whole game, wherever its files and its time come from.
+pub fn play() -> u8 needs { gles.Win, gles.Egl, gles.Gles, gles.Shim, sound.Mixer, sound.Decoder, net.Wire, std.sys.Clock, std.sys.Fs } {
+    try {
+        run()?
+        0
+    } catch {
+        gles.WindowError.CreateFailed => report("Не удалось открыть окно")
+        gles.ProgramError { log } => report("Видеокарта не приняла шейдер: $log")
+        gles.ContextError.NoDisplay
+            | gles.ContextError.ConfigNotFound
+            | gles.ContextError.Initialize(_)
+            | gles.ContextError.BindApi(_)
+            | gles.ContextError.WindowSurface(_)
+            | gles.ContextError.ContextCreation(_)
+            | gles.ContextError.MakeCurrent(_) => report("Не удалось запустить графику. Обнови драйвер видеокарты")
+    }
+}

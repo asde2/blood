@@ -1,0 +1,211 @@
+/// Putting objects on the ground and making many copies at once.
+namespace editor
+
+/// What the panel «Размножить» remembers.
+pub struct Copies {
+    pub x: i32 = 5
+    pub y: i32 = 1
+    pub z: i32 = 1
+    pub gap: f32 = 0.0
+    pub count: i32 = 20
+    pub radius: f32 = 10.0
+    pub turned: bool = true
+    pub sized: bool = false
+    seed: u64 = 12345
+}
+
+const MOST_COPIES: u64 = 2000
+
+pub fn Copies.dice(mut c: Copies) -> f32 {
+    c.seed = c.seed.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+    ((c.seed >> 33) % 100_000).to_f32() / 100_000.0
+}
+
+/// The corners of an object together with everything under it.
+pub fn Editor.reach(e: Editor, i: u64) -> (engine.Vec3, engine.Vec3) {
+    let all: Vec<u64> = [i]
+    for k in e.scene.offspring(i) { all.push(k) }
+    let least = engine.vec3(std.f32.INFINITY, std.f32.INFINITY, std.f32.INFINITY)
+    let most = least.scale(-1.0)
+    for k in all {
+        if e.scene.entities[k].shape is .Group && all.len() > 1 { continue }
+        let c = e.scene.entities[k].collider()
+        let half = engine.vec3(0.0, 0.0, 0.0)
+        let sides: [f32; 3] = [c.half.x, c.half.y, c.half.z]
+        for a in 0..3 { half = half.add(engine.vec3(std.f32.abs(c.axes[a].x), std.f32.abs(c.axes[a].y), std.f32.abs(c.axes[a].z)).scale(sides[a])) }
+        if c.shape is .Sphere { half = c.half }
+        let m = c.middle()
+        least = engine.vec3(std.f32.min(least.x, m.x - half.x), std.f32.min(least.y, m.y - half.y), std.f32.min(least.z, m.z - half.z))
+        most = engine.vec3(std.f32.max(most.x, m.x + half.x), std.f32.max(most.y, m.y + half.y), std.f32.max(most.z, m.z + half.z))
+    }
+    (least, most)
+}
+
+/// How far an object must move up or down to stand on what is under it.
+priv fn Editor.fall_of(e: Editor, w: engine.World, i: u64, others: Vec<u64>) -> Option<f32> {
+    let (least, most) = e.reach(i)
+    let skip = others.clone()
+    skip.push(i)
+    for k in e.scene.offspring(i) { skip.push(k) }
+    let middle = least.add(most).scale(0.5)
+    let inner = most.sub(least).scale(0.35)
+    let floor: Option<f32> = .None
+    for (sx, sz) in [(0.0f32, 0.0f32), (1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+        let from = engine.vec3(middle.x + inner.x * sx, middle.y, if w.flat { 0.0 } else { middle.z + inner.z * sz })
+        for k in 0..w.colliders.len() {
+            if !w.colliders[k].solid || skip.contains(k) || e.scene.entities[k].shape.is_device() { continue }
+            // What is around the point is not under it.
+            if w.colliders[k].surface(from).distance < 0.0 { continue }
+            if w.colliders[k].meets(from, engine.vec3(0.0, -1.0, 0.0)) is .Some(t) {
+                if t < 1000.0 && from.y - t > (floor ?? -1.0e9) { floor = .Some(from.y - t) }
+            }
+        }
+    }
+    let .Some(y) = floor else { return .None }
+    .Some(y - least.y)
+}
+
+pub fn Editor.shift_family(mut e: Editor, i: u64, step: engine.Vec3) {
+    e.scene.entities[i].position = e.scene.entities[i].position.add(step)
+    for k in e.scene.offspring(i) { e.scene.entities[k].position = e.scene.entities[k].position.add(step) }
+}
+
+/// Puts the chosen objects on what is under them.
+pub fn Editor.to_ground(mut e: Editor) {
+    let roots = e.chosen_roots()
+    if roots.is_empty() { return }
+    let w = engine.World.new(e.scene)
+    if w.from_above() {
+        e.say("В 2D с видом сверху земли нет")
+        return
+    }
+    let moved: u64 = 0
+    for i in roots {
+        if e.fall_of(w, i, roots) is .Some(step) {
+            e.shift_family(i, engine.vec3(0.0, step, 0.0))
+            moved += 1
+        }
+    }
+    if moved == 0 { e.say("Под объектом ничего нет") }
+}
+
+/// Copies of the chosen objects in rows, or scattered around; the copies are put into a group.
+pub fn Editor.multiply(mut e: Editor, scatter: bool) {
+    let roots = e.chosen_roots()
+    if roots.is_empty() { return }
+    let family = e.taken()
+    let c = e.copies.clone()
+    let flat = e.scene.flat()
+    let least = engine.vec3(std.f32.INFINITY, std.f32.INFINITY, std.f32.INFINITY)
+    let most = least.scale(-1.0)
+    for i in roots {
+        let (a, b) = e.reach(i)
+        least = engine.vec3(std.f32.min(least.x, a.x), std.f32.min(least.y, a.y), std.f32.min(least.z, a.z))
+        most = engine.vec3(std.f32.max(most.x, b.x), std.f32.max(most.y, b.y), std.f32.max(most.z, b.z))
+    }
+    let size = most.sub(least)
+    let steps: Vec<engine.Vec3> = []
+    if scatter {
+        for _n in 0..c.count {
+            // Even over the circle.
+            let angle = e.copies.dice() * std.f32.TAU
+            let far = std.f32.sqrt(e.copies.dice()) * c.radius
+            steps.push(if flat { engine.vec3(std.f32.cos(angle) * far, 0.0, 0.0) } else { engine.vec3(std.f32.cos(angle) * far, 0.0, std.f32.sin(angle) * far) })
+        }
+    } else {
+        for y in 0i32..c.y { for z in 0i32..(if flat { 1 } else { c.z }) { for x in 0i32..c.x {
+            if x == 0 && y == 0 && z == 0 { continue }
+            steps.push(engine.vec3(x.to_f32() * (size.x + c.gap), y.to_f32() * (size.y + c.gap), z.to_f32() * (size.z + c.gap)))
+        } } }
+    }
+    if steps.is_empty() {
+        e.say("Поставь, сколько копий делать")
+        return
+    }
+    if steps.len() * family.len() > MOST_COPIES || e.scene.entities.len() + steps.len() * family.len() > 20_000 {
+        e.say("Слишком много: за раз не больше $MOST_COPIES объектов")
+        return
+    }
+    let w = engine.World.new(e.scene)
+    let above = w.from_above()
+    let up = e.scene.entities[roots[0]].parent
+    let made: Vec<u64> = []
+    for s in steps {
+        let step = s
+        if scatter && above { step.y = (e.copies.dice() * 2.0 - 1.0) * c.radius }
+        let parents: Vec<i32> = []
+        for _r in roots { parents.push(up) }
+        e.put_family(family, step, parents)
+        let new = e.chosen_roots()
+        for i in new {
+            if scatter {
+                let was = e.scene.entities[i].pose()
+                if c.sized {
+                    let k = 0.7 + e.copies.dice() * 0.7
+                    e.scene.entities[i].scale = engine.sane_scale(e.scene.entities[i].scale.scale(k))
+                }
+                if c.turned {
+                    let turn = e.copies.dice() * 360.0
+                    if above { e.scene.entities[i].rotation.z = turn } else if !flat { e.scene.entities[i].rotation.y = turn }
+                }
+                e.selected = .Some(i)
+                e.also = []
+                e.spread(i, was)
+                if !above { if e.fall_of(w, i, roots) is .Some(down) { e.shift_family(i, engine.vec3(0.0, down, 0.0)) } }
+            }
+            made.push(i)
+        }
+    }
+    e.selected = .Some(made[0])
+    e.also = made.clone()
+    if made.len() > 1 { e.group() }
+    let n = steps.len()
+    e.say("Копий: $n. Они лежат в новой группе")
+}
+
+/// The part of the panel on the right.
+pub fn Editor.copy_rows(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) {
+    if !part(mut u, x, mut y, "Размножить", mut e.closed, 12) { return }
+    let flat = e.scene.flat()
+    e.copies.x = row(mut u, 940, x, mut y, "Вправо, штук", e.copies.x.to_f32(), 0.05, 1.0, 100.0).to_i32()
+    e.copies.y = row(mut u, 941, x, mut y, "Вверх, штук", e.copies.y.to_f32(), 0.05, 1.0, 100.0).to_i32()
+    if !flat { e.copies.z = row(mut u, 942, x, mut y, "Вглубь, штук", e.copies.z.to_f32(), 0.05, 1.0, 100.0).to_i32() }
+    e.copies.gap = row(mut u, 943, x, mut y, "Промежуток", e.copies.gap, 0.02, -100.0, 100.0)
+    if u.button(x, y, u.wide, "Поставить рядами", false) { e.multiply(false) }
+    y += 36.0
+    e.copies.count = row(mut u, 944, x, mut y, "Разбросать, штук", e.copies.count.to_f32(), 0.1, 1.0, 500.0).to_i32()
+    e.copies.radius = row(mut u, 945, x, mut y, "Как далеко", e.copies.radius, 0.05, 0.1, 500.0)
+    e.copies.turned = switch(mut u, x, mut y, "Повернуть как попало", e.copies.turned)
+    e.copies.sized = switch(mut u, x, mut y, "Разный размер", e.copies.sized)
+    if u.button(x, y, u.wide, "Разбросать вокруг", false) { e.multiply(true) }
+    y += 36.0
+}
+
+test "objects fall to the ground and are multiplied" {
+    let s = engine.Scene.new()
+    let floor = engine.Entity.new("Пол", .Cube, engine.vec3(0.0, -0.5, 0.0))
+    floor.scale = engine.vec3(60.0, 1.0, 60.0)
+    s.entities = [move floor, engine.Entity.new("Куб", .Cube, engine.vec3(0.0, 7.0, 0.0)), engine.Entity.new("Шар", .Sphere, engine.vec3(3.0, 0.1, 0.0))]
+    let e = Editor.new(move s)
+    e.selected = .Some(1)
+    e.also = [1, 2]
+    e.to_ground()
+    assert std.f32.abs(e.scene.entities[1].position.y - 0.5) < 0.01 && std.f32.abs(e.scene.entities[2].position.y - 0.5) < 0.01
+    e.choose_none()
+    e.selected = .Some(1)
+    e.copies.x = 3
+    e.copies.z = 2
+    e.copies.gap = 0.5
+    e.multiply(false)
+    // Five copies and their group.
+    assert e.scene.entities.len() == 9
+    let far: f32 = 0.0
+    for x in e.scene.entities { if x.shape is .Cube && x.name != "Пол" { far = std.f32.max(far, x.position.x) } }
+    assert std.f32.abs(far - 3.0) < 0.01
+    e.choose_none()
+    e.selected = .Some(1)
+    e.copies.count = 10
+    e.multiply(true)
+    assert e.scene.entities.len() == 20
+    for x in e.scene.entities { if x.shape is .Cube && x.name != "Пол" { assert std.f32.abs(x.position.y - 0.5) < 0.01 } }
+}

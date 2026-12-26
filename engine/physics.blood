@@ -1,0 +1,1008 @@
+/// Rigid bodies and a walking character.
+///
+/// Shapes are described by a signed distance: how far a point is outside, and which way is out.
+/// Bodies touch where sample points of one lie inside another, which is enough for boxes,
+/// balls, cylinders and cones; two crossed edges can still slip through each other a little.
+namespace engine
+
+const STEP: f32 = 1.0 / 180.0
+/// Slow enough that nothing crosses a floor 0.2 thick in one step.
+const MAX_SPEED: f32 = 17.0
+
+@derive(Copy, Show)
+pub struct Surface {
+    /// Negative inside.
+    pub distance: f32
+    pub normal: Vec3
+}
+
+/// One figure of a body made of several.
+@derive(Copy)
+pub struct Figure {
+    pub shape: Shape
+    pub half: Vec3
+    /// Its middle and its axes, seen from the object.
+    pub shift: Vec3
+    pub axes: [Vec3; 3]
+}
+
+pub struct Collider {
+    pub shape: Shape
+    pub half: Vec3
+    pub position: Vec3
+    pub axes: [Vec3; 3]
+    pub solid: bool = true
+    /// Speed of moving platforms and doors, which carry what stands on them.
+    pub velocity: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// How far the middle of the body is from the place of the object, along its axes.
+    pub shift: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Half the size of the picture, when the body has another one.
+    pub look: Option<Vec3> = .None
+    /// The heights of a land.
+    pub field: Option<Heights> = .None
+    /// All figures of a body made of several; `half` and `shift` are then the box around them.
+    pub parts: Vec<Figure> = []
+}
+
+/// The middle of the body.
+pub fn Collider.middle(c: Collider) -> Vec3 { c.position.add(c.to_world(c.shift)) }
+
+/// Takes the size of a changed object.
+pub fn Collider.fit(mut c: Collider, e: Entity) {
+    let now = e.collider()
+    c.half = now.half
+    c.shift = now.shift
+    c.look = now.look
+    c.field = move now.field
+    c.parts = move now.parts
+}
+
+pub fn Entity.collider(e: Entity) -> Collider {
+    let o = e.orientation()
+    let half = e.scale.scale(0.5)
+    if e.shape is .Sprite {
+        // Pictures are thin but must be easy to touch in the plane they live in.
+        half.z = if e.round { (half.x + half.y) * 0.5 } else { 0.5 }
+    }
+    if e.shape is .Text { half = vec3(text_width(e.text) / LETTER * 0.5 * e.scale.y, half.y, 0.1) }
+    let shift = vec3(0.0, 0.0, 0.0)
+    let look: Option<Vec3> = .None
+    if e.own_body {
+        look = .Some(half)
+        shift = vec3(e.body_box.shift.x * half.x * 2.0, e.body_box.shift.y * half.y * 2.0, e.body_box.shift.z * half.z * 2.0)
+        half = sane_scale(vec3(half.x * e.body_box.size.x, half.y * e.body_box.size.y, half.z * e.body_box.size.z))
+    }
+    let parts: Vec<Figure> = []
+    if e.own_body && (!e.body_more.is_empty() || e.body_box.turn.dot(e.body_box.turn) > 0.0) {
+        let full = look ?? half
+        parts.push(figure_of(e.body_box, full))
+        for h in e.body_more { parts.push(figure_of(h, full)) }
+        // The box around all of them.
+        let low = vec3(1.0e9, 1.0e9, 1.0e9)
+        let high = vec3(-1.0e9, -1.0e9, -1.0e9)
+        for p in parts {
+            let r = vec3(0.0, 0.0, 0.0)
+            for k in 0..3 {
+                let a = p.axes[k].scale(if k == 0 { p.half.x } else if k == 1 { p.half.y } else { p.half.z })
+                r = r.add(vec3(std.f32.abs(a.x), std.f32.abs(a.y), std.f32.abs(a.z)))
+            }
+            low = vec3(std.f32.min(low.x, p.shift.x - r.x), std.f32.min(low.y, p.shift.y - r.y), std.f32.min(low.z, p.shift.z - r.z))
+            high = vec3(std.f32.max(high.x, p.shift.x + r.x), std.f32.max(high.y, p.shift.y + r.y), std.f32.max(high.z, p.shift.z + r.z))
+        }
+        shift = low.add(high).scale(0.5)
+        half = high.sub(low).scale(0.5)
+    }
+    let field = e.field()
+    if !(field is .None) {
+        look = .Some(half)
+        half.y = std.f32.max(e.land.reach() * e.scale.y, 0.0) + CRUST + 1.0
+    }
+    Collider {
+        shape: if !parts.is_empty() { .Cube } else if e.own_body { e.body_box.kind } else if e.shape is .Sprite && e.round { .Sphere } else { e.shape }
+        half, shift, look, field, parts
+        position: e.position
+        axes: [o.axis(0), o.axis(1), o.axis(2)]
+        solid: !(e.body is .Ghost) && !e.shape.is_device() && !(e.shape is .Tiles)
+    }
+}
+
+/// A hitbox as a figure of a body; `full` is half the size of the object.
+priv fn figure_of(h: HitBox, full: Vec3) -> Figure {
+    let t = Mat4.rotation_y(radians(h.turn.y)).mul(Mat4.rotation_x(radians(h.turn.x))).mul(Mat4.rotation_z(radians(h.turn.z)))
+    Figure {
+        shape: h.kind
+        half: sane_scale(vec3(full.x * h.size.x, full.y * h.size.y, full.z * h.size.z))
+        shift: vec3(h.shift.x * full.x * 2.0, h.shift.y * full.y * 2.0, h.shift.z * full.z * 2.0)
+        axes: [t.axis(0), t.axis(1), t.axis(2)]
+    }
+}
+
+priv fn Figure.inward(f: Figure, v: Vec3) -> Vec3 { vec3(v.dot(f.axes[0]), v.dot(f.axes[1]), v.dot(f.axes[2])) }
+priv fn Figure.outward(f: Figure, v: Vec3) -> Vec3 { f.axes[0].scale(v.x).add(f.axes[1].scale(v.y)).add(f.axes[2].scale(v.z)) }
+
+priv fn plain_surface(shape: Shape, p: Vec3, half: Vec3) -> Surface {
+    match shape {
+        .Sphere => ellipsoid_surface(p, half)
+        .Cylinder => cylinder_surface(p, half)
+        .Cone => cone_surface(p, half)
+        _ => box_surface(p, half)
+    }
+}
+
+/// Where the weight is, seen from the object.
+pub fn Collider.heart(c: Collider) -> Vec3 {
+    let sum = vec3(0.0, 0.0, 0.0)
+    let all: f32 = 0.0
+    for p in c.parts {
+        let m = p.volume()
+        sum = sum.add(p.shift.scale(m))
+        all += m
+    }
+    if all > 0.0 { sum.scale(1.0 / all) } else { sum }
+}
+
+priv fn Figure.volume(f: Figure) -> f32 {
+    let k: f32 = match f.shape { .Sphere => 0.524, .Cylinder => 0.785, .Cone => 0.262, _ => 1.0 }
+    8.0 * f.half.x * f.half.y * f.half.z * k
+}
+
+pub fn Collider.radius(c: Collider) -> f32 { c.half.length() + c.shift.length() }
+
+pub fn Collider.to_world(c: Collider, v: Vec3) -> Vec3 {
+    c.axes[0].scale(v.x).add(c.axes[1].scale(v.y)).add(c.axes[2].scale(v.z))
+}
+
+pub fn Collider.to_local(c: Collider, v: Vec3) -> Vec3 {
+    vec3(v.dot(c.axes[0]), v.dot(c.axes[1]), v.dot(c.axes[2]))
+}
+
+pub fn Collider.surface(c: Collider, point: Vec3) -> Surface {
+    if !c.parts.is_empty() {
+        // The nearest figure, or the one the point is deepest in.
+        let q = c.to_local(point.sub(c.position))
+        let best = Surface { distance: 1.0e9, normal: vec3(0.0, 1.0, 0.0) }
+        for f in c.parts {
+            let s = plain_surface(f.shape, f.inward(q.sub(f.shift)), f.half)
+            if s.distance < best.distance { best = Surface { distance: s.distance, normal: f.outward(s.normal) } }
+        }
+        return Surface { distance: best.distance, normal: c.to_world(best.normal) }
+    }
+    let p = c.to_local(point.sub(c.position)).sub(c.shift)
+    let s = match c.shape {
+        .Sphere => ellipsoid_surface(p, c.half)
+        .Cylinder => cylinder_surface(p, c.half)
+        .Cone => cone_surface(p, c.half)
+        .Land => if c.field is .Some(f) { f.surface(p, c.half) } else { box_surface(p, c.half) }
+        _ => box_surface(p, c.half)
+    }
+    Surface { distance: s.distance, normal: c.to_world(s.normal) }
+}
+
+priv fn sign(x: f32) -> f32 { if x < 0.0 { -1.0 } else { 1.0 } }
+
+priv fn box_surface(p: Vec3, h: Vec3) -> Surface {
+    let q = vec3(std.f32.abs(p.x) - h.x, std.f32.abs(p.y) - h.y, std.f32.abs(p.z) - h.z)
+    let out = vec3(std.f32.max(q.x, 0.0), std.f32.max(q.y, 0.0), std.f32.max(q.z, 0.0))
+    let d = out.length()
+    if d > 0.000001 {
+        return Surface { distance: d, normal: vec3(out.x * sign(p.x), out.y * sign(p.y), out.z * sign(p.z)).scale(1.0 / d) }
+    }
+    if q.y >= q.x && q.y >= q.z { return Surface { distance: q.y, normal: vec3(0.0, sign(p.y), 0.0) } }
+    if q.x >= q.z { return Surface { distance: q.x, normal: vec3(sign(p.x), 0.0, 0.0) } }
+    Surface { distance: q.z, normal: vec3(0.0, 0.0, sign(p.z)) }
+}
+
+priv fn ellipsoid_surface(p: Vec3, h: Vec3) -> Surface {
+    let k0 = vec3(p.x / h.x, p.y / h.y, p.z / h.z).length()
+    let g = vec3(p.x / (h.x * h.x), p.y / (h.y * h.y), p.z / (h.z * h.z))
+    let k1 = g.length()
+    if k1 < 0.00001 { return Surface { distance: -std.f32.min(h.x, std.f32.min(h.y, h.z)), normal: vec3(0.0, 1.0, 0.0) } }
+    Surface { distance: k0 * (k0 - 1.0) / k1, normal: g.scale(1.0 / k1) }
+}
+
+/// Distance from the side of an upright elliptic tube, and the outward direction.
+priv fn tube(p: Vec3, h: Vec3) -> Surface {
+    let k0 = std.f32.hypot(p.x / h.x, p.z / h.z)
+    let g = vec3(p.x / (h.x * h.x), 0.0, p.z / (h.z * h.z))
+    let k1 = g.length()
+    if k1 < 0.00001 { return Surface { distance: -std.f32.min(h.x, h.z), normal: vec3(1.0, 0.0, 0.0) } }
+    Surface { distance: k0 * (k0 - 1.0) / k1, normal: g.scale(1.0 / k1) }
+}
+
+priv fn cylinder_surface(p: Vec3, h: Vec3) -> Surface {
+    let side = tube(p, h)
+    let dy = std.f32.abs(p.y) - h.y
+    let cap = vec3(0.0, sign(p.y), 0.0)
+    if side.distance > 0.0 && dy > 0.0 {
+        let d = std.f32.hypot(side.distance, dy)
+        return Surface { distance: d, normal: side.normal.scale(side.distance / d).add(cap.scale(dy / d)) }
+    }
+    if side.distance > dy { side } else { Surface { distance: dy, normal: cap } }
+}
+
+/// A cone in the plane of its axis: base radius `r` at -h, tip at +h.
+priv fn cone_surface(p: Vec3, half: Vec3) -> Surface {
+    let r = (half.x + half.z) * 0.5
+    let h = half.y
+    let side = tube(p, half)
+    let rho = std.f32.max(side.distance + r, 0.0)
+    let slope = std.f32.hypot(2.0 * h, r)
+    let nr = 2.0 * h / slope
+    let ny = r / slope
+    let ds = (rho - r) * nr + (p.y + h) * ny
+    let dy = -(p.y + h)
+    let out = side.normal
+    if ds <= 0.0 && dy <= 0.0 {
+        return if ds > dy {
+            Surface { distance: ds, normal: out.scale(nr).add(vec3(0.0, ny, 0.0)) }
+        } else {
+            Surface { distance: dy, normal: vec3(0.0, -1.0, 0.0) }
+        }
+    }
+    if rho <= r && dy > 0.0 { return Surface { distance: dy, normal: vec3(0.0, -1.0, 0.0) } }
+    let t = std.f32.clamp(((r - rho) * r + (p.y + h) * 2.0 * h) / (slope * slope), 0.0, 1.0)
+    let vr = rho - r * (1.0 - t)
+    let vy = p.y + h - 2.0 * h * t
+    let d = std.f32.max(std.f32.hypot(vr, vy), 0.000001)
+    Surface { distance: d, normal: out.scale(vr / d).add(vec3(0.0, vy / d, 0.0)) }
+}
+
+/// Points on the skin of one figure, seen from the object.
+priv fn figure_points(f: Figure, mut out: Vec<Vec3>) {
+    let h = f.half
+    match f.shape {
+        .Sphere => {
+            // Rings from pole to pole.
+            for r in 0..5 {
+                let (s, c) = std.f32.sin_cos(std.f32.PI * r.to_f32() / 4.0)
+                let n: u64 = if r == 0 || r == 4 { 1 } else if r == 2 { 12 } else { 8 }
+                for i in 0..n {
+                    let (a, b) = std.f32.sin_cos(std.f32.TAU * i.to_f32() / n.to_f32())
+                    out.push(f.shift.add(f.outward(vec3(a * s * h.x, c * h.y, b * s * h.z))))
+                }
+            }
+        }
+        .Cylinder | .Cone => {
+            for i in 0..12 {
+                let (s, k) = std.f32.sin_cos(std.f32.TAU * i.to_f32() / 12.0)
+                out.push(f.shift.add(f.outward(vec3(s * h.x, -h.y, k * h.z))))
+                if f.shape is .Cylinder { out.push(f.shift.add(f.outward(vec3(s * h.x, h.y, k * h.z)))) }
+            }
+            if f.shape is .Cone { out.push(f.shift.add(f.outward(vec3(0.0, h.y, 0.0)))) }
+        }
+        _ => {
+            let inner = vec3(h.x - std.f32.min(h.x * 0.1, 0.03), h.y - std.f32.min(h.y * 0.1, 0.03), h.z - std.f32.min(h.z * 0.1, 0.03))
+            for face in 0..3 {
+                let q = vec3(if face == 0 { h.x } else { inner.x }, if face == 1 { h.y } else { inner.y }, if face == 2 { h.z } else { inner.z })
+                for i in 0..8 { out.push(f.shift.add(f.outward(vec3(if i % 2 == 0 { -q.x } else { q.x }, if (i / 2) % 2 == 0 { -q.y } else { q.y }, if i / 4 == 0 { -q.z } else { q.z })))) }
+            }
+        }
+    }
+}
+
+/// Sample points on the skin; a ball is its centre with a radius. Answers the radius.
+priv fn Collider.samples(c: Collider, mut out: Vec<Vec3>) -> f32 {
+    out.clear()
+    if !c.parts.is_empty() {
+        let own: Vec<Vec3> = []
+        for k in 0..c.parts.len() {
+            own.clear()
+            figure_points(c.parts[k], mut own)
+            for q in own {
+                // Points inside the neighbours are not on the skin.
+                let inner = false
+                for j in 0..c.parts.len() {
+                    if j != k && plain_surface(c.parts[j].shape, c.parts[j].inward(q.sub(c.parts[j].shift)), c.parts[j].half).distance < -0.01 { inner = true }
+                }
+                if !inner { out.push(c.position.add(c.to_world(q))) }
+            }
+        }
+        return 0.0
+    }
+    let h = c.half
+    let middle = c.middle()
+    match c.shape {
+        .Sphere => {
+            out.push(middle)
+            return (h.x + h.y + h.z) / 3.0
+        }
+        .Cylinder | .Cone => {
+            for i in 0..12 {
+                let (s, k) = std.f32.sin_cos(std.f32.TAU * i.to_f32() / 12.0)
+                out.push(middle.add(c.to_world(vec3(s * h.x, -h.y, k * h.z))))
+                if c.shape is .Cylinder { out.push(middle.add(c.to_world(vec3(s * h.x, h.y, k * h.z)))) }
+            }
+            if c.shape is .Cone { out.push(middle.add(c.to_world(vec3(0.0, h.y, 0.0)))) }
+        }
+        // Others feel the land, it does not feel them.
+        .Land => {}
+        _ => {
+            // Four points per face, pulled in from its edges: on an edge the way out is ambiguous
+            // and equal boxes in a stack would push each other sideways.
+            let inner = vec3(h.x - std.f32.min(h.x * 0.1, 0.03), h.y - std.f32.min(h.y * 0.1, 0.03), h.z - std.f32.min(h.z * 0.1, 0.03))
+            for face in 0..3 {
+                let q = vec3(if face == 0 { h.x } else { inner.x }, if face == 1 { h.y } else { inner.y }, if face == 2 { h.z } else { inner.z })
+                for i in 0..8 {
+                    let x: f32 = if i % 2 == 0 { -q.x } else { q.x }
+                    let y: f32 = if (i / 2) % 2 == 0 { -q.y } else { q.y }
+                    let z: f32 = if i / 4 == 0 { -q.z } else { q.z }
+                    out.push(middle.add(c.to_world(vec3(x, y, z))))
+                }
+            }
+        }
+    }
+    0.0
+}
+
+pub struct RigidBody {
+    /// Index of its collider and entity.
+    pub index: u64
+    pub velocity: Vec3
+    pub spin: Vec3
+    /// Where the weight is, seen from the object.
+    priv heart: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    priv inverse_mass: f32
+    priv inverse_inertia: Vec3
+    /// The same turned into world axes, as three columns.
+    priv turn_x: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    priv turn_y: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    priv turn_z: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    priv quiet: f32 = 0.0
+}
+
+priv fn RigidBody.new(index: u64, c: Collider) -> RigidBody {
+    if !c.parts.is_empty() { return RigidBody.of_figures(index, c) }
+    let h = c.half
+    let mass = std.f32.clamp(8.0 * h.x * h.y * h.z, 0.02, 200.0)
+    let round = c.shape is .Sphere
+    let k: f32 = if round { 0.2 } else { 1.0 / 3.0 }
+    let i = vec3(h.y * h.y + h.z * h.z, h.x * h.x + h.z * h.z, h.x * h.x + h.y * h.y).scale(mass * k)
+    RigidBody {
+        index
+        velocity: vec3(0.0, 0.0, 0.0)
+        spin: vec3(0.0, 0.0, 0.0)
+        inverse_mass: 1.0 / mass
+        inverse_inertia: vec3(1.0 / i.x, 1.0 / i.y, 1.0 / i.z)
+    }
+}
+
+/// Weight, balance and inertia of a body made of several figures.
+priv fn RigidBody.of_figures(index: u64, c: Collider) -> RigidBody {
+    let heart = c.heart()
+    let all: f32 = 0.0
+    for p in c.parts { all += p.volume() }
+    let mass = std.f32.clamp(all, 0.02, 200.0)
+    let i = vec3(0.0, 0.0, 0.0)
+    for p in c.parts {
+        let m = mass * p.volume() / std.f32.max(all, 0.000001)
+        // Boxes around turned figures are close enough.
+        let r = vec3(0.0, 0.0, 0.0)
+        for k in 0..3 {
+            let a = p.axes[k].scale(if k == 0 { p.half.x } else if k == 1 { p.half.y } else { p.half.z })
+            r = r.add(vec3(a.x * a.x, a.y * a.y, a.z * a.z))
+        }
+        let d = p.shift.sub(heart)
+        i = i.add(vec3((r.y + r.z) / 3.0 + d.y * d.y + d.z * d.z, (r.x + r.z) / 3.0 + d.x * d.x + d.z * d.z, (r.x + r.y) / 3.0 + d.x * d.x + d.y * d.y).scale(m))
+    }
+    RigidBody {
+        index, heart
+        velocity: vec3(0.0, 0.0, 0.0)
+        spin: vec3(0.0, 0.0, 0.0)
+        inverse_mass: 1.0 / mass
+        inverse_inertia: vec3(1.0 / std.f32.max(i.x, 0.00001), 1.0 / std.f32.max(i.y, 0.00001), 1.0 / std.f32.max(i.z, 0.00001))
+    }
+}
+
+pub fn RigidBody.asleep(b: RigidBody) -> bool { b.quiet > 0.6 }
+
+priv struct Contact {
+    a: u64
+    /// The second body when the other side can move too; `NO_BODY` for a fixed thing.
+    b: u64
+    /// Arms from the centres of mass.
+    ra: Vec3
+    rb: Vec3
+    /// Points from the other side towards `a`.
+    normal: Vec3
+    /// How spin changes with a push along the normal.
+    turn_a: Vec3
+    turn_b: Vec3
+    /// Push that changes the speed along the normal by one, and the same along the surface.
+    stiff: f32
+    grip: f32
+    /// Speed of a moving platform.
+    carrier: Vec3
+    target: f32
+    pushed: f32 = 0.0
+    rubbed: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+const NO_BODY: u64 = 0xFFFF_FFFF
+
+pub struct World {
+    pub colliders: Vec<Collider>
+    pub bodies: Vec<RigidBody>
+    /// Keeps everything in the z = const plane it started in.
+    pub flat: bool = false
+    pub gravity: f32 = 20.0
+    /// Seconds of one small step.
+    priv part: f32 = STEP
+    /// The body of every collider, or -1.
+    priv owner: Vec<i32>
+    pub grid: Grid
+    /// What every body can meet in this frame, and whether that is known.
+    priv around: Vec<Vec<u32>>
+    priv known: Vec<bool>
+    priv contacts: Vec<Contact>
+    priv points: Vec<Vec3>
+    priv other_points: Vec<Vec3>
+}
+
+pub fn World.new(scene: Scene) -> World {
+    let w = World {
+        colliders: [], bodies: [], gravity: scene.gravity, flat: scene.flat()
+        owner: [], grid: Grid.new(), around: [], known: [], contacts: [], points: [], other_points: []
+    }
+    for i in 0..scene.entities.len() {
+        w.add(scene.entities[i].collider(), scene.entities[i].body is .Dynamic && !scene.entities[i].prefab)
+    }
+    w.refresh()
+    w
+}
+
+/// Sorts everything by place; done once a frame.
+pub fn World.refresh(mut w: World) { w.grid.fill(w.colliders) }
+
+/// Colliders within `reach` of a point.
+pub fn World.near(w: World, p: Vec3, reach: f32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    w.grid.near(w.colliders, p, reach, mut out)
+    out
+}
+
+/// A 2D world seen from above: nothing falls.
+pub fn World.from_above(w: World) -> bool { w.flat && w.gravity == 0.0 }
+
+/// Adds one more collider, as a loose body or not.
+pub fn World.add(mut w: World, move c: Collider, loose: bool) {
+    let i = w.colliders.len()
+    if loose {
+        w.owner.push(w.bodies.len().to_i32())
+        w.bodies.push(RigidBody.new(i, c))
+    } else {
+        w.owner.push(-1)
+    }
+    w.colliders.push(move c)
+    w.grid.note(i)
+}
+
+/// Another collider in the place of an old one.
+pub fn World.renew(mut w: World, index: u64, move c: Collider, loose: bool) {
+    w.drop_body(index)
+    w.colliders[index] = move c
+    if loose { w.loosen(index) }
+    w.known.clear()
+}
+
+/// A collider becomes a loose body again.
+pub fn World.loosen(mut w: World, index: u64) {
+    if !(w.body_of(index) is .None) { return }
+    w.owner[index] = w.bodies.len().to_i32()
+    w.bodies.push(RigidBody.new(index, w.colliders[index]))
+    w.known.clear()
+}
+
+/// The collider stops being a loose body.
+pub fn World.drop_body(mut w: World, index: u64) {
+    let .Some(b) = w.body_of(index) else { return }
+    w.owner[index] = -1
+    let _ = try w.bodies.swap_remove(b)
+    // The last body has taken the free place.
+    if b < w.bodies.len() { w.owner[w.bodies[b].index] = b.to_i32() }
+    w.known.clear()
+}
+
+/// Whether two shapes touch or nearly do.
+pub fn World.touching(w: World, a: u64, b: u64, margin: f32) -> bool {
+    let near = w.colliders[a].radius() + w.colliders[b].radius() + margin
+    let gap = w.colliders[a].position.sub(w.colliders[b].position)
+    if gap.dot(gap) > near * near { return false }
+    let points: Vec<Vec3> = []
+    let r = w.colliders[a].samples(mut points)
+    for p in points {
+        if w.colliders[b].surface(p).distance < r + margin { return true }
+    }
+    let r2 = w.colliders[b].samples(mut points)
+    for p in points {
+        if w.colliders[a].surface(p).distance < r2 + margin { return true }
+    }
+    // One small thing deep inside another.
+    w.colliders[a].surface(w.colliders[b].middle()).distance < 0.0 || w.colliders[b].surface(w.colliders[a].middle()).distance < 0.0
+}
+
+/// Speed of a loose body.
+pub fn World.speed_of(w: World, index: u64) -> Option<Vec3> {
+    let .Some(b) = w.body_of(index) else { return .None }
+    .Some(w.bodies[b].velocity)
+}
+
+/// Answers false for things that are not loose bodies.
+pub fn World.set_speed(mut w: World, index: u64, v: Vec3) -> bool {
+    let .Some(b) = w.body_of(index) else { return false }
+    w.bodies[b].velocity = v
+    w.bodies[b].quiet = 0.0
+    true
+}
+
+/// An impulse divided by the mass.
+pub fn World.push(mut w: World, index: u64, impulse: Vec3) -> bool {
+    let .Some(b) = w.body_of(index) else { return false }
+    w.bodies[b].velocity = w.bodies[b].velocity.add(impulse.scale(w.bodies[b].inverse_mass))
+    w.bodies[b].quiet = 0.0
+    true
+}
+
+priv fn World.body_of(w: World, index: u64) -> Option<u64> {
+    if w.owner[index] < 0 { .None } else { .Some(w.owner[index].to_u64()) }
+}
+
+/// Turns the inertia of a body into world axes.
+priv fn World.face(mut w: World, body: u64) {
+    let c = w.bodies[body].index
+    let k = w.bodies[body].inverse_inertia
+    let a = w.colliders[c].axes
+    let x = a[0].scale(k.x)
+    let y = a[1].scale(k.y)
+    let z = a[2].scale(k.z)
+    w.bodies[body].turn_x = x.scale(a[0].x).add(y.scale(a[1].x)).add(z.scale(a[2].x))
+    w.bodies[body].turn_y = x.scale(a[0].y).add(y.scale(a[1].y)).add(z.scale(a[2].y))
+    w.bodies[body].turn_z = x.scale(a[0].z).add(y.scale(a[1].z)).add(z.scale(a[2].z))
+}
+
+/// The change of spin a turning push gives.
+priv fn RigidBody.response(b: RigidBody, v: Vec3) -> Vec3 {
+    b.turn_x.scale(v.x).add(b.turn_y.scale(v.y)).add(b.turn_z.scale(v.z))
+}
+
+priv fn World.contact_speed(w: World, c: Contact) -> Vec3 {
+    let v = w.bodies[c.a].velocity.add(w.bodies[c.a].spin.cross(c.ra)).sub(c.carrier)
+    if c.b == NO_BODY { return v }
+    v.sub(w.bodies[c.b].velocity.add(w.bodies[c.b].spin.cross(c.rb)))
+}
+
+/// How much speed along `n` a unit push gives.
+priv fn World.give(w: World, c: Contact, n: Vec3) -> f32 {
+    let k = w.bodies[c.a].inverse_mass + w.bodies[c.a].response(c.ra.cross(n)).cross(c.ra).dot(n)
+    if c.b != NO_BODY { k += w.bodies[c.b].inverse_mass + w.bodies[c.b].response(c.rb.cross(n)).cross(c.rb).dot(n) }
+    k
+}
+
+/// Contacts of a body, whose sample points are in `points`, with another thing.
+priv fn World.touch(mut w: World, body: u64, own_radius: f32, other: u64, other_body: u64) {
+    let ia = w.bodies[body].index
+    let ra = w.colliders[ia].radius()
+    let near = ra + w.colliders[other].radius()
+    let middle = w.colliders[ia].position
+    let gap = middle.sub(w.colliders[other].position)
+    if gap.dot(gap) > near * near { return }
+    let before = w.contacts.len()
+    for i in 0..w.points.len() {
+        let p = w.points[i]
+        let s = w.colliders[other].surface(p)
+        if s.distance < own_radius { w.add_contact(body, other, other_body, p.sub(s.normal.scale(s.distance)), s.normal, own_radius - s.distance) }
+    }
+    // Four points hold a side well enough.
+    if w.contacts.len() >= before + 4 || (w.colliders[ia].shape is .Sphere && w.colliders[other].shape is .Sphere) { return }
+    let points = std.mem.replace(mut w.other_points, [])
+    let r2 = w.colliders[other].samples(mut points)
+    let reach = ra + r2
+    for i in 0..points.len() {
+        let p = points[i]
+        let d = p.sub(middle)
+        if d.dot(d) > reach * reach { continue }
+        let s = w.colliders[ia].surface(p)
+        if s.distance < r2 { w.add_contact(body, other, other_body, p.sub(s.normal.scale(r2)), s.normal.scale(-1.0), r2 - s.distance) }
+    }
+    w.other_points = move points
+}
+
+/// The middle of the weight of a body in the world.
+priv fn World.weight_at(w: World, body: u64) -> Vec3 {
+    let c = w.bodies[body].index
+    let h = w.bodies[body].heart
+    if h.x == 0.0 && h.y == 0.0 && h.z == 0.0 { return w.colliders[c].position }
+    w.colliders[c].position.add(w.colliders[c].to_world(h))
+}
+
+priv fn World.add_contact(mut w: World, body: u64, other: u64, other_body: u64, point: Vec3, normal: Vec3, depth: f32) {
+    let zero = vec3(0.0, 0.0, 0.0)
+    let c = Contact {
+        a: body
+        b: other_body
+        ra: point.sub(w.weight_at(body))
+        rb: point.sub(if other_body == NO_BODY { w.colliders[other].position } else { w.weight_at(other_body) })
+        normal
+        turn_a: zero
+        turn_b: zero
+        stiff: 0.0
+        grip: 0.0
+        carrier: w.colliders[other].velocity
+        target: std.f32.min(std.f32.max(depth - 0.004, 0.0) * 0.2 / w.part, 2.5)
+    }
+    if other_body != NO_BODY {
+        // It moves by itself, so its speed is not a carrier's.
+        c.carrier = zero
+        c.turn_b = w.bodies[other_body].response(c.rb.cross(normal))
+    }
+    c.turn_a = w.bodies[body].response(c.ra.cross(normal))
+    c.stiff = 1.0 / w.give(c, normal)
+    let side = if std.f32.abs(normal.y) < 0.7 { vec3(0.0, 1.0, 0.0) } else { vec3(1.0, 0.0, 0.0) }
+    let t = normal.cross(side).normalized()
+    c.grip = 1.0 / std.f32.max(w.give(c, t), w.give(c, normal.cross(t)))
+    let closing = w.contact_speed(c).dot(normal)
+    if closing < -1.5 { c.target = std.f32.max(c.target, -closing * 0.2) }
+    w.contacts.push(move c)
+}
+
+priv fn World.solve(mut w: World) {
+    for _round in 0..10 {
+        for i in 0..w.contacts.len() {
+            let a = w.contacts[i].a
+            let b = w.contacts[i].b
+            let n = w.contacts[i].normal
+            let speed = w.contact_speed(w.contacts[i])
+            let old = w.contacts[i].pushed
+            let total = std.f32.max(old + (w.contacts[i].target - speed.dot(n)) * w.contacts[i].stiff, 0.0)
+            let push = total - old
+            w.contacts[i].pushed = total
+            if push != 0.0 {
+                w.bodies[a].velocity = w.bodies[a].velocity.add(n.scale(push * w.bodies[a].inverse_mass))
+                w.bodies[a].spin = w.bodies[a].spin.add(w.contacts[i].turn_a.scale(push))
+                if b != NO_BODY {
+                    w.bodies[b].velocity = w.bodies[b].velocity.sub(n.scale(push * w.bodies[b].inverse_mass))
+                    w.bodies[b].spin = w.bodies[b].spin.sub(w.contacts[i].turn_b.scale(push))
+                }
+            }
+            if total == 0.0 { continue }
+
+            let slip = w.contact_speed(w.contacts[i])
+            slip = slip.sub(n.scale(slip.dot(n)))
+            let before = w.contacts[i].rubbed
+            let wanted = limited(before.sub(slip.scale(w.contacts[i].grip)), total * 0.6)
+            let rub = wanted.sub(before)
+            if rub.dot(rub) < 0.000000000001 { continue }
+            w.contacts[i].rubbed = wanted
+            let turn = w.bodies[a].response(w.contacts[i].ra.cross(rub))
+            w.bodies[a].velocity = w.bodies[a].velocity.add(rub.scale(w.bodies[a].inverse_mass))
+            w.bodies[a].spin = w.bodies[a].spin.add(turn)
+            if b != NO_BODY {
+                let turn_b = w.bodies[b].response(w.contacts[i].rb.cross(rub))
+                w.bodies[b].velocity = w.bodies[b].velocity.sub(rub.scale(w.bodies[b].inverse_mass))
+                w.bodies[b].spin = w.bodies[b].spin.sub(turn_b)
+            }
+        }
+    }
+}
+
+pub fn limited(v: Vec3, most: f32) -> Vec3 {
+    let len = v.length()
+    if len > most { v.scale(most / len) } else { v }
+}
+
+/// Finds what a body can meet until the next frame.
+priv fn World.look_around(mut w: World, body: u64) {
+    if w.known[body] { return }
+    w.known[body] = true
+    let c = w.bodies[body].index
+    let reach = w.colliders[c].radius() + std.f32.min(w.bodies[body].velocity.length(), MAX_SPEED) * 0.1 + 0.25
+    let list = std.mem.replace(mut w.around[body], [])
+    list.clear()
+    w.grid.near(w.colliders, w.colliders[c].position, reach, mut list)
+    list.retain { k => k.to_u64() != c && w.colliders[k.to_u64()].solid }
+    w.around[body] = move list
+}
+
+priv fn World.small_step(mut w: World) {
+    w.contacts.clear()
+    for i in 0..w.bodies.len() { w.face(i) }
+    for i in 0..w.bodies.len() {
+        if w.bodies[i].asleep() { continue }
+        w.look_around(i)
+        w.bodies[i].velocity.y -= w.gravity * w.part
+        if w.around[i].is_empty() { continue }
+        let points = std.mem.replace(mut w.points, [])
+        let r = w.colliders[w.bodies[i].index].samples(mut points)
+        w.points = move points
+        for at in 0..w.around[i].len() {
+            let k = w.around[i][at].to_u64()
+            if w.owner[k] >= 0 {
+                let j = w.owner[k].to_u64()
+                // Each awake pair once; a hard knock wakes a sleeper.
+                if !w.bodies[j].asleep() && j < i { continue }
+                let before = w.contacts.len()
+                w.touch(i, r, k, j)
+                if w.contacts.len() > before && w.bodies[j].asleep() && w.bodies[i].velocity.sub(w.bodies[j].velocity).length() > 0.4 {
+                    w.bodies[j].quiet = 0.0
+                }
+            } else {
+                w.touch(i, r, k, NO_BODY)
+            }
+        }
+    }
+    w.solve()
+    for i in 0..w.bodies.len() {
+        if w.bodies[i].asleep() {
+            w.bodies[i].velocity = vec3(0.0, 0.0, 0.0)
+            w.bodies[i].spin = vec3(0.0, 0.0, 0.0)
+            continue
+        }
+        let v = limited(w.bodies[i].velocity, MAX_SPEED).scale(std.f32.pow(if w.from_above() { 0.985 } else { 0.9995 }, w.part / STEP))
+        let s = limited(w.bodies[i].spin, 20.0).scale(std.f32.pow(if w.from_above() { 0.985 } else { 0.996 }, w.part / STEP))
+        if w.flat {
+            v.z = 0.0
+            s.x = 0.0
+            s.y = 0.0
+        }
+        w.bodies[i].velocity = v
+        w.bodies[i].spin = s
+        let c = w.bodies[i].index
+        let weight = w.weight_at(i).add(v.scale(w.part))
+        let a = w.colliders[c].axes
+        let x = a[0].add(s.cross(a[0]).scale(w.part)).normalized()
+        let y = a[1].add(s.cross(a[1]).scale(w.part))
+        let z = x.cross(y).normalized()
+        w.colliders[c].axes = [x, z.cross(x), z]
+        w.colliders[c].position = weight.sub(w.colliders[c].to_world(w.bodies[i].heart))
+        if v.length() < 0.12 && s.length() < 0.25 { w.bodies[i].quiet += w.part } else { w.bodies[i].quiet = 0.0 }
+    }
+}
+
+/// Advances by `dt` seconds. The small steps fill the frame exactly, so that nothing
+/// jumps ahead or falls behind the picture at any number of frames in a second.
+pub fn World.step(mut w: World, dt: f32) {
+    let busy = false
+    for b in w.bodies { busy = busy || !b.asleep() }
+    if !busy || dt <= 0.0 { return }
+    w.known.clear()
+    for _i in 0..w.bodies.len() { w.known.push(false) }
+    while w.around.len() < w.bodies.len() { w.around.push([]) }
+    let time = std.f32.min(dt, 0.1)
+    // The last hundredth is for rounding: three steps for a frame of 1/60, not four.
+    let count = std.f32.max(std.f32.ceil(time / STEP - 0.01), 1.0)
+    w.part = time / count
+    for _i in 0..count.to_u64() { w.small_step() }
+}
+
+/// Lets a body react again, for example when what it stood on has moved.
+pub fn World.wake_near(mut w: World, point: Vec3, radius: f32) {
+    for i in 0..w.bodies.len() {
+        let c = w.bodies[i].index
+        let near = radius + w.colliders[c].radius()
+        if w.colliders[c].position.sub(point).length() < near { w.bodies[i].quiet = 0.0 }
+    }
+}
+
+/// The matrix that draws collider `i`.
+pub fn World.model(w: World, i: u64) -> Mat4 {
+    let a = w.colliders[i].axes
+    let s = (w.colliders[i].look ?? w.colliders[i].half).scale(2.0)
+    let p = w.colliders[i].position
+    let x = a[0].scale(s.x)
+    let y = a[1].scale(s.y)
+    let z = a[2].scale(s.z)
+    Mat4 { m: [x.x, x.y, x.z, 0.0, y.x, y.y, y.z, 0.0, z.x, z.y, z.z, 0.0, p.x, p.y, p.z, 1.0] }
+}
+
+/// The nearest solid thing between two points, as a share of the way (1 is a clear path).
+pub fn World.clear_path(w: World, from: Vec3, to: Vec3, radius: f32, skip: Option<u64>) -> f32 {
+    let way = to.sub(from)
+    let len = way.length()
+    if len < 0.001 { return 1.0 }
+    let gone: f32 = 0.0
+    let list = w.near(from.add(way.scale(0.5)), len * 0.5 + radius + 0.5)
+    list.retain { k => w.colliders[k.to_u64()].solid && skip != .Some(k.to_u64()) }
+    // Sphere tracing: the distance to the nearest surface is always a safe stride.
+    for _i in 0..64 {
+        if gone >= len { return 1.0 }
+        let p = from.add(way.scale(gone / len))
+        let free = len + radius
+        for k in list {
+            let i = k.to_u64()
+            if w.colliders[i].position.sub(p).length() - w.colliders[i].radius() > free { continue }
+            let d = w.colliders[i].surface(p).distance
+            // A slope ahead can be nearer than the ground below.
+            free = std.f32.min(free, if w.colliders[i].shape is .Land { d * 0.6 } else { d })
+        }
+        if free < radius { return gone / len }
+        gone += std.f32.max(free - radius, 0.02)
+    }
+    std.f32.min(gone / len, 1.0)
+}
+
+// --- Walking ----------------------------------------------------------------
+
+/// An upright capsule that walks, jumps, climbs steps and pushes things.
+pub struct Walker {
+    /// The point between the feet.
+    pub position: Vec3
+    pub velocity: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub radius: f32 = 0.35
+    pub height: f32 = 1.7
+    pub grounded: bool = false
+    /// What it stands on.
+    pub ground: Option<u64> = .None
+    /// Time since the feet last touched something.
+    priv air: f32 = 1.0
+    /// Colliders that do not stop it (its own body in the scene).
+    pub skip: Option<u64> = .None
+    /// Solid things it can meet in this frame.
+    priv around: Vec<u32>
+}
+
+pub fn Walker.new(position: Vec3) -> Walker { Walker { position, around: [] } }
+
+/// Finds what it can meet while it moves for `dt` seconds.
+priv fn Walker.look_around(mut k: Walker, w: World, dt: f32) {
+    let list = std.mem.replace(mut k.around, [])
+    list.clear()
+    let reach = k.height + k.radius + STEP_HEIGHT + 0.3 + (k.velocity.length() + 4.0) * dt
+    w.grid.near(w.colliders, k.position, reach, mut list)
+    list.retain { c => w.colliders[c.to_u64()].solid && k.skip != .Some(c.to_u64()) }
+    k.around = move list
+}
+
+const STEP_HEIGHT: f32 = 0.38
+const FLOOR_SLOPE: f32 = 0.6
+
+pub fn Walker.sphere(k: Walker, at: Vec3, i: u64) -> Vec3 {
+    let low = k.radius
+    let high = std.f32.max(k.height - k.radius, low)
+    at.add(vec3(0.0, low + (high - low) * i.to_f32() * 0.5, 0.0))
+}
+
+/// The deepest overlap at a place; 0 when free.
+pub fn Walker.overlap(k: Walker, w: World, at: Vec3) -> f32 {
+    let deepest: f32 = 0.0
+    for spot in 0..k.around.len() {
+        let c = k.around[spot].to_u64()
+        let reach = w.colliders[c].radius() + k.height
+        if w.colliders[c].position.sub(at).length() > reach { continue }
+        for i in 0..3 { deepest = std.f32.max(deepest, k.radius - w.colliders[c].surface(k.sphere(at, i)).distance) }
+    }
+    deepest
+}
+
+/// Pushes the capsule out of everything it overlaps.
+priv fn Walker.push_out(mut k: Walker, mut w: World) {
+    for _round in 0..4 {
+        let moved = false
+        for at in 0..k.around.len() {
+            let c = k.around[at].to_u64()
+            let reach = w.colliders[c].radius() + k.height
+            if w.colliders[c].position.sub(k.position).length() > reach { continue }
+            for i in 0..3 {
+                let s = w.colliders[c].surface(k.sphere(k.position, i))
+                let depth = k.radius - s.distance
+                if depth <= 0.0 { continue }
+                moved = true
+                let n = s.normal
+                if n.y > FLOOR_SLOPE {
+                    // Straight up, so standing on a slope does not slide.
+                    k.position.y += depth / n.y
+                    k.grounded = true
+                    k.ground = .Some(c)
+                    if k.velocity.y < 0.0 { k.velocity.y = 0.0 }
+                    continue
+                }
+                k.position = k.position.add(n.scale(depth))
+                let into = k.velocity.dot(n)
+                if into < 0.0 {
+                    if w.body_of(c) is .Some(b) {
+                        // Light things give way, heavy ones slow the walker down.
+                        let push = n.scale(into * std.f32.min(1.0, 1.5 * w.bodies[b].inverse_mass) )
+                        push.y = 0.0
+                        let have = w.bodies[b].velocity.dot(n)
+                        if have > into { w.bodies[b].velocity = w.bodies[b].velocity.add(push.scale(0.35)) }
+                        w.bodies[b].quiet = 0.0
+                        k.velocity = k.velocity.sub(n.scale(into * 0.6))
+                    } else {
+                        k.velocity = k.velocity.sub(n.scale(into))
+                    }
+                }
+            }
+        }
+        if !moved { return }
+    }
+}
+
+/// `wish` is the wanted speed over the ground. Answers whether a jump started.
+pub fn Walker.walk(mut k: Walker, mut w: World, wish: Vec3, jump: bool, jump_speed: f32, dt: f32) -> bool {
+    let grip: f32 = if k.grounded { 70.0 } else { 18.0 }
+    let change = limited(vec3(wish.x - k.velocity.x, 0.0, wish.z - k.velocity.z), grip * dt)
+    k.velocity = k.velocity.add(change)
+    let jumped = false
+    if jump && k.air < 0.12 {
+        k.velocity.y = jump_speed
+        k.air = 1.0
+        jumped = true
+    }
+    k.velocity.y = std.f32.max(k.velocity.y - w.gravity * dt, -MAX_SPEED)
+    if k.ground is .Some(g) {
+        if k.grounded && g < w.colliders.len() { k.position = k.position.add(w.colliders[g].velocity.scale(dt)) }
+    }
+
+    k.look_around(w, dt)
+    let was_grounded = k.grounded && !jumped
+    k.grounded = false
+    let far = k.velocity.length() * dt
+    let parts = std.num.max(std.f32.ceil(far / 0.08).to_u64(), 1)
+    let h = dt / parts.to_f32()
+    for _part in 0..parts {
+        let from = k.position
+        let flat = vec3(k.velocity.x * h, 0.0, k.velocity.z * h)
+        let speed = k.velocity
+        k.position = from.add(k.velocity.scale(h))
+        k.push_out(mut w)
+        let gone = k.position.sub(from)
+        let need = flat.length()
+        if was_grounded && need > 0.0001 && gone.dot(flat) / need < need * 0.5 {
+            // Blocked at the feet: try the same move from one step higher, then come down.
+            let raised = from.add(vec3(0.0, STEP_HEIGHT, 0.0))
+            let ahead = raised.add(flat.scale(std.f32.max(1.0, 0.06 / need)))
+            if k.overlap(w, raised) < 0.001 && k.overlap(w, ahead) < 0.001 {
+                let y = STEP_HEIGHT
+                while y > 0.0 && k.overlap(w, ahead.sub(vec3(0.0, STEP_HEIGHT - y + 0.02, 0.0))) < 0.001 { y -= 0.02 }
+                if y > 0.03 {
+                    k.position = ahead.sub(vec3(0.0, STEP_HEIGHT - y, 0.0))
+                    k.velocity = vec3(speed.x, 0.0, speed.z)
+                    k.grounded = true
+                }
+            }
+        }
+        if w.flat { k.position.z = from.z }
+    }
+    // Stay on the ground when walking down steps and slopes.
+    if was_grounded && !k.grounded && k.velocity.y <= 0.0 {
+        let down = k.position.sub(vec3(0.0, STEP_HEIGHT * 0.6, 0.0))
+        if k.overlap(w, down) > 0.0 {
+            k.position = down
+            k.push_out(mut w)
+        }
+    }
+    k.air = if k.grounded { 0.0 } else { k.air + dt }
+    jumped
+}
+
+/// Moves over a 2D world seen from above and slides along what is in the way.
+pub fn Walker.slide(mut k: Walker, mut w: World, wish: Vec3, dt: f32) {
+    k.velocity = k.velocity.add(limited(vec3(wish.x - k.velocity.x, wish.y - k.velocity.y, 0.0), 60.0 * dt))
+    k.grounded = true
+    k.ground = .None
+    k.look_around(w, dt)
+    let parts = std.num.max(std.f32.ceil(k.velocity.length() * dt / 0.08).to_u64(), 1)
+    for _part in 0..parts {
+        k.position = k.position.add(k.velocity.scale(dt / parts.to_f32()))
+        for _round in 0..3 {
+            for at in 0..k.around.len() {
+                let c = k.around[at].to_u64()
+                let middle = k.position.add(vec3(0.0, k.height * 0.5, 0.0))
+                if w.colliders[c].position.sub(middle).length() > w.colliders[c].radius() + k.radius { continue }
+                let s = w.colliders[c].surface(middle)
+                let depth = k.radius - s.distance
+                let n = vec3(s.normal.x, s.normal.y, 0.0).normalized()
+                if depth <= 0.0 || n.dot(n) == 0.0 { continue }
+                k.position = k.position.add(n.scale(depth))
+                let into = k.velocity.dot(n)
+                if into < 0.0 {
+                    if w.body_of(c) is .Some(b) {
+                        w.bodies[b].velocity = w.bodies[b].velocity.add(n.scale(into * std.f32.min(1.0, 1.5 * w.bodies[b].inverse_mass) * 0.35))
+                        w.bodies[b].quiet = 0.0
+                        k.velocity = k.velocity.sub(n.scale(into * 0.6))
+                    } else {
+                        k.velocity = k.velocity.sub(n.scale(into))
+                    }
+                }
+            }
+        }
+    }
+}

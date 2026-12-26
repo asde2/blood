@@ -1,0 +1,425 @@
+/// Classes, dictionaries and `try` in C#, Java, C++ and C.
+namespace engine
+
+/// Finds the classes of the file and the one that is the script itself.
+pub fn Parser.find_classes(mut p: Parser) {
+    let main = ""
+    let first = ""
+    let events = false
+    let plain = true
+    let stem = script_stem(p.script.name)
+    for i in 0..p.tokens.len() {
+        if !(p.tokens[i].mark is .Name) || (p.tokens[i].text != "class" && p.tokens[i].text != "struct") || i + 1 >= p.tokens.len() || !(p.tokens[i + 1].mark is .Name) { continue }
+        if i > 0 && (p.tokens[i - 1].text == "." || p.tokens[i - 1].text == "enum" || p.tokens[i - 1].text == "<") { continue }
+        let name = p.tokens[i + 1].text.clone()
+        let k = i + 2
+        let script = name == stem
+        while k < p.tokens.len() && p.tokens[k].text != "{" && p.tokens[k].text != ";" {
+            if is_script_parent(p.tokens[k].text) { script = true }
+            k += 1
+        }
+        if k >= p.tokens.len() || p.tokens[k].text != "{" { continue }
+        if p.class_names.is_empty() {
+            first = name.clone()
+            plain = p.tokens[i].text == "class"
+            // A struct is the script only when something calls it.
+            for q in k..closing(p.tokens, k) { if p.tokens[q].text == "Start" || p.tokens[q].text == "Update" { events = true } }
+        }
+        if script && main.is_empty() { main = name.clone() }
+        p.class_names.push(name)
+    }
+    if main.is_empty() && p.class_names.len() == 1 && (events || plain && !p.has_outside()) { main = first }
+    if main.is_empty() && p.class_names.len() > 1 {
+        // The one with Start or Update.
+        for i in 0..p.tokens.len() {
+            if p.tokens[i].text != "class" || i + 2 >= p.tokens.len() || !main.is_empty() { continue }
+            let k = i + 2
+            while k < p.tokens.len() && p.tokens[k].text != "{" { k += 1 }
+            let depth: u64 = 0
+            for q in k..closing(p.tokens, k) {
+                if p.tokens[q].text == "{" { depth += 1 }
+                if p.tokens[q].text == "}" { depth -= 1 }
+                if depth == 1 && (p.tokens[q].text == "Start" || p.tokens[q].text == "Update") && main.is_empty() { main = p.tokens[i + 1].text.clone() }
+            }
+        }
+    }
+    p.main = main
+}
+
+/// Whether there are functions outside of classes.
+priv fn Parser.has_outside(p: Parser) -> bool {
+    let k: u64 = 0
+    while k + 1 < p.tokens.len() {
+        if p.tokens[k].mark is .Sign && p.tokens[k].text == "{" { k = closing(p.tokens, k) } else if p.tokens[k].mark is .Name && p.tokens[k + 1].text == "(" && p.tokens[k + 1].mark is .Sign { return true }
+        k += 1
+    }
+    false
+}
+
+pub fn Parser.is_class_name(p: Parser, name: str) -> bool {
+    for x in p.class_names { if x == name { return x != p.main } }
+    false
+}
+
+/// Words before a class or a function that change nothing here.
+pub fn is_typed_extra(w: str) -> bool { is_one_of("public private static protected const readonly virtual override abstract sealed internal partial final unsafe", w) }
+
+/// Whether `class` or `struct` begins here, perhaps after `public` and the like; answers how many words stand before.
+pub fn Parser.class_ahead(p: Parser) -> Option<u64> {
+    let k: u64 = 0
+    while p.peek(k).mark is .Name && is_typed_extra(p.peek(k).text) { k += 1 }
+    if p.peek(k).mark is .Name && (p.peek(k).text == "class" || p.peek(k).text == "struct" || p.peek(k).text == "interface") && p.peek(k + 1).mark is .Name { .Some(k) } else { .None }
+}
+
+/// `class Name : Parent { ... }` that is not the script itself.
+pub fn Parser.typed_class(mut p: Parser) fails { ScriptError } {
+    while is_typed_extra(p.tokens[p.at].text) { p.step() }
+    let line = p.line()
+    let bare = p.is_word("interface")
+    p.step()
+    let name = p.name()?
+    p.skip_angles()
+    let parent = ""
+    while !p.is_sign("{") && !(p.tokens[p.at].mark is .End) {
+        let w = p.tokens[p.at].text.clone()
+        if p.tokens[p.at].mark is .Name && parent.is_empty() && w != "implements" && w != "extends" && w != "public" && w != "virtual" && p.is_class_name(w) { parent = w.clone() }
+        if p.tokens[p.at].mark is .Name && parent.is_empty() && is_error_name(w) { parent = "Error" }
+        p.step()
+    }
+    if bare || name == p.main {
+        p.at = std.num.min(closing(p.tokens, p.at) + 1, p.tokens.len() - 1)
+        let _ = p.take(";")
+        return
+    }
+    p.need("{")?
+    let c = Class { name: name.clone(), parent, fields: [], line, spans: [] }
+    let outer = (std.mem.replace(mut p.prefix, "$name."), std.mem.replace(mut p.inside, name.clone()))
+    // Its parent is needed while its functions are read.
+    p.script.classes.push(Class { name: name.clone(), parent: c.parent.clone(), fields: [], line, spans: [] })
+    let place = p.script.classes.len() - 1
+    while !p.is_sign("}") {
+        if p.tokens[p.at].mark is .End { fail ScriptError { line, text: "скобка { у класса $name не закрыта" } }
+        if p.take(";") { continue }
+        let still = false
+        let k: u64 = 0
+        while p.peek(k).mark is .Name && is_typed_extra(p.peek(k).text) {
+            if p.peek(k).text == "static" { still = true }
+            k += 1
+        }
+        let first = p.script.nodes.len()
+        let from = p.script.methods.len()
+        let had = p.script.fields.len()
+        if p.peek(k).text == "~" {
+            while !p.is_sign("{") && !p.is_sign(";") { p.step() }
+            p.at = if p.is_sign("{") { closing(p.tokens, p.at) + 1 } else { p.at + 1 }
+            continue
+        }
+        if p.peek(k).text == name && p.peek(k + 1).text == "(" {
+            for _q in 0..k + 1 { p.step() }
+            p.typed_maker(name, c.parent)?
+        } else { p.member()? }
+        while p.script.fields.len() > had {
+            let f = p.script.fields[had].name.clone()
+            let start = p.script.fields[had].start
+            if p.script.fields[had].kind == "int" { p.script.whole.push(f[name.len() + 1..f.len()].clone()) }
+            if start == 0 { start = p.typed_empty(p.script.fields[had].kind.clone(), line) }
+            if still {
+                // One for all things of the class.
+                p.script.fields[had].shown = false
+                p.script.fields[had].loose = false
+                p.script.fields[had].start = start
+                had += 1
+            } else {
+                let _ = try p.script.fields.remove(had)
+                let short = f[name.len() + 1..f.len()].clone()
+                c.fields.push((short.clone(), start))
+                p.script.classes[place].fields.push((short, start))
+            }
+        }
+        c.spans.push((first, p.script.nodes.len(), from, p.script.methods.len()))
+    }
+    p.need("}")?
+    let _ = p.take(";")
+    p.prefix = outer.0
+    p.inside = outer.1
+    p.script.classes[place] = move c
+}
+
+/// What a variable has before anything is put in it.
+pub fn Parser.typed_empty(mut p: Parser, kind: str, line: u64) -> u64 {
+    if kind == "int" || kind == "float" || kind == "double" { return p.count_node(0.0, line) }
+    if kind == "bool" { return p.make(.False, 0, 0, line) }
+    if kind == "string" { return p.words("", line) }
+    if p.tongue is .Cpp | .C { return p.empty_one(kind, line) }
+    0
+}
+
+/// `Name(int a, int b = 5) : base(a) { ... }` after the name.
+pub fn Parser.typed_maker(mut p: Parser, name: str, parent: str) fails { ScriptError } {
+    let line = p.line()
+    let (params, defaults) = p.typed_params()?
+    let before: Vec<u64> = []
+    if p.take(":") {
+        while !p.is_sign("{") {
+            let at = p.line()
+            let what = p.name()?
+            let list = if p.is_sign("{") { p.typed_brace()? } else { p.arguments()? }
+            if what == "this" { fail ScriptError { line, text: ": this(...) пока не поддерживается: дай параметрам значения по умолчанию" } }
+            if what == "base" || what == parent || is_error_name(what) {
+                let a = p.words(name, at)
+                before.push(p.add(Node { op: .Super, text: "constructor", a, line: at, list }))
+            } else {
+                // `hp(5)` of C++ gives a value to a variable.
+                let own = p.word("this", at)
+                let to = p.add(Node { op: .Member, text: what, a: own, line: at, list: [] })
+                before.push(p.make(.Set, to, if list.is_empty() { p.count_node(0.0, at) } else { list[0] }, at))
+            }
+            if !p.take(",") { break }
+        }
+    }
+    if p.take(";") { return }
+    let body = p.block()?
+    if !before.is_empty() {
+        before.push(body)
+        body = p.add(Node { op: .Block, list: before, line })
+    }
+    let full = "$name.constructor"
+    if !(p.script.method(full) is .None) { fail ScriptError { line, text: "второй конструктор у $name пока не поддерживается: дай параметрам значения по умолчанию" } }
+    p.script.methods.push(Method { name: full, params, body, defaults })
+}
+
+/// `(int a, ref int b, float c = 5)`
+pub fn Parser.typed_params(mut p: Parser) -> (Vec<str>, Vec<u64>) fails { ScriptError } {
+    let params: Vec<str> = []
+    let defaults: Vec<u64> = []
+    p.need("(")?
+    while !p.is_sign(")") {
+        while p.is_word("ref") || p.is_word("out") || p.is_word("params") || p.is_word("this") { p.step() }
+        let _ = p.type_name()?
+        params.push(p.name()?)
+        while p.is_sign("[") { for _k in 0..2 { p.step() } }
+        defaults.push(if p.take("=") { p.expression()? } else { 0 })
+        if !p.take(",") { break }
+    }
+    p.need(")")?
+    (params, defaults)
+}
+
+/// `{ 1, 2 }`
+pub fn Parser.typed_brace(mut p: Parser) -> Vec<u64> fails { ScriptError } {
+    p.need("{")?
+    let list: Vec<u64> = []
+    while !p.is_sign("}") {
+        list.push(p.expression()?)
+        if !p.take(",") { break }
+    }
+    p.need("}")?
+    list
+}
+
+/// `{ get; set; }`, `{ get { ... } set { ... } }` and `=> value;` after the name of a property.
+pub fn Parser.typed_property(mut p: Parser, name: str, kind: str, shown: bool, line: u64) fails { ScriptError } {
+    if p.take("=>") {
+        let a = p.expression()?
+        p.need(";")?
+        let body = p.make(.Return, a, 0, line)
+        p.script.methods.push(Method { name: "${p.prefix}get $name", params: [], body, defaults: [] })
+        if kind == "int" { p.script.whole.push(name.clone()) }
+        return
+    }
+    p.need("{")?
+    let plain = true
+    while !p.is_sign("}") {
+        while is_typed_extra(p.tokens[p.at].text) { p.step() }
+        let way = p.name()?
+        if way != "get" && way != "set" && way != "init" { fail ScriptError { line, text: "здесь нужно get или set" } }
+        if p.take(";") { continue }
+        plain = false
+        let at = p.line()
+        let body = if p.take("=>") {
+            let a = p.expression()?
+            // `set => hp = value;`
+            let one = if p.take("=") {
+                let b = p.expression()?
+                p.make(.Set, a, b, at)
+            } else if way == "get" { p.make(.Return, a, 0, at) } else { a }
+            p.need(";")?
+            one
+        } else { p.block()? }
+        p.script.methods.push(Method { name: "${p.prefix}$way $name", params: if way == "get" { [] } else { ["value"] }, body, defaults: if way == "get" { [] } else { [0] } })
+        if way == "set" && p.prefix.is_empty() { fail ScriptError { line, text: "set { } у класса-скрипта пока не поддерживается: сделай обычную функцию" } }
+    }
+    p.need("}")?
+    let start: u64 = 0
+    if p.take("=") {
+        start = p.start_of(kind)?
+        p.need(";")?
+    }
+    if plain { p.script.fields.push(Field { name: "${p.prefix}$name", kind: kind.clone(), shown, start }) }
+}
+
+/// `try { } catch (Exception e) { } finally { }` after the word.
+pub fn Parser.typed_try(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    let a = p.block()?
+    let b: u64 = 0
+    let c: u64 = 0
+    let text = "·error"
+    if p.is_word("catch") {
+        p.step()
+        if p.is_sign("(") {
+            let end = closing(p.tokens, p.at)
+            if end > p.at + 2 && p.tokens[end - 1].mark is .Name && !(p.tokens[end - 2].text == ".") { text = p.tokens[end - 1].text.clone() }
+            p.at = end + 1
+        }
+        b = p.block()?
+        if p.is_word("catch") { fail ScriptError { line: p.line(), text: "второй catch пока не поддерживается: проверь вид ошибки внутри одного" } }
+    }
+    if p.is_word("finally") {
+        p.step()
+        c = p.block()?
+    }
+    if b == 0 && c == 0 { fail ScriptError { line, text: "после try { } нужно catch (Exception e) { }" } }
+    p.add(Node { op: .Try, text, a, b, c, line, list: [] })
+}
+
+const DICTIONARIES: str = "Dictionary SortedDictionary HashMap TreeMap LinkedHashMap Map Hashtable unordered_map map"
+
+pub fn is_dictionary(name: str) -> bool { is_one_of(DICTIONARIES, name) }
+
+/// After `new`: a dictionary, a set, a queue or a thing of a class of the file. `None` when it is something else.
+pub fn Parser.new_other(mut p: Parser, line: u64) -> Option<u64> fails { ScriptError } {
+    while p.is_word("System") && p.peek(1).text == "." { for _k in 0..2 { p.step() } }
+    let name = p.tokens[p.at].text.clone()
+    if p.peek(1).text == "[" { return .None }
+    if is_dictionary(name) && !p.is_class_name(name) {
+        p.step()
+        p.skip_angles()
+        if p.is_sign("(") { let _ = p.arguments()? }
+        return .Some(if p.is_sign("{") { p.typed_pairs(line)? } else { p.help(.Dict, [], line) })
+    }
+    if is_one_of("HashSet Set TreeSet", name) && !p.is_class_name(name) {
+        p.step()
+        p.skip_angles()
+        let list = if p.is_sign("(") { p.arguments()? } else { [] }
+        if p.is_sign("{") {
+            let items = p.typed_brace()?
+            list = [p.add(Node { op: .MakeList, list: items, line, number: 1.0 })]
+        }
+        return .Some(p.add(Node { op: .Build, text: "Set", line, list }))
+    }
+    if is_one_of("Queue Stack ArrayDeque PriorityQueue Deque", name) && !p.is_class_name(name) {
+        p.step()
+        p.skip_angles()
+        if p.is_sign("(") { let _ = p.arguments()? }
+        return .Some(p.add(Node { op: .MakeList, list: [], line, number: 1.0 }))
+    }
+    let error = is_error_name(name) || name.ends_with("Exception")
+    if !p.is_class_name(name) && !error { return .None }
+    p.step()
+    p.skip_angles()
+    let list: Vec<u64> = []
+    if p.is_sign("(") { list = p.arguments()? }
+    let made = p.add(Node { op: .Build, text: if p.is_class_name(name) || is_error_name(name) { name.clone() } else { "Exception" }, line, list })
+    if p.is_sign("{") { made = p.typed_fill(made, name, line)? }
+    .Some(made)
+}
+
+/// `{ {"a", 1}, {"b", 2} }` and `{ ["a"] = 1 }`
+pub fn Parser.typed_pairs(mut p: Parser, line: u64) -> u64 fails { ScriptError } {
+    p.need("{")?
+    let rows: Vec<u64> = []
+    while !p.is_sign("}") {
+        let pair: Vec<u64> = []
+        if p.take("[") {
+            pair.push(p.expression()?)
+            p.need("]")?
+            p.need("=")?
+            pair.push(p.expression()?)
+        } else { pair = p.typed_brace()? }
+        rows.push(p.add(Node { op: .MakeList, list: pair, line, number: 1.0 }))
+        if !p.take(",") { break }
+    }
+    p.need("}")?
+    let all = p.add(Node { op: .MakeList, list: rows, line, number: 1.0 })
+    p.help(.Dict, [all], line)
+}
+
+/// `{ hp = 3, name = "x" }`, `{ .hp = 3 }` and `{ 3, "x" }` of class `name` after a new thing.
+pub fn Parser.typed_fill(mut p: Parser, made: u64, name: str, line: u64) -> u64 fails { ScriptError } {
+    p.need("{")?
+    let pairs: Vec<u64> = []
+    let k: u64 = 0
+    while !p.is_sign("}") {
+        let at = p.line()
+        let text = ""
+        let _ = p.take(".")
+        if p.tokens[p.at].mark is .Name && p.peek(1).text == "=" {
+            text = p.name()?
+            p.step()
+        } else if p.script.class(name) is .Some(c) {
+            if k >= p.script.classes[c].fields.len() { fail ScriptError { line: at, text: "в $name нет столько полей" } }
+            text = p.script.classes[c].fields[k].0.clone()
+        } else { fail ScriptError { line: at, text: "здесь нужно имя поля: { hp = 3 }" } }
+        let a = if p.is_sign("{") {
+            let list = p.typed_brace()?
+            p.add(Node { op: .MakeList, list, line: at, number: 1.0 })
+        } else { p.expression()? }
+        pairs.push(p.add(Node { op: .Pair, text, a, line: at, list: [] }))
+        k += 1
+        if !p.take(",") { break }
+    }
+    p.need("}")?
+    let given = p.add(Node { op: .MakeObject, list: pairs, line })
+    p.help(.Fill, [made, given], line)
+}
+
+/// The start of `Item x`, `Item x(3)`, `Item x{3}` and `Item x = {3}` in C++ and C, where things are never missing.
+pub fn Parser.typed_thing(mut p: Parser, kind: str, line: u64) -> Option<u64> fails { ScriptError } {
+    if !(p.tongue is .Cpp | .C) { return .None }
+    if is_dictionary(kind.split("<")[0]) {
+        if p.is_sign("=") && p.peek(1).text == "{" { p.step() }
+        if p.is_sign("{") {
+            let made = p.typed_pairs(line)?
+            return .Some(p.typed_hash(kind, made, line))
+        }
+        if p.is_sign("=") { return .None }
+        return .Some(p.typed_hash(kind, 0, line))
+    }
+    if !p.is_class_name(kind) { return .None }
+    if p.is_sign("(") {
+        let list = p.arguments()?
+        return .Some(p.add(Node { op: .Build, text: kind.clone(), line, list }))
+    }
+    if p.is_sign("=") && p.peek(1).text != "{" { return .None }
+    let _ = p.take("=")
+    if p.is_sign("{") && !(p.script.method("$kind.constructor") is .None) {
+        let list = p.typed_brace()?
+        return .Some(p.add(Node { op: .Build, text: kind.clone(), line, list }))
+    }
+    let made = p.add(Node { op: .Build, text: kind.clone(), line, list: [] })
+    .Some(if p.is_sign("{") { p.typed_fill(made, kind, line)? } else { made })
+}
+
+/// A dictionary of C++ answers with an empty value for a name it does not have.
+priv fn Parser.typed_hash(mut p: Parser, kind: str, made: u64, line: u64) -> u64 {
+    let last = kind.split(",")[kind.split(",").len() - 1].clone()
+    let of = replaced(last, ">", "")
+    let zero = p.typed_empty(of, line)
+    if zero == 0 { zero = p.make(.Null, 0, 0, line) }
+    p.help(.Hash, if made == 0 { [zero] } else { [zero, made] }, line)
+}
+
+/// Calls of things of classes and of dictionaries in the typed languages.
+pub fn Game.typed_thing_call(mut g: Game, l: Library, t: Tongue, mut f: Frame, input: Input, of: Value, name: str, args: Vec<Value>) -> Option<Value> fails { ScriptError } {
+    let .List(i) = of else { return .None }
+    if !g.piles[i].class.is_empty() { if g.call_part(l, mut f, input, i, name, args.clone())? is .Some(v) { return .Some(v) } }
+    if g.piles[i].map { return g.turned_call(l, if t is .CSharp { .Basic } else { .Kotlin }, mut f, input, of, name, args)? }
+    if args.is_empty() && g.piles[i].items.len() == 2 {
+        // A pair of a dictionary in Java.
+        if name == "getKey" { return .Some(g.piles[i].items[0].clone()) }
+        if name == "getValue" { return .Some(g.piles[i].items[1].clone()) }
+    }
+    let way = if is_one_of("Enqueue Push offer push enqueue addLast", name) { "push" } else if is_one_of("Dequeue poll removeFirst dequeue pop_front", name) { "shift" } else if name == "Pop" || (name == "pop" && t is .Java) { "pop" } else if name == "Peek" || name == "peek" { if t is .Java | .CSharp { "last" } else { "" } } else if is_one_of("ForEach forEach Find Any All Where Select First Last FindIndex Sum Max Min OrderBy ToList ToArray Average", name) { name } else { "" }
+    if way.is_empty() { return .None }
+    g.turned_call(l, .Basic, mut f, input, of, way, args)?
+}

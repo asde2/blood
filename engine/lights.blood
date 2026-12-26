@@ -1,0 +1,138 @@
+/// Lights, texts and the mood of a scene.
+namespace engine
+
+@derive(Copy)
+pub struct Light {
+    pub position: Vec3
+    /// Where a spotlight or the sun shines.
+    pub dir: Vec3
+    /// Color times brightness.
+    pub color: Vec3
+    pub range: f32
+    /// Cosine of the half cone; below -1 for a lamp that shines everywhere.
+    pub cone: f32
+    pub sun: bool
+    /// Whether things in its way throw shadows, and how soft these are against those of the scene.
+    pub casts: Casting = .Auto
+    pub soft: f32 = 1.0
+}
+
+/// Shadows of a light.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Casting {
+    /// The sun and the nearest spotlight.
+    Auto
+    On
+    Off
+}
+
+/// What the shadow of an object is like.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Shade {
+    Usual
+    None
+    /// The object itself is not seen.
+    Only
+}
+
+/// The light an object gives when it stands at `position` turned to `axes`.
+pub fn light_of(e: Entity, position: Vec3, axes: [Vec3; 3]) -> Option<Light> {
+    if !(e.shape is .Sun | .Lamp | .Spot) || !e.visible { return .None }
+    // In 2D a spotlight shines to its right.
+    .Some(Light {
+        position
+        dir: axes[2].scale(-1.0)
+        color: e.color.scale(std.f32.max(e.power, 0.0))
+        range: std.f32.max(e.range, 0.01)
+        cone: if e.shape is .Spot { std.f32.cos(radians(std.f32.clamp(e.angle, 1.0, 179.0)) * 0.5) } else { -2.0 }
+        sun: e.shape is .Sun
+        casts: e.casts
+        soft: std.f32.clamp(e.shadow_soft, 0.0, 7.9)
+    })
+}
+
+/// What a picture of a scene needs besides its items.
+pub struct Mood {
+    pub sky: Vec3
+    pub ambient: f32
+    pub fog: bool
+    pub flat: bool
+    pub lights: Vec<Light>
+    pub bloom: f32
+    pub exposure: f32
+    pub contrast: f32
+    pub saturation: f32
+    pub vignette: f32
+    pub fog_power: f32
+    pub fog_color: Vec3
+    pub shadow_soft: f32
+    pub shadow_dark: f32
+    pub shadow_live: bool
+    pub shadow_far: f32
+    pub shadow_color: Vec3
+    pub corners: f32
+    pub rays: f32
+    pub film: f32
+    pub tint: Vec3
+    pub clouds: f32
+    pub stars: f32
+    pub sky_picture: str
+    pub sky_turn: f32
+    pub sky_power: f32
+    pub screen: str
+    pub screen_knobs: Vec<Setting>
+}
+
+pub fn Scene.mood(s: Scene) -> Mood {
+    Mood {
+        sky: s.sky, ambient: s.ambient, fog: s.fog, flat: s.flat(), lights: []
+        bloom: s.bloom, exposure: s.exposure, contrast: s.contrast, saturation: s.saturation, vignette: s.vignette
+        fog_power: std.f32.max(s.fog_power, 0.0), fog_color: if s.fog_own { s.fog_color } else { s.sky }
+        shadow_soft: std.f32.clamp(s.shadow_soft, 0.0, 10.0), shadow_dark: std.f32.clamp(s.shadow_dark, 0.0, 1.0)
+        shadow_live: s.shadow_live, shadow_far: std.f32.clamp(s.shadow_far, 5.0, 600.0), shadow_color: s.shadow_color
+        corners: s.corners, rays: s.rays, film: std.f32.clamp(s.film, 0.0, 1.0), tint: s.tint
+        clouds: std.f32.clamp(s.clouds, 0.0, 1.0), stars: s.stars, sky_picture: s.sky_picture.clone(), sky_turn: s.sky_turn, sky_power: s.sky_power
+        screen: s.screen.clone(), screen_knobs: s.screen_knobs.clone()
+    }
+}
+
+/// The mood of a scene that is being edited.
+pub fn Scene.still_mood(s: Scene) -> Mood {
+    let m = s.mood()
+    for i in 0..s.entities.len() {
+        if !(s.entities[i].shape is .Sun | .Lamp | .Spot) || s.is_template(i) || !s.shown(i) { continue }
+        let o = s.entities[i].orientation()
+        let axes = turned_for_plane(s.entities[i], [o.axis(0), o.axis(1), o.axis(2)], s.flat())
+        if light_of(s.entities[i], s.entities[i].position, axes) is .Some(l) { m.lights.push(l) }
+    }
+    m
+}
+
+/// A 2D spotlight shines along its x axis, not into the picture.
+pub fn turned_for_plane(e: Entity, axes: [Vec3; 3], flat: bool) -> [Vec3; 3] {
+    if flat && e.shape is .Spot { return [axes[2], axes[1], axes[0].scale(-1.0)] }
+    axes
+}
+
+// --- Texts that stand in a scene ----------------------------------------------
+
+/// Draws a text at a point of the world; `height` is the height of its letters there.
+pub fn world_text(mut u: Ui, camera: Camera, text: str, at: Vec3, height: f32, color: Vec3) {
+    let area: [f32; 4] = if u.part[2] > 0.0 { u.part } else { [0.0, 0.0, u.width, u.height] }
+    let w = area[2].to_i32()
+    let h = area[3].to_i32()
+    let m = camera.view_projection(w, h)
+    let depth = m.point_w(at)
+    if depth < 0.05 { return }
+    let c = m.point(at)
+    let x = (c.x / depth + 1.0) * 0.5 * area[2] + area[0]
+    let y = (1.0 - c.y / depth) * 0.5 * area[3] + area[1]
+    let seen = if camera.flat > 0.0 { camera.flat } else { 2.0 * depth * std.f32.tan(radians(camera.fov) * 0.5) }
+    let k = height * area[3] / seen / LETTER
+    if k < 0.15 || k > 60.0 { return }
+    if u.part[2] > 0.0 && (x < area[0] || x > area[0] + area[2] || y < area[1] || y > area[1] + area[3]) { return }
+    let font = u.voice.clone()
+    let size = k * LETTER
+    let wide = u.words_width(font, text, size)
+    u.words(font, x - wide * 0.5, y - LETTER * k * 0.5, text, size, Rgba { r: std.f32.min(color.x, 1.0), g: std.f32.min(color.y, 1.0), b: std.f32.min(color.z, 1.0) })
+}

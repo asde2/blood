@@ -1,0 +1,18 @@
+{
+  "color": {
+    "x": 1,
+    "y": 1,
+    "z": 1
+  },
+  "texture": "brick.png",
+  "tile": 0.5,
+  "shine": 0.12,
+  "metal": 0.0,
+  "bump": 1.6,
+  "light": 0.0,
+  "alpha": 1.0,
+  "flow_x": 0.0,
+  "flow_y": 0.0,
+  "shader": "",
+  "knobs": []
+}

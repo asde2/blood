@@ -1,0 +1,1781 @@
+/// Languages that are turned into JavaScript do the same work as the others.
+namespace engine
+
+test "Kotlin" {
+    let text = """
+import kotlin.math.*
+
+enum class State { IDLE, RUN }
+
+data class Item(val name: String, var count: Int = 1)
+
+open class Unit(val name: String, hp: Int) {
+    var hp = hp * 2
+    val half: Int get() = hp / 2
+    init { made += 1 }
+    open fun hit(n: Int): Unit {
+        hp -= n
+        if (hp <= 0) die()
+        return this
+    }
+    open fun die() = println("$$name всё")
+    companion object {
+        var made = 0
+        fun make(n: String) = Unit(n, 5)
+    }
+}
+
+class Boss(name: String) : Unit(name, 50) {
+    override fun die() { super.die(); println("босс $${Unit.made}") }
+}
+
+class Player : Script() {
+    var speed = 5f
+    private var count = 0
+    private val list = mutableListOf(4, 6)
+    lateinit var door: GameObject
+    var state = State.IDLE
+
+    fun start() {
+        list.add(10)
+        for (x in list) count += x
+        for (i in 0 until 3) { if (i == 1) continue; print("i=$$i") }
+        for (i in 6 downTo 0 step 3) println(i)
+        for ((i, x) in list.withIndex()) if (i > 1) println("$$i: $$x")
+        val word = when (count) {
+            1, 2 -> "мало"
+            in 10..20 -> "сумма $${count + 1}"
+            else -> "много"
+        }
+        println(word)
+        val big = if (count > 10) "да" else "нет"
+        println(big + " " + list.map { it * 2 }.filter { x -> x > 8 }.joinToString(", "))
+        val unit = Unit("Кот", 5).hit(3)
+        println("$${unit.hp} $${unit.half}")
+        val boss = Boss("Дракон")
+        boss.hit(500)
+        println(Unit.make("я").name + Unit.made)
+        val bag = mutableMapOf("a" to 1, "b" to 2)
+        bag["c"] = 3
+        for ((k, v) in bag) println("$$k=$$v")
+        println(bag["нет"] ?: "пусто")
+        val item = Item("меч", count = 3)
+        println(item.name.uppercase() + item.count)
+        when {
+            count < 0 -> println("нет")
+            state == State.IDLE -> { state = State.RUN; println("стоит") }
+        }
+        val none: String? = null
+        println(none?.length ?: 7)
+        val x = find(3) ?: return
+        println(max(x, 2) + sqrt(16f))
+        repeat(2) { println("раз $$it") }
+        try { throw IllegalStateException("беда") } catch (e: Exception) { println(e.message) } finally { println("конец") }
+        val sum = list.fold(0) { a, b -> a + b }
+        println("%.2f и %d".format(1.5, sum))
+        list.forEach { if (it == 6) println("шесть") }
+        println(7.0.toInt() is Int && 3 !in list && 2.5 in 1.0..3.0)
+        val y = find(9) ?: return
+        println("сюда нельзя $$y")
+    }
+
+    private fun find(n: Int): Int? = if (n < 5) n else null
+
+    fun update(dt: Float) {
+        if (count == 20 && dt > 0) { count = 0; println("кадр") }
+    }
+}
+"""
+    assert told("t.kt", text) == "i=0|i=2|6|3|0|2: 10|сумма 21|да 12, 20|7 3.5|Дракон всё|босс 2|я3|a=1|b=2|c=3|пусто|МЕЧ3|стоит|7|7|раз 0|раз 1|беда|конец|1.50 и 20|шесть|true|кадр"
+    for f in parse_script("t.kt", text).fields { assert f.shown == (f.name == "speed" || f.name == "door") }
+}
+
+test "Swift" {
+    let text = """
+import Foundation
+
+enum State { case idle, run }
+
+struct Item {
+    var name: String
+    var count = 1
+}
+
+class Unit {
+    let name: String
+    var hp = 10 { didSet { print(1) } }
+    static var made = 0
+}
+"""
+    assert told("t.swift", text) == "строка 12: didSet и willSet пока не поддерживаются: меняй значение через функцию"
+    let good = """
+import Foundation
+
+enum State { case idle, run }
+
+struct Item {
+    var name: String
+    var count = 1
+    mutating func add(_ n: Int) { count += n }
+}
+
+class Unit {
+    let name: String
+    var hp = 10
+    static var made = 0
+    var half: Int { hp / 2 }
+    init(name: String, hp: Int = 5) {
+        self.name = name
+        self.hp += hp
+        Unit.made += 1
+    }
+    func hit(by n: Int) -> Unit {
+        hp -= n
+        if hp <= 0 { die() }
+        return self
+    }
+    func die() { print("\\(name) всё") }
+}
+
+class Boss: Unit {
+    init(_ name: String) { super.init(name: name, hp: 100) }
+    override func die() { super.die(); print("босс", Unit.made) }
+}
+
+class Player: Script {
+    var speed: Float = 5
+    private var count = 0
+    private var list = [4, 6]
+    var door: GameObject?
+    var state = State.idle
+
+    func start() {
+        list.append(10)
+        for x in list { count += x }
+        for i in 0..<3 where i != 1 { print("i=\\(i)") }
+        for (i, x) in list.enumerated() { if i > 1 { print("\\(i): \\(x)") } }
+        for i in stride(from: 6, to: 0, by: -3) { print(i) }
+        switch count {
+        case 1, 2: print("мало")
+        case 10...20:
+            print("сумма", count)
+        default:
+            print("много")
+        }
+        let big = count > 10 ? "да" : "нет"
+        print(big, list.map { $$0 * 2 }.filter { x in x > 8 })
+        let unit = Unit(name: "Кот").hit(by: 3)
+        print(unit.hp, unit.half)
+        _ = Boss("Дракон").hit(by: 500)
+        var bag = ["a": 1, "b": 2]
+        bag["c"] = 3
+        for (k, v) in bag { print("\\(k)=\\(v)") }
+        print(bag["нет"] ?? 0, bag.count)
+        var item = Item(name: "меч", count: 3)
+        item.add(2)
+        print(item.name.uppercased(), item.count)
+        if let x = find(3), x > 2 { print("есть \\(x)") } else { print("нет") }
+        if let x = find(30) { print(x) } else if state == .idle { state = .run; print("стоит") }
+        print(sorted(list), list.sorted { $$0 > $$1 }, list.reduce(0, +), list.contains(6))
+        do { try fail() } catch { print(error.message) }
+        print(String(format: "%.2f", 1.5), Int(7.9), Double("2.5")!)
+        while let x = list.popLast() { count = x }
+        print(list.isEmpty, count)
+        guard let y = find(9) else { print("выход"); return }
+        print(y)
+    }
+
+    func sorted(_ a: [Int]) -> String { a.map { String($$0) }.joined(separator: "-") }
+
+    func fail() throws { throw NSError("беда") }
+
+    func find(_ n: Int) -> Int? {
+        if n < 5 { return n }
+        return nil
+    }
+
+    func update(_ dt: Float) { if count == 4 && dt > 0 { count = 0; print("кадр") } }
+}
+"""
+    assert told("t.swift", good) == "i=0|i=2|2: 10|6|3|сумма 20|да [12, 20]|12 6|Дракон всё|босс 2|a=1|b=2|c=3|0 3|МЕЧ 5|есть 3|стоит|4-6-10 [10, 6, 4] 20 true|беда|1.50 7 2.5|true 4|выход|кадр"
+}
+
+test "Go" {
+    let text = """
+package main
+
+import (
+	"fmt"
+	"math"
+)
+
+const (
+	Idle = iota
+	Run
+)
+
+type Unit struct {
+	name string
+	hp   int
+	tags []string
+}
+
+func (u *Unit) Hit(n int) *Unit {
+	u.hp -= n
+	if u.hp <= 0 {
+		u.Die()
+	}
+	return u
+}
+
+func (u *Unit) Die() { fmt.Println(u.name, "всё") }
+
+type Boss struct {
+	Unit
+	level, power int
+}
+
+var Speed = 5.0
+var count int
+var list = []int{4, 6}
+var state = Idle
+var units []*Unit
+
+func divide(a, b float64) (float64, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("на ноль: %v", a)
+	}
+	return a / b, nil
+}
+
+func Start() {
+	list = append(list, 10)
+	for _, x := range list {
+		count += x
+	}
+	for i := 0; i < 3; i++ {
+		if i == 1 {
+			continue
+		}
+		fmt.Printf("i=%d\\n", i)
+	}
+	for i := range list {
+		if i > 1 {
+			fmt.Println(i, list[i])
+		}
+	}
+	switch {
+	case count > 100:
+		fmt.Println("много")
+	case count == 20, count == 21:
+		fmt.Println("сумма", count)
+	default:
+		fmt.Println("нет")
+	}
+	switch state {
+	case Idle:
+		state = Run
+		fmt.Println("стоит", state)
+	case Run:
+		fmt.Println("бежит")
+	}
+	u := &Unit{name: "Кот", hp: 10}
+	fmt.Println(u.Hit(3).hp, len(u.tags))
+	b := Boss{level: 2}
+	b.name = "Дракон"
+	b.Hit(1)
+	fmt.Println(b.level, b.power)
+	units = append(units, u, &Unit{"я", 1, nil})
+	fmt.Println(len(units), units[1].name)
+	bag := map[string]int{"a": 1, "b": 2}
+	bag["c"] = 3
+	delete(bag, "a")
+	for k, v := range bag {
+		fmt.Println(k + "=" + fmt.Sprint(v))
+	}
+	if v, ok := bag["нет"]; !ok {
+		fmt.Println("пусто", v)
+	}
+	if _, err := divide(1, 0); err != nil {
+		fmt.Println(err.Error())
+	}
+	half, _ := divide(5, 2)
+	fmt.Println(half, math.Sqrt(16), math.Max(2, 3), int(7.9))
+	twice := func(x int) int { return x * 2 }
+	fmt.Println(twice(4), list[1:], list[:2])
+	a, c := 1, 2
+	a, c = c, a
+	fmt.Println(a, c, fmt.Sprintf("%.2f", 1.5))
+	grid := make([]int, 3)
+	grid[1] = 5
+	fmt.Println(grid)
+	n := 0
+	for n < 5 {
+		n++
+	}
+	for {
+		n++
+		if n > 7 {
+			break
+		}
+	}
+	fmt.Println(n)
+}
+
+func Update(dt float64) {
+	if count == 20 && dt > 0 {
+		count = 0
+		fmt.Println("кадр")
+	}
+}
+"""
+    assert told("t.go", text) == "i=0|i=2|2 10|сумма 20|стоит 1|7 0|Дракон всё|2 0|2 я|b=2|c=3|пусто 0|на ноль: 1|2.5 4 3 7|8 [6, 10] [4, 6]|2 1 1.50|[0, 5, 0]|8|кадр"
+    let s = parse_script("t.go", text)
+    for f in s.fields { assert f.shown == (f.name == "Speed") }
+}
+
+test "Dart" {
+    let text = """
+import 'dart:math';
+
+enum State { idle, run }
+
+class Unit {
+  final String name;
+  int hp;
+  static int made = 0;
+  final List<String> tags = [];
+
+  Unit(this.name, {this.hp = 10}) {
+    made++;
+  }
+  Unit.weak(String name) : this(name, hp: 1);
+
+  int get half => hp ~/ 2;
+
+  Unit hit(int n) {
+    hp -= n;
+    if (hp <= 0) die();
+    return this;
+  }
+
+  void die() => print('$$name всё');
+}
+
+class Boss extends Unit {
+  Boss(String name) : super(name, hp: 100);
+
+  @override
+  void die() {
+    super.die();
+    print('босс $${Unit.made}');
+  }
+}
+
+class Player extends Script {
+  double speed = 5;
+  int _count = 0;
+  List<int> _list = [4, 6];
+  GameObject? door;
+  State _state = State.idle;
+  final Random _random = Random();
+
+  void start() {
+    _list.add(10);
+    for (final x in _list) {
+      _count += x;
+    }
+    for (int i = 0; i < 3; i++) {
+      if (i == 1) continue;
+      print('i=$$i');
+    }
+    switch (_count) {
+      case 1:
+      case 20:
+        print('сумма $$_count');
+        break;
+      default:
+        print('нет');
+    }
+    final big = _count > 10 ? 'да' : 'нет';
+    print(big + ' ' + _list.map((x) => x * 2).where((x) => x > 8).toList().join(', '));
+    final unit = Unit('Кот', hp: 8)..hit(3)..tags.add('друг');
+    print('$${unit.hp} $${unit.half} $${unit.tags.length} $${Unit.weak("я").hp}');
+    Boss('Дракон').hit(500);
+    Map<String, int> bag = {'a': 1, 'b': 2};
+    bag['c'] = 3;
+    bag.forEach((k, v) {
+      print('$$k=$$v');
+    });
+    for (var e in bag.entries) print(e.key + e.value.toString());
+    print(bag['нет'] ?? 'пусто');
+    if (_state == State.idle && bag is Map && !(_list is String)) {
+      _state = State.run;
+      print('стоит');
+    }
+    String? none;
+    print(none?.length ?? 7);
+    print(add(2, 3) + add(1));
+    try {
+      throw Exception('беда');
+    } on Exception catch (e) {
+      print(e.message);
+    } finally {
+      print('конец');
+    }
+    _list.sort((a, b) => b - a);
+    print(_list);
+    print('$${max(2, 7)} $${sqrt(16)} $${3.14159.toStringAsFixed(2)} $${_list.first} $${_list.isEmpty}');
+    print(_random.nextInt(1) + List.generate(3, (i) => i * i).last);
+    var total = _list.fold(0, (a, b) => a + b);
+    print(total);
+    print([for (var i = 0; i < 4; i++) if (i != 2) i * 2]);
+    int twice(int x) {
+      return x * 2;
+    }
+    print(twice(4));
+  }
+
+  int add(int a, [int b = 10]) => a + b;
+
+  void update(double dt) {
+    if (_count == 20 && dt > 0) {
+      _count = 0;
+      print('кадр');
+    }
+  }
+}
+"""
+    assert told("t.dart", text) == "i=0|i=2|сумма 20|да 12, 20|5 2 1 1|Дракон всё|босс 3|a=1|b=2|c=3|a1|b2|c3|пусто|стоит|7|16|беда|конец|[10, 6, 4]|7 4 3.14 10 false|4|20|[0, 2, 6]|8|кадр"
+    for f in parse_script("t.dart", text).fields { assert f.shown == (f.name == "speed" || f.name == "door") }
+}
+
+test "Haxe" {
+    let text = """
+package;
+
+import haxe.ds.StringMap;
+using Lambda;
+
+enum State { Idle; Run; }
+
+class Unit {
+    public var name:String;
+    public var hp:Int = 10;
+    public static var made:Int = 0;
+
+    public function new(name:String, ?hp:Int = 5) {
+        this.name = name;
+        this.hp += hp;
+        made++;
+    }
+
+    public function hit(n:Int):Unit {
+        hp -= n;
+        if (hp <= 0) die();
+        return this;
+    }
+
+    public function die():Void trace('$$name всё');
+
+    public static inline function make(n:String) return new Unit(n);
+}
+
+class Boss extends Unit {
+    public function new(name:String) {
+        super(name, 100);
+    }
+    override public function die() {
+        super.die();
+        trace("босс " + Unit.made);
+    }
+}
+
+class Player extends Script {
+    public var speed:Float = 5;
+    var count = 0;
+    var list:Array<Int> = [4, 6];
+    var state:State = Idle;
+    @:export var door:GameObject;
+
+    function start() {
+        list.push(10);
+        for (x in list) count += x;
+        for (i in 0...3) {
+            if (i == 1) continue;
+            trace('i=$$i');
+        }
+        var word = switch (count) {
+            case 1, 2: "мало";
+            case x if (count > 15): 'сумма $${count + 1}';
+            default: "много";
+        }
+        trace(word);
+        var big = if (count > 10) "да" else "нет";
+        trace(big + " " + list.map(x -> x * 2).filter(function(x) return x > 8).join(", "));
+        trace(new Unit("Кот").hit(3).hp);
+        new Boss("Дракон").hit(500);
+        trace(Unit.make("я").name);
+        var bag = ["a" => 1, "b" => 2];
+        bag.set("c", 3);
+        for (k => v in bag) trace('$$k=$$v');
+        trace(bag.exists("нет"), bag.get("a"));
+        switch (state) {
+            case Idle: state = Run; trace("стоит");
+            case Run: trace("бежит");
+        }
+        var hero = { hp: 3, name: "Кот" };
+        hero.hp += 1;
+        trace(hero.hp);
+        try { throw "беда"; } catch (e:Dynamic) { trace(e); }
+        trace([for (i in 0...4) if (i != 2) i * 2]);
+        trace(Std.int(7.9) + Std.parseInt("5"), Std.string(1.5), Math.max(2, 7), Math.floor(2.7));
+        list.sort((a, b) -> b - a);
+        trace(list, list.length, list.indexOf(6));
+        var i = 0;
+        while (i < 5) i++;
+        do { i--; } while (i > 2);
+        trace(i);
+        trace(list.fold((x, sum) -> x + sum, 0));
+    }
+
+    function update(dt:Float) {
+        if (count == 20 && dt > 0) { count = 0; trace("кадр"); }
+    }
+}
+"""
+    assert told("t.hx", text) == "i=0|i=2|сумма 21|да 12, 20|12|Дракон всё|босс 2|я|a=1|b=2|c=3|false 1|стоит|4|беда|[0, 2, 6]|12 1.5 7 2|[10, 6, 4] 3 1|2|20|кадр"
+    for f in parse_script("t.hx", text).fields { assert f.shown == (f.name == "speed" || f.name == "door") }
+}
+
+test "PHP" {
+    let text = """
+<?php
+declare(strict_types=1);
+
+enum State { case Idle; case Run; }
+
+class Unit {
+    const MOST = 100;
+    public static int $$made = 0;
+    public $$hp = 10;
+
+    public function __construct(public string $$name, int $$hp = 5) {
+        $$this->hp += $$hp;
+        self::$$made++;
+    }
+
+    public function hit(int $$n): self {
+        $$this->hp -= $$n;
+        if ($$this->hp <= 0) $$this->die();
+        return $$this;
+    }
+
+    public function die() { echo "{$$this->name} всё\\n"; }
+
+    public static function make($$n) { return new static($$n); }
+}
+
+class Boss extends Unit {
+    public function __construct($$name) { parent::__construct($$name, self::MOST); }
+    public function die() { parent::die(); echo 'босс ' . Unit::$$made; }
+}
+
+class Player extends Script {
+    public float $$speed = 5;
+    private $$count = 0;
+    private array $$list = [4, 6];
+    private $$state = State::Idle;
+
+    function start() {
+        $$this->list[] = 10;
+        foreach ($$this->list as $$x) { $$this->count += $$x; }
+        for ($$i = 0; $$i < 3; $$i++) {
+            if ($$i == 1) continue;
+            echo "i=$$i";
+        }
+        $$word = match (true) {
+            $$this->count < 3 => 'мало',
+            $$this->count == 20, $$this->count == 21 => 'сумма ' . $$this->count,
+            default => 'много',
+        };
+        echo $$word;
+        $$big = $$this->count > 10 ? 'да' : 'нет';
+        echo $$big, ' ', implode(', ', array_filter(array_map(fn($$x) => $$x * 2, $$this->list), fn($$x) => $$x > 8));
+        $$unit = (new Unit('Кот'))->hit(3);
+        echo "$$unit->name {$$unit->hp}";
+        (new Boss('Дракон'))->hit(500);
+        echo Unit::make('я')->name . Unit::MOST;
+        $$bag = ['a' => 1, 'b' => 2];
+        $$bag['c'] = 3;
+        foreach ($$bag as $$k => $$v) echo "$$k=$$v $$bag[a]";
+        echo $$bag['нет'] ?? 'пусто', isset($$bag['a']) ? 1 : 0, count($$bag);
+        unset($$bag['a']);
+        echo json_encode($$bag);
+        if ($$this->state === State::Idle and !empty($$word)) { $$this->state = State::Run; echo 'стоит'; }
+        elseif ($$word) { echo 'нет'; }
+        try { throw new InvalidArgumentException('беда'); } catch (Exception $$e) { echo $$e->getMessage(); }
+        $$twice = function ($$x) use ($$unit) { $$y = $$x * 2; return $$y + $$unit->hp; };
+        echo $$twice(4);
+        [$$a, $$b] = [1, 2];
+        [$$a, $$b] = [$$b, $$a];
+        echo $$a . $$b . strtoupper('кот') . strlen('кот') . (int)'7px' . 1.5;
+        $$text = 'а';
+        $$text .= 'б';
+        echo str_repeat($$text, 2), max(3, 9), round(2.567, 1), intdiv(7, 2), 7 % 3;
+        usort($$this->list, fn($$p, $$q) => $$q <=> $$p);
+        printf("%05.1f %s\\n", 3.14159, $$this->list[0]);
+        echo add(1), add(1, b: 2);
+        while (true) { $$a++; if ($$a > 5) break; }
+        echo $$a;
+    }
+
+    function update($$dt) {
+        if ($$this->count == 20 && $$dt > 0) { $$this->count = 0; echo 'кадр'; }
+    }
+}
+
+function add($$a, $$b = 10) { return $$a + $$b; }
+"""
+    assert told("t.php", text) == "i=0|i=2|сумма 20|да 12, 20|Кот 12|Дракон всё|босс 2|я100|a=1 1|b=2 1|c=3 1|пусто13|{\"b\":2,\"c\":3}|стоит|беда|20|21КОТ371.5|абаб92.631|003.1 10|113|6|кадр"
+    for f in parse_script("t.php", text).fields { assert f.shown == (f.name == "speed") }
+}
+
+test "Ruby" {
+    let text = """
+require 'set'
+
+$$speed = 5
+$$list = [4, 6]
+LIMIT = 100
+
+Item = Struct.new(:name, :count)
+
+class Unit
+  attr_accessor :hp, :tags
+  attr_reader :name
+  @@made = 0
+
+  def initialize(name, hp = 5)
+    @name = name
+    @hp = 10 + hp
+    @tags = []
+    @@made += 1
+  end
+
+  def self.made = @@made
+
+  def self.make(name)
+    Unit.new(name)
+  end
+
+  def half
+    @hp / 2
+  end
+
+  def dead?
+    hp <= 0
+  end
+
+  def hit(n)
+    self.hp -= n
+    die if dead?
+    self
+  end
+
+  def die
+    puts "#{@name} всё"
+  end
+end
+
+class Boss < Unit
+  def initialize(name)
+    super(name, LIMIT)
+  end
+
+  def die
+    super()
+    puts "босс #{Unit.made}"
+  end
+end
+
+def start
+  @count = 0
+  $$list << 10
+  $$list.each { |x| @count += x }
+  3.times do |i|
+    next if i == 1
+    puts "i=#{i}"
+  end
+  $$list.each_with_index do |x, i|
+    puts "#{i}: #{x}" if i > 1
+  end
+  word = case @count
+         when 1, 2 then "мало"
+         when 10..20 then "сумма #{@count + 1}"
+         else "много"
+         end
+  puts word
+  big = if @count > 10 then "да" else "нет" end
+  puts big + " " + $$list.map { |x| x * 2 }.select { |x| x > 8 }.join(", ")
+  unit = Unit.new("Кот").hit(3)
+  unit.tags << "друг" << "брат"
+  puts unit.hp, unit.half, unit.tags.size
+  Boss.new("Дракон").hit(500)
+  puts Unit.make("я").name
+  bag = { a: 1, "b" => 2 }
+  bag[:c] = 3
+  bag.each do |k, v|
+    puts "#{k}=#{v}"
+  end
+  puts bag[:none] || "пусто", bag.key?(:a), bag.length
+  counts = Hash.new(0)
+  %w[да нет да].each { |w| counts[w] += 1 }
+  puts counts["да"]
+  item = Item.new("меч", 3)
+  puts "#{item.name.upcase} #{item.count}"
+  unless item.count > 5
+    puts "мало"
+  end
+  begin
+    raise ArgumentError, "беда"
+  rescue => e
+    puts e.message
+  ensure
+    puts "конец"
+  end
+  a, b = 1, 2
+  a, b = b, a
+  puts "#{a}#{b} %.2f %s" % [1.5, "м"]
+  twice = ->(x) { x * 2 }
+  puts twice.call(4), twice.(5)
+  puts $$list.sort { |x, y| y <=> x }.first, $$list.max, $$list.sum, $$list.include?(6)
+  puts "-", $$list[0..1].inspect, $$list[-1], $$list.reduce(0) { |s, x| s + x }, $$list.map(&:to_s).join
+  repeat_it(2) { |i| puts "раз #{i}" }
+  n = 0
+  n += 1 while n < 5
+  until n == 7
+    n += 1
+  end
+  loop do
+    n += 1
+    break if n > 9
+  end
+  puts n, nil.nil?, "привет"[0], 7.clamp(1, 5)
+  show
+  1.upto(2) { |i| print i, "\n" }
+  puts add 2, 3
+end
+
+def repeat_it(times)
+  i = 0
+  while i < times
+    yield i
+    i += 1
+  end
+end
+
+def add(a, b = 10) = a + b
+
+def show
+  puts "показ"
+end
+
+def update(dt)
+  if @count == 20 && dt > 0
+    @count = 0
+    puts "кадр"
+  end
+end
+"""
+    assert told("t.rb", text) == "i=0|i=2|2: 10|сумма 21|да 12, 20|12|6|2|Дракон всё|босс 2|я|a=1|b=2|c=3|пусто|true|3|2|МЕЧ 3|мало|беда|конец|21 1.50 м|8|10|10|10|10|20|20|true|-|[4, 6]|4610|раз 0|раз 1|10|true|п|5|5|показ|1|2|кадр"
+    for f in parse_script("t.rb", text).fields { assert f.shown == (f.name == "speed" || f.name == "list") }
+    assert told("t.rb", "def start\n  if true\n    puts 1\nend\n") == "строка 1: def не закрыт: нужно end"
+}
+
+test "Pascal" {
+    let text = """
+program Demo;
+uses SysUtils, Math;
+
+type
+  TState = (Idle, Run);
+  TItem = record
+    Name: string;
+    Count: Integer;
+  end;
+  TUnit = class(TObject)
+  private
+    FHp: Integer;
+  public
+    Name: string;
+    Tags: TStringList;
+    class var Made: Integer;
+    constructor Create(AName: string; AHp: Integer = 5);
+    function Hit(N: Integer): TUnit;
+    function Half: Integer;
+    procedure Die; virtual;
+    property Hp: Integer read FHp write FHp;
+  end;
+  TBoss = class(TUnit)
+    constructor Create(AName: string);
+    procedure Die; override;
+  end;
+
+const
+  Limit = 100;
+
+public
+var
+  Speed: Single = 5;
+private
+var
+  Count: Integer;
+  List: array of Integer;
+  Grid: array[0..2] of Integer;
+  State: TState;
+
+constructor TUnit.Create(AName: string; AHp: Integer = 5);
+begin
+  Name := AName;
+  FHp := 10 + AHp;
+  Tags := TStringList.Create;
+  Inc(Made);
+end;
+
+function TUnit.Half: Integer;
+begin
+  Result := FHp div 2;
+end;
+
+function TUnit.Hit(N: Integer): TUnit;
+begin
+  FHp := FHp - N;
+  if FHp <= 0 then Die;
+  Hit := Self;
+end;
+
+procedure TUnit.Die;
+begin
+  WriteLn(Name, ' всё');
+end;
+
+constructor TBoss.Create(AName: string);
+begin
+  inherited Create(AName, Limit);
+end;
+
+procedure TBoss.Die;
+begin
+  inherited;
+  WriteLn('босс ', TUnit.Made);
+end;
+
+function Add(a, b: Integer): Integer;
+begin
+  Add := a + b;
+end;
+
+function Fact(n: Integer): Integer;
+begin
+  if n <= 1 then
+    Exit(1);
+  Result := n * Fact(n - 1);
+end;
+
+procedure Show;
+begin
+  WriteLn('показ');
+end;
+
+procedure Start;
+var
+  i, x: Integer;
+  word: string;
+  hero, boss: TUnit;
+  item: TItem;
+begin
+  List := [4, 6];
+  SetLength(List, 3);
+  List[2] := 10;
+  for x in List do Count := Count + x;
+  for i := 0 to 2 do
+  begin
+    if i = 1 then continue;
+    WriteLn('i=', i);
+  end;
+  for i := 3 downto 2 do WriteLn('d', i);
+  case Count of
+    1, 2: word := 'мало';
+    10..20: begin word := 'сумма ' + IntToStr(Count + 1); end;
+  else
+    word := 'много';
+  end;
+  WriteLn(word);
+  hero := TUnit.Create('Кот');
+  hero.Hit(3);
+  hero.Tags.Add('друг');
+  WriteLn(hero.Hp, ' ', hero.Half, ' ', hero.Tags.Count);
+  boss := TBoss.Create('Дракон');
+  boss.Hit(500);
+  item.Name := 'меч';
+  item.Count := 3;
+  WriteLn(UpperCase(item.Name), item.Count);
+  if (State = Idle) and not (Count > 100) then
+  begin
+    State := TState.Run;
+    WriteLn('стоит');
+  end
+  else
+    WriteLn('бежит');
+  try
+    raise Exception.Create('беда');
+  except
+    on E: Exception do WriteLn(E.Message);
+  end;
+  i := 0;
+  repeat
+    Inc(i, 2);
+  until i >= 5;
+  while i < 10 do i := i + 1;
+  WriteLn(i, ' ', 7 div 2, ' ', 7 mod 3, ' ', Add(2, 3), ' ', Fact(5));
+  WriteLn(3.14159:0:2, ' ', Format('%d из %s', [3, 'пяти']), ' ', Copy('привет', 2, 3), ' ', Pos('в', 'привет'));
+  if x in [1, 5..12] then WriteLn('внутри');
+  Show;
+  Grid[1] := 5;
+  WriteLn(Length(Grid), High(List), Sqr(3), Max(2, 7), 'привет'[1]);
+  transform.position := Vector3(1, 2, 3);
+  WriteLn(transform.position.x);
+end;
+
+procedure Update(dt: Single);
+begin
+  if (Count = 20) and (dt > 0) then
+  begin
+    Count := 0;
+    WriteLn('кадр');
+  end;
+end;
+
+end.
+"""
+    assert told("t.pas", text) == "i=0|i=2|d3|d2|сумма 21|12 6 1|Дракон всё|босс 2|МЕЧ3|стоит|беда|10 3 1 5 120|3.14 3 из пяти рив 4|показ|3297п|1|кадр"
+    for f in parse_script("t.pas", text).fields { assert f.shown == (f.name == "Speed") }
+    assert told("t.pas", "procedure Start;\nbegin\n  if true then begin\n    WriteLn(1);\nend;\n") == "строка 2: begin не закрыт: нужно end"
+}
+
+test "Visual Basic" {
+    let text = """
+Imports System
+
+Public Enum State
+    Idle
+    Run
+End Enum
+
+Public Class Unit
+    Public Name As String
+    Public Hp As Integer = 10
+    Public Shared Made As Integer = 0
+    Private tags As New List(Of String)
+
+    Public Sub New(name As String, Optional hp As Integer = 5)
+        Me.Name = name
+        Me.Hp += hp
+        Made += 1
+    End Sub
+
+    Public ReadOnly Property Half As Integer
+        Get
+            Return Hp \\ 2
+        End Get
+    End Property
+
+    Public Function Hit(n As Integer) As Unit
+        Hp -= n
+        If Hp <= 0 Then Die()
+        Return Me
+    End Function
+
+    Public Overridable Sub Die()
+        Console.WriteLine(Name & " всё")
+    End Sub
+
+    Public Shared Function Make(n As String) As Unit
+        Return New Unit(n)
+    End Function
+End Class
+
+Public Class Boss
+    Inherits Unit
+    Public Sub New(name As String)
+        MyBase.New(name, 100)
+    End Sub
+    Public Overrides Sub Die()
+        MyBase.Die()
+        Console.WriteLine("босс " & Made)
+    End Sub
+End Class
+
+Public Class Player
+    Inherits Script
+
+    Public Speed As Single = 5
+    Private count As Integer = 0
+    Private list As New List(Of Integer) From {4, 6}
+    Private grid(2) As Integer
+    Private state As State = State.Idle
+
+    Sub Start()
+        list.Add(10)
+        For Each x As Integer In list
+            count += x
+        Next
+        For i = 0 To 2
+            If i = 1 Then Continue For
+            Console.WriteLine($$"i={i}")
+        Next
+        For i As Integer = 6 To 0 Step -3
+            Console.WriteLine("s" & i)
+        Next i
+        Dim word As String
+        Select Case count
+            Case 1, 2
+                word = "мало"
+            Case 10 To 20
+                word = "сумма " & (count + 1)
+            Case Is > 100
+                word = "ого"
+            Case Else
+                word = "много"
+        End Select
+        Console.WriteLine(word)
+        Dim big = If(count > 10, "да", "нет")
+        Console.WriteLine(big & " " & String.Join(", ", list.Select(Function(x) x * 2).Where(Function(x) x > 8)))
+        Dim unit As New Unit("Кот")
+        unit.Hit(3)
+        Console.WriteLine(unit.hp & " " & unit.Half)
+        Dim boss = New Boss("Дракон")
+        boss.Hit(500)
+        Console.WriteLine(Unit.Make("я").Name)
+        Dim bag As New Dictionary(Of String, Integer) From {{"a", 1}, {"b", 2}}
+        bag("c") = 3
+        For Each pair In bag
+            Console.WriteLine(pair.Key & "=" & pair.Value)
+        Next
+        If bag.ContainsKey("a") AndAlso Not bag.ContainsKey("нет") Then
+            Console.WriteLine("есть")
+        ElseIf count = 5 Then
+            Console.WriteLine("пять")
+        Else
+            Console.WriteLine("нет")
+        End If
+        If state = State.Idle Then
+            state = State.Run
+            Console.WriteLine("стоит")
+        End If
+        Try
+            Throw New Exception("беда")
+        Catch ex As Exception
+            Console.WriteLine(ex.Message)
+        Finally
+            Console.WriteLine("конец")
+        End Try
+        grid(1) = 5
+        grid(1) += 2
+        Console.WriteLine(grid(1) & " " & grid.Length & " " & list(0) & " " & list.Count)
+        Dim n = 0
+        While n < 3
+            n += 1
+        End While
+        Do While n < 5
+            n += 1
+        Loop
+        Do
+            n += 1
+            If n > 8 Then Exit Do
+        Loop
+        Do
+            n += 1
+        Loop Until n >= 12
+        Console.WriteLine(n & " " & 7 \\ 2 & " " & 7 Mod 3 & " " & 2 ^ 3)
+        Console.WriteLine($$"{3.14159:F2} {UCase("кот")} {Mid("привет", 2, 3)} {Math.Sqrt(16)}")
+        list.Sort(Function(a, b) b - a)
+        Console.WriteLine(list(0))
+        Show
+        Greet "мир", 2
+        Dim hero As New Unit("Пёс") With {.Hp = 77}
+        With hero
+            .Hp += 1
+            Console.WriteLine(.Hp)
+        End With
+        If hero IsNot Nothing And TypeOf hero Is Unit Then Console.WriteLine("вид") Else Console.WriteLine("не вид")
+        list.ForEach(Sub(x) Console.WriteLine("е" & x))
+        Console.WriteLine(Add(2, b:=5) & Twice(4))
+        Events.On("да", AddressOf Heard)
+        Events.Emit("да", 3)
+    End Sub
+
+    Sub Heard(x As Integer)
+        Console.WriteLine("пришло " & x)
+    End Sub
+
+    Function Add(a As Integer, Optional b As Integer = 10) As Integer
+        Return a + b
+    End Function
+
+    Function Twice(x As Integer) As Integer
+        Twice = x * 2
+    End Function
+
+    Sub Show()
+        Console.WriteLine("показ")
+    End Sub
+
+    Sub Greet(who As String, times As Integer)
+        For i = 1 To times : Console.WriteLine(who & i) : Next
+    End Sub
+
+    Sub Update(dt As Single)
+        If count = 20 And dt > 0 Then
+            count = 0
+            Console.WriteLine("кадр")
+        End If
+    End Sub
+End Class
+"""
+    assert told("t.vb", text) == "i=0|i=2|s6|s3|s0|сумма 21|да 12, 20|12 6|Дракон всё|босс 2|я|a=1|b=2|c=3|есть|стоит|беда|конец|7 3 4 3|12 3 1 8|3.14 КОТ рив 4|10|показ|мир1|мир2|78|78|вид|е10|е6|е4|кадр|пришло 3"
+    for f in parse_script("t.vb", text).fields { assert f.shown == (f.name == "Speed") }
+    assert told("t.vb", "Sub Start()\n  If True Then\n    Console.WriteLine(1)\nEnd Sub\n") == "строка 4: здесь закрывается sub, а открыт if"
+}
+
+test "C" {
+    let text = """
+#include <stdio.h>
+#include <stdlib.h>
+#define LIMIT 100
+#define HALF (LIMIT / 2)
+
+typedef enum { IDLE, RUN } State;
+
+typedef struct Item {
+    char name[20];
+    int count;
+} Item;
+
+struct Unit {
+    const char *name;
+    int hp;
+    float speed;
+};
+
+float speed = 5;
+static int count = 0;
+GameObject *door;
+static State state = IDLE;
+static int list[5] = {4, 6, 10};
+static int grid[2][3];
+static struct Unit units[2];
+
+int add(int a, int b) { return a + b; }
+
+void hit(struct Unit *u, int n) {
+    u->hp -= n;
+    if (u->hp <= 0) {
+        printf("%s всё\\n", u->name);
+    }
+}
+
+struct Unit make(const char *name, int hp) {
+    struct Unit u = { name, hp, 1.5f };
+    return u;
+}
+
+void start(void) {
+    int i;
+    for (i = 0; i < sizeof(list) / sizeof(list[0]); i++) count += list[i];
+    for (int k = 0; k < 3; k++) {
+        if (k == 1) continue;
+        printf("i=%d\\n", k);
+    }
+    switch (count) {
+        case 1: printf("мало\\n"); break;
+        case 20: printf("сумма %d из %d %d\\n", count, LIMIT, HALF); break;
+        default: break;
+    }
+    struct Unit cat = make("Кот", 10);
+    hit(&cat, 3);
+    printf("%s %d %.2f\\n", cat.name, cat.hp, cat.speed);
+    struct Unit *boss = malloc(sizeof(struct Unit));
+    boss->name = "Дракон";
+    boss->hp = 50;
+    hit(boss, 500);
+    free(boss);
+    Item sword = { .name = "меч", .count = 3 };
+    Item empty;
+    printf("%s%d %d\\n", sword.name, sword.count, empty.count);
+    units[0].hp = 7;
+    printf("%d %d\\n", units[0].hp, units[1].hp);
+    grid[1][2] = 5;
+    grid[1][2]++;
+    printf("%d %d\\n", grid[1][2], grid[0][0]);
+    if (state == IDLE) { state = RUN; puts("стоит"); }
+    char text[50];
+    sprintf(text, "%d-%s", 5, "а");
+    strcat(text, "!");
+    printf("%s %d %d\\n", text, strcmp(text, "5-а!") == 0, (int)strlen(text));
+    int half = 7 / 2, rest = 7 % 3;
+    float f = 7 / 2.0f;
+    printf("%d %d %.1f %d %.0f\\n", half, rest, f, add(2, 3), sqrtf(16.0f));
+    int *many = malloc(4 * sizeof(int));
+    many[2] = 9;
+    printf("%d %c\\n", many[2], 'z');
+    while (half--) if (half == 1) break;
+    do { half++; } while (half < 5);
+    printf("h%d %s\\n", half, door == NULL ? "пусто" : "есть");
+    transform->position = Vector3(1, 2, 3);
+    printf("%.1f\\n", transform->position.x);
+}
+
+void update(float dt) {
+    if (count == 20 && dt > 0) { count = 0; printf("кадр\\n"); }
+}
+"""
+    assert told("t.c", text) == "i=0|i=2|сумма 20 из 100 50|Кот 7 1.50|Дракон всё|меч3 0|7 0|6 0|стоит|5-а! 1 4|3 1 3.5 5 4|9 z|h5 пусто|1.0|кадр"
+    for f in parse_script("t.c", text).fields { assert f.shown == (f.name == "speed" || f.name == "door") }
+}
+
+test "classes in C#" {
+    let text = """
+using System.Collections.Generic;
+using UnityEngine;
+
+[System.Serializable]
+public class Item {
+    public string name;
+    public int count = 1;
+}
+
+public abstract class Unit {
+    public string Name { get; private set; }
+    public int hp = 10;
+    public static int made = 0;
+    protected List<string> tags = new List<string>();
+    public int Half => hp / 2;
+    public int Power { get { return hp * 10; } set { hp = value / 10; } }
+
+    public Unit(string name, int hp = 5) {
+        Name = name;
+        this.hp += hp;
+        made++;
+    }
+    public Unit Hit(int n) {
+        hp -= n;
+        if (hp <= 0) Die();
+        return this;
+    }
+    public virtual void Die() { Debug.Log(Name + " всё"); }
+    public abstract string Say();
+}
+
+public class Cat : Unit {
+    public Cat(string name) : base(name) { }
+    public override string Say() { return "мяу"; }
+    public static Cat Make(string n) => new Cat(n);
+}
+
+public class Boss : Unit {
+    public Boss(string name) : base(name, 100) { }
+    public override string Say() => "р-р";
+    public override void Die() { base.Die(); Debug.Log("босс " + made); }
+}
+
+public class Player : MonoBehaviour {
+    public float speed = 5f;
+    public int a = 1, b = 2;
+    Dictionary<string, int> bag = new Dictionary<string, int> { { "a", 1 }, { "b", 2 } };
+    List<Unit> units = new List<Unit>();
+    Item item = new Item { name = "меч", count = 3 };
+    int Total => a + b;
+    enum State { Idle, Run }
+    State state;
+
+    void Start() {
+        units.Add(new Cat("Кот"));
+        units.Add(new Boss("Дракон"));
+        foreach (Unit u in units) Debug.Log(u.Name + " " + u.hp + " " + u.Say());
+        units[0].Hit(3).Hit(1);
+        Debug.Log(units[0].Half + " " + units[0].Power + " " + (units[1] is Boss) + (units[0] is Boss));
+        units[0].Power = 70;
+        Debug.Log(units[0].hp);
+        units[1].Hit(500);
+        bag["c"] = 3;
+        bag.Add("d", 4);
+        foreach (var kv in bag) Debug.Log(kv.Key + "=" + kv.Value);
+        if (bag.ContainsKey("a") && !bag.ContainsKey("нет")) Debug.Log("есть " + bag.Count);
+        Debug.Log(item.name + item.count + Total + Cat.Make("я").Name + Unit.made);
+        try { throw new System.Exception("беда"); } catch (System.Exception e) { Debug.Log(e.Message); } finally { Debug.Log("конец"); }
+        Unit none = null;
+        Debug.Log((none?.Name ?? "пусто") + add(1) + add(1, 2));
+        var queue = new Queue<int>();
+        queue.Enqueue(5);
+        queue.Enqueue(6);
+        Debug.Log(queue.Dequeue() + " " + queue.Count);
+        var set = new HashSet<string>();
+        set.Add("x"); set.Add("x");
+        Debug.Log(set.Count + " " + set.Contains("x"));
+        int p = 1, q = 2;
+        Debug.Log(p + q);
+        this.speed = 7;
+        Debug.Log(speed);
+    }
+    int add(int x, int y = 10) { return x + y; }
+    void Update() { if (a == 1) { a = 5; Debug.Log("кадр"); } }
+}
+"""
+    assert told("t.cs", text) == "Кот 15 мяу|Дракон 110 р-р|5 110 truefalse|7|Дракон всё|босс 2|a=1|b=2|c=3|d=4|есть 4|меч33я3|беда|конец|пусто113|5 1|1 true|3|7|кадр"
+}
+
+test "classes in Java" {
+    let text = """
+import java.util.*;
+
+class Unit {
+    protected String name;
+    int hp = 10;
+    static int made = 0;
+    Unit(String name, int hp) { this.name = name; this.hp += hp; made++; }
+    Unit hit(int n) { hp -= n; if (hp <= 0) { die(); } return this; }
+    void die() { System.out.println(name + " всё"); }
+    String getName() { return name; }
+}
+
+class Boss extends Unit {
+    Boss(String name) { super(name, 100); }
+    @Override
+    void die() { super.die(); System.out.println("босс " + made); }
+}
+
+public class Player extends Script {
+    public float speed = 5;
+    private Map<String, Integer> bag = new HashMap<>();
+    private List<Unit> units = new ArrayList<>();
+
+    void start() {
+        units.add(new Unit("Кот", 5));
+        units.add(new Boss("Дракон"));
+        for (Unit u : units) System.out.println(u.getName() + " " + u.hp);
+        units.get(1).hit(500);
+        bag.put("a", 1);
+        bag.put("b", 2);
+        bag.put("a", bag.get("a") + 5);
+        for (Map.Entry<String, Integer> e : bag.entrySet()) System.out.println(e.getKey() + "=" + e.getValue());
+        for (String k : bag.keySet()) System.out.println("k" + k);
+        System.out.println(bag.containsKey("нет") + " " + bag.size() + " " + bag.getOrDefault("z", 9));
+        System.out.println((units.get(1) instanceof Boss) + " " + Unit.made);
+        try { throw new RuntimeException("беда"); } catch (Exception e) { System.out.println(e.getMessage()); }
+    }
+}
+"""
+    assert told("t.java", text) == "Кот 15|Дракон 110|Дракон всё|босс 2|a=6|b=2|ka|kb|false 2 9|true 2|беда"
+}
+
+test "classes in C++" {
+    let text = """
+#include <map>
+#include <string>
+#include <vector>
+#define LIMIT 100
+using namespace std;
+
+struct Item {
+    string name;
+    int count = 1;
+};
+
+class Unit {
+public:
+    string name;
+    int hp = 10;
+    static int made;
+    Unit(string name, int hp = 5) : name(name) { this->hp += hp; made++; }
+    virtual ~Unit() {}
+    Unit* hit(int n);
+    virtual void die() { cout << name << " всё" << endl; }
+};
+
+int Unit::made = 0;
+
+Unit* Unit::hit(int n) {
+    hp -= n;
+    if (hp <= 0) die();
+    return this;
+}
+
+class Boss : public Unit {
+public:
+    Boss(string name) : Unit(name, LIMIT) {}
+    void die() override { Unit::die(); cout << "босс " << made << endl; }
+};
+
+class Player : public Script {
+public:
+    float speed = 5;
+private:
+    map<string, int> bag;
+    vector<Unit*> units;
+    vector<Item> items;
+    Item sword = {"меч", 3};
+
+    void start() {
+        units.push_back(new Unit("Кот"));
+        units.push_back(new Boss("Дракон"));
+        for (Unit* u : units) cout << u->name << " " << u->hp << endl;
+        units[1]->hit(500);
+        bag["a"] = 1;
+        bag["b"]++;
+        bag["b"] += 5;
+        for (auto& [k, v] : bag) cout << k << "=" << v << endl;
+        for (auto& p : bag) cout << p.first << p.second << endl;
+        cout << bag.count("нет") << " " << bag.size() << endl;
+        Item shield;
+        shield.name = "щит";
+        items.push_back(shield);
+        items.push_back(Item{"лук", 2});
+        cout << sword.name << sword.count << items[0].name << items[0].count << items[1].name << endl;
+        Unit dog("Пёс", 1);
+        cout << dog.hp << " " << Unit::made << endl;
+        try { throw runtime_error("беда"); } catch (const exception& e) { cout << e.what() << endl; }
+        delete units[0];
+        printf("%.2f %d\\n", 1.5, 3);
+    }
+};
+"""
+    assert told("t.cpp", text) == "Кот 15|Дракон 110|Дракон всё|босс 2|a=1|b=6|a1|b6|0 2|меч3щит1лук|11 3|беда|1.50 3"
+}
+
+test "classes in Python" {
+    let text = """
+from dataclasses import dataclass
+
+speed = 5
+units = []
+
+
+@dataclass
+class Item:
+    name: str
+    count: int = 1
+
+
+class Unit:
+    made = 0
+
+    def __init__(self, name, hp=5):
+        self.name = name
+        self.hp = 10 + hp
+        Unit.made += 1
+
+    @property
+    def half(self):
+        return self.hp // 2
+
+    @staticmethod
+    def make(name):
+        return Unit(name)
+
+    def hit(self, n):
+        self.hp -= n
+        if self.hp <= 0:
+            self.die()
+        return self
+
+    def die(self):
+        print(self.name, "всё")
+
+
+class Boss(Unit):
+    def __init__(self, name):
+        super().__init__(name, hp=100)
+
+    def die(self):
+        super().die()
+        print("босс", Unit.made)
+
+
+class Broken(Exception):
+    pass
+
+
+def start():
+    cat = Unit("Кот").hit(3)
+    print(cat.hp, cat.half)
+    units.append(cat)
+    boss = Boss("Дракон")
+    boss.hit(500)
+    print(Unit.make("я").name, isinstance(boss, Unit), isinstance(cat, Boss))
+    sword = Item("меч", count=3)
+    print(sword.name, sword.count, Item("щит").count)
+    try:
+        raise Broken("беда")
+    except Broken as e:
+        print(e)
+    finally:
+        print("конец")
+    try:
+        nothing.go()
+    except:
+        print("поймал")
+    self_test()
+
+
+def self_test():
+    print(len(units), speed)
+"""
+    assert told("t.py", text) == "12 6|Дракон всё|босс 2|я True False|меч 3 1|беда|конец|поймал|1 5"
+}
+
+test "classes in GDScript" {
+    let text = """
+extends Node3D
+
+@export var speed = 5.0
+var units = []
+
+class Unit:
+    var hp = 10
+    var title = ""
+    static var made = 0
+    func _init(name_, more = 5):
+        title = name_
+        hp += more
+        made += 1
+    func hit(n):
+        hp -= n
+        if hp <= 0:
+            die()
+        return self
+    func die():
+        print(title, " всё")
+
+class Boss extends Unit:
+    func _init(name_):
+        super(name_, 100)
+    func die():
+        super.die()
+        print("босс ", Unit.made)
+
+func _ready():
+    var cat = Unit.new("Кот").hit(3)
+    print(cat.hp)
+    units.append(cat)
+    Boss.new("Дракон").hit(500)
+    print(units.size(), " ", units[0].title, " ", speed)
+"""
+    assert told("t.gd", text) == "12|Дракон всё|босс 2|1 Кот 5"
+}
+
+test "structs in Rust" {
+    let text = """
+struct Unit {
+    name: String,
+    hp: i32,
+    tags: Vec<String>,
+}
+
+impl Unit {
+    const MOST: i32 = 100;
+    fn new(name: &str, hp: i32) -> Self {
+        Self { name: name.to_string(), hp, tags: vec![] }
+    }
+    fn hit(&mut self, n: i32) -> bool {
+        self.hp -= n;
+        if self.hp <= 0 {
+            self.die();
+        }
+        self.hp <= 0
+    }
+    fn die(&self) {
+        println!("{} всё", self.name);
+    }
+}
+
+pub let speed: f32 = 5.0;
+let mut units: Vec<Unit> = Vec::new();
+
+fn start() {
+    let mut cat = Unit::new("Кот", 10);
+    println!("{} {}", cat.hit(3), cat.hp);
+    cat.tags.push("друг");
+    units.push(cat);
+    let mut boss = Unit { name: "Дракон".to_string(), hp: Unit::MOST, tags: vec![] };
+    println!("{}", boss.hit(500));
+    println!("{} {} {}", units.len(), units[0].name, units[0].tags.len());
+}
+"""
+    assert told("t.rs", text) == "false 7|Дракон всё|true|1 Кот 1"
+}
+
+test "structs in Blood" {
+    let text = """
+struct Unit {
+    name: str
+    hp: i32 = 10
+}
+
+fn Unit.new(name: str) -> Unit { Unit { name } }
+
+fn Unit.hit(mut u: Unit, n: i32) -> bool {
+    u.hp -= n
+    if u.hp <= 0 { u.die() }
+    u.hp <= 0
+}
+
+fn Unit.die(u: Unit) { print("$${u.name} всё") }
+
+pub let speed: f32 = 5.0
+let units: Vec<Unit> = []
+
+fn start() {
+    let cat = Unit.new("Кот")
+    print("$${cat.hit(3)} $${cat.hp}")
+    units.push(cat)
+    let boss = Unit { name: "Дракон", hp: 100 }
+    print("$${boss.hit(500)}")
+    print("$${units.len()} $${units[0].name}")
+}
+"""
+    assert told("t.blood", text) == "false 7|Дракон всё|true|1 Кот"
+}
+
+test "1C" {
+    let text = """
+// Проверка 1С
+#Область Главное
+Перем Скорость, Имя Экспорт;
+Перем Враги;
+Перем Счёт Экспорт;
+
+&НаКлиенте
+Процедура ПриНачале() Экспорт
+    Для Сч = 0 По 2 Цикл
+        Если Сч = 1 Тогда Продолжить; КонецЕсли;
+        Сообщить("сч=" + Сч);
+    КонецЦикла;
+    М = Новый Массив;
+    М.Добавить(3); М.Добавить(1); М.добавить(2);
+    М.Вставить(0, 7);
+    Сумма = 0;
+    Для Каждого Эл Из М Цикл
+        Сумма = Сумма + Эл
+    КонецЦикла;
+    Сообщить("сумма " + Сумма + " из " + М.Количество() + " до " + М.ВГраница() + " где " + М.Найти(1));
+    Если М.Найти(99) = Неопределено Тогда Сообщить("нет такого") КонецЕсли;
+    М.Удалить(0);
+    М[0] = 5;
+    Сообщить(СтрСоединить(М, "-"));
+    С = Новый Структура("Имя, Сила", "Кот", 5);
+    с.Сила = С.Сила * 2;
+    С.Вставить("Позиция", 4);
+    Сообщить(С.Имя + " " + С.Сила + " " + С.Позиция + " " + С.Свойство("Нету"));
+    Для Каждого КЗ Из С Цикл
+        Сообщить(КЗ.Ключ + "=" + КЗ.Значение);
+    КонецЦикла;
+    Соотв = Новый Соответствие;
+    Соотв.Вставить("а", 1);
+    Соотв["б"] = 2;
+    Сообщить("" + Соотв["а"] + Соотв.Получить("б") + Соотв.Количество());
+    Если Соотв["в"] = Неопределено И Не Соотв.Количество() = 5 Тогда
+        Сообщить("пусто");
+    ИначеЕсли Истина Тогда
+        Сообщить("ой");
+    Иначе
+        Сообщить("ай");
+    КонецЕсли;
+    Попытка
+        ВызватьИсключение "беда";
+    Исключение
+        Сообщить("поймал " + ОписаниеОшибки());
+        Сообщить(КраткоеПредставлениеОшибки(ИнформацияОбОшибке()));
+    КонецПопытки;
+    Попытка
+        А = Неопределено; А.Сила = 5;
+    Исключение
+        Сообщить("вторая");
+    КонецПопытки;
+    Сообщить(Факториал(5));
+    Сообщить(?(5 > 3, "да", "нет"));
+    Сообщить(ВРег("кот") + НРег("ДОМ") + СокрЛП("  я  ") + СтрДлина("пять") + Лев("слово", 2) + Прав("слово", 2) + Сред("слово", 2, 3) + СтрНайти("слово", "о"));
+    Сообщить(СтрШаблон("%1 из %2", 3, "пяти"));
+    Сообщить(Формат(3.14159, "ЧДЦ=2") + " " + Цел(7.9) + " " + Окр(7.55, 1) + " " + 7 % 3 + " " + 7 / 2 + " " + Макс(1, 9, 4));
+    Т = "первая
+    |вторая ""к""\"; 
+    Сообщить(СтрРазделить(Т, Символы.ПС)[1]);
+    Табл = Новый ТаблицаЗначений;
+    Табл.Колонки.Добавить("Имя");
+    Табл.Колонки.Добавить("Сила");
+    Стр = Табл.Добавить(); Стр.Имя = "Пёс"; Стр.Сила = 3;
+    Стр = Табл.Добавить(); Стр.Имя = "Кот"; Стр.Сила = 8;
+    Стр = Табл.Добавить(); Стр.Имя = "Ёж"; Стр.Сила = 8;
+    Табл.Сортировать("Сила Убыв, Имя");
+    Для Каждого Стр Из Табл Цикл Сообщить(Стр.Имя + Стр.Сила); КонецЦикла;
+    Сообщить("итог " + Табл.Итог("Сила") + " " + Табл.Найти("Пёс", "Имя").Сила + " " + Табл.НайтиСтроки(Новый Структура("Сила", 8)).Количество());
+    Сообщить(ТипЗнч(5) = Тип("Число"));
+    Сообщить(ТипЗнч(М) = Тип("Массив"));
+    К = 0;
+    Пока Истина Цикл К = К + 1; Если К >= 4 Тогда Прервать; КонецЕсли; КонецЦикла;
+    Сообщить(К);
+    ГСЧ = Новый ГенераторСлучайныхЧисел; 
+    Р = ГСЧ.СлучайноеЧисло(1, 6);
+    Сообщить(Р >= 1 И Р <= 6);
+    Сообщить(Враги.Количество() + " " + Имя + " " + Скорость + " " + Счёт);
+    Две = Новый Массив(2, 3); Две[1][2] = 6; Сообщить(Две[1][2]);
+    ЭтотОбъект.Позиция = Новый Вектор3(1, 2, 3);
+    Сообщить(ЭтотОбъект.Позиция.Х + ЭтотОбъект.позиция.z);
+    Приветствие(, "мир");
+    Возврат;
+КонецПроцедуры
+#КонецОбласти
+
+Процедура Приветствие(Знач Кто = "никто", Что)
+    Сообщить(Кто + " " + Что);
+КонецПроцедуры
+
+Функция Факториал(Знач Н)
+    Если Н <= 1 Тогда
+        Возврат 1;
+    КонецЕсли;
+    Возврат Н * Факториал(Н - 1);
+КонецФункции
+
+Процедура ПриОбновлении()
+    Скорость = Скорость + 1;
+    Преобразование.Повернуть(0, Скорость * Время.ШагКадра, 0);
+    Если Ввод.Клавиша("w") Тогда Сообщить("w") КонецЕсли;
+    Если Скорость = 93 Тогда Сообщить("кадр") КонецЕсли;
+КонецПроцедуры
+
+Скорость = 90;
+Имя = "Вася";
+Счёт = Ложь;
+Враги = Новый Массив;
+Враги.Добавить(1);
+"""
+    assert told("t.bsl", text) == "сч=0|сч=2|сумма 13 из 4 до 3 где 2|нет такого|5-1-2|Кот 10 4 false|Имя=Кот|Сила=10|Позиция=4|122|пусто|поймал беда|беда|вторая|120|да|КОТдомя4слволов3|3 из пяти|3.14 7 7.6 1 3.5 9|вторая \"к\"|Ёж8|Кот8|Пёс3|итог 19 3 2|Да|Да|Да|4|4|1 Вася 90 false|6|никто мир|кадр"
+    let fields = parse_script("t.bsl", text).fields
+    for f in fields { assert f.shown == (f.name == "Имя" || f.name == "Счёт") }
+    let english = """
+Var Speed Export;
+Procedure Start()
+  For i = 1 To 3 Do Message("i" + i); EndDo;
+  A = New Array; A.Add(4); A.Insert(0, 2);
+  For Each X In A Do Message(X) EndDo;
+  Try Raise "bad"; Except Message(ErrorDescription()); EndTry;
+  If Not A.Count() = 2 Or False Then Message("no") ElsIf A.UBound() = 1 Then Message("yes") Else EndIf;
+EndProcedure
+Speed = 5;
+"""
+    assert told("t.bsl", english) == "i1|i2|i3|2|4|bad|yes"
+    assert told("t.bsl", "Процедура ПриНачале()\n  А = 5\n  Б = 6;\nКонецПроцедуры\n") == "строка 2: в конце строки забыта ;"
+    assert told("t.bsl", "Процедура ПриНачале()\n  Если 1 = 1 Тогда\n    Сообщить(1);\nКонецПроцедуры\n") == "строка 2: Если не закрыто: нужно КонецЕсли"
+}

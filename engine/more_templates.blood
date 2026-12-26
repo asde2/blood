@@ -1,0 +1,225 @@
+/// What a new script starts with in the languages of `turned.blood`.
+namespace engine
+
+pub const C_TEMPLATE: str = """
+// Это скрипт объекта на C. Сохрани файл и нажми F5 в редакторе.
+
+float speed = 90;   // это число можно менять в редакторе; static float было бы скрыто
+
+void start() {
+    printf("Привет! Я %s\\n", name);
+}
+
+void update() {
+    transform->Rotate(0, speed * Time.deltaTime, 0);
+}
+
+void on_trigger_enter(GameObject* other) {
+    printf("Меня коснулся %s\\n", other->name);
+}
+"""
+
+pub const KOTLIN_TEMPLATE: str = """
+// Это скрипт объекта на Kotlin. Сохрани файл и нажми F5 в редакторе.
+
+class NewScript : Script() {
+    var speed = 90f   // это число можно менять в редакторе; private var было бы скрыто
+
+    fun start() {
+        println("Привет! Я $$name")
+    }
+
+    fun update() {
+        transform.Rotate(0f, speed * Time.deltaTime, 0f)
+    }
+
+    fun onTriggerEnter(other: GameObject) {
+        println("Меня коснулся $${other.name}")
+    }
+}
+"""
+
+pub const SWIFT_TEMPLATE: str = """
+// Это скрипт объекта на Swift. Сохрани файл и нажми F5 в редакторе.
+
+class NewScript: Script {
+    var speed: Float = 90   // это число можно менять в редакторе; private var было бы скрыто
+
+    func start() {
+        print("Привет! Я \\(name)")
+    }
+
+    func update() {
+        transform.Rotate(0, speed * Time.deltaTime, 0)
+    }
+
+    func onTriggerEnter(_ other: GameObject) {
+        print("Меня коснулся \\(other.name)")
+    }
+}
+"""
+
+pub const GO_TEMPLATE: str = """
+// Это скрипт объекта на Go. Сохрани файл и нажми F5 в редакторе.
+package main
+
+import "fmt"
+
+var Speed = 90.0 // с большой буквы: это число можно менять в редакторе
+
+func Start() {
+	fmt.Println("Привет! Я " + name)
+}
+
+func Update() {
+	transform.Rotate(0, Speed*Time.deltaTime, 0)
+}
+
+func OnTriggerEnter(other *GameObject) {
+	fmt.Println("Меня коснулся " + other.name)
+}
+"""
+
+pub const DART_TEMPLATE: str = """
+// Это скрипт объекта на Dart. Сохрани файл и нажми F5 в редакторе.
+
+class NewScript extends Script {
+  double speed = 90; // это число можно менять в редакторе; _speed было бы скрыто
+
+  void start() {
+    print('Привет! Я $$name');
+  }
+
+  void update() {
+    transform.Rotate(0, speed * Time.deltaTime, 0);
+  }
+
+  void onTriggerEnter(GameObject other) {
+    print('Меня коснулся $${other.name}');
+  }
+}
+"""
+
+pub const PHP_TEMPLATE: str = """
+<?php
+// Это скрипт объекта на PHP. Сохрани файл и нажми F5 в редакторе.
+
+class NewScript extends Script {
+    public $$speed = 90;   // public: это число можно менять в редакторе
+
+    function start() {
+        echo "Привет! Я " . $$this->name;
+    }
+
+    function update() {
+        $$this->transform->Rotate(0, $$this->speed * Time::$$deltaTime, 0);
+    }
+
+    function onTriggerEnter($$other) {
+        echo "Меня коснулся {$$other->name}";
+    }
+}
+"""
+
+pub const RUBY_TEMPLATE: str = """
+# Это скрипт объекта на Ruby. Сохрани файл и нажми F5 в редакторе.
+
+$$speed = 90   # $$: это число можно менять в редакторе
+
+def start
+  puts "Привет! Я #{name}"
+end
+
+def update
+  transform.Rotate(0, $$speed * Time.deltaTime, 0)
+end
+
+def on_trigger_enter(other)
+  puts "Меня коснулся #{other.name}"
+end
+"""
+
+pub const HAXE_TEMPLATE: str = """
+// Это скрипт объекта на Haxe. Сохрани файл и нажми F5 в редакторе.
+
+class NewScript extends Script {
+    public var speed:Float = 90;   // public: это число можно менять в редакторе
+
+    function start() {
+        trace('Привет! Я $$name');
+    }
+
+    function update() {
+        transform.Rotate(0, speed * Time.deltaTime, 0);
+    }
+
+    function onTriggerEnter(other:GameObject) {
+        trace('Меня коснулся $${other.name}');
+    }
+}
+"""
+
+pub const PASCAL_TEMPLATE: str = """
+// Это скрипт объекта на Pascal. Сохрани файл и нажми F5 в редакторе.
+
+public
+var
+  speed: Single = 90;   // после public: это число можно менять в редакторе
+
+procedure Start;
+begin
+  WriteLn('Привет! Я ', name);
+end;
+
+procedure Update;
+begin
+  transform.Rotate(0, speed * Time.deltaTime, 0);
+end;
+
+procedure OnTriggerEnter(other: GameObject);
+begin
+  WriteLn('Меня коснулся ', other.name);
+end;
+"""
+
+pub const BASIC_TEMPLATE: str = """
+' Это скрипт объекта на Visual Basic. Сохрани файл и нажми F5 в редакторе.
+
+Public Class NewScript
+    Inherits Script
+
+    Public speed As Single = 90   ' Public: это число можно менять в редакторе
+
+    Sub Start()
+        Console.WriteLine("Привет! Я " & name)
+    End Sub
+
+    Sub Update()
+        transform.Rotate(0, speed * Time.deltaTime, 0)
+    End Sub
+
+    Sub OnTriggerEnter(other As GameObject)
+        Console.WriteLine("Меня коснулся " & other.name)
+    End Sub
+End Class
+"""
+
+pub const ONE_C_TEMPLATE: str = """
+// Это скрипт объекта на 1С. Сохрани файл и нажми F5 в редакторе.
+
+Перем Скорость Экспорт;   // Экспорт: это число можно менять в редакторе
+
+Процедура ПриНачале()
+    Сообщить("Привет! Я " + ЭтотОбъект.Имя);
+КонецПроцедуры
+
+Процедура ПриОбновлении()
+    Преобразование.Повернуть(0, Скорость * Время.ШагКадра, 0);
+КонецПроцедуры
+
+Процедура ПриКасании(Другой)
+    Сообщить("Меня коснулся " + Другой.Имя);
+КонецПроцедуры
+
+Скорость = 90;
+"""

@@ -1,0 +1,493 @@
+/// Building a land: its form, brushes for heights, paint for the grounds, and planting.
+namespace editor
+
+@derive(Copy, Eq, Show)
+pub enum LandTool {
+    Raise
+    Lower
+    Smooth
+    Level
+    Rough
+    Paint
+    Plant
+    Clear
+}
+
+const PLANTS: str = "Посадки"
+
+pub struct LandPad {
+    pub tool: LandTool = .Raise
+    pub radius: f32 = 6.0
+    pub power: f32 = 0.4
+    /// The ground that is painted.
+    pub ground: u64 = 0
+    /// The height that levelling keeps, taken where the button went down.
+    level: f32 = 0.0
+    high: f32 = 12.0
+    wide: f32 = 1.0
+    snow: f32 = 14.0
+    seed: f32 = 1.0
+    form: engine.Relief = .Hills
+    /// What is planted: a model file, or a prefab when it has no ending.
+    pub what: str = "tree.obj"
+    pub dense: f32 = 0.06
+    pub small: f32 = 1.6
+    pub large: f32 = 3.2
+    pub solid: bool = true
+    /// The size of the model with the longest side 1.
+    pub proportions: engine.Vec3 = engine.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub pictures: Vec<Option<gles.Texture>> = []
+    /// The files chosen next are grounds.
+    pub asks_picture: bool = false
+    /// Seconds of this frame.
+    pub step: f32 = 0.016
+    rest: f32 = 0.0
+    dice: Copies = Copies {}
+}
+
+const LAND_TOOLS: [(LandTool, str); 8] = [
+    (.Raise, "Поднять"), (.Lower, "Опустить"), (.Smooth, "Сгладить"), (.Level, "Выровнять"),
+    (.Rough, "Неровно"), (.Paint, "Красить"), (.Plant, "Сажать"), (.Clear, "Убрать посадки"),
+]
+const LAND_FORMS: [(engine.Relief, str); 5] = [(.Plain, "Ровно"), (.Hills, "Холмы"), (.Mountains, "Горы вокруг"), (.Island, "Остров"), (.Canyon, "Каньон")]
+const LAND_SIDES: [i32; 4] = [64, 128, 192, 256]
+
+pub fn Editor.form_land(mut e: Editor, i: u64) {
+    let p = (e.land_pad.form, e.land_pad.high, e.land_pad.wide, e.land_pad.seed)
+    e.scene.entities[i].shape_land(p.0, p.1, p.2, p.3)
+    e.scene.entities[i].paint_itself(e.land_pad.snow + e.scene.entities[i].position.y)
+    // The one who looks must not end up under the ground.
+    let c = e.camera.position
+    if e.scene.entities[i].ground_at(c.x, c.z) is .Some(y) { if c.y < y + 1.5 { e.camera.position.y = y + 8.0 } }
+    // Those that stand on it keep standing.
+    e.settle_plants(i)
+}
+
+/// Puts everything planted on the ground again.
+priv fn Editor.settle_plants(mut e: Editor, i: u64) {
+    let .Some(group) = e.plant_group() else { return }
+    let land = e.scene.entities[i].clone()
+    for k in e.scene.children(group) {
+        let p = e.scene.entities[k].position
+        let (least, _) = e.reach(k)
+        if land.ground_at(p.x, p.z) is .Some(y) { e.shift_family(k, engine.vec3(0.0, y - least.y, 0.0)) }
+    }
+}
+
+/// The group all plants are kept in, if there is one.
+pub fn Editor.plant_group(e: Editor) -> Option<u64> {
+    for k in 0..e.scene.entities.len() { if e.scene.entities[k].shape is .Group && e.scene.entities[k].name == PLANTS { return .Some(k) } }
+    .None
+}
+
+/// The panel of a land.
+pub fn Editor.land_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    if part(mut u, x, mut y, "Форма", mut e.closed, 20) {
+        for k in 0..5 {
+            let (form, title) = LAND_FORMS[k]
+            if u.button(x + (k % 2).to_f32() * (u.half() + 4.0), y + (k / 2).to_f32() * 30.0, u.half(), title, e.land_pad.form == form) {
+                e.land_pad.form = form
+                e.form_land(i)
+            }
+        }
+        if u.button(x + u.half() + 4.0, y + 60.0, u.half(), "Другой вариант", false) {
+            e.land_pad.seed = std.f32.round(e.land_pad.dice.dice() * 900.0) + 1.0
+            e.form_land(i)
+        }
+        y += 96.0
+        let was = (e.land_pad.high, e.land_pad.wide)
+        e.land_pad.high = row(mut u, 1200, x, mut y, "Высота", e.land_pad.high, 0.1, 0.0, 300.0)
+        e.land_pad.wide = row(mut u, 1201, x, mut y, "Крупность", e.land_pad.wide, 0.01, 0.1, 10.0)
+        if (e.land_pad.high, e.land_pad.wide) != was { e.form_land(i) }
+        u.text(x, y, "Форма заменит вылепленное", engine.gray(0.40))
+        y += 26.0
+        u.text(x, y + 3.0, "Квадратов", engine.DIM)
+        let side = e.scene.entities[i].land.side
+        let at: i32 = 1
+        let sizes: Vec<str> = []
+        for k in 0..4 {
+            if LAND_SIDES[k] == side { at = k.to_i32() }
+            sizes.push("${LAND_SIDES[k]} x ${LAND_SIDES[k]}")
+        }
+        let turn = u.pick(x + u.wide - 130.0, y, 130.0, sizes, at.to_u64())
+        y += 32.0
+        if turn != 0 {
+            e.scene.entities[i].land.resample(LAND_SIDES[((at + turn + 4) % 4).to_u64()])
+        }
+        if u.button(x, y, u.wide, "Добавить воду", false) { e.add_water(i) }
+        y += 36.0
+        // The panel now belongs to the water.
+        if e.selected != .Some(i) { return }
+    }
+    if part(mut u, x, mut y, "Слои земли", mut e.closed, 22) { e.ground_rows(mut u, i, x, mut y) }
+    if !part(mut u, x, mut y, "Кисти", mut e.closed, 21) { return }
+    for k in 0..8 {
+        let (tool, title) = LAND_TOOLS[k]
+        if u.button(x + (k % 2).to_f32() * (u.half() + 4.0), y + (k / 2).to_f32() * 30.0, u.half(), title, e.brush && e.land_pad.tool == tool) {
+            e.brush = !(e.brush && e.land_pad.tool == tool)
+            e.land_pad.tool = tool
+        }
+    }
+    y += 126.0
+    e.land_pad.radius = row(mut u, 1202, x, mut y, "Размер кисти", e.land_pad.radius, 0.05, 0.3, 200.0)
+    if e.land_pad.tool is .Plant {
+        e.plant_rows(mut u, x, mut y)
+        return
+    }
+    if !(e.land_pad.tool is .Clear) { e.land_pad.power = row(mut u, 1203, x, mut y, "Сила", e.land_pad.power, 0.005, 0.01, 5.0) }
+    if !(e.land_pad.tool is .Paint) {
+        u.text(x, y, "Веди по земле. Shift: наоборот", engine.gray(0.40))
+        y += 24.0
+        return
+    }
+    u.text(x, y, "Shift: первым слоем", engine.gray(0.40))
+    y += 24.0
+}
+
+/// Pictures the land is painted with. Any of them can be the user's own.
+priv fn Editor.ground_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    let count = e.scene.entities[i].land.grounds.len()
+    e.land_pad.ground = std.num.min(e.land_pad.ground, count - 1)
+    for g in 0..count {
+        let py = y
+        let on = e.land_pad.ground == g
+        u.box(x, py, 40.0, 40.0, 5.0, engine.gray(0.05), if on { engine.gray(0.95) } else { engine.EDGE })
+        let c = e.scene.entities[i].land.looks[g].color
+        if g < e.land_pad.pictures.len() { if e.land_pad.pictures[g] is .Some(t) { u.picture(t, x + 2.0, py + 2.0, 36.0, 36.0, [0.0, 0.0, 1.0, 1.0], engine.Rgba { r: c.x, g: c.y, b: c.z }) } }
+        if u.button(x + 46.0, py + 7.0, 34.0, "${g + 1}", on) || (u.pressed && u.active == 0 && u.over(x, py, 40.0, 40.0)) {
+            e.land_pad.ground = g
+            e.land_pad.tool = .Paint
+            e.brush = true
+        }
+        if e.take_from(mut u, x + 86.0, py + 7.0, u.wide - 86.0, .Pictures, e.scene.entities[i].land.grounds[g]) is .Some(name) {
+            e.scene.entities[i].land.grounds[g] = name
+            e.land_pad.ground = g
+        }
+        y += 46.0
+    }
+    if count < engine.MOST_GROUNDS {
+        if u.button(x, y, u.half(), "Добавить слой", false) { e.add_ground(i, e.unused_picture(i)) }
+        if u.button(x + u.half() + 4.0, y, u.half(), "С компьютера", false) {
+            e.browser.asks_files = true
+            e.land_pad.asks_picture = true
+        }
+        y += 32.0
+        u.text(x, y, "Или брось картинку на землю", engine.gray(0.40))
+        y += 26.0
+    } else {
+        u.text(x, y, "Слоёв ${engine.MOST_GROUNDS}, больше нельзя", engine.gray(0.40))
+        y += 26.0
+    }
+    let g = e.land_pad.ground
+    let look = e.scene.entities[i].land.looks[g].clone()
+    u.text(x, y, "Слой ${g + 1}", engine.TEXT)
+    y += 26.0
+    look.tile = row(mut u, 1204, x, mut y, "Повтор картинки", look.tile, 0.002, 0.005, 10.0)
+    look.relief = row(mut u, 1209, x, mut y, "Рельеф", look.relief, 0.01, 0.0, 4.0)
+    look.shine = row(mut u, 1210, x, mut y, "Блеск", look.shine, 0.005, 0.0, 1.0)
+    look.color = clamp_color(vector(mut u, 1211, x, y, "Оттенок", look.color, 0.005))
+    y += 54.0
+    if !look.normal.is_empty() || e.scene.entities[i].land.has_room() {
+        u.text(x, y + 3.0, "Нормали", engine.DIM)
+        if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Pictures, look.normal) is .Some(name) {
+            // A new map is seen at once.
+            if look.normal.is_empty() && !name.is_empty() && look.relief < 0.5 { look.relief = 1.0 }
+            look.normal = name
+        }
+        y += 32.0
+    }
+    look.mixed = switch(mut u, x, mut y, if look.mixed { "Повторы спрятаны" } else { "Повторы видны" }, look.mixed)
+    e.scene.entities[i].land.looks[g] = move look
+    if count > 1 {
+        if u.button(x, y, u.wide, "Убрать слой ${g + 1}", false) {
+            e.scene.entities[i].land.drop_ground(g)
+            e.land_pad.ground = 0
+            return
+        }
+        y += 32.0
+    }
+    if count > 3 { e.land_pad.snow = row(mut u, 1205, x, mut y, "Четвёртый выше", e.land_pad.snow, 0.1, -500.0, 500.0) }
+    if u.button(x, y, u.wide, "Покрасить по склонам и высоте", false) {
+        let from = e.land_pad.snow
+        e.scene.entities[i].paint_itself(from)
+    }
+    y += 36.0
+}
+
+/// A picture of the project the land does not have yet.
+priv fn Editor.unused_picture(mut e: Editor, i: u64) -> str needs { std.sys.Fs } {
+    e.refresh_files()
+    for t in ["sand.png", "gravel.png", "grass.png", "stone.png"] { if e.textures.contains(t) && !e.scene.entities[i].land.grounds.contains(t) { return t.clone() } }
+    ""
+}
+
+/// Puts a picture on the land as a new ground and takes it on the brush. The same picture is only chosen.
+pub fn Editor.add_ground(mut e: Editor, i: u64, name: str) -> bool {
+    let at: Option<u64> = .None
+    for g in 0..e.scene.entities[i].land.grounds.len() { if !name.is_empty() && e.scene.entities[i].land.grounds[g] == name { at = .Some(g) } }
+    if at is .None { at = e.scene.entities[i].land.add_ground(name, engine.GroundLook { relief: 0.4, mixed: NATURAL.contains("|$name|") }) }
+    let .Some(g) = at else {
+        e.say("Слоёв уже ${engine.MOST_GROUNDS}. Брось картинку на строку слоя справа, она заменит старую")
+        return false
+    }
+    e.land_pad.ground = g
+    e.land_pad.tool = .Paint
+    e.say("Слой ${g + 1} на кисти. Веди по земле левой кнопкой")
+    true
+}
+
+/// A material on the land is a ground with the look of the material.
+pub fn Editor.add_ground_like(mut e: Editor, i: u64, m: engine.Material) -> bool {
+    let before = e.scene.entities[i].land.grounds.len()
+    if !e.add_ground(i, m.texture) { return false }
+    let g = e.land_pad.ground
+    let l = e.scene.entities[i].land.looks[g].clone()
+    l.tile = if m.tile > 0.0 { std.f32.clamp(m.tile, 0.005, 10.0) } else { 0.5 }
+    l.color = m.color
+    l.shine = m.shine
+    l.relief = if m.maps.normal.is_empty() { std.f32.clamp(m.bump, 0.0, 4.0) } else { std.f32.clamp(m.maps.normal_power, 0.0, 4.0) }
+    let room = e.scene.entities[i].land.has_room()
+    l.normal = if room || !l.normal.is_empty() { m.maps.normal.clone() } else { "" }
+    e.scene.entities[i].land.looks[g] = move l
+    let _ = before
+    true
+}
+
+/// Ready pictures without a pattern of their own.
+const NATURAL: str = "|meadow.png|dirt.png|rock.png|snow.png|sand.png|gravel.png|grass.png||"
+
+priv fn Editor.plant_rows(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) needs { std.sys.Fs } {
+    u.text(x, y + 3.0, "Что", engine.DIM)
+    if e.take_from(mut u, x + 44.0, y, u.wide - 44.0, .Plants, e.land_pad.what) is .Some(name) { if !name.is_empty() { e.land_pad.what = name } }
+    y += 32.0
+    e.land_pad.dense = row(mut u, 1206, x, mut y, "Густота", e.land_pad.dense, 0.001, 0.002, 2.0)
+    e.land_pad.small = row(mut u, 1207, x, mut y, "Размер от", e.land_pad.small, 0.02, 0.05, 100.0)
+    e.land_pad.large = std.f32.max(row(mut u, 1208, x, mut y, "Размер до", e.land_pad.large, 0.02, 0.05, 100.0), e.land_pad.small)
+    if is_model(e.land_pad.what) { e.land_pad.solid = switch(mut u, x, mut y, if e.land_pad.solid { "Твёрдые: ствол не пройти" } else { "Сквозь них можно пройти" }, e.land_pad.solid) }
+    u.text(x, y, "Shift: убирать", engine.gray(0.40))
+    y += 24.0
+}
+
+pub fn is_model(name: str) -> bool { name.ends_with(".obj") || engine.is_glb(name) }
+
+/// A wide flat thing with the shader of water, as large as the land.
+priv fn Editor.add_water(mut e: Editor, i: u64) needs { std.sys.Fs } {
+    e.refresh_files()
+    let p = e.scene.entities[i].position
+    let s = e.scene.entities[i].scale
+    let w = engine.Entity.fresh("Вода", .Cube, engine.vec3(p.x, p.y + 0.6, p.z), false)
+    w.scale = engine.vec3(s.x, 1.0, s.z)
+    w.body = .Ghost
+    w.color = engine.vec3(0.10, 0.35, 0.50)
+    w.shine = 0.9
+    if e.shader_files.contains("Water.glsl") { w.shader = "Water.glsl" } else { w.alpha = 0.7 }
+    e.scene.entities.push(move w)
+    e.selected = .Some(e.scene.entities.len() - 1)
+    e.also = []
+    e.brush = false
+    e.say("Вода добавлена. Подними или опусти её зелёной стрелкой")
+}
+
+/// Works with the brush in the scene. `other` is Shift: the opposite.
+pub fn Editor.land_work(mut e: Editor, mut u: engine.Ui, p: Projector, ray: engine.Ray, i: u64, free: bool, other: bool) needs { std.sys.Fs } {
+    if !u.down { e.land_pad.rest = 0.0 }
+    if !free { return }
+    let .Some(t) = e.scene.entities[i].collider().meets(ray.origin, ray.dir) else { return }
+    let at = ray.at(t)
+    let tool = e.land_pad.tool
+    if tool is .Lower { if other { tool = .Raise } } else if tool is .Raise { if other { tool = .Lower } } else if tool is .Plant && other { tool = .Clear }
+    let radius = e.land_pad.radius
+    let tint = match tool {
+        .Lower | .Clear => engine.Rgba { r: 1.0, g: 0.45, b: 0.35, a: 0.95 }
+        .Paint => engine.Rgba { r: 0.55, g: 0.80, b: 1.0, a: 0.95 }
+        .Plant => engine.Rgba { r: 0.55, g: 1.0, b: 0.55, a: 0.95 }
+        _ => engine.Rgba { r: 1.0, g: 0.90, b: 0.40, a: 0.95 }
+    }
+    e.ring(mut u, p, i, at, radius, 2.5, tint)
+    tint.a = 0.4
+    e.ring(mut u, p, i, at, radius * 0.5, 1.5, tint)
+    if !u.down || u.active != 0 { return }
+    if u.pressed { e.land_pad.level = at.y }
+    let k = e.land_pad.power
+    let dt = e.land_pad.step
+    match tool {
+        .Raise => e.scene.entities[i].dig(.Raise, at, radius, k * 16.0 * dt, 0.0)
+        .Lower => e.scene.entities[i].dig(.Lower, at, radius, k * 16.0 * dt, 0.0)
+        .Rough => e.scene.entities[i].dig(.Rough, at, radius, k * 10.0 * dt, 0.0)
+        .Smooth => e.scene.entities[i].dig(.Smooth, at, radius, std.f32.min(k * 30.0 * dt, 1.0), 0.0)
+        .Level => {
+            let level = e.land_pad.level
+            e.scene.entities[i].dig(.Level, at, radius, std.f32.min(k * 14.0 * dt, 1.0), level)
+        }
+        .Paint => {
+            let g = if other { 0 } else { e.land_pad.ground }
+            e.scene.entities[i].paint_ground(g, at, radius, std.f32.min(k * 18.0 * dt, 1.0))
+        }
+        .Plant => e.plant(i, at, u.pressed)
+        .Clear => e.clear_plants(at, radius)
+    }
+}
+
+/// A circle that lies on the land.
+priv fn Editor.ring(e: Editor, mut u: engine.Ui, p: Projector, i: u64, at: engine.Vec3, radius: f32, thick: f32, c: engine.Rgba) {
+    let col = e.scene.entities[i].collider()
+    let last: Option<engine.Vec3> = .None
+    for k in 0..49 {
+        let (s, o) = std.f32.sin_cos(std.f32.TAU * k.to_f32() / 48.0)
+        let from = engine.vec3(at.x + o * radius, at.y + 400.0, at.z + s * radius)
+        let now: Option<engine.Vec3> = if col.meets(from, engine.vec3(0.0, -1.0, 0.0)) is .Some(t) { .Some(engine.vec3(from.x, from.y - t + 0.05, from.z)) } else { .None }
+        if last is .Some(a) { if now is .Some(b) { world_line(mut u, p, a, b, thick, c) } }
+        last = now
+    }
+}
+
+/// Puts new plants under the brush until it is as dense there as asked.
+pub fn Editor.plant(mut e: Editor, i: u64, at: engine.Vec3, first: bool) needs { std.sys.Fs } {
+    let pad = (e.land_pad.radius, e.land_pad.dense, e.land_pad.what.clone(), e.land_pad.solid, e.land_pad.proportions)
+    if pad.2.is_empty() {
+        e.say("Выбери справа, что сажать")
+        return
+    }
+    e.land_pad.rest += e.land_pad.step
+    if !first && e.land_pad.rest < 0.08 { return }
+    e.land_pad.rest = 0.0
+    let group = e.plant_group() ?? 0
+    if e.plant_group() is .None {
+        let g = engine.Entity.fresh(PLANTS, .Group, engine.vec3(0.0, 0.0, 0.0), false)
+        g.folded = true
+        e.scene.entities.push(move g)
+        group = e.scene.entities.len() - 1
+    }
+    let near: Vec<engine.Vec3> = []
+    for k in e.scene.children(group) {
+        let q = e.scene.entities[k].position
+        if std.f32.hypot(q.x - at.x, q.z - at.z) < pad.0 * 2.0 + 2.0 { near.push(q) }
+    }
+    // One for so much ground, and not closer to each other than most of that.
+    let gap = 0.62 / std.f32.sqrt(pad.1)
+    let count = std.f32.clamp(pad.1 * pad.0 * pad.0 * 3.14, 1.0, 40.0).to_u64()
+    if e.scene.entities.len() > 12_000 {
+        e.say("Посажено уже очень много")
+        return
+    }
+    let family: Vec<engine.Entity> = if is_model(pad.2) { [] } else if engine.load_prefab(pad.2) is .Some(p) { p.entities.clone() } else { [] }
+    if family.is_empty() && !is_model(pad.2) {
+        e.say("Нет такой заготовки: ${pad.2}")
+        return
+    }
+    let land = e.scene.entities[i].clone()
+    for _n in 0..count {
+        let angle = e.land_pad.dice.dice() * std.f32.TAU
+        let far = std.f32.sqrt(e.land_pad.dice.dice()) * pad.0
+        let size = e.land_pad.small + (e.land_pad.large - e.land_pad.small) * e.land_pad.dice.dice()
+        let turn = e.land_pad.dice.dice() * 360.0 - 180.0
+        let x = at.x + std.f32.cos(angle) * far
+        let z = at.z + std.f32.sin(angle) * far
+        let free = true
+        for q in near { if std.f32.hypot(q.x - x, q.z - z) < gap { free = false } }
+        if !free { continue }
+        let .Some(y) = land.ground_at(x, z) else { continue }
+        let k = e.next_number()
+        if family.is_empty() {
+            let m = engine.Entity.fresh("${pad.2[0..pad.2.len() - 4]} $k", .Model, engine.vec3(x, y, z), false)
+            m.model = pad.2.clone()
+            m.color = engine.vec3(1.0, 1.0, 1.0)
+            m.scale = engine.sane_scale(pad.4.scale(size))
+            m.rotation.y = turn
+            m.position.y = y + m.scale.y * 0.5 - m.scale.y * 0.015
+            m.parent = group.to_i32()
+            if !pad.3 { m.body = .Ghost } else if m.scale.y > std.f32.max(m.scale.x, m.scale.z) * 1.15 {
+                // Tall things are trees: only the trunk stops.
+                m.own_body = true
+                m.body_box.kind = .Cylinder
+                m.body_box.size = engine.vec3(0.22, 1.0, 0.22)
+            }
+            e.scene.entities.push(move m)
+        } else {
+            let base = e.scene.entities.len()
+            let chosen = (e.selected, e.also.clone())
+            e.put_family(family, engine.vec3(x, y, z).sub(family[0].position), [group.to_i32()])
+            e.scene.entities[base].name = "${pad.2} $k"
+            let was = e.scene.entities[base].pose()
+            e.scene.entities[base].rotation.y = turn
+            e.scene.entities[base].scale = engine.sane_scale(e.scene.entities[base].scale.scale(size / e.land_pad.large))
+            e.also = []
+            let kept = std.mem.replace(mut e.before, .None)
+            e.spread(base, was)
+            e.before = move kept
+            let (least, _) = e.reach(base)
+            e.shift_family(base, engine.vec3(0.0, y - least.y, 0.0))
+            e.selected = chosen.0
+            e.also = chosen.1.clone()
+        }
+        near.push(engine.vec3(x, y, z))
+    }
+}
+
+/// Takes away what was planted under the brush.
+pub fn Editor.clear_plants(mut e: Editor, at: engine.Vec3, radius: f32) {
+    let .Some(group) = e.plant_group() else { return }
+    let gone: Vec<u64> = []
+    for k in e.scene.children(group) {
+        let q = e.scene.entities[k].position
+        if std.f32.hypot(q.x - at.x, q.z - at.z) >= radius { continue }
+        gone.push(k)
+        for c in e.scene.offspring(k) { gone.push(c) }
+    }
+    if gone.is_empty() { return }
+    if e.selected is .Some(now) {
+        let less: u64 = 0
+        for k in gone { if k < now { less += 1 } }
+        e.selected = .Some(now - less)
+    }
+    e.scene.take_out(gone)
+}
+
+test "plants stand on the land and are taken away" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new(engine.Scene.new_3d())
+        e.add(.Land)
+        let i = e.selected ?? 0
+        assert e.brush && e.scene.entities[i].shape is .Land && e.scene.entities[i].position.y == 0.0
+        e.land_pad.form = .Hills
+        e.form_land(i)
+        assert e.scene.entities[i].land.reach() > 2.0
+        e.land_pad.radius = 20.0
+        e.land_pad.proportions = engine.vec3(0.6, 1.0, 0.6)
+        for _k in 0..5 { e.plant(i, engine.vec3(0.0, 0.0, 0.0), true) }
+        let .Some(group) = e.plant_group() else { return }
+        let all = e.scene.children(group)
+        assert all.len() > 20 && all.len() < 90
+        for k in all {
+            let p = e.scene.entities[k].position
+            let y = e.scene.entities[i].ground_at(p.x, p.z) ?? -99.0
+            assert std.f32.abs(p.y - e.scene.entities[k].scale.y * 0.485 - y) < 0.01 && e.scene.entities[k].own_body
+        }
+        // Another form carries them.
+        e.land_pad.high = 30.0
+        e.form_land(i)
+        for k in e.scene.children(group) {
+            let p = e.scene.entities[k].position
+            assert std.f32.abs(p.y - e.scene.entities[k].scale.y * 0.5 - (e.scene.entities[i].ground_at(p.x, p.z) ?? -99.0)) < 0.05
+        }
+        e.clear_plants(engine.vec3(0.0, 0.0, 0.0), 10.0)
+        let left = e.scene.children(group)
+        assert left.len() > 3 && left.len() < all.len() && e.selected == .Some(i)
+        for k in left { assert std.f32.hypot(e.scene.entities[k].position.x, e.scene.entities[k].position.z) >= 10.0 }
+    }
+}
+
+test "pictures and materials become grounds" {
+    let e = Editor.new(engine.Scene.new())
+    let x = engine.Entity.fresh("Земля", .Land, engine.vec3(0.0, 0.0, 0.0), false)
+    e.scene.entities.push(move x)
+    let i = e.scene.entities.len() - 1
+    assert e.put_file(.Picture, "mine.png", .Some(i), engine.vec3(0.0, 0.0, 0.0)) == .Some(i)
+    assert e.scene.entities[i].land.grounds.len() == 5 && e.land_pad.ground == 4 && e.land_pad.tool is .Paint && e.scene.entities[i].texture.is_empty()
+    // The same picture is not added twice.
+    assert e.add_ground(i, "mine.png") && e.scene.entities[i].land.grounds.len() == 5
+    let m = engine.Material { texture: "moss.png", tile: 0.8, shine: 0.5, color: engine.vec3(0.5, 0.6, 0.7) }
+    m.maps.normal = "moss_n.png"
+    assert e.add_ground_like(i, m) && e.scene.entities[i].land.looks[5] == engine.GroundLook { tile: 0.8, shine: 0.5, relief: 1.0, normal: "moss_n.png", mixed: false, color: engine.vec3(0.5, 0.6, 0.7) }
+    assert !e.add_ground(i, "more.png")
+}

@@ -1,0 +1,612 @@
+/// Sounds from nothing: effects for games, instruments and drums.
+namespace engine
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Shaped { Sine, Triangle, Saw, Square, Noise, Hiss }
+
+pub const SHAPED: [Shaped; 6] = [.Sine, .Triangle, .Saw, .Square, .Noise, .Hiss]
+pub const SHAPED_NAMES: [str; 6] = ["Синус", "Треугольник", "Пила", "Квадрат", "Грубый шум", "Мягкий шум"]
+
+/// A short sound for a game, described by numbers.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Zap {
+    pub wave: Shaped = .Square
+    /// Hertz at the start and at the end, and how the way between them bends.
+    pub from: f32 = 440.0
+    pub to: f32 = 440.0
+    pub bend: f32 = 1.0
+    /// After this part of the sound the pitch jumps by so many semitones, and how many times.
+    pub jump: f32 = 0.0
+    pub jump_at: f32 = 0.35
+    pub jumps: i32 = 1
+    pub shake: f32 = 0.0
+    pub shake_speed: f32 = 8.0
+    /// Seconds.
+    pub attack: f32 = 0.002
+    pub hold: f32 = 0.06
+    pub decay: f32 = 0.25
+    /// Louder at the beginning.
+    pub punch: f32 = 0.0
+    /// The part of a square wave that is up, and how it moves.
+    pub duty: f32 = 0.5
+    pub duty_move: f32 = 0.0
+    /// A second voice: semitones apart, and how loud.
+    pub second: f32 = 0.0
+    pub second_loud: f32 = 0.0
+    pub noise: f32 = 0.0
+    /// Filters in hertz at the start and at the end.
+    pub low: f32 = 20000.0
+    pub low_to: f32 = 20000.0
+    pub ring: f32 = 0.0
+    pub high: f32 = 20.0
+    pub crush: f32 = 0.0
+    pub drive: f32 = 0.0
+    pub echo: f32 = 0.0
+    pub room: f32 = 0.0
+    pub repeat: i32 = 1
+    pub gap: f32 = 0.08
+    pub loud: f32 = 0.8
+    pub seed: u32 = 1
+}
+
+priv fn next_random(mut seed: u32) -> f32 {
+    seed = seed ^ (seed << 13)
+    seed = seed ^ (seed >> 17)
+    seed = seed ^ (seed << 5)
+    if seed == 0 { seed = 1 }
+    (seed >> 8).to_f32() / 16777216.0
+}
+
+/// One point of a wave; `p` from 0 to 1.
+priv fn wave_point(w: Shaped, p: f32, duty: f32) -> f32 {
+    match w {
+        .Sine => std.f32.sin(p * std.f32.TAU)
+        .Triangle => if p < 0.5 { 4.0 * p - 1.0 } else { 3.0 - 4.0 * p }
+        .Saw => 2.0 * p - 1.0
+        .Square => if p < duty { 1.0 } else { -1.0 }
+        _ => 0.0
+    }
+}
+
+/// Takes the sharp edge off a jump of a wave, so that high notes do not hiss.
+priv fn softened(p: f32, step: f32) -> f32 {
+    if p < step {
+        let t = p / step
+        return t + t - t * t - 1.0
+    }
+    if p > 1.0 - step {
+        let t = (p - 1.0) / step
+        return t * t + t + t + 1.0
+    }
+    0.0
+}
+
+priv fn clean_point(w: Shaped, p: f32, step: f32, duty: f32) -> f32 {
+    let v = wave_point(w, p, duty)
+    match w {
+        .Saw => v - softened(p, step)
+        .Square => {
+            let q = p + 1.0 - duty
+            if q >= 1.0 { q -= 1.0 }
+            v + softened(p, step) - softened(q, step)
+        }
+        _ => v
+    }
+}
+
+pub fn Zap.seconds(z: Zap) -> f32 { z.attack + z.hold + z.decay }
+
+/// Makes the sound.
+pub fn Zap.tape(z: Zap) -> Tape {
+    let rate: f32 = 44100.0
+    let long = std.f32.clamp(z.seconds(), 0.005, 12.0)
+    let n = (long * rate).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(n)
+    let p1: f32 = 0.0
+    let p2: f32 = 0.0
+    let seed = z.seed | 1
+    let noise: f32 = 0.0
+    let noise_left: f32 = 0.0
+    let hiss: f32 = 0.0
+    let l1: f32 = 0.0
+    let l2: f32 = 0.0
+    let h1: f32 = 0.0
+    for i in 0..n {
+        let t = i.to_f32() / rate
+        let k = i.to_f32() / n.to_f32()
+        let f = z.from * std.f32.pow(std.f32.max(z.to, 1.0) / std.f32.max(z.from, 1.0), std.f32.pow(k, std.f32.max(z.bend, 0.05)))
+        if z.jump != 0.0 && z.jump_at > 0.01 {
+            let times = std.f32.min(std.f32.floor(k / z.jump_at), z.jumps.to_f32())
+            f *= std.f32.pow(2.0, z.jump * times / 12.0)
+        }
+        if z.shake > 0.0 { f *= std.f32.pow(2.0, z.shake * std.f32.sin(t * z.shake_speed * std.f32.TAU) / 12.0) }
+        let step = std.f32.clamp(f / rate, 0.00001, 0.45)
+        let duty = std.f32.clamp(z.duty + z.duty_move * k, 0.03, 0.97)
+        p1 += step
+        p1 -= std.f32.floor(p1)
+        // Rough noise changes with the pitch, soft noise always.
+        noise_left -= step * 16.0
+        if noise_left <= 0.0 {
+            noise_left += 1.0
+            if noise_left < 0.0 { noise_left = 0.0 }
+            noise = next_random(mut seed) * 2.0 - 1.0
+        }
+        hiss = next_random(mut seed) * 2.0 - 1.0
+        let v = if z.wave is .Noise { noise } else if z.wave is .Hiss { hiss } else { clean_point(z.wave, p1, step, duty) }
+        if z.second_loud > 0.0 {
+            let s2 = std.f32.min(step * std.f32.pow(2.0, z.second / 12.0), 0.45)
+            p2 += s2
+            p2 -= std.f32.floor(p2)
+            let w2 = if z.wave is .Noise | .Hiss { clean_point(.Square, p2, s2, duty) } else { clean_point(z.wave, p2, s2, duty) }
+            v = (v + w2 * z.second_loud) / (1.0 + z.second_loud * 0.6)
+        }
+        v = v * (1.0 - z.noise) + hiss * z.noise
+        // Filters that move with the sound.
+        let cut = z.low * std.f32.pow(std.f32.max(z.low_to, 20.0) / std.f32.max(z.low, 20.0), k)
+        if cut < 19000.0 {
+            let g = 2.0 * std.f32.sin(std.f32.PI * std.f32.min(cut, 9000.0) / rate / 2.0)
+            let q = 1.0 - z.ring * 0.93
+            for _r in 0..2 {
+                l1 += g * l2
+                let h = v - l1 - q * l2
+                l2 = std.f32.clamp(l2 + g * h, -4.0, 4.0)
+            }
+            v = l1
+        }
+        if z.high > 25.0 {
+            h1 += (v - h1) * std.f32.min(std.f32.TAU * z.high / rate, 1.0)
+            v -= h1
+        }
+        let e: f32 = 1.0
+        if t < z.attack { e = t / std.f32.max(z.attack, 0.0001) } else if t < z.attack + z.hold { e = 1.0 + z.punch * (1.0 - (t - z.attack) / std.f32.max(z.hold, 0.0001)) } else {
+            let d = 1.0 - (t - z.attack - z.hold) / std.f32.max(z.decay, 0.0001)
+            e = std.f32.max(d, 0.0)
+            e = e * e
+        }
+        // The last moments go down to nothing, so nothing clicks.
+        let rest = (n - i).to_f32() / 90.0
+        out.push(v * e * std.f32.min(rest, 1.0))
+    }
+    let one = Tape { left: move out }
+    if z.drive > 0.0 { one.drive(z.drive) }
+    if z.crush > 0.0 { one.crush(12.0 - z.crush * 9.0, 22000.0 - z.crush * 19000.0) }
+    let all = one.twin()
+    for r in 1..std.num.min(std.num.max(z.repeat, 1), 12).to_u64() { all.lay((r.to_f32() * std.f32.max(z.gap, 0.01) * rate).to_u64(), one, 1.0) }
+    if z.echo > 0.0 { all.echo(0.16, 0.35 + z.echo * 0.35, z.echo * 0.7, true) }
+    if z.room > 0.0 { all.room(0.7, 0.4, z.room * 0.6, true) }
+    // What no ear hears only takes room: a wave beside the middle, and the end of the echo.
+    all.sieve(.High, 24.0, 0.7, 0.0)
+    all.normalize(std.f32.clamp(z.loud, 0.0, 1.0))
+    all.trimmed()
+}
+
+pub const ZAP_KINDS: [str; 14] = ["Монетка", "Прыжок", "Выстрел", "Лазер", "Взрыв", "Удар", "Усиление", "Кнопка", "Ошибка", "Шаг", "Дверь", "Победа", "Робот", "Наугад"]
+
+/// A new sound of a kind; every seed gives another one.
+pub fn random_zap(kind: u64, start: u32) -> Zap {
+    let s = (start * 2 + 1) ^ 0x5bd1e995
+    for _k in 0..4 { let _ = next_random(mut s) }
+    let z = Zap { seed: s | 1 }
+    let r: [f32; 10] = [0.0; 10]
+    for k in 0..10 { r[k] = next_random(mut s) }
+    match kind {
+        0 => {
+            z.wave = if r[0] < 0.7 { .Square } else { .Triangle }
+            z.from = 700.0 + r[1] * 700.0
+            z.to = z.from
+            z.jump = [5.0f32, 7.0, 12.0][(r[2] * 2.99).to_u64()]
+            z.jump_at = 0.16 + r[3] * 0.14
+            z.hold = 0.05
+            z.decay = 0.2 + r[4] * 0.25
+            z.punch = 0.3
+            z.duty = 0.5 - r[5] * 0.3
+        }
+        1 => {
+            z.wave = if r[0] < 0.6 { .Square } else { .Triangle }
+            z.from = 180.0 + r[1] * 200.0
+            z.to = z.from * (1.7 + r[2] * 1.4)
+            z.bend = 0.7 + r[3] * 0.6
+            z.hold = 0.03 + r[4] * 0.05
+            z.decay = 0.14 + r[5] * 0.16
+            z.duty = 0.25 + r[6] * 0.25
+            z.low = 5000.0
+            z.low_to = 3000.0
+        }
+        2 => {
+            z.wave = .Hiss
+            z.from = 900.0 + r[1] * 800.0
+            z.to = 60.0
+            z.bend = 0.4
+            z.second = -12.0
+            z.second_loud = 0.5 + r[2] * 0.6
+            z.hold = 0.012 + r[3] * 0.02
+            z.decay = 0.16 + r[4] * 0.25
+            z.punch = 0.9
+            z.low = 9000.0
+            z.low_to = 500.0 + r[5] * 900.0
+            z.drive = 0.25 + r[6] * 0.3
+            z.room = 0.2 + r[7] * 0.3
+        }
+        3 => {
+            z.wave = if r[0] < 0.5 { .Saw } else { .Square }
+            z.from = 1200.0 + r[1] * 1600.0
+            z.to = 120.0 + r[2] * 300.0
+            z.bend = 0.5 + r[3] * 0.5
+            z.hold = 0.04
+            z.decay = 0.14 + r[4] * 0.2
+            z.duty = 0.3
+            z.duty_move = 0.3 * r[5]
+            z.second = 0.12
+            z.second_loud = 0.6
+        }
+        4 => {
+            z.wave = .Noise
+            z.from = 500.0 + r[1] * 700.0
+            z.to = 30.0 + r[2] * 40.0
+            z.bend = 0.45
+            z.hold = 0.08 + r[3] * 0.12
+            z.decay = 0.6 + r[4] * 1.1
+            z.punch = 1.0
+            z.noise = 0.25
+            z.low = 6500.0
+            z.low_to = 160.0 + r[5] * 300.0
+            z.drive = 0.4 + r[6] * 0.3
+            z.room = 0.35 + r[7] * 0.3
+        }
+        5 => {
+            z.wave = if r[0] < 0.5 { .Sine } else { .Triangle }
+            z.from = 220.0 + r[1] * 240.0
+            z.to = 45.0 + r[2] * 40.0
+            z.bend = 0.4
+            z.noise = 0.25 + r[3] * 0.3
+            z.hold = 0.015
+            z.decay = 0.1 + r[4] * 0.14
+            z.punch = 0.8
+            z.low = 5000.0
+            z.low_to = 700.0
+            z.drive = 0.25
+        }
+        6 => {
+            z.wave = if r[0] < 0.6 { .Square } else { .Saw }
+            z.from = 260.0 + r[1] * 200.0
+            z.to = z.from * 1.15
+            z.jump = [3.0f32, 4.0, 5.0, 7.0][(r[2] * 3.99).to_u64()]
+            z.jump_at = 0.14 + r[3] * 0.08
+            z.jumps = 5
+            z.hold = 0.25 + r[4] * 0.2
+            z.decay = 0.35
+            z.duty = 0.35
+            z.second = 0.1
+            z.second_loud = 0.4
+            z.echo = 0.35
+        }
+        7 => {
+            z.wave = if r[0] < 0.5 { .Sine } else { .Triangle }
+            z.from = 500.0 + r[1] * 900.0
+            z.to = z.from * (0.8 + r[2] * 0.5)
+            z.attack = 0.001
+            z.hold = 0.008 + r[3] * 0.02
+            z.decay = 0.03 + r[4] * 0.05
+            z.loud = 0.55
+        }
+        8 => {
+            z.wave = .Square
+            z.from = 190.0 + r[1] * 90.0
+            z.to = z.from * 0.92
+            z.hold = 0.09
+            z.decay = 0.07
+            z.duty = 0.5
+            z.repeat = 2
+            z.gap = 0.15
+            z.low = 3200.0
+            z.low_to = 2600.0
+        }
+        9 => {
+            z.wave = .Hiss
+            z.second = -24.0
+            z.second_loud = 0.15
+            z.from = 160.0 + r[0] * 120.0
+            z.to = 70.0
+            z.attack = 0.004 + r[1] * 0.004
+            z.hold = 0.01
+            z.decay = 0.05 + r[2] * 0.06
+            z.low = 1100.0 + r[3] * 1500.0
+            z.low_to = 350.0
+            z.high = 90.0
+            z.loud = 0.5
+        }
+        10 => {
+            z.wave = .Saw
+            z.from = 70.0 + r[1] * 50.0
+            z.to = 95.0 + r[2] * 120.0
+            z.shake = 1.5 + r[3] * 2.0
+            z.shake_speed = 14.0 + r[4] * 14.0
+            z.attack = 0.05
+            z.hold = 0.25
+            z.decay = 0.25
+            z.noise = 0.12
+            z.low = 1400.0
+            z.low_to = 2600.0
+            z.ring = 0.6
+            z.room = 0.4
+        }
+        11 => {
+            z.wave = .Square
+            z.from = 392.0 + r[1] * 140.0
+            z.to = z.from
+            z.jump = [4.0f32, 3.0, 5.0][(r[2] * 2.99).to_u64()]
+            z.jump_at = 0.16
+            z.jumps = 3
+            z.hold = 0.5
+            z.decay = 0.5
+            z.duty = 0.3
+            z.second = 12.0
+            z.second_loud = 0.35
+            z.echo = 0.45
+            z.room = 0.25
+        }
+        12 => {
+            z.wave = .Square
+            z.from = 200.0 + r[1] * 900.0
+            z.to = 200.0 + r[2] * 900.0
+            z.jump = r[3] * 24.0 - 12.0
+            z.jump_at = 0.1 + r[4] * 0.1
+            z.jumps = 8
+            z.hold = 0.2
+            z.decay = 0.1
+            z.crush = 0.35 + r[5] * 0.4
+            z.ring = 0.3
+            z.low = 5000.0
+        }
+        _ => {
+            z.wave = SHAPED[(r[0] * 5.99).to_u64()]
+            z.from = 60.0 * std.f32.pow(2.0, r[1] * 5.0)
+            z.to = 60.0 * std.f32.pow(2.0, r[2] * 5.0)
+            z.bend = 0.3 + r[3] * 1.5
+            z.hold = r[4] * 0.3
+            z.decay = 0.05 + r[5] * 0.7
+            z.duty = 0.1 + r[6] * 0.8
+            z.shake = if r[7] < 0.3 { r[8] * 3.0 } else { 0.0 }
+            z.jump = if r[8] < 0.4 { r[9] * 24.0 - 12.0 } else { 0.0 }
+            z.second_loud = r[9] * 0.6
+            z.second = r[7] * 12.0
+        }
+    }
+    z
+}
+
+/// The same sound a little different.
+pub fn Zap.changed(z: Zap, start: u32) -> Zap {
+    let s = (start * 2 + 1) ^ 0x2545F491
+    let o = z
+    let k: [f32; 10] = [0.0; 10]
+    for _i in 0..3 { let _ = next_random(mut s) }
+    for i in 0..10 { k[i] = next_random(mut s) - 0.5 }
+    o.from *= std.f32.pow(2.0, k[0] * 0.5)
+    o.to *= std.f32.pow(2.0, k[1] * 0.5)
+    o.hold = std.f32.max(o.hold * (1.0 + k[2] * 0.5), 0.0)
+    o.decay = std.f32.max(o.decay * (1.0 + k[3] * 0.5), 0.01)
+    o.duty = std.f32.clamp(o.duty + k[4] * 0.15, 0.05, 0.95)
+    o.low = std.f32.clamp(o.low * (1.0 + k[5] * 0.4), 60.0, 20000.0)
+    o.low_to = std.f32.clamp(o.low_to * (1.0 + k[6] * 0.4), 60.0, 20000.0)
+    o.bend = std.f32.clamp(o.bend * (1.0 + k[7] * 0.4), 0.1, 4.0)
+    if o.jump != 0.0 { o.jump += std.f32.round(k[8] * 4.0) }
+    o.seed = s | 1
+    o
+}
+
+// --- Instruments --------------------------------------------------------------------------------
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Way {
+    /// Two waves through a filter.
+    Waves
+    /// One tone shakes another: bells and electric pianos.
+    Bells
+    /// A plucked string.
+    String
+    Drums
+    /// A sound of the project, played at different pitches.
+    File
+    /// A program of somebody else, which only the editor can run.
+    Plugin
+}
+
+/// A plugin and everything that was turned in it.
+@derive(Eq, Show, std.Json)
+pub struct Plug {
+    pub file: str = ""
+    /// Which one, when there are several in the file.
+    pub which: i32 = 0
+    pub name: str = ""
+    /// In base64.
+    pub state: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Tool {
+    pub way: Way = .Waves
+    pub wave: Shaped = .Saw
+    pub second: Shaped = .Saw
+    /// Semitones between the two, and a little beating between them.
+    pub apart: f32 = 0.0
+    pub beat: f32 = 0.08
+    pub mix: f32 = 0.5
+    pub noise: f32 = 0.0
+    pub attack: f32 = 0.01
+    pub decay: f32 = 0.2
+    pub hold: f32 = 0.7
+    pub release: f32 = 0.2
+    pub cut: f32 = 4000.0
+    /// How much higher the filter is at the start of a note, in octaves.
+    pub open: f32 = 1.0
+    pub open_time: f32 = 0.2
+    pub ring: f32 = 0.1
+    pub shake: f32 = 0.0
+    pub shake_speed: f32 = 5.0
+    /// For bells: how the two tones stand to each other, and how bright it is.
+    pub ratio: f32 = 2.0
+    pub bright: f32 = 2.0
+    pub octave: i32 = 0
+    pub file: str = ""
+    /// The key at which the file sounds as it is.
+    pub root: i32 = 60
+    pub plug: Plug = Plug {}
+}
+
+pub const TOOL_NAMES_RU: [str; 16] = ["Пианино", "Электропиано", "Орган", "Скрипки", "Гитара", "Бас", "Мощный бас", "Лид", "Мягкий лид", "Пэд", "Колокольчики", "Флейта", "Труба", "8 бит", "Хор", "Ударные"]
+
+pub fn ready_tool(k: u64) -> Tool {
+    match k {
+        0 => Tool { way: .Bells, ratio: 1.0, bright: 1.6, attack: 0.002, decay: 1.4, hold: 0.0, release: 0.25, mix: 0.25, second: .Triangle, cut: 6000.0, open: 0.5 }
+        1 => Tool { way: .Bells, ratio: 14.0, bright: 0.55, attack: 0.002, decay: 1.6, hold: 0.0, release: 0.3, mix: 0.3, second: .Sine }
+        2 => Tool { wave: .Sine, second: .Sine, apart: 12.0, beat: 0.0, mix: 0.45, attack: 0.01, decay: 0.05, hold: 0.95, release: 0.06, cut: 9000.0, open: 0.0, shake: 0.08, shake_speed: 6.5 }
+        3 => Tool { attack: 0.14, decay: 0.3, hold: 0.85, release: 0.35, cut: 2600.0, open: 0.3, beat: 0.14, shake: 0.12, shake_speed: 5.2 }
+        4 => Tool { way: .String, decay: 2.2, release: 0.12, bright: 0.6 }
+        5 => Tool { wave: .Triangle, second: .Square, apart: 0.0, mix: 0.25, attack: 0.004, decay: 0.25, hold: 0.6, release: 0.08, cut: 900.0, open: 1.6, open_time: 0.12, octave: -1 }
+        6 => Tool { wave: .Saw, second: .Square, apart: -12.0, beat: 0.06, attack: 0.003, decay: 0.3, hold: 0.7, release: 0.08, cut: 420.0, open: 2.6, open_time: 0.16, ring: 0.55, octave: -1 }
+        7 => Tool { wave: .Saw, second: .Square, beat: 0.12, attack: 0.005, decay: 0.15, hold: 0.8, release: 0.12, cut: 5200.0, open: 1.0, ring: 0.3, shake: 0.15 }
+        8 => Tool { wave: .Triangle, second: .Sine, beat: 0.05, attack: 0.03, decay: 0.2, hold: 0.8, release: 0.2, cut: 3000.0, open: 0.4, shake: 0.18 }
+        9 => Tool { attack: 0.7, decay: 0.6, hold: 0.8, release: 1.2, cut: 1300.0, open: 0.8, open_time: 1.6, beat: 0.18, second: .Triangle, ring: 0.2 }
+        10 => Tool { way: .Bells, ratio: 3.5, bright: 2.4, attack: 0.001, decay: 1.8, hold: 0.0, release: 1.0, mix: 0.0, cut: 12000.0, octave: 1 }
+        11 => Tool { wave: .Sine, second: .Triangle, mix: 0.25, beat: 0.0, noise: 0.05, attack: 0.06, decay: 0.1, hold: 0.9, release: 0.1, cut: 4500.0, open: 0.0, shake: 0.2, shake_speed: 5.5, octave: 1 }
+        12 => Tool { wave: .Saw, second: .Saw, mix: 0.4, beat: 0.04, attack: 0.05, decay: 0.12, hold: 0.85, release: 0.1, cut: 1600.0, open: 1.1, open_time: 0.1, ring: 0.15 }
+        13 => Tool { wave: .Square, second: .Square, mix: 0.0, beat: 0.0, attack: 0.001, decay: 0.1, hold: 0.7, release: 0.03, cut: 16000.0, open: 0.0 }
+        14 => Tool { wave: .Saw, second: .Triangle, mix: 0.5, beat: 0.2, noise: 0.03, attack: 0.25, decay: 0.3, hold: 0.9, release: 0.5, cut: 1100.0, open: 0.2, ring: 0.45, shake: 0.2, shake_speed: 4.6 }
+        _ => Tool { way: .Drums }
+    }
+}
+
+pub const DRUM_NAMES: [str; 12] = ["Бочка", "Щелчок", "Малый", "Хлопок", "Хэт", "Низкий том", "Открытый хэт", "Средний том", "Тарелка", "Высокий том", "Ковбелл", "Шейкер"]
+
+pub fn key_hertz(key: f32) -> f32 { 440.0 * std.f32.pow(2.0, (key - 69.0) / 12.0) }
+
+const KEY_LETTERS: [str; 12] = ["До", "До#", "Ре", "Ре#", "Ми", "Фа", "Фа#", "Соль", "Соль#", "Ля", "Ля#", "Си"]
+
+pub fn tone_name(key: i32) -> str { "${KEY_LETTERS[(key.to_u64()) % 12]} ${key / 12 - 1}" }
+
+priv fn drum(kind: u64, loud: f32) -> Vec<f32> {
+    let z = match kind {
+        0 => Zap { wave: .Sine, from: 160.0, to: 42.0, bend: 0.25, hold: 0.05, decay: 0.32, punch: 0.7, drive: 0.12 }
+        1 => Zap { wave: .Triangle, from: 1700.0, to: 900.0, hold: 0.004, decay: 0.03, loud: 0.5 }
+        2 => Zap { wave: .Hiss, from: 210.0, to: 130.0, bend: 0.4, second: 0.0, second_loud: 0.5, hold: 0.01, decay: 0.2, punch: 0.8, low: 9500.0, low_to: 4500.0, high: 160.0 }
+        3 => Zap { wave: .Hiss, hold: 0.012, decay: 0.16, low: 3800.0, low_to: 2600.0, ring: 0.35, high: 700.0, repeat: 3, gap: 0.011 }
+        4 => Zap { wave: .Hiss, attack: 0.001, hold: 0.003, decay: 0.05, high: 7000.0, loud: 0.45 }
+        5 => Zap { wave: .Sine, from: 150.0, to: 70.0, bend: 0.5, hold: 0.03, decay: 0.32, punch: 0.4, noise: 0.04 }
+        6 => Zap { wave: .Hiss, attack: 0.001, hold: 0.05, decay: 0.34, high: 6500.0, loud: 0.45 }
+        7 => Zap { wave: .Sine, from: 210.0, to: 100.0, bend: 0.5, hold: 0.03, decay: 0.28, punch: 0.4, noise: 0.04 }
+        8 => Zap { wave: .Hiss, attack: 0.001, hold: 0.06, decay: 1.5, high: 3800.0, loud: 0.5 }
+        9 => Zap { wave: .Sine, from: 290.0, to: 150.0, bend: 0.5, hold: 0.03, decay: 0.24, punch: 0.4, noise: 0.04 }
+        10 => Zap { wave: .Square, from: 562.0, to: 560.0, second: 7.0, second_loud: 0.8, hold: 0.02, decay: 0.25, low: 5000.0, low_to: 3000.0, high: 400.0, loud: 0.5 }
+        _ => Zap { wave: .Hiss, attack: 0.02, hold: 0.01, decay: 0.05, high: 5000.0, loud: 0.35 }
+    }
+    let t = z.tape()
+    t.scale(loud)
+    t.left.clone()
+}
+
+/// One note of an instrument: `long` seconds until the key is let go. `file` is the sound of `Way.File`.
+pub fn Tool.note(v: Tool, key: f32, long: f32, loud: f32, file: Option<Tape>) -> Vec<f32> {
+    let rate: f32 = 44100.0
+    if v.way is .Plugin { return [] }
+    if v.way is .Drums { return drum(((key.to_i32() % 12 + 12) % 12).to_u64(), loud) }
+    if v.way is .File {
+        let .Some(t) = file else { return [] }
+        let p = t.twin()
+        p.to_mono()
+        p.speed(std.f32.pow(2.0, (key - v.root.to_f32() + v.octave.to_f32() * 12.0) / 12.0) * p.rate.to_f32() / rate)
+        // It is let go like other notes.
+        let end = ((long + v.release) * rate).to_u64()
+        let from = (long * rate).to_u64()
+        let q = if p.left.len() > end { p.part(0, end) } else { p }
+        for i in 0..q.left.len() {
+            let g = if i > from { 1.0 - (i - from).to_f32() / std.f32.max(v.release * rate, 1.0) } else { 1.0 }
+            q.left[i] *= loud * std.f32.max(g, 0.0)
+        }
+        return q.left.clone()
+    }
+    let hz = key_hertz(key + v.octave.to_f32() * 12.0)
+    let n = ((long + v.release) * rate).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(n)
+    let seed: u32 = 91
+    if v.way is .String {
+        // A burst of noise runs around a line as long as one wave and gets softer.
+        // The line gives whole samples, the rest is made by mixing two neighbours.
+        let all = std.f32.max(rate / hz - 0.5, 2.0)
+        let len = std.num.max(all.to_u64(), 2)
+        let rest = std.f32.clamp(all - len.to_f32(), 0.0, 1.0)
+        let line: Vec<f32> = []
+        let kept: f32 = 0.0
+        for i in 0..len {
+            kept += (next_random(mut seed) * 2.0 - 1.0 - kept) * std.f32.clamp(v.bright, 0.05, 1.0)
+            // Plucked near one end: a slope up and a long one down, with some noise of the finger.
+            let k = i.to_f32() / len.to_f32()
+            line.push((if k < 0.2 { k * 5.0 } else { (1.0 - k) * 1.25 }) * 1.1 - 0.55 + kept * 0.45)
+        }
+        let at: u64 = 0
+        let last: f32 = 0.0
+        let fall = std.f32.pow(0.001, 1.0 / (hz * std.f32.max(v.decay, 0.05)))
+        for i in 0..n {
+            let next = (at + 1) % len
+            let y = line[at]
+            let soft = (y + line[next]) * 0.5 * fall
+            line[at] = soft * (1.0 - rest) + last * rest
+            last = soft
+            at = next
+            let t = i.to_f32() / rate
+            let g = if t > long { 1.0 - (t - long) / std.f32.max(v.release, 0.001) } else { 1.0 }
+            out.push(y * loud * std.f32.max(g, 0.0) * 0.9)
+        }
+        return out
+    }
+    let p1: f32 = 0.0
+    let p2: f32 = 0.33
+    let pm: f32 = 0.0
+    let l1: f32 = 0.0
+    let l2: f32 = 0.0
+    let env: f32 = 0.0
+    let let_go: f32 = 0.0
+    let apart = std.f32.pow(2.0, (v.apart + v.beat) / 12.0)
+    let q = 1.0 - v.ring * 0.93
+    for i in 0..n {
+        let t = i.to_f32() / rate
+        if t < long {
+            env = if t < v.attack { t / std.f32.max(v.attack, 0.0005) } else { v.hold + (1.0 - v.hold) * std.f32.exp(-(t - v.attack) / std.f32.max(v.decay * 0.4, 0.001)) }
+            let_go = env
+        } else {
+            let k = 1.0 - (t - long) / std.f32.max(v.release, 0.001)
+            env = let_go * std.f32.max(k, 0.0) * std.f32.max(k, 0.0)
+        }
+        let f = hz
+        if v.shake > 0.0 { f *= 1.0 + v.shake * 0.0595 * std.f32.sin(t * v.shake_speed * std.f32.TAU) * std.f32.min(t * 3.0, 1.0) }
+        let step = std.f32.min(f / rate, 0.45)
+        p1 += step
+        p1 -= std.f32.floor(p1)
+        p2 += std.f32.min(step * apart, 0.45)
+        p2 -= std.f32.floor(p2)
+        let y: f32 = 0.0
+        if v.way is .Bells {
+            pm += step * v.ratio
+            pm -= std.f32.floor(pm)
+            // The brightness goes away faster than the tone; high keys are softer.
+            let index = v.bright * (0.25 + 0.75 * std.f32.exp(-t * 3.5)) * loud * std.f32.min(900.0 / f + 0.35, 1.4)
+            y = std.f32.sin((p1 + index * 0.35 * std.f32.sin(pm * std.f32.TAU)) * std.f32.TAU)
+            if v.mix > 0.0 { y = y * (1.0 - v.mix * 0.5) + clean_point(v.second, p2, step, 0.5) * v.mix * 0.5 }
+        } else {
+            y = clean_point(v.wave, p1, step, 0.5) * (1.0 - v.mix) + clean_point(v.second, p2, std.f32.min(step * apart, 0.45), 0.5) * v.mix
+            if v.noise > 0.0 { y += (next_random(mut seed) * 2.0 - 1.0) * v.noise }
+        }
+        if v.cut < 15000.0 {
+            let cut = v.cut * std.f32.pow(2.0, v.open * std.f32.exp(-t / std.f32.max(v.open_time, 0.005))) * (0.7 + loud * 0.4)
+            let g = 2.0 * std.f32.sin(std.f32.PI * std.f32.min(cut, 9500.0) / rate / 2.0)
+            for _r in 0..2 {
+                l1 += g * l2
+                let h = y - l1 - q * l2
+                l2 = std.f32.clamp(l2 + g * h, -4.0, 4.0)
+            }
+            y = l1
+        }
+        out.push(y * env * loud * 0.6)
+    }
+    out
+}

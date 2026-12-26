@@ -1,0 +1,1583 @@
+/// Dart, Haxe and PHP: their words are turned into those of JavaScript.
+namespace engine
+
+pub fn Turn.turn_braced(mut w: Turn) fails { ScriptError } {
+    w.braced_names()
+    while !w.is_end(w.i) { w.braced_member()? }
+    let rest = std.mem.replace(mut w.out, std.mem.replace(mut w.heads, []))
+    w.add_all(rest)
+}
+
+priv fn Turn.php(w: Turn) -> bool { w.t is .Php }
+
+priv fn Turn.dart(w: Turn) -> bool { w.t is .Dart }
+
+priv fn Turn.haxe(w: Turn) -> bool { w.t is .Haxe }
+
+/// `$name` without its sign.
+priv fn bare(x: str) -> str { if x.starts_with("$$") { x[1..x.len()].clone() } else { x.clone() } }
+
+/// Finds what is known in the whole file: values of enums and variables of the script.
+priv fn Turn.braced_names(mut w: Turn) {
+    let depth: u64 = 0
+    let own: u64 = 0
+    for k in 0..w.all.len() {
+        if w.all[k].mark is .Sign {
+            if w.at(k) == "{" || w.at(k) == "(" { depth += 1 }
+            if w.at(k) == "}" || w.at(k) == ")" { depth -= std.num.min(depth, 1) }
+            continue
+        }
+        if w.at(k) == "extends" && is_script_parent(w.at(k + 1)) { own = 1 }
+        if w.php() && depth == 0 && w.at(k).starts_with("$$") && w.at(k + 1) == "=" { w.globals.push(bare(w.at(k))) }
+        if w.haxe() && w.at(k) == "enum" && w.is_name(k + 1) {
+            let open = w.find(k, w.all.len(), ["{"])
+            let q = open + 1
+            while q < w.close(open) {
+                if w.is_name(q) && (w.at(q - 1) == "{" || w.at(q - 1) == ";" || w.at(q - 1) == ")") { w.items.push(w.at(q)) }
+                if w.at(q) == "var" && w.is_name(q + 1) { w.items.push(w.at(q + 1)) }
+                q += 1
+            }
+        }
+    }
+    let _ = own
+}
+
+/// Whether a declaration `Type name` begins at `k`; answers the place of the name.
+priv fn Turn.dart_name(w: Turn, from: u64) -> Option<u64> {
+    let k = from
+    let sure = false
+    while is_one_of("var final const late static required covariant external", w.at(k)) && w.is_name(k) {
+        if !(w.at(k) == "const" && !(w.is_name(k + 1))) { sure = true }
+        k += 1
+    }
+    if !w.is_name(k) { return .None }
+    if sure && is_one_of("= ; , in )", w.at(k + 1)) { return .Some(k) }
+    if is_one_of("return throw await new if else for while do switch case default try rethrow assert yield is as in super this null true false", w.at(k)) { return .None }
+    let e = w.type_end(k)
+    if e > k && w.is_name(e) && !is_one_of("is as in", w.at(e)) && is_one_of("= ; , in ) ( {", w.at(e + 1)) { return .Some(e) }
+    .None
+}
+
+/// A variable, a function or a class.
+priv fn Turn.braced_member(mut w: Turn) fails { ScriptError } {
+    if w.skip(";") { return }
+    let still = false
+    let shown = w.dart()
+    let fixed = false
+    let open_word = false
+    while true {
+        let x = w.here()
+        if x == "@" {
+            if w.after(1) == ":" { w.i += 1 }
+            if recased(w.after(1), false) == "export" { shown = true }
+            w.i += 2
+            if w.here() == "(" { w.i = w.close(w.i) + 1 }
+            continue
+        }
+        if w.class.is_empty() && is_one_of("import package using library part namespace use declare export", x) && w.is_name(w.i) {
+            w.i = w.find(w.i, w.all.len(), [";"]) + 1
+            return
+        }
+        if !w.is_name(w.i) || !(w.is_name(w.i + 1) || (w.after(1) == "?" && w.php())) { break }
+        if is_one_of("public private protected static final const late abstract override inline readonly dynamic external extern sealed base covariant macro overload", x) || (x == "var" && w.php()) {
+            if w.haxe() && x == "final" && w.after(2) != "(" && w.after(1) != "function" && w.after(1) != "var" && w.after(1) != "class" { break }
+            if x == "const" && w.php() { break }
+            if x == "public" || (x == "var" && w.php()) { shown = true }
+            if x == "private" || x == "protected" { shown = false }
+            if x == "static" { still = true }
+            if x == "final" || x == "const" || x == "readonly" { fixed = true }
+            open_word = true
+            w.i += 1
+            continue
+        }
+        break
+    }
+    let x = w.here()
+    let top = w.class.is_empty() || w.class == "·own"
+    if w.is_name(w.i) && w.is_name(w.i + 1) && is_one_of("class enum interface typedef mixin extension trait", x) || x == "abstract" { return w.braced_class()? }
+    if x == "function" && w.after(1) == "&" { w.i += 1 }
+    if x == "function" || w.here() == "&" {
+        w.i += 1
+        let name = w.take_name()?
+        if still { w.put("static") }
+        if name == "new" || name == "__construct" { w.put("constructor") } else {
+            w.put("function")
+            w.put_name(name)
+        }
+        return w.braced_function()?
+    }
+    if w.php() {
+        if w.is_name(w.i) && !x.starts_with("$$") && w.after(1) == "(" && x == "define" {
+            let parts = w.pieces(w.i + 2, w.close(w.i + 1))
+            w.put("const")
+            w.put_name(w.all[parts[0].0].text.clone())
+            w.put("=")
+            w.expr_to(parts[1].0, parts[1].1)?
+            w.put(";")
+            w.i = w.close(w.i + 1) + 1
+            return
+        }
+        let constant = x == "const"
+        if constant { w.i += 1 } else if !x.starts_with("$$") && open_word { w.i = w.type_end(w.i) }
+        let name = w.here()
+        if (!name.starts_with("$$") && !constant) || (w.class.is_empty() && w.after(1) != "=" && w.after(1) != ";") { fail w.wrong("здесь может быть только ${if w.class.is_empty() { "\\$$x = 5, function или class" } else { "public \\$$x = 5 или function" }}, а стоит: $name. Команды пиши внутри function start() { }") }
+        w.i += 1
+        if constant && !top { w.put("static") } else if still && !top { w.put("static") }
+        if top && shown && !constant { w.put("export") }
+        if w.class.is_empty() { w.put(if constant || fixed { "const" } else { "let" }) }
+        w.put_name(bare(name))
+        if w.here() == "=" {
+            let end = w.line_end()
+            w.i += 1
+            w.put("=")
+            w.expr(end)?
+        }
+        w.put(";")
+        return
+    }
+    if w.haxe() {
+        if x != "var" && x != "final" { fail w.wrong("здесь может быть только var, function или class, а стоит: $x. Команды пиши внутри function start() { }") }
+        w.i += 1
+        while true {
+            let name = w.take_name()?
+            if w.here() == "(" { w.i = w.close(w.i) + 1 }
+            if still && !top { w.put("static") }
+            if top && shown { w.put("export") }
+            if w.class.is_empty() { w.put(if x == "final" { "const" } else { "let" }) }
+            w.put_name(name)
+            if w.skip(":") { w.i = w.type_end(w.i) }
+            if w.skip("=") {
+                w.put("=")
+                w.expr(w.find(w.i, w.line_end(), [","]))?
+            }
+            w.put(";")
+            if !w.skip(",") { break }
+        }
+        return
+    }
+    // Dart.
+    if !w.class.is_empty() && (x == "factory" || ((x == w.class_name) && (w.after(1) == "(" || w.after(1) == "."))) { return w.dart_maker()? }
+    if x == "get" || x == "set" || ((w.at(w.type_end(w.i)) == "get" || w.at(w.type_end(w.i)) == "set") && w.is_name(w.type_end(w.i) + 1)) {
+        if x != "get" && x != "set" { w.i = w.type_end(w.i) }
+        let way = w.take_name()?
+        let name = w.take_name()?
+        if still { w.put("static") }
+        w.put(way)
+        w.put_name(name)
+        if way == "get" { w.put("( )") } else { w.braced_params()? }
+        return w.dart_body()?
+    }
+    let at: Option<u64> = if w.is_name(w.i) && is_one_of("= ; ,", w.after(1)) || w.after(1) == "(" { .Some(w.i) } else { w.dart_name(w.i) }
+    let .Some(k) = at else { fail w.wrong("здесь может быть только переменная, функция или class, а стоит: $x. Команды пиши внутри void start() { }") }
+    w.i = k
+    if w.after(1) == "<" && w.at(w.angles(w.i + 1)) == "(" || w.after(1) == "(" {
+        let name = w.take_name()?
+        if w.here() == "<" { w.i = w.angles(w.i) }
+        if still && !top { w.put("static") }
+        w.put("function")
+        w.put_name(if name == "main" && w.class.is_empty() { "Start" } else { name })
+        w.braced_params()?
+        return w.dart_body()?
+    }
+    while true {
+        let name = w.take_name()?
+        if still && !top { w.put("static") }
+        if top && !name.starts_with("_") && !fixed { w.put("export") }
+        if w.class.is_empty() { w.put(if fixed && w.here() == "=" { "const" } else { "let" }) }
+        w.put_name(name)
+        if w.skip("=") {
+            w.put("=")
+            w.expr(w.find(w.i, w.line_end(), [","]))?
+        }
+        w.put(";")
+        if !w.skip(",") { break }
+    }
+}
+
+/// `( )` with the types, `{ }` and `this.` taken away; what goes into variables is kept.
+priv fn Turn.braced_params(mut w: Turn) fails { ScriptError } {
+    w.kept = []
+    w.locals = []
+    let end = w.close(w.i)
+    let all: Vec<(u64, u64)> = []
+    for (a, b) in w.pieces(w.i + 1, end) {
+        if w.dart() && (w.at(a) == "{" || w.at(a) == "[") { for p in w.pieces(a + 1, w.close(a)) { all.push(p) } } else { all.push((a, b)) }
+    }
+    w.need("(")?
+    w.put("(")
+    let first = true
+    for (a, b) in all {
+        if !first { w.put(",") }
+        first = false
+        let eq = w.find(a, b, ["="])
+        let last = if w.haxe() { std.num.min(w.find(a, b, [":"]), eq) } else { eq }
+        let name = bare(w.at(last - 1))
+        if !w.is_name(last - 1) {
+            w.i = a
+            fail w.wrong("здесь нужно имя параметра")
+        }
+        for k in a..last {
+            if w.at(k) == "..." { w.put("...") }
+            if (w.at(k) == "this" && w.at(k + 1) == ".") || (w.php() && is_one_of("public private protected readonly", w.at(k)) && !w.kept.contains(name)) { w.kept.push(name.clone()) }
+        }
+        w.put_name(name)
+        w.locals.push(name)
+        if eq < b {
+            w.put("=")
+            w.expr_to(eq + 1, b)?
+        }
+    }
+    w.i = end + 1
+    w.put(")")
+}
+
+priv fn Turn.keep_kept(mut w: Turn) {
+    for x in w.kept.clone() {
+        w.put("this .")
+        w.put_name(x)
+        w.put("=")
+        w.put_name(x)
+        w.put(";")
+    }
+}
+
+/// Parameters and the body of a function of Haxe or PHP.
+priv fn Turn.braced_function(mut w: Turn) fails { ScriptError } {
+    if w.here() == "<" { w.i = w.angles(w.i) }
+    w.braced_params()?
+    let using: Vec<str> = []
+    if w.php() && w.here() == "use" {
+        let end = w.close(w.i + 1)
+        for k in w.i + 2..end { if w.is_name(k) { using.push(bare(w.at(k))) } }
+        w.i = end + 1
+    }
+    if w.here() == ":" { w.i = w.type_end(w.i + 1) }
+    if w.here() == ";" {
+        // Only announced.
+        w.put("{ }")
+        return
+    }
+    if w.here() != "{" {
+        // `function twice(x) return x * 2;`
+        w.put("{")
+        w.keep_kept()
+        w.statement(false)?
+        w.put("}")
+        return
+    }
+    let end = w.close(w.i)
+    if w.at(end) != "}" { fail w.wrong("скобка { не закрыта") }
+    w.put("{")
+    w.keep_kept()
+    if w.php() { w.php_locals(w.i + 1, end, using) }
+    w.lines(w.i + 1, end)?
+    w.put("}")
+    w.i = end + 1
+}
+
+/// Variables of PHP begin where they get their first value.
+priv fn Turn.php_locals(mut w: Turn, from: u64, to: u64, using: Vec<str>) {
+    let names: Vec<str> = []
+    let k = from
+    while k < to {
+        if w.at(k) == "function" && (w.at(k + 1) == "(" || w.at(k + 1) == "&") {
+            // Another function has its own.
+            k = w.close(w.find(k, to, ["{"])) + 1
+            continue
+        }
+        if w.is_name(k) && w.at(k).starts_with("$$") && w.at(k - 1) != "::" && w.at(k - 1) != "->" {
+            let name = bare(w.at(k))
+            let next = w.at(k + 1)
+            let sets = next == "=" || (next == "," || next == "]" || next == ")") && w.php_taken(k)
+            if sets && name != "this" && !names.contains(name) && !w.locals.contains(name) && !using.contains(name) && !w.globals.contains(name) { names.push(name) }
+        }
+        k += 1
+    }
+    for x in names {
+        w.put("let")
+        w.put_name(x)
+        w.put(";")
+    }
+}
+
+/// Whether `$x` at `k` stands in `[$x, $y] = ...`.
+priv fn Turn.php_taken(w: Turn, k: u64) -> bool {
+    let a = k
+    while a > 0 && w.at(a) != "[" && w.at(a) != "(" && w.at(a) != ";" && w.at(a) != "{" { a -= 1 }
+    if w.at(a) != "[" && !(w.at(a) == "(" && a > 0 && w.at(a - 1) == "list") { return false }
+    w.at(w.close(a) + 1) == "="
+}
+
+/// `=> value;` or a block.
+priv fn Turn.dart_body(mut w: Turn) fails { ScriptError } {
+    if w.here() == "async" { fail w.wrong("async пока не поддерживается: для пауз есть Invoke") }
+    if w.skip("=>") {
+        let end = w.line_end()
+        w.put("{")
+        w.keep_kept()
+        w.put("return")
+        w.expr(end)?
+        w.put("; }")
+        return
+    }
+    if w.skip(";") {
+        w.put("{")
+        w.keep_kept()
+        w.put("}")
+        return
+    }
+    if w.here() != "{" { fail w.wrong("здесь нужна скобка {, а стоит: ${w.here()}") }
+    let end = w.close(w.i)
+    w.put("{")
+    w.keep_kept()
+    w.lines(w.i + 1, end)?
+    w.put("}")
+    w.i = end + 1
+}
+
+/// `Player(this.name, {this.hp = 3}) : super(3), mp = 2 { }`
+priv fn Turn.dart_maker(mut w: Turn) fails { ScriptError } {
+    let _ = w.skip("factory")
+    w.i += 1
+    if w.skip(".") {
+        // `Player.fast(...) : this(...)` makes a thing in another way.
+        w.put("static")
+        w.put_name(w.take_name()?)
+        w.braced_params()?
+        if w.here() == ":" && w.after(1) == "this" && w.after(2) == "(" {
+            w.put("{ return new")
+            w.put_name(w.class_name.clone())
+            w.i += 2
+            let end = w.close(w.i)
+            w.put("(")
+            w.arguments(w.i + 1, end, ":")?
+            w.put(") ; }")
+            w.i = end + 1
+            return
+        }
+        if w.here() == ":" || !w.kept.is_empty() { fail w.wrong("такой конструктор понимает только : this(...), остальное сделай обычной функцией static") }
+        return w.dart_body()?
+    }
+    w.put(if w.class == "·own" { "function Awake" } else { "constructor" })
+    w.braced_params()?
+    w.put("{")
+    if w.skip(":") {
+        let stop = w.find(w.i, w.all.len(), ["{", ";"])
+        for (a, b) in w.pieces(w.i, stop) {
+            if w.at(a) == "super" {
+                w.put("super (")
+                w.arguments(a + 2, w.close(a + 1), ":")?
+                w.put(") ;")
+            } else if w.at(a) != "assert" {
+                if w.at(a) != "this" { w.put("this .") }
+                w.expr_to(a, b)?
+                w.put(";")
+            }
+        }
+        w.i = stop
+    }
+    w.keep_kept()
+    if w.here() == "{" { w.block()? } else { let _ = w.skip(";") }
+    w.put("}")
+}
+
+priv fn Turn.braced_class(mut w: Turn) fails { ScriptError } {
+    let kind = w.take_name()?
+    if kind == "enum" { let _ = w.skip("abstract") }
+    if kind == "trait" || kind == "extension" || kind == "mixin" { fail w.wrong("$kind пока не поддерживается: сделай обычный class") }
+    let name = w.take_name()?
+    if kind == "interface" || kind == "typedef" || kind == "abstract" {
+        let open = w.find(w.i, w.all.len(), ["{", ";"])
+        w.i = if w.at(open) == "{" { w.close(open) + 1 } else { open }
+        return
+    }
+    if w.here() == "<" { w.i = w.angles(w.i) }
+    if kind == "enum" {
+        let open = w.find(w.i, w.all.len(), ["{"])
+        let end = w.close(open)
+        w.put("enum")
+        w.put_name(name)
+        w.put("{")
+        let first = true
+        let k = open + 1
+        while k < end {
+            if w.at(k) == "(" { k = w.close(k) }
+            let before = w.at(k - 1)
+            let starts = if w.php() { before == "case" } else if w.haxe() { (before == "{" || before == ";" || before == ")" || before == "var") && w.at(k) != "var" } else { before == "{" || before == "," }
+            if w.is_name(k) && starts {
+                if !first { w.put(",") }
+                first = false
+                w.put_name(w.at(k))
+            }
+            // Functions may follow the names in Dart.
+            if w.dart() && w.at(k) == ";" { break }
+            k += 1
+        }
+        w.put("}")
+        w.i = end + 1
+        return
+    }
+    let parent = ""
+    if w.skip("extends") {
+        parent = w.take_name()?
+        while w.skip(".") || w.skip("\\") { parent = w.take_name()? }
+        if w.here() == "<" { w.i = w.angles(w.i) }
+    }
+    if w.here() == "with" { fail w.wrong("with пока не поддерживается") }
+    w.i = w.find(w.i, w.all.len(), ["{"])
+    let own = is_script_parent(parent)
+    w.put("class")
+    w.put_name(name)
+    if !parent.is_empty() {
+        w.put("extends")
+        w.put_name(if own { "Script" } else { parent })
+    }
+    let end = w.close(w.i)
+    if w.at(end) != "}" { fail w.wrong("скобка { у класса $name не закрыта") }
+    w.need("{")?
+    w.put("{")
+    let old = (std.mem.replace(mut w.class, if own { "·own" } else { name.clone() }), std.mem.replace(mut w.class_name, name.clone()))
+    while w.i < end { w.braced_member()? }
+    w.class = old.0
+    w.class_name = old.1
+    w.i = end + 1
+    w.put("}")
+}
+
+// --- Lines --------------------------------------------------------------------------
+
+pub fn Turn.braced_statement(mut w: Turn, short: bool) fails { ScriptError } {
+    let x = w.here()
+    let next = w.after(1)
+    if x == "{" { return w.block()? }
+    if x == "if" { return w.braced_if()? }
+    if x == "while" {
+        w.i += 1
+        w.braced_condition("while")?
+        return w.body(short)?
+    }
+    if x == "do" && (next == "{" || !w.haxe()) {
+        w.i += 1
+        w.put("do")
+        w.body(false)?
+        let _ = w.skip(";")
+        if w.here() != "while" { fail w.wrong("после do { } нужно while (условие)") }
+        w.i += 1
+        w.braced_condition("while")?
+        w.put(";")
+        return
+    }
+    if x == "for" || x == "foreach" {
+        w.i += 1
+        w.braced_for(x)?
+        return w.body(short)?
+    }
+    if x == "switch" { return if w.haxe() { w.haxe_switch(false)? } else { w.braced_switch()? } }
+    if x == "return" {
+        w.i += 1
+        let end = w.command_end(short)
+        w.put("return")
+        if end > w.i { w.expr(end)? }
+        w.put(";")
+        return
+    }
+    if x == "break" || x == "continue" {
+        w.i += 1
+        if w.is_name(w.i) && !w.haxe() || w.all[w.i].mark is .Number { fail w.wrong("break и continue сразу из нескольких циклов пока не поддерживаются") }
+        w.put(x)
+        w.put(";")
+        return
+    }
+    if x == "throw" || x == "rethrow" {
+        w.i += 1
+        w.put("throw")
+        if x == "rethrow" { w.put("e") } else { w.expr(w.command_end(short))? }
+        w.put(";")
+        return
+    }
+    if x == "try" { return w.braced_try()? }
+    if w.php() {
+        if x == "echo" || (x == "print" && next != "(") {
+            w.i += 1
+            w.put("·Echo (")
+            w.expr(w.line_end())?
+            w.put(") ;")
+            return
+        }
+        if x == "global" {
+            w.i = w.line_end()
+            return
+        }
+        if x == "static" && next.starts_with("$$") { fail w.wrong("static внутри функции пока не поддерживается: заведи переменную снаружи") }
+        if x == "unset" && next == "(" {
+            for (a, b) in w.pieces(w.i + 2, w.close(w.i + 1)) {
+                if w.at(b - 1) == "]" { w.put("delete") }
+                w.expr_to(a, b)?
+                if w.at(b - 1) != "]" { w.put("= null") }
+                w.put(";")
+            }
+            w.i = w.close(w.i + 1) + 1
+            return
+        }
+        let end = w.line_end()
+        let op = w.find(w.i, end, [".=", "="])
+        if op < end && w.at(op) == ".=" {
+            w.expr_to(w.i, op)?
+            w.put("=")
+            w.expr_to(w.i, op)?
+            w.put("·. (")
+            w.expr_to(op + 1, end)?
+            w.put(") ;")
+            w.i = end
+            return
+        }
+        if op < end && w.at(op - 1) == "]" && w.at(op - 2) == "[" {
+            // `$list[] = 5`
+            w.expr_to(w.i, op - 2)?
+            w.put(". push (")
+            w.expr_to(op + 1, end)?
+            w.put(") ;")
+            w.i = end
+            return
+        }
+        w.expr(end)?
+        w.put(";")
+        return
+    }
+    if w.haxe() {
+        if x == "var" || x == "final" {
+            w.i += 1
+            while true {
+                let name = w.take_name()?
+                if w.skip(":") { w.i = w.type_end(w.i) }
+                w.put(if x == "final" && w.here() == "=" { "const" } else { "let" })
+                w.put_name(name)
+                if w.skip("=") {
+                    w.put("=")
+                    w.expr(w.find(w.i, w.command_end(short), [","]))?
+                }
+                w.put(";")
+                if !w.skip(",") { break }
+            }
+            return
+        }
+        if x == "function" && w.is_name(w.i + 1) {
+            w.i += 1
+            w.put("function")
+            w.put_name(w.take_name()?)
+            return w.braced_function()?
+        }
+        w.expr(w.command_end(short))?
+        w.put(";")
+        return
+    }
+    if (x == "var" || x == "final") && next == "(" {
+        // `var (a, b) = pair;`
+        let end = w.close(w.i + 1)
+        w.put("let [")
+        w.expr_to(w.i + 2, end)?
+        w.put("]")
+        w.i = end + 1
+        w.expr(w.line_end())?
+        w.put(";")
+        return
+    }
+    if w.dart_name(w.i) is .Some(k) {
+        let fixed = x == "final" || x == "const"
+        if w.at(k + 1) == "(" && w.at(w.close(k + 1) + 1) != ";" {
+            w.i = k
+            w.put("function")
+            w.put_name(w.take_name()?)
+            w.braced_params()?
+            return w.dart_body()?
+        }
+        w.i = k
+        while true {
+            w.put(if fixed && w.after(1) == "=" { "const" } else { "let" })
+            w.put_name(w.take_name()?)
+            if w.skip("=") {
+                w.put("=")
+                w.expr(w.find(w.i, w.line_end(), [","]))?
+            }
+            w.put(";")
+            if !w.skip(",") { break }
+        }
+        return
+    }
+    if x == "assert" {
+        w.i = w.line_end()
+        return
+    }
+    w.expr(w.line_end())?
+    w.put(";")
+}
+
+/// `( ... )` after a word.
+priv fn Turn.braced_condition(mut w: Turn, word: str) fails { ScriptError } {
+    if w.here() != "(" { fail w.wrong("после $word нужна скобка (") }
+    let end = w.close(w.i)
+    w.put(word)
+    w.put("(")
+    w.expr_to(w.i + 1, end)?
+    w.put(")")
+    w.i = end + 1
+}
+
+priv fn Turn.braced_if(mut w: Turn) fails { ScriptError } {
+    w.i += 1
+    w.braced_condition("if")?
+    if w.php() && w.here() == ":" { fail w.wrong("if с двоеточием пока не поддерживается: нужны скобки { }") }
+    w.body(w.haxe())?
+    if w.here() == ";" && w.after(1) == "else" { w.i += 1 }
+    if w.here() == "elseif" {
+        w.put("else")
+        return w.braced_if()?
+    }
+    if w.skip("else") {
+        w.put("else")
+        if w.here() == "if" { return w.braced_if()? }
+        w.body(w.haxe())?
+    }
+}
+
+/// The head of a loop.
+priv fn Turn.braced_for(mut w: Turn, word: str) fails { ScriptError } {
+    if w.here() != "(" { fail w.wrong("после $word нужна скобка (") }
+    let end = w.close(w.i)
+    let from = w.i + 1
+    w.put("for (")
+    if word == "foreach" {
+        // `foreach ($bag as $key => $value)`
+        let mid = w.find(from, end, ["as"])
+        if mid >= end { fail w.wrong("foreach пишут так: foreach (\\$$list as \\$$x)") }
+        let pair = w.find(mid, end, ["=>"])
+        w.put("const")
+        let last = bare(w.at(end - 1))
+        if pair < end {
+            w.put("[")
+            w.put_name(bare(w.at(pair - 1)))
+            w.put(",")
+            w.put_name(last)
+            w.put("] of ·Couples (")
+        } else {
+            if w.at(mid + 1) == "[" { w.expr_to(mid + 1, end)? } else { w.put_name(last) }
+            w.put("of ·Values (")
+        }
+        w.expr_to(from, mid)?
+        w.put(") )")
+        w.i = end + 1
+        return
+    }
+    let mid = w.find(from, end, ["in"])
+    if mid < end && w.find(from, end, [";"]) >= end && !w.php() {
+        let pair = w.find(from, mid, ["=>"])
+        w.put("const")
+        if pair < mid {
+            w.put("[")
+            w.put_name(w.at(from))
+            w.put(",")
+            w.put_name(w.at(pair + 1))
+            w.put("] of ·Couples (")
+            w.expr_to(mid + 1, end)?
+            w.put(")")
+        } else {
+            w.put_name(w.at(mid - 1))
+            w.put("of")
+            if w.haxe() {
+                let at = w.i
+                w.i = mid + 1
+                if !w.range(end)? {
+                    // A dictionary gives its values.
+                    w.put("·Values (")
+                    w.expr_to(mid + 1, end)?
+                    w.put(")")
+                }
+                w.i = at
+            } else {
+                w.put("·Each (")
+                w.expr_to(mid + 1, end)?
+                w.put(")")
+            }
+        }
+        w.put(")")
+        w.i = end + 1
+        return
+    }
+    let a = w.find(from, end, [";"])
+    let b = w.find(a + 1, end, [";"])
+    if b >= end { fail w.wrong("for пишут так: for (начало; условие; шаг)") }
+    if a > from {
+        if w.dart() { if w.dart_name(from) is .Some(k) {
+            w.put("let")
+            w.i = k
+            w.expr_to(k, a)?
+        } else { w.expr_to(from, a)? } } else { w.expr_to(from, a)? }
+    }
+    w.put(";")
+    if b > a + 1 { w.expr_to(a + 1, b)? }
+    w.put(";")
+    if end > b + 1 { w.expr_to(b + 1, end)? }
+    w.put(")")
+    w.i = end + 1
+}
+
+priv fn Turn.braced_switch(mut w: Turn) fails { ScriptError } {
+    w.i += 1
+    w.braced_condition("switch")?
+    let end = w.close(w.i)
+    w.need("{")?
+    w.put("{")
+    while w.i < end {
+        if w.here() == "case" || w.here() == "default" {
+            let colon = w.find(w.i, end, [":", ";"])
+            w.put(w.here())
+            if colon > w.i + 1 { w.expr_to(w.i + 1, colon)? }
+            w.put(":")
+            w.i = colon + 1
+            continue
+        }
+        w.statement(false)?
+    }
+    w.i = end + 1
+    w.put("}")
+}
+
+/// Cases of Haxe do not go on into the next ones; `break` in them belongs to the loop around.
+priv fn Turn.haxe_switch(mut w: Turn, value: bool) fails { ScriptError } {
+    w.i += 1
+    let open = w.find(w.i, w.all.len(), ["{"])
+    let end = w.close(open)
+    let held = w.secret()
+    w.put("{ let")
+    w.put_name(held)
+    w.put("=")
+    w.expr_to(w.i, open)?
+    w.put(";")
+    w.i = open + 1
+    let first = true
+    let _ = value
+    // A small name in a case takes the value.
+    let k = open + 1
+    while k < end {
+        k = w.find(k, end, ["case"])
+        let name = w.at(k + 1)
+        if k < end && w.is_name(k + 1) && (w.at(k + 2) == ":" || w.at(k + 2) == "if") && name.byte(0) >= 'a' && !is_one_of("true false null", name) && !w.items.contains(name) {
+            w.put("let")
+            w.put_name(name)
+            w.put("=")
+            w.put_name(held)
+            w.put(";")
+            w.taking.push(k + 1)
+        }
+        k += 1
+    }
+    while w.i < end {
+        if w.skip(";") { continue }
+        let colon = w.find(w.i, end, [":"])
+        if !first { w.put("else") }
+        if w.here() == "default" || (w.here() == "case" && w.after(1) == "_" && colon == w.i + 2) { if first { w.put("if ( true )") } } else if w.here() == "case" {
+            let check = w.find(w.i, colon, ["if"])
+            w.put("if ( (")
+            let one = true
+            let a = w.i + 1
+            while a < check {
+                let b = w.find(a, check, [",", "|"])
+                if !one { w.put("||") }
+                one = false
+                if w.taking.contains(a) { w.put("true") } else { w.case_of(held, a, b)? }
+                a = b + 1
+            }
+            w.put(")")
+            if check < colon {
+                w.put("&& (")
+                w.expr_to(check + 1, colon)?
+                w.put(")")
+            }
+            w.put(")")
+        } else { fail w.wrong("внутри switch нужно case или default, а стоит: ${w.here()}") }
+        first = false
+        let next = w.find(colon + 1, end, ["case", "default"])
+        w.put("{")
+        w.lines(colon + 1, next)?
+        w.put("}")
+        w.i = next
+    }
+    w.i = end + 1
+    w.put("}")
+}
+
+priv fn Turn.braced_try(mut w: Turn) fails { ScriptError } {
+    w.i += 1
+    w.put("try")
+    w.body(false)?
+    let _ = w.here() == ";" && w.after(1) == "catch" && w.skip(";")
+    if w.here() == "on" { while w.here() != "catch" && w.here() != "{" { w.i += 1 } }
+    if w.skip("catch") {
+        let end = w.close(w.i)
+        let name = "e"
+        for k in w.i + 1..end { if w.is_name(k) && (w.at(k).starts_with("$$") || !w.php()) {
+            name = bare(w.at(k))
+            break
+        } }
+        w.put("catch (")
+        w.put_name(name)
+        w.put(")")
+        w.i = end + 1
+        w.body(false)?
+    } else if w.here() == "{" {
+        // `on Exception { }`
+        w.put("catch ( e )")
+        w.block()?
+    }
+    if w.here() == "catch" || w.here() == "on" { fail w.wrong("второй catch пока не поддерживается: проверь вид ошибки внутри одного") }
+    if w.skip("finally") {
+        w.put("finally")
+        w.block()?
+    }
+}
+
+// --- Values -------------------------------------------------------------------------
+
+/// `(a, b) => a + b`, `(a, b) { }`, `x -> x * 2` from the parameters.
+priv fn Turn.braced_lambda(mut w: Turn, end: u64) fails { ScriptError } {
+    let locals = w.locals.clone()
+    let kept = w.kept.clone()
+    if w.here() == "(" { w.braced_params()? } else {
+        w.put("(")
+        w.put_name(w.take_name()?)
+        w.put(")")
+    }
+    w.kept = kept
+    w.locals = locals
+    w.put("=>")
+    if w.here() == "=>" || w.here() == "->" { w.i += 1 }
+    if w.here() == "{" { w.block()? } else {
+        w.put("(")
+        w.expr_to(w.i, end)?
+        w.put(")")
+        w.i = end
+    }
+}
+
+/// `[1, 2]`, `["a" => 1]`, `[for (i in 0...3) i * 2]`
+priv fn Turn.braced_list(mut w: Turn) fails { ScriptError } {
+    let end = w.close(w.i)
+    let from = w.i + 1
+    if w.at(from) == "for" {
+        let held = w.secret()
+        w.put("·do { const")
+        w.put_name(held)
+        w.put("= [ ] ;")
+        w.i = from
+        while w.here() == "for" || w.here() == "if" {
+            let x = w.here()
+            w.i += 1
+            if x == "for" { w.braced_for(x)? } else { w.braced_condition(x)? }
+        }
+        w.put("{")
+        w.put_name(held)
+        w.put(". push (")
+        w.expr_to(w.i, end)?
+        w.put(") ; } return")
+        w.put_name(held)
+        w.put("; }")
+        w.i = end + 1
+        return
+    }
+    let parts = w.pieces(from, end)
+    let pairs = false
+    for (a, b) in parts { if w.find(a, b, ["=>", "function", "fn"]) < b && w.at(w.find(a, b, ["=>", "function", "fn"])) == "=>" { pairs = true } }
+    w.put(if pairs { "·Dict ( [" } else { "[" })
+    let first = true
+    let count: f32 = 0.0
+    for (a, b) in parts {
+        if !first { w.put(",") }
+        first = false
+        if !pairs {
+            w.expr_to(a, b)?
+            continue
+        }
+        let c = w.find(a, b, ["=>"])
+        w.put("[")
+        if c < b { w.expr_to(a, c)? } else {
+            w.put_number(count)
+            count += 1.0
+        }
+        w.put(",")
+        w.expr_to(if c < b { c + 1 } else { a }, b)?
+        w.put("]")
+    }
+    w.put(if pairs { "] )" } else { "]" })
+    w.i = end + 1
+}
+
+/// `{'a': 1}`, `{1, 2}` of Dart and `{x: 1}` of Haxe.
+priv fn Turn.braced_map(mut w: Turn) fails { ScriptError } {
+    let end = w.close(w.i)
+    let parts = w.pieces(w.i + 1, end)
+    if w.haxe() {
+        w.put("{")
+        for k in 0..parts.len() {
+            if k > 0 { w.put(",") }
+            let (a, b) = parts[k]
+            if w.at(a + 1) != ":" { fail w.wrong("здесь нужно имя: { hp: 3 }") }
+            w.put_name(w.all[a].text.clone())
+            w.put(":")
+            w.expr_to(a + 2, b)?
+        }
+        w.put("}")
+    } else if parts.is_empty() || w.find(parts[0].0, parts[0].1, [":"]) < parts[0].1 {
+        w.put("·Dict ( [")
+        for k in 0..parts.len() {
+            if k > 0 { w.put(",") }
+            let (a, b) = parts[k]
+            let c = w.find(a, b, [":"])
+            w.put("[")
+            w.expr_to(a, c)?
+            w.put(",")
+            w.expr_to(c + 1, b)?
+            w.put("]")
+        }
+        w.put("] )")
+    } else {
+        w.put("new Set ( [")
+        w.expr_to(w.i + 1, end)?
+        w.put("] )")
+    }
+    w.i = end + 1
+}
+
+/// Values in the brackets of a call.
+priv fn Turn.braced_arguments(mut w: Turn) fails { ScriptError } {
+    let end = w.close(w.i)
+    w.put("(")
+    if w.haxe() { w.expr_to(w.i + 1, end)? } else { w.arguments(w.i + 1, end, ":")? }
+    w.put(")")
+    w.i = end + 1
+}
+
+pub fn Turn.braced_expr(mut w: Turn, end: u64) fails { ScriptError } {
+    let from = w.i
+    if w.find(from, end, [","]) < end {
+        let first = true
+        for (a, b) in w.pieces(from, end) {
+            if !first { w.put(",") }
+            first = false
+            w.expr_to(a, b)?
+        }
+        w.i = end
+        return
+    }
+    if w.dart() {
+        let two = w.find(from, end, [".."])
+        if two < end {
+            // `thing..hp = 3..go()` does everything with the same thing.
+            let eq = w.find(from, two, ["=", "return"])
+            if eq < two {
+                w.expr_to(from, eq + 1)?
+                from = eq + 1
+            }
+            let held = w.secret()
+            w.put("·do { const")
+            w.put_name(held)
+            w.put("=")
+            w.expr_to(from, two)?
+            w.put(";")
+            while two < end {
+                let next = w.find(two + 1, end, [".."])
+                w.put_name(held)
+                if w.at(two + 1) != "[" { w.put(".") }
+                w.dotted = true
+                w.expr_to(two + 1, next)?
+                w.put(";")
+                two = next
+            }
+            w.put("return")
+            w.put_name(held)
+            w.put("; }")
+            w.i = end
+            return
+        }
+    }
+    while w.i < end {
+        let x = w.here()
+        let next = w.after(1)
+        let last = w.before()
+        let member = last == "." || last == "?." || w.dotted
+        w.dotted = false
+        if w.is_name(w.i) {
+            if w.haxe() && next == "->" {
+                w.braced_lambda(end)?
+                continue
+            }
+            if !member { if w.braced_word(x, next, end)? { continue } }
+            w.i += 1
+            w.put_name(bare(x))
+            if w.here() == "<" && !w.php() && w.at(w.angles(w.i)) == "(" { w.i = w.angles(w.i) }
+            if w.here() == "(" { w.braced_arguments()? }
+            continue
+        }
+        if w.all[w.i].mark is .Text | .Woven {
+            w.pass()
+            // `'a' 'b'` of Dart is one text.
+            if w.dart() && w.i < end && w.all[w.i].mark is .Text | .Woven { w.put("+") }
+            continue
+        }
+        if w.all[w.i].mark is .Sign {
+            if x == "(" {
+                let stop = w.close(w.i)
+                if w.wants() && ((w.dart() && (w.at(stop + 1) == "=>" || w.at(stop + 1) == "{")) || (w.haxe() && w.at(stop + 1) == "->")) {
+                    w.braced_lambda(end)?
+                    continue
+                }
+                if w.php() && w.wants() && stop == w.i + 2 && is_one_of("int integer float double string bool boolean array object", next) {
+                    w.put(if next.starts_with("int") { "·int" } else if next == "float" || next == "double" { "·float" } else if next == "string" { "·str" } else if next.starts_with("bool") { "·bool" } else { "" })
+                    w.i = stop + 1
+                    continue
+                }
+                if w.haxe() && w.wants() {
+                    // `(x : Int)` only says what it is.
+                    let colon = w.find(w.i + 1, stop, [":", "?"])
+                    if colon < stop && w.at(colon) == ":" {
+                        w.put("(")
+                        w.expr_to(w.i + 1, colon)?
+                        w.put(")")
+                        w.i = stop + 1
+                        continue
+                    }
+                }
+                let several = w.dart() && w.wants() && w.pieces(w.i + 1, stop).len() > 1
+                w.put(if several { "[" } else { "(" })
+                w.expr_to(w.i + 1, stop)?
+                w.put(if several { "]" } else { ")" })
+                w.i = stop + 1
+                continue
+            }
+            if x == "[" && w.wants() {
+                w.braced_list()?
+                continue
+            }
+            if x == "[" {
+                let stop = w.close(w.i)
+                w.put("[")
+                w.expr_to(w.i + 1, stop)?
+                w.put("]")
+                w.i = stop + 1
+                continue
+            }
+            if x == "{" {
+                w.braced_map()?
+                continue
+            }
+            if x == "<" && w.dart() && w.wants() {
+                w.i = w.angles(w.i)
+                continue
+            }
+            if x == "~/" {
+                w.i += 1
+                w.put("·/")
+                continue
+            }
+            if x == "!" && w.dart() && !w.wants() {
+                w.i += 1
+                continue
+            }
+            if x == "?" && next == "[" && w.dart() && !w.all[w.i].gap {
+                w.i += 1
+                w.put("?.")
+                continue
+            }
+            if w.php() {
+                let sign = if x == "->" { "." } else if x == "?->" { "?." } else if x == "::" { "." } else if x == "." { "·." } else if x == "<=>" { "·<>" } else if x == "<>" { "!=" } else { "" }
+                if !sign.is_empty() {
+                    w.i += 1
+                    if x == "::" && w.here() == "class" {
+                        let name = w.before()
+                        w.out.truncate(w.out.len() - 1)
+                        w.put_text(name)
+                        w.i += 1
+                        continue
+                    }
+                    w.put(sign)
+                    continue
+                }
+                if x == "\\" || x == "@" || (x == "&" && w.wants()) {
+                    w.i += 1
+                    continue
+                }
+            }
+        }
+        w.pass()
+    }
+}
+
+/// Functions of PHP that belong to their first value here, with their other name.
+const PHP_FIRST: [(str, str); 40] = [
+    ("strtoupper", "toUpperCase"), ("strtolower", "toLowerCase"), ("mb_strtoupper", "toUpperCase"), ("mb_strtolower", "toLowerCase"), ("trim", "trim"), ("ltrim", "trim"), ("rtrim", "trim"), ("ucfirst", "capitalize"),
+    ("str_repeat", "repeat"), ("substr", "substr"), ("mb_substr", "substr"), ("str_contains", "contains"), ("str_starts_with", "startsWith"), ("str_ends_with", "endsWith"), ("strpos", "strpos"), ("strrev", "reverse"),
+    ("str_split", "chars"), ("number_format", "toFixed"), ("array_push", "push"), ("array_pop", "pop"), ("array_shift", "shift"), ("array_unshift", "unshift"), ("array_keys", "keys"), ("array_values", "values"),
+    ("array_merge", "plus"), ("array_filter", "filter"), ("array_sum", "sum"), ("array_reverse", "reversed"), ("array_slice", "slice"), ("array_unique", "distinct"), ("sort", "sort"), ("rsort", "sortDescending"),
+    ("usort", "sort"), ("shuffle", "shuffle"), ("round", "round"), ("array_flip", "flip"), ("str_pad", "padEnd"), ("array_chunk", "chunked"), ("end", "last"), ("reset", "first"),
+]
+
+/// And those that belong to the last one.
+const PHP_LAST: [(str, str); 8] = [("explode", "split"), ("implode", "join"), ("join", "join"), ("in_array", "contains"), ("array_key_exists", "has"), ("array_map", "map"), ("str_replace", "replaceAll"), ("array_search", "indexOf")]
+
+const PHP_CALLS: [(str, str); 25] = [
+    ("count", "·Length"), ("sizeof", "·Length"), ("strlen", "·Length"), ("mb_strlen", "·Length"), ("max", "·Most"), ("min", "·Least"), ("intdiv", "·Divide"), ("rand", "·BetweenWhole"), ("mt_rand", "·BetweenWhole"), ("random_int", "·BetweenWhole"),
+    ("intval", "·WholeNumber"), ("floatval", "·Number"), ("strval", "·Words"), ("json_encode", "JSON . stringify"), ("json_decode", "JSON . parse"), ("var_dump", "·Print"), ("print_r", "·Print"), ("print", "·Echo"), ("is_int", "·Is int"),
+    ("is_string", "·Is string"), ("is_array", "·Is array"), ("is_numeric", "·Is number"), ("is_float", "·Is float"), ("is_bool", "·Is bool"), ("is_callable", "·Is function"),
+]
+
+/// `function(...)`, words and calls of the languages; answers whether it was one.
+priv fn Turn.braced_word(mut w: Turn, x: str, next: str, end: u64) -> bool fails { ScriptError } {
+    if x == "function" || x == "fn" && w.php() {
+        w.i += 1
+        let _ = w.skip("&")
+        if w.haxe() && w.is_name(w.i) { w.i += 1 }
+        let locals = w.locals.clone()
+        let kept = w.kept.clone()
+        if x == "fn" {
+            w.braced_params()?
+            if w.here() == ":" { w.i = w.type_end(w.i + 1) }
+            w.need("=>")?
+            w.put("=> (")
+            w.expr_to(w.i, end)?
+            w.put(")")
+            w.i = end
+        } else {
+            // The brackets go before the arrow.
+            let was = std.mem.replace(mut w.out, [])
+            let limit = std.mem.replace(mut w.limit, end)
+            w.braced_function()?
+            w.limit = limit
+            let made = std.mem.replace(mut w.out, move was)
+            let arrow = closing(made, 0)
+            for k in 0..made.len() {
+                w.out.push(made[k].clone())
+                if k == arrow { w.put("=>") }
+            }
+        }
+        w.locals = locals
+        w.kept = kept
+        return true
+    }
+    if x == "static" && w.php() && (next == "fn" || next == "function") {
+        w.i += 1
+        return true
+    }
+    if w.haxe() && (x == "if" || x == "switch" || x == "try") && w.wants() {
+        w.put("·do {")
+        let was = std.mem.replace(mut w.limit, end)
+        if x == "if" { w.braced_if()? } else if x == "switch" { w.haxe_switch(true)? } else { w.braced_try()? }
+        w.limit = was
+        w.put("}")
+        return true
+    }
+    if x == "this" || x == "$$this" {
+        w.i += 1
+        w.put("this")
+        return true
+    }
+    if x == "await" || x == "async" || x == "yield" { fail w.wrong("$x пока не поддерживается: для пауз есть Invoke") }
+    if x == "null" || x == "NULL" || x == "Null" {
+        w.i += 1
+        w.put("null")
+        return true
+    }
+    if x == "TRUE" || x == "FALSE" || x == "True" || x == "False" {
+        w.i += 1
+        w.put(recased(x, false))
+        return true
+    }
+    if x == "is" && !w.php() {
+        w.i += 1
+        let back = w.skip("!")
+        w.put(if back { "·isnt" } else { "instanceof" })
+        let stop = w.type_end(w.i)
+        let k = if w.at(stop - 1) == ">" { w.find(w.i, stop, ["<"]) - 1 } else { stop - 1 }
+        w.put_name(w.at(k))
+        w.i = stop
+        return true
+    }
+    if x == "as" && w.dart() {
+        w.i = w.type_end(w.i + 1)
+        return true
+    }
+    if x == "super" {
+        w.i += 1
+        w.put("super")
+        if w.here() == "(" { w.braced_arguments()? }
+        return true
+    }
+    if x == "const" && w.dart() {
+        w.i += 1
+        return true
+    }
+    if x == "new" {
+        w.i += 1
+        while w.here() == "\\" { w.i += 1 }
+        let kind = w.take_name()?
+        while w.at(w.i) == "." && w.is_name(w.i + 1) && w.haxe() {
+            kind = w.after(1)
+            w.i += 2
+        }
+        if kind == "static" || kind == "self" { kind = w.class_name.clone() }
+        if w.here() == "<" { w.i = w.angles(w.i) }
+        if w.haxe() && (kind == "Map" || kind == "StringMap" || kind == "IntMap") {
+            w.put("·Dict ( )")
+            w.i = w.close(w.i) + 1
+            return true
+        }
+        w.put("new")
+        w.put_name(if (kind.ends_with("Exception") || kind.ends_with("Error")) && !w.is_class(kind) && !is_error_name(kind) { "Exception" } else { kind })
+        if w.here() == "(" { w.braced_arguments()? } else { w.put("( )") }
+        return true
+    }
+    if w.haxe() {
+        for y in w.items { if y == x && next != "(" {
+            w.i += 1
+            w.put_text(x)
+            return true
+        } }
+        if x == "cast" {
+            w.i += 1
+            if w.here() == "(" {
+                let stop = w.close(w.i)
+                w.put("(")
+                w.expr_to(w.i + 1, w.find(w.i + 1, stop, [","]))?
+                w.put(")")
+                w.i = stop + 1
+            }
+            return true
+        }
+        if x == "untyped" || x == "inline" {
+            w.i += 1
+            return true
+        }
+        if next == "." && w.after(3) == "(" {
+            let name = w.after(2)
+            let open = w.i + 3
+            if x == "Std" {
+                let stop = w.close(open)
+                if name == "random" {
+                    w.put("·BetweenWhole ( 0 , (")
+                    w.expr_to(open + 1, stop)?
+                    w.put(") - 1 )")
+                    w.i = stop + 1
+                    return true
+                }
+                if name == "isOfType" || name == "is" {
+                    let parts = w.pieces(open + 1, stop)
+                    w.put("( (")
+                    w.expr_to(parts[0].0, parts[0].1)?
+                    w.put(") instanceof")
+                    w.put_name(w.at(parts[1].0))
+                    w.put(")")
+                    w.i = stop + 1
+                    return true
+                }
+                w.as_call(if name == "string" { "·Words" } else if name == "parseFloat" { "·Number" } else { "·WholeNumber" }, open)?
+                return true
+            }
+            if x == "StringTools" || x == "Lambda" {
+                w.as_method(name, open)?
+                return true
+            }
+        }
+    }
+    if w.php() {
+        if x == "and" || x == "or" {
+            w.i += 1
+            w.put(if x == "and" { "&&" } else { "||" })
+            return true
+        }
+        if x == "PHP_EOL" || x == "PHP_INT_MAX" || x == "M_PI" {
+            w.i += 1
+            if x == "PHP_EOL" { w.put_text("\n") } else { w.put(if x == "M_PI" { "Math . PI" } else { "Infinity" }) }
+            return true
+        }
+        if x == "clone" { fail w.wrong("clone пока не поддерживается: создай новый объект через new") }
+        if x == "instanceof" {
+            w.pass()
+            while w.here() == "\\" { w.i += 1 }
+            w.put_name(if w.here() == "self" { w.class_name.clone() } else { w.here() })
+            w.i += 1
+            return true
+        }
+        if next == "::" && (x == "self" || x == "static" || x == "parent") {
+            w.i += 2
+            if x == "parent" {
+                w.put("super")
+                if w.skip("__construct") { w.braced_arguments()? } else { w.put(".") }
+                return true
+            }
+            if w.class == "·own" { w.put("this .") } else {
+                w.put_name(w.class_name.clone())
+                w.put(".")
+            }
+            return true
+        }
+        if x == "match" && next == "(" { return w.php_match()? }
+    }
+    if next == "<" && w.dart() && w.at(w.angles(w.i + 1)) == "(" && !w.owns.contains(x) {
+        // `foo<int>(x)`
+        let open = w.angles(w.i + 1)
+        w.put_name(x)
+        w.i = open
+        w.braced_arguments()?
+        return true
+    }
+    if w.dart() && next == "." {
+        let name = w.after(2)
+        if x == "math" {
+            w.i += 2
+            if w.after(1) != "(" && name == "pi" {
+                w.i += 1
+                w.put("Math . PI")
+            }
+            return true
+        }
+        if (x == "int" || x == "double" || x == "num") && w.after(3) == "(" {
+            w.as_call(if x == "int" { "·WholeNumber" } else { "·Number" }, w.i + 3)?
+            return true
+        }
+        if x == "double" {
+            w.i += 3
+            w.put(if name == "negativeInfinity" { "( - Infinity )" } else { "Infinity" })
+            return true
+        }
+        if x == "List" && w.after(3) == "(" {
+            let open = w.i + 3
+            let parts = w.pieces(open + 1, w.close(open))
+            if name == "generate" {
+                w.put("·Range (")
+                w.expr_to(parts[0].0, parts[0].1)?
+                w.put(") . map (")
+                w.expr_to(parts[1].0, parts[1].1)?
+                w.put(")")
+            } else if name == "filled" {
+                w.put("·Times ( [")
+                w.expr_to(parts[1].0, parts[1].1)?
+                w.put("] ,")
+                w.expr_to(parts[0].0, parts[0].1)?
+                w.put(")")
+            } else if name == "empty" { w.put("[ ]") } else {
+                w.put("·List (")
+                w.expr_to(parts[0].0, parts[0].1)?
+                w.put(")")
+            }
+            w.i = w.close(open) + 1
+            return true
+        }
+    }
+    if w.dart() && x == "pi" && next != "(" && next != "=" {
+        w.i += 1
+        w.put("Math . PI")
+        return true
+    }
+    if next != "(" { return false }
+    let open = w.i + 1
+    let stop = w.close(open)
+    for y in w.owns { if y == x { return false } }
+    if x == "print" && w.dart() || x == "trace" && w.haxe() {
+        w.as_call("·Print", open)?
+        return true
+    }
+    if w.dart() {
+        if x == "Random" {
+            w.put("{ nextInt : ( n ) => ·BetweenWhole ( 0 , n - 1 ) , nextDouble : ( ) => Random . value , nextBool : ( ) => Random . value < 0.5 }")
+            w.i = stop + 1
+            return true
+        }
+        if (x.ends_with("Exception") || x.ends_with("Error")) && !w.is_class(x) {
+            w.as_call("new Exception", open)?
+            return true
+        }
+    }
+    if w.php() {
+        let parts = w.pieces(open + 1, stop)
+        for (old, new) in PHP_FIRST { if old == x {
+            w.as_method(new, open)?
+            return true
+        } }
+        for (old, new) in PHP_LAST { if old == x && parts.len() > 1 {
+            // The thing itself stands last in some and second in others.
+            let at = if x == "str_replace" { 2 } else { 1 }
+            if at >= parts.len() { fail w.wrong("у $x не хватает значений") }
+            w.put("(")
+            w.expr_to(parts[at].0, parts[at].1)?
+            w.put(") .")
+            w.put_name(new)
+            w.put("(")
+            for k in 0..at {
+                if k > 0 { w.put(",") }
+                w.expr_to(parts[k].0, parts[k].1)?
+            }
+            w.put(")")
+            w.i = stop + 1
+            return true
+        } }
+        for (old, new) in PHP_CALLS { if old == x {
+            if new.starts_with("·Is ") {
+                w.put("( (")
+                w.expr_to(open + 1, stop)?
+                w.put(") instanceof")
+                let kind = new[5..new.len()].clone()
+                w.put(kind)
+                w.put(")")
+                w.i = stop + 1
+            } else { w.as_call(new, open)? }
+            return true
+        } }
+        if x == "isset" || x == "empty" || x == "is_null" {
+            if x == "isset" {
+                w.put("(")
+                for k in 0..parts.len() {
+                    if k > 0 { w.put("&&") }
+                    w.put("(")
+                    w.expr_to(parts[k].0, parts[k].1)?
+                    w.put(") != null")
+                }
+                w.put(")")
+            } else if x == "empty" {
+                w.put("( ! (")
+                w.expr_to(open + 1, stop)?
+                w.put(") )")
+            } else {
+                w.put("( (")
+                w.expr_to(open + 1, stop)?
+                w.put(") == null )")
+            }
+            w.i = stop + 1
+            return true
+        }
+        if x == "array" {
+            w.i = open
+            w.braced_list()?
+            return true
+        }
+        if x == "list" {
+            w.put("[")
+            w.expr_to(open + 1, stop)?
+            w.put("]")
+            w.i = stop + 1
+            return true
+        }
+        if x == "sprintf" || x == "printf" {
+            if x == "printf" { w.put("·Echo (") }
+            w.put("·Format (")
+            w.put_text("%")
+            w.put(",")
+            w.expr_to(open + 1, stop)?
+            w.put(if x == "printf" { ") )" } else { ")" })
+            w.i = stop + 1
+            return true
+        }
+        if x == "range" && parts.len() > 1 {
+            w.put("·Range (")
+            w.expr_to(parts[0].0, parts[0].1)?
+            w.put(", (")
+            w.expr_to(parts[1].0, parts[1].1)?
+            w.put(") + 1")
+            if parts.len() > 2 {
+                w.put(",")
+                w.expr_to(parts[2].0, parts[2].1)?
+            }
+            w.put(")")
+            w.i = stop + 1
+            return true
+        }
+        if x == "array_reduce" && parts.len() == 3 {
+            w.put("(")
+            w.expr_to(parts[0].0, parts[0].1)?
+            w.put(") . fold (")
+            w.expr_to(parts[2].0, parts[2].1)?
+            w.put(",")
+            w.expr_to(parts[1].0, parts[1].1)?
+            w.put(")")
+            w.i = stop + 1
+            return true
+        }
+        if x == "array_fill" && parts.len() == 3 {
+            w.put("·Times ( [")
+            w.expr_to(parts[2].0, parts[2].1)?
+            w.put("] ,")
+            w.expr_to(parts[1].0, parts[1].1)?
+            w.put(")")
+            w.i = stop + 1
+            return true
+        }
+        if x == "pi" {
+            w.put("Math . PI")
+            w.i = stop + 1
+            return true
+        }
+        if x == "microtime" || x == "time" {
+            w.put("Time . time")
+            w.i = stop + 1
+            return true
+        }
+        if x == "sleep" || x == "usleep" { fail w.wrong("игра не может спать: для пауз есть Invoke") }
+    }
+    if !w.haxe() {
+        if x == "max" || x == "min" {
+            w.as_call("Math . $x", open)?
+            return true
+        }
+        if free_math(x) is .Some(f) {
+            w.as_call("Mathf . $f", open)?
+            return true
+        }
+    }
+    false
+}
+
+/// `match ($x) { 1, 2 => "a", default => "b" }`
+priv fn Turn.php_match(mut w: Turn) -> bool fails { ScriptError } {
+    let close = w.close(w.i + 1)
+    let held = w.secret()
+    w.put("·do { const")
+    w.put_name(held)
+    w.put("=")
+    w.expr_to(w.i + 2, close)?
+    w.put(";")
+    let open = close + 1
+    let end = w.close(open)
+    for (a, b) in w.php_rows(open + 1, end) {
+        let arrow = w.find(a, b, ["=>"])
+        if w.at(a) != "default" {
+            w.put("if (")
+            let first = true
+            for (p, q) in w.pieces(a, arrow) {
+                if !first { w.put("||") }
+                first = false
+                w.put("(")
+                w.expr_to(p, q)?
+                w.put(") ===")
+                w.put_name(held)
+            }
+            w.put(")")
+        }
+        w.put("return")
+        w.expr_to(arrow + 1, b)?
+        w.put(";")
+    }
+    w.put("}")
+    w.i = end + 1
+    true
+}
+
+/// Rows of `match`: a comma ends one only after its `=>`.
+priv fn Turn.php_rows(w: Turn, from: u64, to: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let a = from
+    while a < to {
+        let arrow = w.find(a, to, ["=>"])
+        if arrow >= to { break }
+        let b = w.find(arrow, to, [","])
+        out.push((a, b))
+        a = b + 1
+    }
+    out
+}

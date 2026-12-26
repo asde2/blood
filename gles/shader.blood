@@ -1,0 +1,319 @@
+/// Shaders, programs, uniforms and reflection.
+namespace gles
+
+@derive(Copy, Eq, Show)
+pub struct Shader {
+    priv id: u32
+}
+
+pub fn Shader.id(s: Shader) -> u32 {
+    s.id
+}
+
+pub fn Shader.create(kind: ShaderKind) -> Shader needs { Gles } {
+    Shader { id: Gles.create_shader(kind.raw()) }
+}
+
+pub fn Shader.set_source(s: Shader, source: str) needs { Shim } {
+    Shim.shader_source(s.id, source)
+}
+
+pub fn Shader.compile(s: Shader) needs { Gles } {
+    Gles.compile_shader(s.id)
+}
+
+pub fn Shader.compiled(s: Shader) -> bool needs { Gles } {
+    let value: [i32; 1] = [0i32]
+    Gles.get_shaderiv(s.id, GL_COMPILE_STATUS, mut value)
+    value[0] != 0i32
+}
+
+pub fn Shader.log(s: Shader) -> str needs { Shim } {
+    let buf: [u8; 4096] = [0u8; 4096]
+    let n = Shim.shader_log(s.id, mut buf, 4096u64)
+    std.text.from_utf8_slice(buf[0..n]) ?? ""
+}
+
+pub fn Shader.destroy(s: Shader) needs { Gles } {
+    Gles.delete_shader(s.id)
+}
+
+@derive(Show)
+pub struct ProgramError {
+    pub log: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct Program {
+    priv id: u32
+}
+
+pub fn Program.id(p: Program) -> u32 {
+    p.id
+}
+
+pub fn Program.create() -> Program needs { Gles } {
+    Program { id: Gles.create_program() }
+}
+
+pub fn Program.attach(p: Program, shader: Shader) needs { Gles } {
+    Gles.attach_shader(p.id, shader.id)
+}
+
+/// Must be called before `link`.
+pub fn Program.bind_attribute(p: Program, index: u32, name: str) needs { Shim } {
+    Shim.bind_attrib_location(p.id, index, name)
+}
+
+pub fn Program.link(p: Program) needs { Gles } {
+    Gles.link_program(p.id)
+}
+
+pub fn Program.linked(p: Program) -> bool needs { Gles } {
+    let value: [i32; 1] = [0i32]
+    Gles.get_programiv(p.id, GL_LINK_STATUS, mut value)
+    value[0] != 0i32
+}
+
+pub fn Program.log(p: Program) -> str needs { Shim } {
+    let buf: [u8; 4096] = [0u8; 4096]
+    let n = Shim.program_log(p.id, mut buf, 4096u64)
+    std.text.from_utf8_slice(buf[0..n]) ?? ""
+}
+
+pub fn Program.use(p: Program) needs { Gles } {
+    Gles.use_program(p.id)
+}
+
+pub fn Program.unuse() needs { Gles } {
+    Gles.use_program(0u32)
+}
+
+pub fn Program.destroy(p: Program) needs { Gles } {
+    Gles.delete_program(p.id)
+}
+
+/// Compiles both stages, links them and deletes the temporary shader objects.
+pub fn Program.from_sources(
+    vertex_source: str,
+    fragment_source: str,
+) -> Program needs { Gles, Shim } fails { ProgramError } {
+    let vs = Shader.create(ShaderKind.Vertex)
+    Shader.set_source(vs, vertex_source)
+    Shader.compile(vs)
+    if (!Shader.compiled(vs)) {
+        let log = Shader.log(vs)
+        Shader.destroy(vs)
+        fail ProgramError { log }
+    }
+    let fs = Shader.create(ShaderKind.Fragment)
+    Shader.set_source(fs, fragment_source)
+    Shader.compile(fs)
+    if (!Shader.compiled(fs)) {
+        let log = Shader.log(fs)
+        Shader.destroy(vs)
+        Shader.destroy(fs)
+        fail ProgramError { log }
+    }
+    let program = Program.create()
+    Program.attach(program, vs)
+    Program.attach(program, fs)
+    Program.link(program)
+    let ok = Program.linked(program)
+    let log: str = if ok { "" } else { Program.log(program) }
+    Shader.destroy(vs)
+    Shader.destroy(fs)
+    if (!ok) {
+        Program.destroy(program)
+        fail ProgramError { log }
+    }
+    program
+}
+
+pub fn Program.uniform_block_index(p: Program, name: str) -> Option<u32> needs { Shim } {
+    let idx = Shim.uniform_block_index(p.id, name)
+    if (idx == 0xFFFFFFFFu32) {
+        return .None
+    }
+    .Some(idx)
+}
+
+pub fn Program.uniform_block_count(p: Program) -> u64 needs { Gles } {
+    let value: [i32; 1] = [0i32]
+    Gles.get_programiv(p.id, GL_ACTIVE_UNIFORM_BLOCKS, mut value)
+    if (value[0] <= 0i32) {
+        return 0u64
+    }
+    value[0].to_u64()
+}
+
+/// Size in bytes of the uniform block bound at `block_index`.
+pub fn Program.uniform_block_size(p: Program, block_index: u32) -> i32 needs { Gles } {
+    let value: [i32; 1] = [0i32]
+    Gles.get_active_uniform_blockiv(p.id, block_index, GL_UNIFORM_BLOCK_DATA_SIZE, mut value)
+    value[0]
+}
+
+pub fn Program.uniform_block_name(p: Program, block_index: u32) -> Option<str> needs { Gles } {
+    let name: [u8; 256] = [0u8; 256]
+    let length: [i32; 1] = [0i32]
+    Gles.get_active_uniform_block_name(p.id, block_index, 256i32, mut length, mut name)
+    if (length[0] <= 0i32) {
+        return .None
+    }
+    let n = length[0].to_u64()
+    .Some(std.text.from_utf8_slice(name[0..n]) ?? "")
+}
+
+/// Binds a shader uniform block to a uniform buffer binding point.
+pub fn Program.bind_uniform_block(p: Program, block_index: u32, binding: u32) needs { Gles } {
+    Gles.uniform_block_binding(p.id, block_index, binding)
+}
+
+/// Uniform location cached as a small handle. Passing an invalid/missing
+/// location to GL is a no-op, so `Program.uniform` returns `Option`.
+@derive(Copy, Eq, Show)
+pub struct Uniform {
+    priv location: i32
+}
+
+pub fn Uniform.location(u: Uniform) -> i32 {
+    u.location
+}
+
+pub fn Program.uniform(p: Program, name: str) -> Option<Uniform> needs { Shim } {
+    let loc = Shim.uniform_location(p.id, name)
+    if (loc < 0i32) {
+        return .None
+    }
+    .Some(Uniform { location: loc })
+}
+
+pub fn Uniform.set_f32(u: Uniform, v: f32) needs { Gles } {
+    Gles.uniform1f(u.location, v)
+}
+
+pub fn Uniform.set_i32(u: Uniform, v: i32) needs { Gles } {
+    Gles.uniform1i(u.location, v)
+}
+
+pub fn Uniform.set_u32(u: Uniform, v: u32) needs { Gles } {
+    Gles.uniform1ui(u.location, v)
+}
+
+pub fn Uniform.set_sampler(u: Uniform, unit: i32) needs { Gles } {
+    Gles.uniform1i(u.location, unit)
+}
+
+pub fn Uniform.set_vec2(u: Uniform, x: f32, y: f32) needs { Gles } {
+    Gles.uniform2f(u.location, x, y)
+}
+
+pub fn Uniform.set_vec3(u: Uniform, x: f32, y: f32, z: f32) needs { Gles } {
+    Gles.uniform3f(u.location, x, y, z)
+}
+
+pub fn Uniform.set_vec4(u: Uniform, x: f32, y: f32, z: f32, w: f32) needs { Gles } {
+    Gles.uniform4f(u.location, x, y, z, w)
+}
+
+pub fn Uniform.set_ivec2(u: Uniform, x: i32, y: i32) needs { Gles } {
+    Gles.uniform2i(u.location, x, y)
+}
+
+pub fn Uniform.set_ivec3(u: Uniform, x: i32, y: i32, z: i32) needs { Gles } {
+    Gles.uniform3i(u.location, x, y, z)
+}
+
+pub fn Uniform.set_ivec4(u: Uniform, x: i32, y: i32, z: i32, w: i32) needs { Gles } {
+    Gles.uniform4i(u.location, x, y, z, w)
+}
+
+/// Column-major 3x3 matrix (9 floats).
+pub fn Uniform.set_mat3(u: Uniform, matrix: [f32]) needs { Gles } {
+    Gles.uniform_matrix3fv(u.location, 1i32, 0u8, matrix)
+}
+
+/// Column-major 4x4 matrix (16 floats).
+pub fn Uniform.set_mat4(u: Uniform, matrix: [f32]) needs { Gles } {
+    Gles.uniform_matrix4fv(u.location, 1i32, 0u8, matrix)
+}
+
+pub fn Uniform.set_mat4_array(u: Uniform, count: i32, matrices: [f32]) needs { Gles } {
+    Gles.uniform_matrix4fv(u.location, count, 0u8, matrices)
+}
+
+pub fn Uniform.set_f32_array(u: Uniform, count: i32, values: [f32]) needs { Gles } {
+    Gles.uniform1fv(u.location, count, values)
+}
+
+pub fn Uniform.set_i32_array(u: Uniform, count: i32, values: [i32]) needs { Gles } {
+    Gles.uniform1iv(u.location, count, values)
+}
+
+pub fn Uniform.set_vec4_array(u: Uniform, count: i32, values: [f32]) needs { Gles } {
+    Gles.uniform4fv(u.location, count, values)
+}
+
+// --- Reflection ------------------------------------------------------------
+
+pub struct UniformInfo {
+    pub name: str
+    pub size: i32
+    pub kind: u32
+    pub location: Option<Uniform>
+}
+
+pub struct AttributeInfo {
+    pub name: str
+    pub size: i32
+    pub kind: u32
+    pub location: i32
+}
+
+pub fn Program.uniform_count(p: Program) -> u64 needs { Gles } {
+    let value: [i32; 1] = [0i32]
+    Gles.get_programiv(p.id, GL_ACTIVE_UNIFORMS, mut value)
+    if (value[0] <= 0i32) {
+        return 0u64
+    }
+    value[0].to_u64()
+}
+
+pub fn Program.active_uniform(p: Program, index: u64) -> Option<UniformInfo> needs { Gles, Shim } {
+    let name: [u8; 256] = [0u8; 256]
+    let size: i32 = 0i32
+    let kind: u32 = 0u32
+    let n = Shim.active_uniform(p.id, index.to_u32(), mut size, mut kind, mut name, 256u64)
+    if (n <= 0i32) {
+        return .None
+    }
+    let length = n.to_u64()
+    let text = std.text.from_utf8_slice(name[0..length]) ?? ""
+    let loc = Shim.uniform_location(p.id, text)
+    let location: Option<Uniform> = if loc < 0i32 { .None } else { .Some(Uniform { location: loc }) }
+    .Some(UniformInfo { name: text, size, kind, location })
+}
+
+pub fn Program.attribute_count(p: Program) -> u64 needs { Gles } {
+    let value: [i32; 1] = [0i32]
+    Gles.get_programiv(p.id, GL_ACTIVE_ATTRIBUTES, mut value)
+    if (value[0] <= 0i32) {
+        return 0u64
+    }
+    value[0].to_u64()
+}
+
+pub fn Program.active_attribute(p: Program, index: u64) -> Option<AttributeInfo> needs { Gles, Shim } {
+    let name: [u8; 256] = [0u8; 256]
+    let size: i32 = 0i32
+    let kind: u32 = 0u32
+    let n = Shim.active_attrib(p.id, index.to_u32(), mut size, mut kind, mut name, 256u64)
+    if (n <= 0i32) {
+        return .None
+    }
+    let length = n.to_u64()
+    let text = std.text.from_utf8_slice(name[0..length]) ?? ""
+    let loc = Shim.attrib_location(p.id, text)
+    .Some(AttributeInfo { name: text, size, kind, location: loc })
+}

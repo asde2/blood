@@ -1,0 +1,91 @@
+/// Settings of the editor itself, the same for all projects.
+namespace editor
+
+const PREFS_FILE: str = "editor.json"
+
+@derive(Eq, Show, std.Json)
+pub struct Prefs {
+    /// The program that opens scripts; empty is the choice of Windows.
+    pub code: str = ""
+    pub api: engine.Api = .Vulkan
+    pub layout: Layout = Layout {}
+    /// Scripts of the engine that new projects do without.
+    pub without: Vec<str> = []
+}
+
+/// Which panels are open and how large they are.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Layout {
+    pub list: bool = true
+    pub values: bool = true
+    pub buttons: bool = true
+    pub tips: bool = true
+    pub grid: bool = true
+    /// Dragged things keep to a grid of so many units, and turns to so many degrees.
+    pub snap: bool = false
+    pub step: f32 = 0.5
+    pub turn: f32 = 15.0
+    pub left: f32 = 210.0
+    pub right: f32 = 268.0
+    pub desk: f32 = 230.0
+    pub files: f32 = 300.0
+}
+
+/// `dir` is the folder of the engine seen from the current one.
+pub fn load_prefs(dir: str) -> Prefs needs { std.sys.Fs } {
+    std.json.decode<Prefs>(std.sys.Fs.read_text("$dir/$PREFS_FILE") ?? "{}") ?? Prefs {}
+}
+
+pub fn Prefs.save(p: Prefs, dir: str) needs { std.sys.Fs } {
+    // The editor works with the old settings when they cannot be written.
+    std.sys.Fs.write_atomic("$dir/$PREFS_FILE", std.bytes.of_str(std.json.encode(p))) catch { std.sys.IoError { .. } => {} }
+}
+
+const KNOWN: [(str, str); 13] = [
+    ("Zed", "%LOCALAPPDATA%\\Programs\\Zed\\bin\\zed.exe"),
+    ("VS Code", "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe"),
+    ("VS Code", "%ProgramFiles%\\Microsoft VS Code\\Code.exe"),
+    ("Cursor", "%LOCALAPPDATA%\\Programs\\cursor\\Cursor.exe"),
+    ("Notepad++", "%ProgramFiles%\\Notepad++\\notepad++.exe"),
+    ("Notepad++", "%ProgramFiles(x86)%\\Notepad++\\notepad++.exe"),
+    ("Sublime Text", "%ProgramFiles%\\Sublime Text\\sublime_text.exe"),
+    ("Sublime Text 3", "%ProgramFiles%\\Sublime Text 3\\sublime_text.exe"),
+    ("Visual Studio 2022", "%ProgramFiles%\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\devenv.exe"),
+    ("Visual Studio 2022 Pro", "%ProgramFiles%\\Microsoft Visual Studio\\2022\\Professional\\Common7\\IDE\\devenv.exe"),
+    ("Visual Studio 2019", "%ProgramFiles(x86)%\\Microsoft Visual Studio\\2019\\Community\\Common7\\IDE\\devenv.exe"),
+    ("Geany", "%ProgramFiles%\\Geany\\bin\\geany.exe"),
+    ("Блокнот", "%windir%\\System32\\notepad.exe"),
+]
+
+pub struct Program {
+    pub title: str
+    pub path: str
+}
+
+/// Programs for text that this computer has.
+pub fn find_programs() -> Vec<Program> needs { gles.Win } {
+    let out: Vec<Program> = []
+    for i in 0..13 {
+        let (title, path) = KNOWN[i]
+        if gles.has_program(path) { out.push(Program { title: title.clone(), path: path.clone() }) }
+    }
+    out
+}
+
+/// What to call a program: a known name, or the name of its file.
+pub fn program_title(path: str) -> str {
+    if path.is_empty() { return "как в Windows" }
+    for i in 0..13 {
+        let (title, known) = KNOWN[i]
+        if known == path { return title.clone() }
+    }
+    let name = path.clone()
+    for part in path.split("\\") { name = part.clone() }
+    name
+}
+
+test "names of programs" {
+    assert program_title("") == "как в Windows"
+    assert program_title("D:\\soft\\my edit.exe") == "my edit.exe"
+    assert program_title(KNOWN[1].1) == "VS Code"
+}

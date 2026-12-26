@@ -1,0 +1,194 @@
+namespace engine
+
+/// A walking object at the origin that scripts can call Player.
+priv fn hero() -> Entity {
+    let e = thing(.Cylinder, vec3(0.0, 0.85, 0.0), vec3(0.7, 1.7, 0.7), .Walker)
+    e.name = "Player"
+    e.tag = "Player"
+    e
+}
+
+/// A camera in the head of the player.
+priv fn eyes() -> Entity {
+    let c = Entity.fresh("Камера", .Camera, vec3(0.0, 2.0, 5.0), false)
+    c.watch = .Eyes
+    c.target = "Player"
+    c
+}
+
+/// A floor, the walker, its camera, and more.
+priv fn level(others: Vec<Entity>) -> Game {
+    let s = floor()
+    s.entities.push(hero())
+    s.entities.push(eyes())
+    for e in others { s.entities.push(e.clone()) }
+    Game.new(move s)
+}
+
+priv fn hold(mut g: Game, c: Controls, seconds: f32) {
+    for _i in 0..(seconds * 60.0).to_u64() { g.update(c, 1.0 / 60.0) }
+}
+
+/// Walks the first walker for some seconds.
+priv fn go(mut g: Game, wish: Vec3, seconds: f32) {
+    for _i in 0..(seconds * 60.0).to_u64() {
+        g.legs[0].wish = wish
+        g.update(STAY, 1.0 / 60.0)
+    }
+}
+
+const STAY: Controls = Controls { forward: 0.0, right: 0.0, look_x: 0.0, look_y: 0.0 }
+
+test "a walker moves as it is told and stops at walls" {
+    let g = level([thing(.Cube, vec3(0.0, 1.0, -6.0), vec3(6.0, 2.0, 1.0), .Static)])
+    go(mut g, vec3(0.0, 0.0, -4.0), 1.0)
+    assert near_to(g.world.colliders[1].position.z, -4.0, 0.3)
+    go(mut g, vec3(0.0, 0.0, -4.0), 1.0)
+    assert near_to(g.world.colliders[1].position.z, -5.15, 0.05)
+    assert g.touch(1, 3) && g.touch(3, 1)
+    hold(mut g, STAY, 0.5)
+    assert near_to(g.world.colliders[1].position.z, -5.15, 0.05)
+}
+
+test "a jump is as high as asked" {
+    let g = level([])
+    hold(mut g, STAY, 0.2)
+    g.legs[0].jump = 3.0
+    g.legs[0].jump_age = 0.0
+    let top: f32 = 0.0
+    for _i in 0..90 {
+        g.update(STAY, 1.0 / 60.0)
+        top = std.f32.max(top, g.legs[0].body.position.y)
+    }
+    assert near_to(top, 3.0, 0.3)
+    assert g.legs[0].body.grounded
+}
+
+test "a walker pushes loose boxes, and the size counts" {
+    let g = level([thing(.Cube, vec3(0.0, 0.5, -2.0), vec3(1.0, 1.0, 1.0), .Dynamic)])
+    assert g.legs[0].body.height == 1.7 && g.legs[0].body.radius == 0.35
+    go(mut g, vec3(0.0, 0.0, -4.0), 1.5)
+    assert g.world.colliders[3].position.z < -2.8
+    g.resize(1, vec3(0.4, 0.8, 0.4))
+    assert g.legs[0].body.height == 0.8
+}
+
+test "a level where nothing walks runs" {
+    let s = floor()
+    s.entities.push(thing(.Sphere, vec3(0.0, 3.0, 0.0), vec3(1.0, 1.0, 1.0), .Dynamic))
+    let g = Game.new(move s)
+    hold(mut g, STAY, 2.0)
+    assert !g.steers()
+    assert g.world.colliders[1].position.y < 0.6
+}
+
+test "cameras: eyes, standing, behind, following, and switched off" {
+    let g = level([])
+    assert near_to(g.camera().position.y, 1.55, 0.02) && g.steers()
+    g.update(Controls { look_x: std.f32.HALF_PI }, 0.01)
+    assert g.camera().forward().x > 0.99
+    g.scene.entities[2].watch = .Behind
+    g.scene.entities[2].zoom = 3.0
+    hold(mut g, STAY, 0.1)
+    assert near_to(g.camera().position.sub(vec3(0.0, 1.55, 0.0)).length(), 3.0, 0.05)
+    g.scene.entities[2].watch = .Follow
+    go(mut g, vec3(0.0, 0.0, -4.0), 0.5)
+    hold(mut g, STAY, 2.0)
+    assert g.camera().position.sub(g.world.colliders[1].position).sub(vec3(0.0, 1.15, 5.0)).length() < 0.05
+    assert !g.steers()
+    let there = g.camera().position
+    g.scene.entities[2].watch = .Fixed
+    go(mut g, vec3(0.0, 0.0, -4.0), 0.5)
+    assert g.camera().position == there
+    g.scene.entities[2].visible = false
+    assert g.camera_index() is .None
+}
+
+test "2D from the side keeps everything in one plane" {
+    let s = floor()
+    s.view = .Flat
+    s.entities.push(hero())
+    s.entities.push(thing(.Sphere, vec3(2.0, 0.5, 0.0), vec3(1.0, 1.0, 1.0), .Dynamic))
+    let g = Game.new(move s)
+    go(mut g, vec3(4.0, 0.0, 4.0), 1.5)
+    assert g.world.colliders[1].position.z == 0.0
+    assert g.world.colliders[1].position.x > 2.0
+    assert g.world.colliders[2].position.z == 0.0
+    assert g.camera().flat > 0.0
+}
+
+test "2D from above: walls stop, nothing falls" {
+    let s = Scene.new_2d()
+    s.gravity = 0.0
+    let me = Entity.fresh("Я", .Sprite, vec3(0.0, 0.0, 0.0), true)
+    me.body = .Walker
+    s.entities.push(move me)
+    s.entities.push(Entity.fresh("Стена", .Sprite, vec3(3.0, 0.0, 0.0), true))
+    let box = Entity.fresh("Ящик", .Sprite, vec3(0.0, 3.0, 0.0), true)
+    box.body = .Dynamic
+    s.entities.push(move box)
+    let g = Game.new(move s)
+    hold(mut g, STAY, 1.0)
+    assert g.world.colliders[3].position.sub(vec3(0.0, 3.0, 0.0)).length() < 0.01
+    go(mut g, vec3(4.0, 0.0, 0.0), 2.0)
+    assert near_to(g.world.colliders[1].position.x, 2.1, 0.1)
+    assert near_to(g.world.colliders[1].position.y, 0.0, 0.05)
+    // Slides along the wall and pushes the box.
+    go(mut g, vec3(3.0, 3.0, 0.0), 1.0)
+    assert g.world.colliders[1].position.x > 2.1 && g.world.colliders[1].position.y > 0.5
+    g.place(1, vec3(0.0, 0.0, 0.0))
+    go(mut g, vec3(0.0, 4.0, 0.0), 2.5)
+    assert g.world.colliders[3].position.y > 3.5
+}
+
+test "a camera looks where its object is turned" {
+    let e = Entity.fresh("c", .Camera, vec3(1.0, 2.0, 3.0), false)
+    e.rotation = vec3(-30.0, 40.0, 0.0)
+    let c = camera_from(e, e.position, e.orientation().axis(2), false)
+    assert c.forward().sub(e.orientation().axis(2).scale(-1.0)).length() < 0.001
+}
+
+test "particles appear, move and end" {
+    let s = Scene.new_3d()
+    s.entities.push(Entity.fresh("Искры", .Particles, vec3(0.0, 1.0, 0.0), false))
+    let g = Game.new(move s)
+    hold(mut g, STAY, 1.0)
+    let some = g.dust.count()
+    assert some > 20 && some < 40
+    assert g.dust.picture(0, 0, vec3(0.0, 1.0, 0.0), g.camera()).indices.len() == some * 6
+    g.scene.entities[2].visible = false
+    hold(mut g, STAY, 3.0)
+    assert g.dust.count() == 0
+}
+
+test "lights come from the objects" {
+    let s = Scene.new_3d()
+    s.entities.push(Entity.fresh("Лампа", .Lamp, vec3(0.0, 1.0, 0.0), false))
+    s.entities.push(Entity.fresh("Прожектор", .Spot, vec3(0.0, 5.0, 0.0), false))
+    let g = Game.new(move s)
+    let m = g.mood()
+    assert m.lights.len() == 3
+    assert m.lights[0].sun && m.lights[0].dir.y < -0.5
+    // A new spotlight shines down.
+    assert m.lights[2].dir.y < -0.99
+}
+
+test "the pointer finds what is under it" {
+    let g = level([thing(.Cube, vec3(0.0, 1.5, -4.0), vec3(1.0, 1.0, 1.0), .Static), thing(.Cube, vec3(0.0, 1.5, -8.0), vec3(4.0, 4.0, 1.0), .Static)])
+    assert g.under(400.0, 300.0, 800.0, 600.0) == .Some(3)
+    assert g.under(400.0, 210.0, 800.0, 600.0) == .Some(4)
+    assert g.under(400.0, 5.0, 800.0, 600.0) is .None
+}
+
+test "a script hides the cursor with any camera" {
+    let g = level([])
+    assert g.steers() && g.captures()
+    g.show_cursor(true)
+    assert !g.captures()
+    // A standing camera is not turned with the mouse, but the script still gets the mouse.
+    g.scene.entities[2].watch = .Fixed
+    g.show_cursor(false)
+    assert !g.steers() && g.captures()
+    g.world.flat = true
+    assert !g.captures()
+}

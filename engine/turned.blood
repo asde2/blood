@@ -1,0 +1,886 @@
+/// Languages whose words are turned into those of JavaScript: one reader (`javascript.blood`) then serves them all.
+/// Here is what they share: cutting a text into words and the tools for turning. Every language has a file of its own.
+namespace engine
+
+/// Cuts a script into words the way its language does.
+pub fn tokens_of(text: str, line: u64, t: Tongue) -> Vec<Token> fails { ScriptError } {
+    if !t.turned() { return js_tokens(text, line, t)? }
+    let all = cut(text, line, t)?
+    let w = Turn { all, out: [], t }
+    w.gather()
+    match t {
+        .Kotlin | .Swift => w.turn_modern()?
+        .Go => w.turn_go()?
+        .Dart | .Haxe | .Php => w.turn_braced()?
+        .Ruby => w.turn_ruby()?
+        .Pascal => w.turn_pascal()?
+        .OneC => w.turn_one_c()?
+        _ => w.turn_basic()?
+    }
+    let last = w.all[w.all.len() - 1].line
+    w.out.push(Token { mark: .End, text: "конец файла", line: last })
+    w.out
+}
+
+/// The same for what stands inside `${ }` of a text.
+pub fn inner_tokens(text: str, line: u64, t: Tongue) -> Vec<Token> fails { ScriptError } {
+    if !t.turned() { return js_tokens(text, line, t)? }
+    let all = cut(text, line, t)?
+    let w = Turn { all, out: [], t, inside: true }
+    if t is .Ruby { w.ruby_ends()? }
+    if t is .Pascal {
+        w.one_spelling(PASCAL_WORDS)
+        w.pascal_ends()?
+    }
+    if t is .OneC { w.c1_words() }
+    if t is .Basic {
+        w.one_spelling(BASIC_WORDS)
+        w.basic_ends()?
+    }
+    let end = w.all.len() - 1
+    while end > 0 && w.at(end - 1) == ";" { end -= 1 }
+    w.expr(end)?
+    w.out.push(Token { mark: .End, text: "конец файла", line })
+    w.out
+}
+
+/// Turns words of one language into words of another.
+pub struct Turn {
+    all: Vec<Token>
+    i: u64 = 0
+    out: Vec<Token>
+    t: Tongue
+    /// Only a value is read, not a whole script.
+    inside: bool = false
+    /// Names of the classes of the file.
+    classes: Vec<str> = []
+    /// Functions with values for missing arguments, whose arguments have to keep their names.
+    named: Vec<str> = []
+    /// Fields of structs in order: `struct.field`.
+    parts: Vec<(str, str)> = []
+    /// Variables of the whole script.
+    globals: Vec<str> = []
+    /// The class being read, or nothing.
+    class: str = ""
+    /// Inside a function.
+    deep: bool = false
+    /// The variable a function of Pascal or Basic gives back.
+    result: str = ""
+    /// Inside a block given to a call, where `next` ends it.
+    block: bool = false
+    temp: u64 = 0
+    depth: u64 = 0
+    /// Lines end here at the latest.
+    limit: u64 = 0
+    /// What goes before everything else.
+    heads: Vec<Token> = []
+    /// Names of the function being read that need no `let`.
+    locals: Vec<str> = []
+    /// Values of enums that are written alone.
+    items: Vec<str> = []
+    /// The name of the class being read, also of the script itself.
+    class_name: str = ""
+    /// A dot was put down for what comes next.
+    dotted: bool = false
+    /// Records of Pascal, which are never empty.
+    records: Vec<str> = []
+    /// The class of Pascal that is the script itself.
+    owner: str = ""
+    /// The thing of `With`.
+    around: str = ""
+    /// The place of `end` for every word of Ruby that needs one.
+    ends: Vec<u64> = []
+    /// The function being read.
+    maker: str = ""
+    /// Places of names that take the value of a `switch`.
+    taking: Vec<u64> = []
+    /// The number of the line in `const ( )` of Go.
+    iota: f32 = 0.0
+    /// Names of the last parameters that become variables of the class.
+    kept: Vec<str> = []
+    /// Variables of the class being read.
+    fields: Vec<str> = []
+    /// What the function that makes a thing does first.
+    making: Vec<Token> = []
+    /// Everything here belongs to the class and not to its things.
+    still: bool = false
+    /// Functions of the file.
+    owns: Vec<str> = []
+}
+
+priv fn is_word_start(c: u8) -> bool { is_letter(c) || c == 0xC2 }
+
+/// The sign or the word at a place; `"` for a text.
+pub fn Turn.at(w: Turn, k: u64) -> str { text_at(w.all, k) }
+
+pub fn Turn.here(w: Turn) -> str { text_at(w.all, w.i) }
+
+pub fn Turn.after(w: Turn, k: u64) -> str { text_at(w.all, w.i + k) }
+
+pub fn Turn.line(w: Turn) -> u64 { w.all[std.num.min(w.i, w.all.len() - 1)].line }
+
+pub fn Turn.is_name(w: Turn, k: u64) -> bool { k < w.all.len() && w.all[k].mark is .Name }
+
+pub fn Turn.is_end(w: Turn, k: u64) -> bool { k >= w.all.len() || w.all[k].mark is .End }
+
+/// The last thing that was put down.
+pub fn Turn.before(w: Turn) -> str { if w.out.is_empty() { "" } else { text_at(w.out, w.out.len() - 1) } }
+
+pub fn Turn.wrong(w: Turn, text: str) -> ScriptError { ScriptError { line: w.line(), text: text.clone() } }
+
+/// Puts down words and signs that stand in `text` with spaces between them.
+pub fn Turn.put(mut w: Turn, text: str) {
+    let line = w.line()
+    for x in text.split(" ") {
+        if x.is_empty() { continue }
+        if is_digit(x.byte(0)) {
+            w.put_number((std.num.parse_f64(x) ?? 0.0).to_f32())
+            continue
+        }
+        let plain = is_word_start(x.byte(0)) && x != "·." && x != "·<>" && x != "·%" && x != "·*" && x != "·/" && x != "·<<" && x != "·in"
+        w.out.push(Token { mark: if plain { .Name } else { .Sign }, text: x.clone(), line })
+    }
+}
+
+pub fn Turn.put_text(mut w: Turn, text: str) {
+    let line = w.line()
+    w.out.push(Token { mark: .Text, text: text.clone(), line })
+}
+
+pub fn Turn.put_number(mut w: Turn, n: f32) {
+    let line = w.line()
+    w.out.push(Token { mark: .Number, text: number_text(n), number: n, line, whole: true })
+}
+
+pub fn Turn.put_name(mut w: Turn, name: str) {
+    let line = w.line()
+    w.out.push(Token { mark: .Name, text: name.clone(), line })
+}
+
+pub fn Turn.pass(mut w: Turn) {
+    if w.i >= w.all.len() { return }
+    w.out.push(w.all[w.i].clone())
+    w.i += 1
+}
+
+pub fn Turn.add_all(mut w: Turn, more: Vec<Token>) { for x in more { w.out.push(x.clone()) } }
+
+/// Takes a word away when it stands here.
+pub fn Turn.skip(mut w: Turn, text: str) -> bool {
+    if w.here() == text && !(w.all[w.i].mark is .End) {
+        w.i += 1
+        return true
+    }
+    false
+}
+
+pub fn Turn.need(mut w: Turn, text: str) fails { ScriptError } {
+    if w.skip(text) { return }
+    let got = if w.is_end(w.i) { "конец файла" } else if w.all[w.i].mark is .Text { "текст" } else { w.here() }
+    fail w.wrong(if got == ";" { "здесь нужно $text, а строка кончилась" } else { "здесь нужно $text, а стоит: $got" })
+}
+
+pub fn Turn.take_name(mut w: Turn) -> str fails { ScriptError } {
+    if !w.is_name(w.i) { fail w.wrong("здесь нужно имя, а стоит: ${w.here()}") }
+    let out = w.here()
+    w.i += 1
+    out
+}
+
+/// A name nobody can write.
+pub fn Turn.secret(mut w: Turn) -> str {
+    w.temp += 1
+    let n = w.temp
+    "·t$n"
+}
+
+/// The bracket that closes the one at `k`.
+pub fn Turn.close(w: Turn, k: u64) -> u64 { closing(w.all, k) }
+
+/// The first of `stops` from `from` before `to` that is not inside brackets; `to` when there is none.
+pub fn Turn.find(w: Turn, from: u64, to: u64, stops: [str]) -> u64 {
+    let k = from
+    while k < to && k < w.all.len() && !(w.all[k].mark is .End) {
+        let x = text_at(w.all, k)
+        if !(w.all[k].mark is .Text | .Woven) { for s in 0..stops.len() { if stops[s] == x { return k } } }
+        if k < w.ends.len() && w.ends[k] > k { k = w.ends[k] } else if w.all[k].mark is .Sign && (x == "(" || x == "[" || x == "{") { k = closing(w.all, k) }
+        k += 1
+    }
+    std.num.min(to, w.all.len() - 1)
+}
+
+/// Where the line ends: at `;`, or at the bracket that closes what is around.
+pub fn Turn.line_end(w: Turn) -> u64 {
+    let end = w.find(w.i, w.all.len(), [";", "}", ")", "]"])
+    if !(w.t is .Haxe) { return end }
+    // `;` may be left out after `}`.
+    for k in w.i..end {
+        if w.all[k].mark is .Sign && w.at(k) == "}" && w.is_name(k + 1) && w.all[k + 1].line > w.all[k].line && w.at(k + 1) != "else" && w.at(k + 1) != "catch" {
+            // Only when the bracket began on this very line of the script.
+            let depth: u64 = 0
+            for q in w.i..k + 1 {
+                let x = w.at(q)
+                if w.all[q].mark is .Sign && (x == "{" || x == "(" || x == "[") { depth += 1 }
+                if w.all[q].mark is .Sign && (x == "}" || x == ")" || x == "]") { depth -= 1 }
+            }
+            if depth == 0 { return k + 1 }
+        }
+    }
+    end
+}
+
+/// Places from..to split by commas.
+pub fn Turn.pieces(w: Turn, from: u64, to: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let a = from
+    while a < to {
+        let b = w.find(a, to, [","])
+        if b > a { out.push((a, b)) }
+        a = b + 1
+    }
+    out
+}
+
+/// A piece of the script turned by itself.
+pub fn Turn.piece(mut w: Turn, from: u64, to: u64) -> Vec<Token> fails { ScriptError } {
+    let at = w.i
+    let was = std.mem.replace(mut w.out, [])
+    w.i = from
+    w.expr(to)?
+    w.i = at
+    std.mem.replace(mut w.out, move was)
+}
+
+pub fn Turn.expr_to(mut w: Turn, from: u64, to: u64) fails { ScriptError } {
+    let more = w.piece(from, to)?
+    w.add_all(more)
+}
+
+/// A value up to place `end`.
+pub fn Turn.expr(mut w: Turn, end: u64) fails { ScriptError } {
+    match w.t {
+        .Kotlin | .Swift => w.modern_expr(end)?
+        .Go => w.go_expr(end)?
+        .Dart | .Haxe | .Php => w.braced_expr(end)?
+        .Ruby => w.ruby_expr(end)?
+        .Pascal => w.pascal_expr(end)?
+        .OneC => w.c1_expr(end)?
+        _ => w.basic_expr(end)?
+    }
+}
+
+/// After the type that begins at `k`.
+pub fn Turn.type_end(w: Turn, from: u64) -> u64 {
+    let k = from
+    let go = w.t is .Go
+    for x in ["inout", "suspend", "some", "any", "final", "const", "var"] { if w.at(k) == x && w.is_name(k + 1) { k += 1 } }
+    while w.at(k) == "&" || w.at(k) == "*" || (w.at(k) == "@" && w.is_name(k + 1)) || (go && (w.at(k) == "..." || w.at(k) == "<-")) || (w.t is .Haxe | .Php && w.at(k) == "?") || (w.t is .Php && w.at(k) == "\\") { k += if w.at(k) == "@" { 2 } else { 1 } }
+    let x = w.at(k)
+    if x == "(" { k = w.close(k) + 1 } else if x == "[" {
+        k = w.close(k) + 1
+        if go { return w.type_end(k) }
+    } else if x == "{" { k = w.close(k) + 1 } else if go && x == "map" { return w.type_end(w.close(k + 1) + 1) } else if go && x == "func" {
+        k = w.close(k + 1) + 1
+        if w.at(k) == "(" || w.is_name(k) || w.at(k) == "[" || w.at(k) == "*" { k = w.type_end(k) }
+        return k
+    } else if go && (x == "struct" || x == "interface") { return w.close(k + 1) + 1 } else if w.is_name(k) {
+        k += 1
+        while w.at(k) == "." && w.is_name(k + 1) { k += 2 }
+    } else { return k }
+    if w.at(k) == "<" {
+        let depth: u64 = 0
+        while !w.is_end(k) {
+            if w.at(k) == "<" { depth += 1 }
+            if w.at(k) == ">" { depth -= 1 }
+            if w.at(k) == ">=" { depth -= 1 }
+            k += 1
+            if depth == 0 { break }
+        }
+    }
+    while w.at(k) == "?" && !(w.t is .Haxe | .Php) || (w.at(k) == "!" && w.t is .Swift) || (w.at(k) == "[" && w.at(k + 1) == "]" && !go) { k += if w.at(k) == "[" { 2 } else { 1 } }
+    if w.at(k) == "|" && w.t is .Php { return w.type_end(k + 1) }
+    if w.at(k) == "->" || (w.at(k) == "throws" && w.at(k + 1) == "->") { return w.type_end(k + (if w.at(k) == "->" { 1 } else { 2 })) }
+    k
+}
+
+/// Finds classes and functions of the file before turning it.
+priv fn Turn.gather(mut w: Turn) {
+    let class = ""
+    for k in 0..w.all.len() {
+        if w.t is .Swift && w.at(k) == "init" && w.at(k + 1) == "(" { if w.find(k + 2, w.close(k + 1), ["="]) < w.close(k + 1) { w.named.push(class.clone()) } }
+        if !(w.all[k].mark is .Name) || !w.is_name(k + 1) { continue }
+        let x = recased(w.at(k), false)
+        if w.t is .Swift && x == "struct" {
+            // A struct without `init` takes its variables by name.
+            let open = w.find(k + 1, w.all.len(), ["{"])
+            let made = false
+            for q in open..w.close(open) { if w.at(q) == "init" { made = true } }
+            if !made { w.named.push(w.at(k + 1)) }
+        }
+        if x == "class" || x == "struct" || x == "object" { if w.at(k + 1) != "func" && w.at(k + 1) != "var" {
+            class = w.at(k + 1)
+            w.classes.push(w.at(k + 1))
+        } }
+        if w.t is .Go && x == "type" && w.at(k + 2) == "struct" {
+            let name = w.at(k + 1)
+            w.classes.push(name.clone())
+        }
+        if w.t is .Pascal && w.at(k + 1) == "=" { }
+        if x == "func" || x == "fun" || x == "function" || x == "def" || x == "sub" || x == "procedure" { w.owns.push(w.at(k + 1)) }
+        if x == "func" || x == "fun" || x == "init" {
+            let open = if w.at(k + 1) == "(" { k + 1 } else { k + 2 }
+            if w.at(open) == "(" { if w.find(open + 1, w.close(open), ["="]) < w.close(open) { w.named.push(w.at(k + 1)) } }
+        }
+    }
+}
+
+pub fn Turn.is_class(w: Turn, name: str) -> bool {
+    for x in w.classes { if x == name { return true } }
+    false
+}
+
+// --- Cutting ----------------------------------------------------------------------
+
+const MANY_SIGNS: str = "=== !== **= ... ??= &&= ||= == != <= >= && || += -= *= /= %= ++ -- => -> ** ?. ?? ::"
+
+priv fn signs_of(t: Tongue) -> str {
+    match t {
+        .Kotlin => "=== !== ..< == != <= >= && || += -= *= /= %= ++ -- -> ?. ?: !! :: .."
+        .Swift => "=== !== ..< ... == != <= >= && || += -= *= /= %= -> ?. ??"
+        .Go => "... := == != <= >= && || += -= *= /= %= ++ -- <-"
+        .Dart => "~/= ??= ... == != <= >= && || += -= *= /= %= ++ -- => ?. ?? ~/ .."
+        .Php => "=== !== **= ??= <=> ?-> ... == != <> <= >= && || += -= *= /= %= .= ++ -- => -> ** ?? ::"
+        .Ruby => "=== **= ||= &&= <=> ... == != <= >= && || += -= *= /= %= => -> ** &. :: << =~ .."
+        .Haxe => "... ??= == != <= >= && || += -= *= /= %= ++ -- => -> ?? ?."
+        .Pascal => ":= <> <= >= += -= *= /= .."
+        .Basic => ":= <> <= >= += -= *= /= &= ?."
+        .OneC => "<> <= >= += -= *= /="
+        _ => MANY_SIGNS.clone()
+    }
+}
+
+/// Copies a text for the reader of `${ }`; what means something there is hidden.
+priv fn weave_byte(mut b: std.bytes.Bytes, c: u8, raw: bool) {
+    if c == '$' || (raw && c == '\\') { b.push_byte('\\') }
+    b.push_byte(c)
+}
+
+priv fn escaped_byte(e: u8) -> u8 { if e == 'n' { '\n' } else if e == 't' { ' ' } else if e == 'r' { ' ' } else { e } }
+
+/// After the bracket that closes a `(`, `{` or `[` whose inside starts at `from`.
+priv fn inside_of(s: str, from: u64, open: u8, close: u8) -> u64 {
+    let depth: u64 = 1
+    let i = from
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '"' || (c == '\'' && open != '(') {
+            i += 1
+            while i < s.len() && s.byte(i) != c && s.byte(i) != '\n' { i += if s.byte(i) == '\\' { 2 } else { 1 } }
+        } else if c == open { depth += 1 } else if c == close {
+            depth -= 1
+            if depth == 0 { return i + 1 }
+        }
+        i += 1
+    }
+    s.len() + 1
+}
+
+/// Takes the first and the last line of a long text away when they are empty, and the space before every line.
+priv fn undented(s: str) -> str {
+    let from: u64 = 0
+    while from < s.len() && (s.byte(from) == ' ' || s.byte(from) == '\t' || s.byte(from) == '\r') { from += 1 }
+    if from >= s.len() || s.byte(from) != '\n' { return s.clone() }
+    let lines: Vec<str> = []
+    let rest = s[from + 1..s.len()].clone()
+    for x in rest.split("\n") { lines.push(x.clone()) }
+    let last = lines[lines.len() - 1].clone()
+    let wide = if last.trim().is_empty() { last.len() } else { 0 }
+    let b = std.bytes.Bytes.new()
+    let count = if last.trim().is_empty() { lines.len() - 1 } else { lines.len() }
+    for k in 0..count {
+        if k > 0 { b.push_str("\n") }
+        let x = lines[k].clone()
+        let cut: u64 = 0
+        while cut < wide && cut < x.len() && (x.byte(cut) == ' ' || x.byte(cut) == '\t') { cut += 1 }
+        b.push_str(x[cut..x.len()])
+    }
+    b.to_str() ?? ""
+}
+
+/// Cuts a text into words, numbers, texts and signs. `;` appears where a line ends.
+priv fn cut(s: str, first_line: u64, t: Tongue) -> Vec<Token> fails { ScriptError } {
+    let out: Vec<Token> = []
+    let signs: Vec<str> = []
+    for x in signs_of(t).split(" ") { signs.push(x.clone()) }
+    let line = first_line
+    let i: u64 = 0
+    let n = s.len()
+    let gap = false
+    while i < n {
+        let c = s.byte(i)
+        let next: u8 = if i + 1 < n { s.byte(i + 1) } else { 0 }
+        let third: u8 = if i + 2 < n { s.byte(i + 2) } else { 0 }
+        if c == '\n' {
+            line += 1
+            i += 1
+            gap = true
+            continue
+        }
+        if c == ' ' || c == '\t' || c == '\r' {
+            i += 1
+            gap = true
+            continue
+        }
+        if c == 0xEF && next == 0xBB {
+            i += 3
+            continue
+        }
+        let apart = gap
+        gap = false
+        // Remarks.
+        if (c == '/' && next == '/' && !(t is .Ruby | .Basic)) || (c == '#' && t is .Ruby) || (c == '#' && next != '[' && t is .Php) || (c == '\'' && t is .Basic) || ((c == '#' || c == '&') && t is .OneC) {
+            while i < n && s.byte(i) != '\n' { i += 1 }
+            continue
+        }
+        if c == '#' && t is .Php {
+            while i < n && s.byte(i) != ']' && s.byte(i) != '\n' { i += 1 }
+            i += 1
+            continue
+        }
+        if (c == '/' && next == '*' && !(t is .Ruby | .Basic | .Pascal | .OneC)) || (t is .Pascal && (c == '{' || (c == '(' && next == '*'))) {
+            let from = line
+            let short = c == '{'
+            i += if short { 1 } else { 2 }
+            let star: u8 = '*'
+            let last: u8 = if c == '/' { '/' } else { ')' }
+            while i < n && !(if short { s.byte(i) == '}' } else { s.byte(i) == star && i + 1 < n && s.byte(i + 1) == last }) {
+                if s.byte(i) == '\n' { line += 1 }
+                i += 1
+            }
+            if i >= n { fail ScriptError { line: from, text: "комментарий не закрыт" } }
+            i += if short { 1 } else { 2 }
+            gap = true
+            continue
+        }
+        if t is .Ruby && c == '=' && s[i..n].starts_with("=begin") && (i == 0 || s.byte(i - 1) == '\n') {
+            while i < n && !s[i..n].starts_with("\n=end") {
+                if s.byte(i) == '\n' { line += 1 }
+                i += 1
+            }
+            line += 1
+            i += 5
+            continue
+        }
+        if t is .Php && c == '<' && next == '?' {
+            i += if s[i..n].starts_with("<?php") { 5 } else if third == '=' { 3 } else { 2 }
+            continue
+        }
+        if t is .Php && c == '?' && next == '>' {
+            i += 2
+            continue
+        }
+        // Texts.
+        if t is .Dart && c == 'r' && (next == '\'' || next == '"') {
+            let from = i + 2
+            i += 2
+            while i < n && s.byte(i) != next && s.byte(i) != '\n' { i += 1 }
+            if i >= n || s.byte(i) != next { fail ScriptError { line, text: "текст в кавычках не закрыт" } }
+            out.push(Token { mark: .Text, text: s[from..i].clone(), line, gap: apart })
+            i += 1
+            continue
+        }
+        let basic_woven = t is .Basic && c == '$' && next == '"'
+        if c == '"' || c == '\'' || (c == '`' && t is .Go) || basic_woven {
+            let from = line
+            if basic_woven { i += 1 }
+            let quote = s.byte(i)
+            let long = i + 2 < n && s.byte(i + 1) == quote && s.byte(i + 2) == quote && !(t is .Go | .Php | .Ruby | .Pascal | .Basic | .OneC) && (quote == '"' || t is .Dart)
+            i += if long { 3 } else { 1 }
+            let start = i
+            let raw = quote == '`' || t is .Pascal || t is .Basic || t is .OneC || (long && t is .Kotlin) || (quote == '\'' && t is .Php | .Ruby)
+            let dollar = t is .Kotlin && quote == '"' || t is .Dart || (t is .Haxe && quote == '\'')
+            let body = s.clone()
+            let b = std.bytes.Bytes.new()
+            let plain = std.bytes.Bytes.new()
+            let woven = false
+            while true {
+                if i >= n || (s.byte(i) == '\n' && !long && quote != '`' && !(t is .Php | .Ruby | .Haxe | .OneC)) { fail ScriptError { line: from, text: "текст в кавычках не закрыт" } }
+                let k = s.byte(i)
+                if k == '\n' { line += 1 }
+                if k == '\n' && t is .OneC {
+                    // A long text goes on after `|`.
+                    i += 1
+                    while i < n && (s.byte(i) == ' ' || s.byte(i) == '\t') { i += 1 }
+                    if i >= n || s.byte(i) != '|' { fail ScriptError { line: from, text: "текст в кавычках не закрыт" } }
+                    i += 1
+                    b.push_byte('\n')
+                    plain.push_byte('\n')
+                    continue
+                }
+                if k == quote && (!long || (i + 2 < n && s.byte(i + 1) == quote && s.byte(i + 2) == quote)) {
+                    // A quote inside is written twice.
+                    if t is .Pascal | .Basic | .OneC && i + 1 < n && s.byte(i + 1) == quote {
+                        b.push_byte(quote)
+                        plain.push_byte(quote)
+                        i += 2
+                        continue
+                    }
+                    break
+                }
+                let far: u8 = if i + 1 < n { s.byte(i + 1) } else { 0 }
+                if k == '\\' && t is .Swift && far == '(' {
+                    let end = inside_of(s, i + 2, '(', ')')
+                    if end > n { fail ScriptError { line, text: "скобка ( в тексте не закрыта" } }
+                    b.push_str("$${")
+                    b.push_str(s[i + 2..end - 1])
+                    b.push_str("}")
+                    woven = true
+                    i = end
+                    continue
+                }
+                if k == '\\' && !raw && i + 1 < n {
+                    b.push_byte('\\')
+                    b.push_byte(if far == 't' || far == 'r' { ' ' } else { far })
+                    plain.push_byte(escaped_byte(far))
+                    i += 2
+                    continue
+                }
+                if k == '\\' && raw && (far == quote || far == '\\') && t is .Php | .Ruby {
+                    b.push_byte('\\')
+                    b.push_byte(far)
+                    plain.push_byte(far)
+                    i += 2
+                    continue
+                }
+                if (k == '$' && far == '{' && dollar) || (k == '#' && far == '{' && t is .Ruby && !raw) {
+                    let end = js_inside_end(s, i + 2)
+                    if end > n { fail ScriptError { line, text: "скобка { в тексте не закрыта" } }
+                    b.push_str("$${")
+                    b.push_str(s[i + 2..end - 1])
+                    b.push_str("}")
+                    woven = true
+                    i = end
+                    continue
+                }
+                if k == '$' && dollar && is_letter(far) {
+                    b.push_str("$${")
+                    i += 1
+                    while i < n && is_letter_or_digit(s.byte(i)) {
+                        b.push_byte(s.byte(i))
+                        i += 1
+                    }
+                    b.push_str("}")
+                    woven = true
+                    continue
+                }
+                if t is .Php && !raw && ((k == '$' && is_letter(far)) || (k == '{' && far == '$')) {
+                    b.push_str("$${")
+                    if k == '{' {
+                        let end = js_inside_end(s, i + 1)
+                        if end > n { fail ScriptError { line, text: "скобка { в тексте не закрыта" } }
+                        b.push_str(s[i + 1..end - 1])
+                        i = end
+                    } else {
+                        b.push_byte('$')
+                        i += 1
+                        while i < n && is_letter_or_digit(s.byte(i)) {
+                            b.push_byte(s.byte(i))
+                            i += 1
+                        }
+                        if i + 2 < n && s.byte(i) == '-' && s.byte(i + 1) == '>' && is_letter(s.byte(i + 2)) {
+                            b.push_str("->")
+                            i += 2
+                            while i < n && is_letter_or_digit(s.byte(i)) {
+                                b.push_byte(s.byte(i))
+                                i += 1
+                            }
+                        } else if i < n && s.byte(i) == '[' {
+                            let end = inside_of(s, i + 1, '[', ']')
+                            if end <= n {
+                                let key = s[i + 1..end - 1].clone()
+                                let word = !key.is_empty() && is_letter(key.byte(0))
+                                b.push_str(if word { "['$key']" } else { "[$key]" })
+                                i = end
+                            }
+                        }
+                    }
+                    b.push_str("}")
+                    woven = true
+                    continue
+                }
+                if basic_woven && (k == '{' || k == '}') && far == k {
+                    b.push_byte(k)
+                    i += 2
+                    continue
+                }
+                if basic_woven && k == '{' {
+                    let end = js_inside_end(s, i + 1)
+                    if end > n { fail ScriptError { line, text: "скобка { в тексте не закрыта" } }
+                    let inner = s[i + 1..end - 1].clone()
+                    let shape = ""
+                    if spot(inner, ":") is .Some(at) {
+                        shape = inner[at + 1..inner.len()].clone()
+                        inner = inner[0..at].clone()
+                    }
+                    b.push_str("$${")
+                    // `{x:0.00}` and `{x:F2}` say how many digits to show.
+                    let digits: u64 = if shape.starts_with("F") || shape.starts_with("N") { (std.num.parse_f64(shape[1..shape.len()]) ?? 2.0).to_u64() } else if spot(shape, ".") is .Some(at) { shape.len() - at - 1 } else { 0 }
+                    b.push_str(if shape.is_empty() { inner } else { "Format($inner, $digits)" })
+                    b.push_str("}")
+                    woven = true
+                    i = end
+                    continue
+                }
+                weave_byte(mut b, k, raw)
+                plain.push_byte(k)
+                i += 1
+            }
+            i += if long { 3 } else { 1 }
+            let text = if woven { b.to_str() ?? "" } else { plain.to_str() ?? "" }
+            if long { text = undented(text) }
+            let _ = (start, body.len())
+            out.push(Token { mark: if woven { .Woven } else { .Text }, text, line: from, gap: apart })
+            continue
+        }
+        if t is .Pascal && c == '#' && is_digit(next) {
+            // #10 is a new line.
+            i += 1
+            while i < n && is_digit(s.byte(i)) { i += 1 }
+            out.push(Token { mark: .Text, text: " ", line })
+            continue
+        }
+        // Words.
+        let mark = (t is .Php | .Ruby && c == '$' && is_letter(next)) || (t is .Ruby && c == '@' && (is_letter(next) || next == '@'))
+        if is_letter(c) || mark || (t is .Swift && c == '$' && is_digit(next)) || (c == '`' && !(t is .Go) && is_letter(next)) {
+            let from = i
+            if mark || c == '`' || c == '$' { i += 1 }
+            if mark && s.byte(i) == '@' { i += 1 }
+            while i < n && is_letter_or_digit(s.byte(i)) { i += 1 }
+            let text = s[from..i].clone()
+            if c == '`' {
+                text = s[from + 1..i].clone()
+                i += 1
+            }
+            if t is .Ruby && i < n && (s.byte(i) == '?' || s.byte(i) == '!') && !(i + 1 < n && s.byte(i + 1) == '=') && !mark {
+                i += 1
+                text = s[from..i].clone()
+            }
+            out.push(Token { mark: .Name, text, line, gap: apart })
+            continue
+        }
+        if t is .Ruby && c == ':' && (is_letter(next) || next == '"') && (i == 0 || (s.byte(i - 1) != ':' && !is_letter_or_digit(s.byte(i - 1)))) {
+            if next == '"' {
+                i += 1
+                continue
+            }
+            let from = i + 1
+            i += 1
+            while i < n && is_letter_or_digit(s.byte(i)) { i += 1 }
+            if i < n && (s.byte(i) == '?' || s.byte(i) == '!') { i += 1 }
+            out.push(Token { mark: .Text, text: s[from..i].clone(), line, gap: apart })
+            continue
+        }
+        if t is .Ruby && c == '%' && next == 'w' && (third == '[' || third == '(') {
+            i += 3
+            let from = i
+            while i < n && s.byte(i) != ']' && s.byte(i) != ')' { i += 1 }
+            out.push(Token { mark: .Sign, text: "[", line, gap: apart })
+            let first = true
+            let words = s[from..std.num.min(i, n)].clone()
+            for x in words.split(" ") {
+                if x.trim().is_empty() { continue }
+                if !first { out.push(Token { mark: .Sign, text: ",", line }) }
+                first = false
+                out.push(Token { mark: .Text, text: x.trim().clone(), line })
+            }
+            out.push(Token { mark: .Sign, text: "]", line })
+            i += 1
+            continue
+        }
+        // Numbers.
+        let hexed = (c == '0' && (next == 'x' || next == 'X')) || (t is .Pascal && c == '$') || (t is .Basic && c == '&' && next == 'H')
+        if hexed {
+            i += if t is .Pascal { 1 } else { 2 }
+            let v: f32 = 0.0
+            while i < n && (is_digit(s.byte(i)) || (s.byte(i) >= 'a' && s.byte(i) <= 'f') || (s.byte(i) >= 'A' && s.byte(i) <= 'F') || s.byte(i) == '_') {
+                let d = s.byte(i)
+                if d != '_' { v = v * 16.0 + (if is_digit(d) { d - '0' } else if d >= 'a' { d - 'a' + 10 } else { d - 'A' + 10 }).to_f32() }
+                i += 1
+            }
+            out.push(Token { mark: .Number, text: number_text(v), number: v, line, whole: true, gap: apart })
+            continue
+        }
+        // `pair.0` of Swift is a place, not a number.
+        let joined = !apart && !out.is_empty() && (!(out[out.len() - 1].mark is .Sign) || text_at(out, out.len() - 1) == ")" || text_at(out, out.len() - 1) == "]")
+        if is_digit(c) || (c == '.' && is_digit(next) && !joined) {
+            let from = i
+            let point = false
+            while i < n {
+                let k = s.byte(i)
+                let far: u8 = if i + 1 < n { s.byte(i + 1) } else { 0 }
+                if is_digit(k) || (k == '_' && is_digit(far)) { i += 1 } else if k == '.' && is_digit(far) && !point {
+                    point = true
+                    i += 1
+                } else if (k == 'e' || k == 'E') && (is_digit(far) || ((far == '-' || far == '+') && i + 2 < n && is_digit(s.byte(i + 2)))) {
+                    i += 2
+                    while i < n && is_digit(s.byte(i)) { i += 1 }
+                    point = true
+                    break
+                } else { break }
+            }
+            let text = replaced(s[from..i].clone(), "_", "")
+            // `1.` of Go.
+            if t is .Go && i < n && s.byte(i) == '.' && !point { i += 1 }
+            let v = std.num.parse_f64(text) catch { std.Malformed { .. } => fail ScriptError { line, text: "непонятное число $text" } }
+            if i < n && t is .Kotlin | .Basic {
+                while i < n && (s.byte(i) == 'f' || s.byte(i) == 'F' || s.byte(i) == 'L' || s.byte(i) == 'u' || s.byte(i) == 'd' || s.byte(i) == 'D' || s.byte(i) == 'R' || s.byte(i) == 'I') { i += 1 }
+            }
+            if i < n && is_letter(s.byte(i)) {
+                let what = s[from..i + 1].clone()
+                fail ScriptError { line, text: "непонятное число $what: буква после числа не нужна" }
+            }
+            out.push(Token { mark: .Number, text, number: v.to_f32(), line, whole: !point, gap: apart })
+            continue
+        }
+        // Signs.
+        let sign = ""
+        for x in signs { if sign.is_empty() && x.byte(0) == c && i + x.len() <= n && s[i..n].starts_with(x) { sign = x.clone() } }
+        if sign == "?." && is_digit(third) { sign = "" }
+        if t is .Basic && c == '_' && (next == '\n' || next == '\r' || next == ' ') {
+            // A line that goes on.
+            while i < n && s.byte(i) != '\n' { i += 1 }
+            i += 1
+            line += 1
+            if !out.is_empty() { out[out.len() - 1].line = line }
+            continue
+        }
+        if sign.is_empty() {
+            let known = "(){}[];,.+-*/%<>=!?:|&@#^~\\"
+            let found = false
+            for k in 0..known.len() { if known.byte(k) == c { found = true } }
+            if !found { fail ScriptError { line, text: "лишний знак в тексте скрипта" } }
+            sign = s[i..i + 1].clone()
+        }
+        i += sign.len()
+        out.push(Token { mark: .Sign, text: sign, line, gap: apart })
+    }
+    out.push(Token { mark: .End, text: "конец файла", line })
+    if t is .Kotlin | .Swift | .Go | .Ruby | .Basic { ended(out, t) } else { out }
+}
+
+priv fn is_one_of(words: str, x: str) -> bool {
+    if x.is_empty() { return false }
+    for w in words.split(" ") { if w == x { return true } }
+    false
+}
+
+/// Puts `;` where a line ends and nothing goes on.
+priv fn ended(all: Vec<Token>, t: Tongue) -> Vec<Token> {
+    let out: Vec<Token> = []
+    let around: Vec<str> = []
+    for k in 0..all.len() {
+        if k > 0 && (all[k].line > all[k - 1].line || all[k].mark is .End) {
+            let a = text_at(all, k - 1)
+            let b = text_at(all, k)
+            let low = recased(a, false)
+            let inside = !around.is_empty() && around[around.len() - 1] != "{"
+            let ends = match all[k - 1].mark {
+                .Name => !(if t is .Basic { is_one_of("and or not andalso orelse xor mod is isnot as of in to", low) } else if t is .Ruby { is_one_of("and or not", a) } else if t is .Go { false } else { is_one_of("in is as and or not", a) })
+                .Sign => a == ")" || a == "]" || a == "}" || a == "++" || a == "--" || a == "!!" || a == "?" || (a == "!" && t is .Swift) || (a == ">" && t is .Kotlin | .Swift && line_has(all, k - 1, "<")) || (a == ":" && t is .Basic) || (t is .Ruby && a == "|") || (a == "*" && t is .Kotlin && k > 1 && text_at(all, k - 2) == ".")
+                _ => true
+            }
+            let goes = false
+            if all[k].mark is .Sign {
+                goes = b == ")" || b == "]" || b == ","
+                if !(t is .Go | .Basic) { goes = goes || is_one_of(if t is .Ruby { ". &. && ||" } else { ". ?. && || ?: ?? = += -= *= /= % / * == != <= >= : ? { .. ..< -> +" }, b) }
+                if t is .Swift && b == "." && a == ":" { goes = false }
+                if t is .Swift && b == "*" { goes = true }
+                if t is .Kotlin && b == "+" { goes = false }
+            } else if all[k].mark is .Name && t is .Kotlin | .Swift { goes = is_one_of("else catch finally as is where", b) && !(t is .Swift && b == "is") && text_at(all, k + 1) != "->" }
+            if t is .Basic && a == "{" { goes = true }
+            if all[k].mark is .End { goes = false }
+            if ends && !goes && !inside { out.push(Token { mark: .Sign, text: ";", line: all[k - 1].line }) }
+        }
+        if all[k].mark is .Sign {
+            let x = all[k].text.clone()
+            if x == "(" || x == "[" || x == "{" { around.push(if t is .Basic && x == "{" { "(" } else if t is .Go && x == "(" && k > 0 && is_one_of("const var import type", text_at(all, k - 1)) { "{" } else { x.clone() }) }
+            if (x == ")" || x == "]" || x == "}") && !around.is_empty() { around.truncate(around.len() - 1) }
+        }
+        out.push(all[k].clone())
+    }
+    out
+}
+
+/// Whether the line of `k` has a sign before it.
+priv fn line_has(all: Vec<Token>, k: u64, sign: str) -> bool {
+    let i = k
+    while i > 0 && all[i - 1].line == all[k].line {
+        i -= 1
+        if all[i].mark is .Sign && all[i].text == sign { return true }
+    }
+    false
+}
+
+// --- What many languages have --------------------------------------------------------
+
+/// `sqrt` and others without an owner are those of `Mathf`.
+pub fn free_math(name: str) -> Option<str> {
+    for x in FREE_MATH { if x == name { return .Some(mathf_name(name)) } }
+    .None
+}
+
+/// Puts `·named { a : ..., b : ... }` for arguments with names; `mark` stands between a name and its value.
+pub fn Turn.arguments(mut w: Turn, from: u64, to: u64, mark: str) fails { ScriptError } {
+    let names: Vec<(str, u64, u64)> = []
+    let first = true
+    for (a, b) in w.pieces(from, to) {
+        if w.is_name(a) && w.at(a + 1) == mark && b > a + 2 {
+            names.push((w.at(a), a + 2, b))
+            continue
+        }
+        if !first { w.put(",") }
+        first = false
+        w.expr_to(a, b)?
+    }
+    if names.is_empty() { return }
+    if !first { w.put(",") }
+    w.put("·named {")
+    for k in 0..names.len() {
+        if k > 0 { w.put(",") }
+        w.put_name(names[k].0)
+        w.put(":")
+        w.expr_to(names[k].1, names[k].2)?
+    }
+    w.put("}")
+}
+
+/// Whether a class with this parent, or of this name, is the script itself.
+pub fn Turn.is_own(w: Turn, parent: str) -> bool { is_script_parent(parent) }
+
+/// `func(args)` becomes `args[0].name(others)`.
+pub fn Turn.as_method(mut w: Turn, name: str, open: u64) fails { ScriptError } {
+    let end = w.close(open)
+    let parts = w.pieces(open + 1, end)
+    if parts.is_empty() { fail w.wrong("в скобках нужно значение") }
+    w.put("(")
+    w.expr_to(parts[0].0, parts[0].1)?
+    w.put(") .")
+    w.put_name(name)
+    w.put("(")
+    for k in 1..parts.len() {
+        if k > 1 { w.put(",") }
+        w.expr_to(parts[k].0, parts[k].1)?
+    }
+    w.put(")")
+    w.i = end + 1
+}
+
+/// A call `name(values)` under another name, which may be `·Help`, `Mathf.Sin` or `(`.
+pub fn Turn.as_call(mut w: Turn, name: str, open: u64) fails { ScriptError } {
+    let end = w.close(open)
+    w.put(name)
+    w.put("(")
+    w.expr_to(open + 1, end)?
+    w.put(")")
+    w.i = end + 1
+}

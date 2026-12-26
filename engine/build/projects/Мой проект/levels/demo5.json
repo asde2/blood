@@ -1,0 +1,1211 @@
+{
+  "version": 4,
+  "view": "FirstPerson",
+  "bloom": 0.5,
+  "entities": [
+    {
+      "name": "Пол",
+      "shape": "Cube",
+      "position": {
+        "x": 0,
+        "y": -0.5,
+        "z": 0
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 40,
+        "y": 1,
+        "z": 40
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Static",
+      "parent": -1,
+      "texture": "stone.png",
+      "tile": 0.25,
+      "shine": 0.15
+    },
+    {
+      "name": "Игрок",
+      "shape": "Model",
+      "position": {
+        "x": 0,
+        "y": 0.9,
+        "z": 8
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.7232505643340857,
+        "y": 1.8,
+        "z": 0.32099322799097063
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Walker",
+      "parent": -1,
+      "model": "robot.glb",
+      "script": "PlayerRobot.js",
+      "tag": "Player",
+      "clip": "Idle"
+    },
+    {
+      "name": "Подставка",
+      "shape": "Cylinder",
+      "position": {
+        "x": -9.0,
+        "y": 0.15,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1.7,
+        "y": 0.3,
+        "z": 1.7
+      },
+      "color": {
+        "x": 0.35,
+        "y": 0.38,
+        "z": 0.46
+      },
+      "body": "Static",
+      "parent": -1
+    },
+    {
+      "name": "Робот Idle",
+      "shape": "Model",
+      "position": {
+        "x": -9.0,
+        "y": 1.2,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 180,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.7232505643340857,
+        "y": 1.8,
+        "z": 0.32099322799097063
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "model": "robot.glb",
+      "clip": "Idle"
+    },
+    {
+      "name": "Подпись",
+      "shape": "Text",
+      "position": {
+        "x": -9.0,
+        "y": 2.75,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 0.28,
+        "z": 0.1
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "text": "Idle"
+    },
+    {
+      "name": "Подставка",
+      "shape": "Cylinder",
+      "position": {
+        "x": -6.8,
+        "y": 0.15,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1.7,
+        "y": 0.3,
+        "z": 1.7
+      },
+      "color": {
+        "x": 0.35,
+        "y": 0.38,
+        "z": 0.46
+      },
+      "body": "Static",
+      "parent": -1
+    },
+    {
+      "name": "Робот Walk",
+      "shape": "Model",
+      "position": {
+        "x": -6.8,
+        "y": 1.2,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 180,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.7232505643340857,
+        "y": 1.8,
+        "z": 0.32099322799097063
+      },
+      "color": {
+        "x": 0.6,
+        "y": 0.9,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "model": "robot.glb",
+      "clip": "Walk"
+    },
+    {
+      "name": "Подпись",
+      "shape": "Text",
+      "position": {
+        "x": -6.8,
+        "y": 2.75,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 0.28,
+        "z": 0.1
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "text": "Walk"
+    },
+    {
+      "name": "Подставка",
+      "shape": "Cylinder",
+      "position": {
+        "x": -4.6,
+        "y": 0.15,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1.7,
+        "y": 0.3,
+        "z": 1.7
+      },
+      "color": {
+        "x": 0.35,
+        "y": 0.38,
+        "z": 0.46
+      },
+      "body": "Static",
+      "parent": -1
+    },
+    {
+      "name": "Робот Run",
+      "shape": "Model",
+      "position": {
+        "x": -4.6,
+        "y": 1.2,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 180,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.7232505643340857,
+        "y": 1.8,
+        "z": 0.32099322799097063
+      },
+      "color": {
+        "x": 1,
+        "y": 0.7,
+        "z": 0.7
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "model": "robot.glb",
+      "clip": "Run"
+    },
+    {
+      "name": "Подпись",
+      "shape": "Text",
+      "position": {
+        "x": -4.6,
+        "y": 2.75,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 0.28,
+        "z": 0.1
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "text": "Run"
+    },
+    {
+      "name": "Подставка",
+      "shape": "Cylinder",
+      "position": {
+        "x": -2.3999999999999995,
+        "y": 0.15,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1.7,
+        "y": 0.3,
+        "z": 1.7
+      },
+      "color": {
+        "x": 0.35,
+        "y": 0.38,
+        "z": 0.46
+      },
+      "body": "Static",
+      "parent": -1
+    },
+    {
+      "name": "Робот Wave",
+      "shape": "Model",
+      "position": {
+        "x": -2.3999999999999995,
+        "y": 1.2,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 180,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.7232505643340857,
+        "y": 1.8,
+        "z": 0.32099322799097063
+      },
+      "color": {
+        "x": 0.8,
+        "y": 1,
+        "z": 0.7
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "model": "robot.glb",
+      "clip": "Wave"
+    },
+    {
+      "name": "Подпись",
+      "shape": "Text",
+      "position": {
+        "x": -2.3999999999999995,
+        "y": 2.75,
+        "z": -4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 0.28,
+        "z": 0.1
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "text": "Wave"
+    },
+    {
+      "name": "Мельница",
+      "shape": "Group",
+      "position": {
+        "x": 5,
+        "y": 0,
+        "z": -6
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "clip": "Мельница"
+    },
+    {
+      "name": "Башня",
+      "shape": "Cylinder",
+      "position": {
+        "x": 5,
+        "y": 2,
+        "z": -6
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 2.2,
+        "y": 4,
+        "z": 2.2
+      },
+      "color": {
+        "x": 0.86,
+        "y": 0.8,
+        "z": 0.7
+      },
+      "body": "Static",
+      "parent": 14
+    },
+    {
+      "name": "Крыша",
+      "shape": "Cone",
+      "position": {
+        "x": 5,
+        "y": 4.7,
+        "z": -6
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 2.8,
+        "y": 1.5,
+        "z": 2.8
+      },
+      "color": {
+        "x": 0.75,
+        "y": 0.3,
+        "z": 0.25
+      },
+      "body": "Static",
+      "parent": 14
+    },
+    {
+      "name": "Крылья",
+      "shape": "Group",
+      "position": {
+        "x": 5,
+        "y": 3.6,
+        "z": -4.75
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": 14
+    },
+    {
+      "name": "Ось",
+      "shape": "Sphere",
+      "position": {
+        "x": 5,
+        "y": 3.6,
+        "z": -4.75
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.45,
+        "y": 0.45,
+        "z": 0.45
+      },
+      "color": {
+        "x": 0.3,
+        "y": 0.25,
+        "z": 0.2
+      },
+      "body": "Ghost",
+      "parent": 17
+    },
+    {
+      "name": "Крыло",
+      "shape": "Cube",
+      "position": {
+        "x": 6.35,
+        "y": 3.6,
+        "z": -4.7
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 2.3,
+        "y": 0.5,
+        "z": 0.06
+      },
+      "color": {
+        "x": 0.93,
+        "y": 0.9,
+        "z": 0.82
+      },
+      "body": "Ghost",
+      "parent": 17
+    },
+    {
+      "name": "Крыло",
+      "shape": "Cube",
+      "position": {
+        "x": 5,
+        "y": 4.95,
+        "z": -4.7
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 90
+      },
+      "scale": {
+        "x": 2.3,
+        "y": 0.5,
+        "z": 0.06
+      },
+      "color": {
+        "x": 0.93,
+        "y": 0.9,
+        "z": 0.82
+      },
+      "body": "Ghost",
+      "parent": 17
+    },
+    {
+      "name": "Крыло",
+      "shape": "Cube",
+      "position": {
+        "x": 3.65,
+        "y": 3.6,
+        "z": -4.7
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 180
+      },
+      "scale": {
+        "x": 2.3,
+        "y": 0.5,
+        "z": 0.06
+      },
+      "color": {
+        "x": 0.93,
+        "y": 0.9,
+        "z": 0.82
+      },
+      "body": "Ghost",
+      "parent": 17
+    },
+    {
+      "name": "Крыло",
+      "shape": "Cube",
+      "position": {
+        "x": 5,
+        "y": 2.25,
+        "z": -4.7
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 270
+      },
+      "scale": {
+        "x": 2.3,
+        "y": 0.5,
+        "z": 0.06
+      },
+      "color": {
+        "x": 0.93,
+        "y": 0.9,
+        "z": 0.82
+      },
+      "body": "Ghost",
+      "parent": 17
+    },
+    {
+      "name": "Сундук",
+      "shape": "Group",
+      "position": {
+        "x": -3.5,
+        "y": 0,
+        "z": 4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "script": "Chest.js"
+    },
+    {
+      "name": "Дно",
+      "shape": "Cube",
+      "position": {
+        "x": -3.5,
+        "y": 0.35,
+        "z": 4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1.4,
+        "y": 0.7,
+        "z": 0.9
+      },
+      "color": {
+        "x": 0.62,
+        "y": 0.4,
+        "z": 0.22
+      },
+      "body": "Static",
+      "parent": 23,
+      "texture": "wood.png",
+      "tile": 1
+    },
+    {
+      "name": "Замок",
+      "shape": "Cube",
+      "position": {
+        "x": -3.5,
+        "y": 0.62,
+        "z": 4.47
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.2,
+        "y": 0.24,
+        "z": 0.08
+      },
+      "color": {
+        "x": 1,
+        "y": 0.8,
+        "z": 0.25
+      },
+      "body": "Ghost",
+      "parent": 23,
+      "metal": 1,
+      "shine": 0.8
+    },
+    {
+      "name": "Монеты",
+      "shape": "Sphere",
+      "position": {
+        "x": -3.5,
+        "y": 0.68,
+        "z": 4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1.1,
+        "y": 0.35,
+        "z": 0.6
+      },
+      "color": {
+        "x": 1,
+        "y": 0.8,
+        "z": 0.25
+      },
+      "body": "Ghost",
+      "parent": 23,
+      "metal": 0.9,
+      "shine": 0.8,
+      "light": 0.15
+    },
+    {
+      "name": "Крышка",
+      "shape": "Group",
+      "position": {
+        "x": -3.5,
+        "y": 0.72,
+        "z": 3.55
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": 23
+    },
+    {
+      "name": "Доски",
+      "shape": "Cube",
+      "position": {
+        "x": -3.5,
+        "y": 0.86,
+        "z": 4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1.4,
+        "y": 0.28,
+        "z": 0.9
+      },
+      "color": {
+        "x": 0.62,
+        "y": 0.4,
+        "z": 0.22
+      },
+      "body": "Ghost",
+      "parent": 27,
+      "texture": "wood.png",
+      "tile": 1
+    },
+    {
+      "name": "Скоба",
+      "shape": "Cube",
+      "position": {
+        "x": -3.5,
+        "y": 0.87,
+        "z": 4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.16,
+        "y": 0.32,
+        "z": 0.94
+      },
+      "color": {
+        "x": 1,
+        "y": 0.8,
+        "z": 0.25
+      },
+      "body": "Ghost",
+      "parent": 27,
+      "metal": 1,
+      "shine": 0.8
+    },
+    {
+      "name": "Лифт",
+      "shape": "Group",
+      "position": {
+        "x": 4.5,
+        "y": 0.12,
+        "z": 3
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "clip": "Лифт"
+    },
+    {
+      "name": "Платформа",
+      "shape": "Cube",
+      "position": {
+        "x": 4.5,
+        "y": 0.12,
+        "z": 3
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 2.4,
+        "y": 0.24,
+        "z": 2.4
+      },
+      "color": {
+        "x": 0.4,
+        "y": 0.45,
+        "z": 0.55
+      },
+      "body": "Static",
+      "parent": 30,
+      "metal": 0.6,
+      "shine": 0.6
+    },
+    {
+      "name": "Огонёк",
+      "shape": "Sphere",
+      "position": {
+        "x": 5.5,
+        "y": 0.4,
+        "z": 2
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.24,
+        "y": 0.24,
+        "z": 0.24
+      },
+      "color": {
+        "x": 0.3,
+        "y": 1,
+        "z": 0.4
+      },
+      "body": "Ghost",
+      "parent": 30,
+      "light": 3
+    },
+    {
+      "name": "Балкон",
+      "shape": "Cube",
+      "position": {
+        "x": 4.5,
+        "y": 1.62,
+        "z": -0.3
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 3.4,
+        "y": 3.24,
+        "z": 4.2
+      },
+      "color": {
+        "x": 0.8,
+        "y": 0.76,
+        "z": 0.7
+      },
+      "body": "Static",
+      "parent": -1,
+      "texture": "brick.png",
+      "tile": 0.5
+    },
+    {
+      "name": "Монета",
+      "shape": "Cylinder",
+      "position": {
+        "x": 4.5,
+        "y": 4,
+        "z": -0.6
+      },
+      "rotation": {
+        "x": 90,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.7,
+        "y": 0.1,
+        "z": 0.7
+      },
+      "color": {
+        "x": 1,
+        "y": 0.8,
+        "z": 0.25
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "script": "Coin.js",
+      "metal": 1,
+      "shine": 0.8
+    },
+    {
+      "name": "Путь",
+      "shape": "Group",
+      "position": {
+        "x": -10,
+        "y": 0,
+        "z": 8
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1
+    },
+    {
+      "name": "Точка 1",
+      "shape": "Cylinder",
+      "position": {
+        "x": -7,
+        "y": 0.03,
+        "z": 3
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.6,
+        "y": 0.06,
+        "z": 0.6
+      },
+      "color": {
+        "x": 0.35,
+        "y": 0.8,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": 35,
+      "light": 1
+    },
+    {
+      "name": "Точка 2",
+      "shape": "Cylinder",
+      "position": {
+        "x": -7,
+        "y": 0.03,
+        "z": 11
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.6,
+        "y": 0.06,
+        "z": 0.6
+      },
+      "color": {
+        "x": 0.35,
+        "y": 0.8,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": 35,
+      "light": 1
+    },
+    {
+      "name": "Точка 3",
+      "shape": "Cylinder",
+      "position": {
+        "x": -12,
+        "y": 0.03,
+        "z": 11
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.6,
+        "y": 0.06,
+        "z": 0.6
+      },
+      "color": {
+        "x": 0.35,
+        "y": 0.8,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": 35,
+      "light": 1
+    },
+    {
+      "name": "Точка 4",
+      "shape": "Cylinder",
+      "position": {
+        "x": -12,
+        "y": 0.03,
+        "z": 3
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.6,
+        "y": 0.06,
+        "z": 0.6
+      },
+      "color": {
+        "x": 0.35,
+        "y": 0.8,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": 35,
+      "light": 1
+    },
+    {
+      "name": "Патруль",
+      "shape": "Model",
+      "position": {
+        "x": -7,
+        "y": 0.9,
+        "z": 6
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.7232505643340857,
+        "y": 1.8,
+        "z": 0.32099322799097063
+      },
+      "color": {
+        "x": 0.75,
+        "y": 0.8,
+        "z": 1
+      },
+      "body": "Walker",
+      "parent": -1,
+      "model": "robot.glb",
+      "script": "PathWalker.js"
+    },
+    {
+      "name": "Подсказка",
+      "shape": "Text",
+      "position": {
+        "x": -3.5,
+        "y": 1.9,
+        "z": 4
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 0.26,
+        "z": 0.1
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "text": "E: открыть"
+    },
+    {
+      "name": "Камера",
+      "shape": "Camera",
+      "position": {
+        "x": 0,
+        "y": 3,
+        "z": 13
+      },
+      "rotation": {
+        "x": -8,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.5,
+        "y": 0.5,
+        "z": 0.5
+      },
+      "color": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "body": "Ghost",
+      "parent": -1,
+      "script": "CameraBehind.js",
+      "settings": [
+        {
+          "name": "target",
+          "value": "Игрок"
+        },
+        {
+          "name": "distance",
+          "value": "5.5"
+        }
+      ],
+      "watch": "Fixed"
+    },
+    {
+      "name": "Солнце",
+      "shape": "Sun",
+      "position": {
+        "x": 4,
+        "y": 9,
+        "z": 6
+      },
+      "rotation": {
+        "x": -50,
+        "y": 35,
+        "z": 0
+      },
+      "scale": {
+        "x": 0.5,
+        "y": 0.5,
+        "z": 0.5
+      },
+      "color": {
+        "x": 1,
+        "y": 0.96,
+        "z": 0.88
+      },
+      "body": "Ghost",
+      "parent": -1
+    }
+  ]
+}

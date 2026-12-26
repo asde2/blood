@@ -1,0 +1,82 @@
+namespace engine
+
+priv fn close(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+test "a scene survives saving and loading" {
+    let s = Scene.sample()
+    s.entities[1].name = "Имя \"в кавычках\""
+    s.entities[1].position = vec3(0.1, -2.5, 1234.56)
+    let back = Scene.from_text(s.to_text()?)?
+    assert back == s
+}
+
+test "a broken file is refused" {
+    let bad = false
+    let _ = Scene.from_text("{\"version\": 1, \"entities\": [") catch { std.json.Bad { .. } => { bad = true
+        Scene.new() } }
+    assert bad
+}
+
+test "zero sizes are corrected on load" {
+    let s = Scene.sample()
+    s.entities[0].scale = vec3(0.0, 1.0, -3.0)
+    let back = Scene.from_text(s.to_text()?)?
+    assert back.entities[0].scale == vec3(MIN_SCALE, 1.0, MIN_SCALE)
+}
+
+test "every shape has outward triangles" {
+    let all: [Shape; 4] = [.Cube, .Sphere, .Cylinder, .Cone]
+    for s in 0..4 {
+        let d = shape_data(all[s])
+        for t in 0..(d.indices.len() / 3) {
+            let a = d.position(d.indices[t * 3])
+            let b = d.position(d.indices[t * 3 + 1])
+            let c = d.position(d.indices[t * 3 + 2])
+            assert b.sub(a).cross(c.sub(a)).dot(a.add(b).add(c)) > -0.00001
+        }
+    }
+}
+
+test "a ray finds a turned and stretched cube" {
+    let e = Scene.sample().entities[1].clone()
+    e.position = vec3(5.0, 0.0, 0.0)
+    e.rotation = vec3(0.0, 90.0, 0.0)
+    e.scale = vec3(1.0, 1.0, 4.0)
+    let ray = Ray { origin: vec3(0.0, 0.0, 0.0), dir: vec3(1.0, 0.0, 0.0) }
+    let .Some(t) = cube_data().raycast(e.local_ray(ray)) else { assert false
+        return }
+    assert close(t, 3.0)
+}
+
+test "the centre pixel looks forward and projects back" {
+    let c = Camera { position: vec3(1.0, 2.0, 3.0), yaw: 0.7, pitch: -0.3 }
+    let r = c.ray(400.0, 300.0, 800, 600)
+    assert r.dir.sub(c.forward()).length() < 0.001
+    let p = c.ray(600.0, 150.0, 800, 600).at(10.0)
+    let vp = c.view_projection(800, 600)
+    let w = vp.point_w(p)
+    assert close(vp.point(p).x / w, 0.5)
+    assert close(vp.point(p).y / w, 0.5)
+}
+
+test "dragging along an axis follows the ray" {
+    let r = Ray { origin: vec3(3.0, 0.0, 10.0), dir: vec3(0.0, 0.0, -1.0) }
+    let .Some(s) = r.along_axis(vec3(1.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0)) else { assert false
+        return }
+    assert close(s, 2.0)
+}
+
+test "frames of a sheet" {
+    let e = Entity.new("s", .Sprite, vec3(0.0, 0.0, 0.0))
+    e.cols = 4
+    e.rows = 2
+    e.fps = 10.0
+    assert e.frame_at(0.05) == [0.0, 0.0, 0.25, 0.5]
+    assert e.frame_at(0.55) == [0.25, 0.5, 0.25, 0.5]
+    assert e.frame_at(0.85) == [0.0, 0.0, 0.25, 0.5]
+    e.frame = 4
+    e.frames = 2
+    assert e.frame_at(0.25) == [0.0, 0.5, 0.25, 0.5]
+    e.flip = true
+    assert e.frame_at(0.0) == [0.25, 0.5, -0.25, 0.5]
+}

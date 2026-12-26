@@ -1,0 +1,309 @@
+/// Signatures on the curve P-256, as Android wants them on a game. The numbers are not hidden from
+/// someone who measures the time: this signs files on the computer of the author, nothing more.
+namespace engine
+
+// Numbers of 256 bits are eight parts, the lowest first.
+
+/// Counting around a prime number, with the trick of Montgomery.
+struct Ring256 {
+    m: [u32; 8]
+    /// Minus one over the lowest part of `m`.
+    k: u32
+    /// 2 to the power 512 around `m`, which brings numbers in.
+    way: [u32; 8]
+}
+
+const CURVE_P: [u32; 8] = [0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0, 0, 0, 1, 0xFFFFFFFF]
+const CURVE_N: [u32; 8] = [0xFC632551, 0xF3B9CAC2, 0xA7179E84, 0xBCE6FAAD, 0xFFFFFFFF, 0xFFFFFFFF, 0, 0xFFFFFFFF]
+const CURVE_X: [u32; 8] = [0xD898C296, 0xF4A13945, 0x2DEB33A0, 0x77037D81, 0x63A440F2, 0xF8BCE6E5, 0xE12C4247, 0x6B17D1F2]
+const CURVE_Y: [u32; 8] = [0x37BF51F5, 0xCBB64068, 0x6B315ECE, 0x2BCE3357, 0x7C0F9E16, 0x8EE7EB4A, 0xFE1A7F9B, 0x4FE342E2]
+const BIG_NONE: [u32; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+const BIG_ONE: [u32; 8] = [1, 0, 0, 0, 0, 0, 0, 0]
+
+priv fn big_less(a: [u32; 8], b: [u32; 8]) -> bool {
+    for i in 0..8 {
+        let k = 7 - i
+        if a[k] != b[k] { return a[k] < b[k] }
+    }
+    false
+}
+
+priv fn big_none(a: [u32; 8]) -> bool {
+    for x in a { if x != 0 { return false } }
+    true
+}
+
+/// `a - b`, going below zero around 2 to the power 256.
+priv fn big_take(a: [u32; 8], b: [u32; 8]) -> [u32; 8] {
+    let out: [u32; 8] = BIG_NONE
+    let owed: u64 = 0
+    for k in 0..8 {
+        let v = 0x1_0000_0000 + a[k].to_u64() - b[k].to_u64() - owed
+        out[k] = (v & 0xFFFFFFFF).to_u32()
+        owed = if v >= 0x1_0000_0000 { 0 } else { 1 }
+    }
+    out
+}
+
+priv fn Ring256.add(r: Ring256, a: [u32; 8], b: [u32; 8]) -> [u32; 8] {
+    let out: [u32; 8] = BIG_NONE
+    let over: u64 = 0
+    for k in 0..8 {
+        let v = a[k].to_u64() + b[k].to_u64() + over
+        out[k] = (v & 0xFFFFFFFF).to_u32()
+        over = v >> 32
+    }
+    if over > 0 || !big_less(out, r.m) { big_take(out, r.m) } else { out }
+}
+
+priv fn Ring256.sub(r: Ring256, a: [u32; 8], b: [u32; 8]) -> [u32; 8] {
+    let out = big_take(a, b)
+    if !big_less(a, b) { return out }
+    let over: u64 = 0
+    for k in 0..8 {
+        let v = out[k].to_u64() + r.m[k].to_u64() + over
+        out[k] = (v & 0xFFFFFFFF).to_u32()
+        over = v >> 32
+    }
+    out
+}
+
+/// `a * b / 2^256`.
+priv fn Ring256.mul(r: Ring256, a: [u32; 8], b: [u32; 8]) -> [u32; 8] {
+    let t: [u64; 10] = [0; 10]
+    let low: u64 = 0xFFFFFFFF
+    for i in 0..8 {
+        let over: u64 = 0
+        for j in 0..8 {
+            let v = t[j] + a[j].to_u64() * b[i].to_u64() + over
+            t[j] = v & low
+            over = v >> 32
+        }
+        let v = t[8] + over
+        t[8] = v & low
+        t[9] = v >> 32
+        let q = (t[0] * r.k.to_u64()) & low
+        over = (t[0] + q * r.m[0].to_u64()) >> 32
+        for j in 1..8 {
+            let w = t[j] + q * r.m[j].to_u64() + over
+            t[j - 1] = w & low
+            over = w >> 32
+        }
+        let w = t[8] + over
+        t[7] = w & low
+        t[8] = t[9] + (w >> 32)
+    }
+    let out: [u32; 8] = BIG_NONE
+    for k in 0..8 { out[k] = t[k].to_u32() }
+    if t[8] > 0 || !big_less(out, r.m) { big_take(out, r.m) } else { out }
+}
+
+priv fn ring_of(m: [u32; 8]) -> Ring256 {
+    // The number that gives one with the lowest part, found by doubling the right digits.
+    let inv: u64 = 1
+    for _k in 0..5 { inv = (inv * ((0x1_0000_0002 - (m[0].to_u64() * inv & 0xFFFFFFFF)) & 0xFFFFFFFF)) & 0xFFFFFFFF }
+    let r = Ring256 { m, k: ((0x1_0000_0000 - inv) & 0xFFFFFFFF).to_u32(), way: BIG_ONE }
+    let w: [u32; 8] = BIG_ONE
+    for _k in 0..512 { w = r.add(w, w) }
+    r.way = w
+    r
+}
+
+priv fn Ring256.enter(r: Ring256, a: [u32; 8]) -> [u32; 8] { r.mul(a, r.way) }
+
+priv fn Ring256.leave(r: Ring256, a: [u32; 8]) -> [u32; 8] { r.mul(a, BIG_ONE) }
+
+/// One over `a`, both already inside.
+priv fn Ring256.turn(r: Ring256, a: [u32; 8]) -> [u32; 8] {
+    let power = big_take(r.m, [2, 0, 0, 0, 0, 0, 0, 0])
+    let out = r.enter(BIG_ONE)
+    for i in 0..256 {
+        let k = 255 - i
+        out = r.mul(out, out)
+        if (power[k / 32] >> (k % 32).to_u32()) & 1 == 1 { out = r.mul(out, a) }
+    }
+    out
+}
+
+/// A point of the curve as X/Z^2 and Y/Z^3; Z of nothing is the point that is nowhere.
+struct CurvePoint {
+    x: [u32; 8]
+    y: [u32; 8]
+    z: [u32; 8]
+}
+
+priv fn CurvePoint.twice(p: CurvePoint, f: Ring256) -> CurvePoint {
+    if big_none(p.z) || big_none(p.y) { return CurvePoint { x: BIG_ONE, y: BIG_ONE, z: BIG_NONE } }
+    let d = f.mul(p.z, p.z)
+    let g = f.mul(p.y, p.y)
+    let b = f.mul(p.x, g)
+    let a = f.mul(f.sub(p.x, d), f.add(p.x, d))
+    a = f.add(f.add(a, a), a)
+    let b2 = f.add(b, b)
+    let b4 = f.add(b2, b2)
+    let x = f.sub(f.mul(a, a), f.add(b4, b4))
+    let yz = f.add(p.y, p.z)
+    let z = f.sub(f.sub(f.mul(yz, yz), g), d)
+    let g2 = f.mul(g, g)
+    g2 = f.add(g2, g2)
+    g2 = f.add(g2, g2)
+    g2 = f.add(g2, g2)
+    CurvePoint { x, y: f.sub(f.mul(a, f.sub(b4, x)), g2), z }
+}
+
+priv fn CurvePoint.plus(p: CurvePoint, q: CurvePoint, f: Ring256) -> CurvePoint {
+    if big_none(p.z) { return CurvePoint { x: q.x, y: q.y, z: q.z } }
+    if big_none(q.z) { return CurvePoint { x: p.x, y: p.y, z: p.z } }
+    let pz = f.mul(p.z, p.z)
+    let qz = f.mul(q.z, q.z)
+    let u1 = f.mul(p.x, qz)
+    let u2 = f.mul(q.x, pz)
+    let s1 = f.mul(f.mul(p.y, q.z), qz)
+    let s2 = f.mul(f.mul(q.y, p.z), pz)
+    let h = f.sub(u2, u1)
+    let r = f.sub(s2, s1)
+    if big_none(h) { return if big_none(r) { p.twice(f) } else { CurvePoint { x: BIG_ONE, y: BIG_ONE, z: BIG_NONE } } }
+    let h2 = f.mul(h, h)
+    let h3 = f.mul(h2, h)
+    let v = f.mul(u1, h2)
+    let x = f.sub(f.sub(f.mul(r, r), h3), f.add(v, v))
+    CurvePoint { x, y: f.sub(f.mul(r, f.sub(v, x)), f.mul(s1, h3)), z: f.mul(f.mul(p.z, q.z), h) }
+}
+
+/// The start of the curve taken `n` times, as plain X and Y.
+priv fn curve_times(n: [u32; 8]) -> ([u32; 8], [u32; 8]) {
+    let f = ring_of(CURVE_P)
+    let g = CurvePoint { x: f.enter(CURVE_X), y: f.enter(CURVE_Y), z: f.enter(BIG_ONE) }
+    let out = CurvePoint { x: BIG_ONE, y: BIG_ONE, z: BIG_NONE }
+    for i in 0..256 {
+        let k = 255 - i
+        out = out.twice(f)
+        if (n[k / 32] >> (k % 32).to_u32()) & 1 == 1 { out = out.plus(g, f) }
+    }
+    let i = f.turn(out.z)
+    let i2 = f.mul(i, i)
+    (f.leave(f.mul(out.x, i2)), f.leave(f.mul(out.y, f.mul(i2, i))))
+}
+
+priv fn big_of(b: [u8]) -> [u32; 8] {
+    let out: [u32; 8] = BIG_NONE
+    for k in 0..32 { out[7 - k / 4] = (out[7 - k / 4] << 8) | b[k].to_u32() }
+    out
+}
+
+priv fn big_bytes(a: [u32; 8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for k in 0..32 { out.push(((a[7 - k / 4] >> ((3 - k % 4) * 8).to_u32()) & 255).to_u8()) }
+    out
+}
+
+/// Whether 32 bytes can be a secret key: neither nothing nor too large.
+pub fn good_secret(b: [u8]) -> bool {
+    if b.len() != 32 { return false }
+    let d = big_of(b)
+    !big_none(d) && big_less(d, CURVE_N)
+}
+
+/// The open half of a key: 65 bytes, a four and both numbers.
+pub fn open_key(secret: [u8]) -> Vec<u8> {
+    let (x, y) = curve_times(big_of(secret))
+    let out: Vec<u8> = [4]
+    for b in big_bytes(x) { out.push(b) }
+    for b in big_bytes(y) { out.push(b) }
+    out
+}
+
+/// Signs a SHA-256 sum; the one-time number comes from the key and the sum, so none is ever used twice
+/// for different sums.
+pub fn sign_sum(secret: [u8], sum: [u8]) -> Vec<u8> {
+    let n = ring_of(CURVE_N)
+    let d = n.enter(big_of(secret))
+    let e = big_of(sum)
+    if !big_less(e, CURVE_N) { e = big_take(e, CURVE_N) }
+    let seed: Vec<u8> = []
+    for b in secret { seed.push(b) }
+    for b in sum { seed.push(b) }
+    for turn in 0..250 {
+        seed.push(turn.to_u8())
+        let once = std.crypto.sha256(std.crypto.sha256(seed))
+        if !good_secret(once) { continue }
+        let k = big_of(once)
+        let (r, _y) = curve_times(k)
+        if !big_less(r, CURVE_N) { r = big_take(r, CURVE_N) }
+        if big_none(r) { continue }
+        let s = n.leave(n.mul(n.turn(n.enter(k)), n.add(n.enter(e), n.mul(n.enter(r), d))))
+        if big_none(s) { continue }
+        let both = der_number(big_bytes(r))
+        for b in der_number(big_bytes(s)) { both.push(b) }
+        return der(0x30, both)
+    }
+    []
+}
+
+/// One thing of DER: what it is, how long, and what is inside.
+pub fn der(kind: u8, inside: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [kind]
+    let n = inside.len()
+    if n < 128 { out.push(n.to_u8()) } else if n < 256 {
+        out.push(0x81)
+        out.push(n.to_u8())
+    } else {
+        out.push(0x82)
+        out.push((n >> 8).to_u8())
+        out.push((n & 255).to_u8())
+    }
+    for b in inside { out.push(b) }
+    out
+}
+
+priv fn der_number(b: [u8]) -> Vec<u8> {
+    let from: u64 = 0
+    while from + 1 < b.len() && b[from] == 0 { from += 1 }
+    let out: Vec<u8> = []
+    if b[from] >= 128 { out.push(0u8) }
+    for k in from..b.len() { out.push(b[k]) }
+    der(2, out)
+}
+
+priv fn der_all(kind: u8, parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { for b in p { out.push(b) } }
+    der(kind, out)
+}
+
+priv fn der_text(kind: u8, text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for k in 0..text.len() { out.push(text.byte(k)) }
+    der(kind, out)
+}
+
+/// A certificate that vouches for itself, which is what Android expects.
+pub fn own_certificate(secret: [u8]) -> Vec<u8> {
+    let way = der(0x30, der(6, [0x2A, 0x86, 0x48, 0xCE, 0x3D, 4, 3, 2]))
+    let key = open_key(secret)
+    let name = der(0x30, der(0x31, der_all(0x30, [der(6, [0x55, 4, 3]), der_text(0x0C, "Blood game")])))
+    let bits: Vec<u8> = [0]
+    for b in key { bits.push(b) }
+    let kind = der_all(0x30, [der(6, [0x2A, 0x86, 0x48, 0xCE, 0x3D, 2, 1]), der(6, [0x2A, 0x86, 0x48, 0xCE, 0x3D, 3, 1, 7])])
+    let number: Vec<u8> = [1]
+    let sum = std.crypto.sha256(key)
+    for k in 0..8 { number.push(sum[k]) }
+    let body = der_all(0x30, [
+        der(0xA0, der(2, [2])), der_number(number), way.clone(), name.clone(),
+        der_all(0x30, [der_text(0x17, "250101000000Z"), der_text(0x18, "20750101000000Z")]), name.clone(),
+        der_all(0x30, [kind, der(3, bits)]),
+    ])
+    let sign: Vec<u8> = [0]
+    for b in sign_sum(secret, std.crypto.sha256(body)) { sign.push(b) }
+    der_all(0x30, [body, way, der(3, sign)])
+}
+
+test "a key of the curve is as in the standard" {
+    // The example of RFC 6979 for P-256.
+    let secret = std.enc.hex_decode_vec("C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721") catch { _ => std.Vec.new<u8>() }
+    let key = open_key(secret)
+    assert std.enc.hex_str(key) == "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"
+    let s = sign_sum(secret, std.crypto.sha256(key))
+    assert s[0] == 0x30u8 && s.len() == s[1].to_u64() + 2 && s.len() > 64
+    assert !good_secret([0u8; 32]) && !good_secret([255u8; 32]) && good_secret(secret)
+}

@@ -1,0 +1,1199 @@
+/// GLSL of the engine, and shaders written by the user.
+///
+/// A user's shader is a .glsl file in assets/shaders with one or more of these functions:
+/// `void surface(inout Surface s)`, `void vertex(inout Vertex v)` and `vec3 screen(vec3 color, vec2 uv)`.
+/// Lines like `uniform float speed = 2.0;` become numbers in the editor.
+namespace engine
+
+pub const SHADER_DIR: str = "assets/shaders"
+
+/// Things both stages and every user's shader can use.
+const SHARED: str = """
+uniform float TIME;
+uniform vec3 EYE;
+uniform vec3 SUN;
+float random(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float random(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(random(i), random(i + vec2(1.0, 0.0)), f.x), mix(random(i + vec2(0.0, 1.0)), random(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float noise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = mix(mix(random(i), random(i + vec3(1.0, 0.0, 0.0)), f.x), mix(random(i + vec3(0.0, 1.0, 0.0)), random(i + vec3(1.0, 1.0, 0.0)), f.x), f.y);
+    float b = mix(mix(random(i + vec3(0.0, 0.0, 1.0)), random(i + vec3(1.0, 0.0, 1.0)), f.x), mix(random(i + vec3(0.0, 1.0, 1.0)), random(i + vec3(1.0, 1.0, 1.0)), f.x), f.y);
+    return mix(a, b, f.z);
+}
+float clouds(vec2 p) {
+    float sum = 0.0;
+    float part = 0.5;
+    for (int i = 0; i < 5; i++) {
+        sum += noise(p) * part;
+        p = p * 2.03 + vec2(17.0, 9.0);
+        part *= 0.5;
+    }
+    return sum;
+}
+"""
+
+/// The sky in every direction: a gradient with clouds and stars, or a picture of the user.
+const SKY_SHARED: str = """
+uniform vec3 u_sun;
+uniform vec3 u_sky;
+uniform sampler2D u_panorama;
+// 0 without a picture, 1 a panorama twice as wide as high, 2 six sides as a cross.
+uniform int u_sky_kind;
+uniform float u_sky_turn;
+uniform float u_sky_power;
+uniform float u_clouds;
+uniform float u_stars;
+vec3 sky_picture(vec3 dir, float blur) {
+    float c = cos(u_sky_turn);
+    float s = sin(u_sky_turn);
+    vec3 d = vec3(dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c);
+    vec2 uv;
+    if (u_sky_kind == 1) {
+        uv = vec2(atan(d.x, -d.z) / 6.2831853 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.1415927);
+    } else {
+        vec3 a = abs(d);
+        vec2 cell;
+        vec2 q;
+        if (a.y >= a.x && a.y >= a.z) {
+            cell = d.y > 0.0 ? vec2(1.0, 0.0) : vec2(1.0, 2.0);
+            q = d.y > 0.0 ? vec2(d.x, d.z) / a.y : vec2(d.x, -d.z) / a.y;
+        } else if (a.z >= a.x) {
+            cell = d.z < 0.0 ? vec2(1.0, 1.0) : vec2(3.0, 1.0);
+            q = vec2(d.z < 0.0 ? d.x : -d.x, -d.y) / a.z;
+        } else {
+            cell = d.x < 0.0 ? vec2(0.0, 1.0) : vec2(2.0, 1.0);
+            q = vec2(d.x < 0.0 ? -d.z : d.z, -d.y) / a.x;
+        }
+        vec2 half_texel = 0.5 / vec2(textureSize(u_panorama, 0));
+        vec2 side = vec2(0.25, 1.0 / 3.0);
+        uv = clamp((cell + q * 0.5 + 0.5) * side, cell * side + half_texel, (cell + 1.0) * side - half_texel);
+    }
+    return textureLod(u_panorama, uv, blur).rgb;
+}
+vec3 sky_base(vec3 dir, float blur) {
+    if (u_sky_kind > 0) return sky_picture(dir, blur) * u_sky_power;
+    vec3 high = mix(u_sky, u_sky * vec3(0.50, 0.66, 0.92), smoothstep(0.0, 0.7, dir.y));
+    if (u_stars > 0.0 && dir.y > 0.0 && blur < 1.0) {
+        // One star in some cells of a grid around us.
+        vec3 g = dir * 90.0;
+        vec3 cell = floor(g);
+        float chance = random(cell);
+        vec3 at = cell + 0.5 + (vec3(random(cell + 3.1), random(cell + 7.7), random(cell + 13.3)) - 0.5) * 0.6;
+        float d = length(cross(at, dir));
+        float star = smoothstep(0.10, 0.0, d) * step(0.93, chance) * (0.6 + 0.4 * sin(TIME * 2.0 + chance * 900.0));
+        high += vec3(0.9, 0.95, 1.0) * star * u_stars * smoothstep(0.0, 0.25, dir.y) * 1.6;
+    }
+    if (u_clouds > 0.0 && dir.y > 0.01) {
+        vec2 at = dir.xz / (dir.y + 0.12) * 1.3 + TIME * vec2(0.006, 0.003);
+        float body = smoothstep(1.02 - u_clouds * 0.72, 1.10 - u_clouds * 0.40, clouds(at) + 0.12);
+        float light = clouds(at + SUN.xz * 0.18);
+        vec3 bright = u_sky * 0.35 + vec3(0.40) * max(dot(u_sky, vec3(0.333)), 0.04) + u_sun * 0.55;
+        vec3 dark = u_sky * 0.62 + u_sun * 0.22;
+        high = mix(high, mix(bright, dark, smoothstep(0.38, 0.85, light)), body * smoothstep(0.01, 0.22, dir.y));
+    }
+    return high;
+}
+"""
+
+/// Ready functions for shaders of users and for materials, in both stages and only for surfaces.
+/// They are left out when the shader has a function of its own with such a name.
+const TOOLS: str = """
+// Distance to the nearest of scattered points, and a number of its cell.
+vec2 cells(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float best = 8.0;
+    float who = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        vec2 g = vec2(float(x), float(y));
+        vec2 at = g + vec2(random(i + g), random(i + g + 41.7)) - f;
+        float d = dot(at, at);
+        if (d < best) {
+            best = d;
+            who = random(i + g + 7.3);
+        }
+    }
+    return vec2(sqrt(best), who);
+}
+vec3 hue_turned(vec3 c, float turn) {
+    float a = turn * 6.2831853;
+    vec3 k = vec3(0.57735);
+    return c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a));
+}
+"""
+
+const SURFACE_TOOLS: str = """
+// The two directions along a surface in which its picture grows to the right and down.
+void along(vec3 n, vec2 uv, out vec3 t, out vec3 w) {
+    vec3 p1 = dFdx(v_world);
+    vec3 p2 = dFdy(v_world);
+    vec2 u1 = dFdx(uv);
+    vec2 u2 = dFdy(uv);
+    vec3 a = cross(p2, n);
+    vec3 b = cross(n, p1);
+    t = a * u1.x + b * u2.x;
+    w = a * u1.y + b * u2.y;
+    float size = inversesqrt(max(max(dot(t, t), dot(w, w)), 1e-20));
+    t *= size;
+    w *= size;
+}
+// Turns a normal by a normal map; `m` is what the map says, from -1 to 1.
+vec3 tilted(vec3 n, vec2 uv, vec3 m) {
+    vec3 t;
+    vec3 w;
+    along(n, uv, t, w);
+    return normalize(t * m.x - w * m.y + n * max(m.z, 0.05));
+}
+// The same from heights around a place: here, a little to the right, a little down.
+vec3 raised(vec3 n, vec2 uv, float here, float right, float below) {
+    vec3 t;
+    vec3 w;
+    along(n, uv, t, w);
+    return normalize(n - t * (right - here) - w * (below - here));
+}
+// Where a deep picture is seen from the side: moves uv along the view until it meets the surface.
+vec2 deepened(sampler2D map, vec2 uv, vec3 n, float deep) {
+    vec3 t;
+    vec3 w;
+    along(n, uv, t, w);
+    vec3 e = normalize(EYE - v_world);
+    vec2 way = vec2(dot(e, t), dot(e, w)) / max(dot(e, n), 0.25) * deep;
+    vec2 dx = dFdx(uv);
+    vec2 dy = dFdy(uv);
+    const int steps = 16;
+    float h = 1.0;
+    float was = 1.0;
+    float k = 0.0;
+    for (int i = 0; i < steps; i++) {
+        was = h - (1.0 - k);
+        h = textureGrad(map, uv - way * k, dx, dy).r;
+        if (h >= 1.0 - k) break;
+        k += 1.0 / float(steps);
+    }
+    float now = h - (1.0 - k);
+    float back = now > 0.0 && was < 0.0 ? now / (now - was) : 0.0;
+    return uv - way * max(k - back / float(steps), 0.0);
+}
+// A normal for any pattern of heights.
+vec3 from_height(vec3 n, float h, float power) {
+    vec3 p1 = dFdx(v_world);
+    vec3 p2 = dFdy(v_world);
+    vec3 a = cross(p2, n);
+    vec3 b = cross(n, p1);
+    float d = dot(p1, a);
+    vec3 g = sign(d) * (dFdx(h) * a + dFdy(h) * b);
+    return normalize(abs(d) * n - g * power + n * 1e-9);
+}
+// A picture laid from three sides, for things without good uv.
+vec4 triplanar(sampler2D map, vec3 p, vec3 n, float size) {
+    vec3 k = pow(abs(n), vec3(4.0));
+    k /= k.x + k.y + k.z;
+    return texture(map, p.zy * vec2(1.0, -1.0) * size) * k.x + texture(map, p.xz * size) * k.y + texture(map, p.xy * vec2(1.0, -1.0) * size) * k.z;
+}
+// The own color of the object with its picture at another place.
+vec3 base_color(vec2 uv) { return v_tint.rgb * v_color.rgb * picture(uv).rgb; }
+"""
+
+const TOOL_NAMES: [str; 9] = ["from_height", "along", "tilted", "raised", "deepened", "triplanar", "base_color", "cells", "hue_turned"]
+
+priv fn tools_for(text: str, surface: bool) -> str {
+    let used = false
+    for k in 0..9 {
+        let name = TOOL_NAMES[k]
+        if text.contains("$name(") { used = true }
+        for kind in ["void", "float", "vec2", "vec3", "vec4"] { if text.contains("$kind $name(") { return "" } }
+    }
+    if !used { return "" }
+    if surface { joined([TOOLS, SURFACE_TOOLS]) } else { TOOLS.clone() }
+}
+
+const VERTEX_IN: str = """
+#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec3 a_position;
+layout(location = 1) in vec3 a_normal;
+layout(location = 2) in vec2 a_uv;
+layout(location = 3) in vec4 a_color;
+// One set for every copy: three rows of its matrix, color and mode, picture frame,
+// picture and tiling, then shine, glow and metal.
+layout(location = 4) in vec4 i_row0;
+layout(location = 5) in vec4 i_row1;
+layout(location = 6) in vec4 i_row2;
+layout(location = 7) in vec4 i_tint;
+layout(location = 8) in vec4 i_frame;
+layout(location = 9) in vec4 i_more;
+layout(location = 10) in vec4 i_matter;
+layout(location = 11) in vec4 a_bones;
+layout(location = 12) in vec4 a_shares;
+// How solid a copy is, and how fast its picture moves.
+layout(location = 13) in vec4 i_extra;
+uniform highp sampler2D u_bones;
+// Where things were one frame ago, for smoothing over time: three rows for each that moved.
+uniform highp sampler2D u_before;
+uniform int u_bones_was;
+uniform mat4 u_now;
+uniform mat4 u_was;
+uniform mat4 u_view_projection;
+uniform mat4 u_light_matrix;
+struct Vertex {
+    vec3 position;
+    vec3 normal;
+    vec2 uv;
+    vec3 local;
+};
+vec4 bone_row(int at) { return texelFetch(u_bones, ivec2(at % 1024, at / 1024), 0); }
+// Where the bones carry a vertex of a model; other things stay as they are.
+void carry(inout vec3 p, inout vec3 n) {
+    int start = int(i_more.w) - 1;
+    if (start < 0) return;
+    vec4 a = vec4(0.0);
+    vec4 b = vec4(0.0);
+    vec4 c = vec4(0.0);
+    for (int k = 0; k < 4; k++) {
+        if (a_shares[k] <= 0.0) continue;
+        int at = start + int(a_bones[k] + 0.5) * 3;
+        a += bone_row(at) * a_shares[k];
+        b += bone_row(at + 1) * a_shares[k];
+        c += bone_row(at + 2) * a_shares[k];
+    }
+    vec4 q = vec4(p, 1.0);
+    p = vec3(dot(a, q), dot(b, q), dot(c, q));
+    vec3 x = vec3(a.x, b.x, c.x);
+    vec3 y = vec3(a.y, b.y, c.y);
+    vec3 z = vec3(a.z, b.z, c.z);
+    n = normalize(cross(y, z) * n.x + cross(z, x) * n.y + cross(x, y) * n.z);
+}
+vec3 place_before(vec3 p, vec3 carried, vec3 world) {
+    int start = int(i_more.w) - 1;
+    vec4 q = vec4(carried, 1.0);
+    if (start >= 0 && u_bones_was > 0) {
+        vec4 a = vec4(0.0);
+        vec4 b = vec4(0.0);
+        vec4 c = vec4(0.0);
+        for (int k = 0; k < 4; k++) {
+            if (a_shares[k] <= 0.0) continue;
+            int at = start + u_bones_was + int(a_bones[k] + 0.5) * 3;
+            a += bone_row(at) * a_shares[k];
+            b += bone_row(at + 1) * a_shares[k];
+            c += bone_row(at + 2) * a_shares[k];
+        }
+        vec4 o = vec4(p, 1.0);
+        q = vec4(dot(a, o), dot(b, o), dot(c, o), 1.0);
+    }
+    int row = int(i_extra.w + 0.5) - 1;
+    if (row < 0) return start >= 0 ? vec3(dot(i_row0, q), dot(i_row1, q), dot(i_row2, q)) : world;
+    return vec3(dot(texelFetch(u_before, ivec2(row % 1024, row / 1024), 0), q), dot(texelFetch(u_before, ivec2((row + 1) % 1024, (row + 1) / 1024), 0), q), dot(texelFetch(u_before, ivec2((row + 2) % 1024, (row + 2) / 1024), 0), q));
+}
+"""
+
+const VERTEX_MAIN: str = """
+out vec3 v_world;
+out vec3 v_normal;
+out vec3 v_local;
+out vec3 v_side;
+out vec2 v_uv;
+out vec4 v_color;
+out vec4 v_tint;
+out vec4 v_frame;
+out vec4 v_more;
+out vec4 v_matter;
+out vec4 v_extra;
+out vec3 v_now;
+out vec3 v_was;
+void main() {
+    vec3 place = a_position;
+    vec3 normal = a_normal;
+    carry(place, normal);
+    vec4 p = vec4(place, 1.0);
+    vec3 world = vec3(dot(i_row0, p), dot(i_row1, p), dot(i_row2, p));
+    // Undo non-uniform scale without inverse(): fine for rotate + scale models.
+    mat3 m = mat3(i_row0.x, i_row1.x, i_row2.x, i_row0.y, i_row1.y, i_row2.y, i_row0.z, i_row1.z, i_row2.z);
+    vec3 scale2 = max(vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])), vec3(1e-12));
+    Vertex v;
+    v.position = world;
+    v.normal = normalize(m * (normal / scale2));
+    v.uv = i_frame.xy + vec2(a_uv.x, 1.0 - a_uv.y) * i_frame.zw;
+    v.local = place;
+    USER_VERTEX
+    v_world = v.position;
+    v_normal = v.normal;
+    v_local = place * sqrt(scale2);
+    v_side = normal;
+    v_uv = v.uv;
+    v_color = a_color;
+    v_tint = i_tint;
+    v_frame = i_frame;
+    v_more = i_more;
+    v_matter = i_matter;
+    v_extra = i_extra;
+    gl_Position = u_view_projection * vec4(v.position, 1.0);
+    // What the user's shader has added is taken for the same in both frames.
+    v_now = (u_now * vec4(v.position, 1.0)).xyw;
+    v_was = (u_was * vec4(place_before(a_position, place, world) + v.position - world, 1.0)).xyw;
+}
+"""
+
+const SHADOW_MAIN: str = """
+out vec2 v_uv;
+void main() {
+    vec3 place = a_position;
+    vec3 normal = a_normal;
+    carry(place, normal);
+    vec4 p = vec4(place, 1.0);
+    Vertex v;
+    v.position = vec3(dot(i_row0, p), dot(i_row1, p), dot(i_row2, p));
+    v.normal = normal;
+    v.uv = a_uv;
+    v.local = place;
+    USER_VERTEX
+    v_uv = i_more.y > 0.0 ? a_uv * i_more.y : i_frame.xy + vec2(a_uv.x, 1.0 - a_uv.y) * i_frame.zw;
+    gl_Position = u_light_matrix * vec4(v.position, 1.0);
+}
+"""
+
+const SHADOW_FRAGMENT: str = """
+#version 300 es
+precision mediump float;
+void main() {}
+"""
+
+/// For leaves, fences and sprites: the holes of the picture let light through.
+const HOLES_FRAGMENT: str = """
+#version 300 es
+precision mediump float;
+in highp vec2 v_uv;
+uniform sampler2D u_texture;
+void main() { if (texture(u_texture, v_uv).a < 0.5) discard; }
+"""
+
+/// Lamps and spotlights drawn at once; the nearest ones win.
+pub const MOST_LAMPS: u64 = 16
+
+const FRAGMENT_IN: str = """
+#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler2DShadow;
+in vec3 v_world;
+in vec3 v_normal;
+in vec3 v_local;
+in vec3 v_side;
+in vec2 v_uv;
+in vec4 v_color;
+in vec4 v_tint;
+in vec4 v_frame;
+in vec4 v_more;
+in vec4 v_matter;
+in vec4 v_extra;
+in vec3 v_now;
+in vec3 v_was;
+uniform float u_ambient;
+uniform float u_fog;
+uniform float u_blend;
+uniform float u_bias;
+uniform vec4 u_lamp_place[16];
+uniform vec4 u_lamp_color[16];
+uniform vec4 u_lamp_dir[16];
+uniform int u_lamps;
+// Whether the sun throws shadows. For lamps the last number of their color says where in the map
+// their shadows are, from 1, and its fraction how soft they are.
+uniform float u_shadows;
+uniform mat4 u_cascade[4];
+// Half the width of each of the areas around the camera.
+uniform vec4 u_reach;
+// 1 for shadows that get softer with distance, then how many areas there are, then the softness of the sun.
+uniform vec4 u_look;
+uniform vec3 u_shade_color;
+uniform float u_soft;
+uniform int u_taps;
+uniform float u_shade;
+uniform vec3 u_fog_color;
+uniform sampler2D u_texture;
+uniform sampler2DShadow u_shadow;
+uniform sampler2D u_shadow_raw;
+uniform sampler2DShadow u_lamp_map;
+uniform sampler2D u_lamp_raw;
+layout(location = 0) out vec4 o_color;
+// How far this point was from here one frame ago, in parts of the picture.
+layout(location = 1) out vec2 o_move;
+struct Surface {
+    vec3 color;
+    float alpha;
+    vec3 normal;
+    float shine;
+    float metal;
+    vec3 glow;
+    vec2 uv;
+    vec3 position;
+    vec3 local;
+    vec3 view;
+    // How open a place is to light from everywhere: 1 is fully.
+    float open;
+    // A clear layer of lacquer, light that goes through, and a velvet edge.
+    float coat;
+    float soft;
+    vec3 sheen;
+};
+vec4 picture(vec2 uv) { return v_more.x > 0.5 ? texture(u_texture, uv, u_bias) : vec4(1.0); }
+"""
+
+const FRAGMENT_MAIN: str = """
+vec3 sky_color(vec3 dir, float blur) {
+    vec3 high = sky_base(dir, blur);
+    // Below is the ground, which is darker.
+    if (u_sky_kind == 0) high *= mix(1.0, 0.45, smoothstep(0.05, -0.35, dir.y));
+    float near_sun = max(dot(dir, SUN), 0.0);
+    return high + u_sun * (pow(near_sun, 900.0) * 6.0 + pow(near_sun, 12.0) * 0.12);
+}
+
+// How much of lamp i arrives here; to_lamp is not normalized.
+float reach(int i, vec3 to_lamp) {
+    float d = length(to_lamp) / u_lamp_place[i].w;
+    float fall = clamp(1.0 - d * d, 0.0, 1.0);
+    float cone = u_lamp_dir[i].w;
+    float beam = cone < -1.5 ? 1.0 : smoothstep(cone, mix(cone, 1.0, 0.25), dot(normalize(-to_lamp), u_lamp_dir[i].xyz));
+    return fall * fall * beam;
+}
+
+// How much light comes to a place through a part of a shadow map. `corner` and `wide` say which part,
+// `lean` is how fast the lit surface itself goes away from the light.
+float soft_shadow(sampler2DShadow map, vec2 corner, float wide, vec3 q, float radius, vec2 lean, int taps) {
+    float edge = 1.5 / (float(textureSize(map, 0).x) * wide);
+    // Neighbouring points look at different places, which the eye blends.
+    float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float lit = 0.0;
+    for (int i = 0; i < taps; i++) {
+        float far = sqrt((float(i) + 0.5) / float(taps)) * radius;
+        float a = float(i) * 2.3999632 + turn;
+        vec2 off = vec2(cos(a), sin(a)) * far;
+        vec2 at = clamp(q.xy + off, edge, 1.0 - edge);
+        lit += texture(map, vec3(corner + at * wide, q.z + min(dot(off, lean), 0.0)));
+    }
+    return lit / float(taps);
+}
+
+// The usual depth of what is in the way within a radius; above 1.5 there is nothing.
+float in_the_way(sampler2D map, vec2 corner, float wide, vec3 q, float radius, vec2 lean) {
+    float edge = 1.5 / (float(textureSize(map, 0).x) * wide);
+    float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.yx, vec2(0.06711056, 0.00583715))));
+    float sum = 0.0;
+    float count = 0.0;
+    for (int i = 0; i < 9; i++) {
+        float far = sqrt((float(i) + 0.5) / 9.0) * radius;
+        float a = float(i) * 2.3999632 + turn;
+        vec2 off = vec2(cos(a), sin(a)) * far;
+        float z = textureLod(map, corner + clamp(q.xy + off, edge, 1.0 - edge) * wide, 0.0).r;
+        if (z < q.z + min(dot(off, lean), 0.0)) {
+            sum += z;
+            count += 1.0;
+        }
+    }
+    return count > 0.0 ? sum / count : 2.0;
+}
+
+vec3 cascade_place(int k, vec3 n, float slope) {
+    float texel = 4.0 * u_reach[k] / float(textureSize(u_shadow, 0).x);
+    vec3 p = v_world + n * (texel * (1.2 + 2.0 * slope));
+    vec3 q = (u_cascade[k] * vec4(p, 1.0)).xyz * 0.5 + 0.5;
+    q.z -= 0.00008;
+    return q;
+}
+
+float cascade_light(int k, vec3 q, vec3 n) {
+    // The normal of the surface as the shadow map sees it.
+    mat4 m = u_cascade[k];
+    vec3 w = vec3(dot(vec3(m[0][0], m[1][0], m[2][0]), n), dot(vec3(m[0][1], m[1][1], m[2][1]), n), dot(vec3(m[0][2], m[1][2], m[2][2]), n));
+    // Half the depth that the map of this area holds.
+    float deep = max(100.0, u_reach[k] * 1.25);
+    vec2 lean = -w.xy * (u_reach[k] * u_reach[k] / (deep * deep)) / (abs(w.z) > 0.0005 ? w.z : -0.0005);
+    float tile = float(textureSize(u_shadow, 0).x) * 0.5;
+    vec2 corner = vec2(float(k % 2), float(k / 2)) * 0.5;
+    float metre = 1.0 / (2.0 * u_reach[k]);
+    float soft = u_soft * u_look.z;
+    float radius = soft * 0.07 * metre;
+    if (u_look.x > 0.5) {
+        // Soft where the thing that throws the shadow is far away, sharp where it stands.
+        float z = in_the_way(u_shadow_raw, corner, 0.5, q, clamp(soft * 0.35 * metre, 2.0 / tile, 0.06), lean);
+        if (z > 1.5) return 1.0;
+        radius = clamp((q.z - z) * 2.0 * deep * soft * 0.07, 0.004, 1.2 * max(soft, 0.2)) * metre;
+    }
+    return soft_shadow(u_shadow, corner, 0.5, q, clamp(radius, 1.3 / tile, 0.08), lean, u_taps);
+}
+
+float sunlit(vec3 n, float facing) {
+    if (u_shadows < 0.5 || v_tint.w > 0.1) return 1.0;
+    float lit = 1.0;
+    int count = int(u_look.y);
+    for (int k = 0; k < count; k++) {
+        vec3 q = cascade_place(k, n, 1.0 - facing);
+        vec2 away = abs(q.xy * 2.0 - 1.0);
+        float edge = max(away.x, away.y);
+        if (edge > 0.97) continue;
+        lit = cascade_light(k, q, n);
+        // Where one area ends the next one takes over slowly.
+        float over = smoothstep(0.80, 0.96, edge);
+        if (over > 0.0) {
+            float next = 1.0;
+            if (k < count - 1) next = cascade_light(k + 1, cascade_place(k + 1, n, 1.0 - facing), n);
+            lit = mix(lit, next, over);
+        }
+        break;
+    }
+    return mix(1.0, lit, u_shade);
+}
+
+// How much of lamp i comes here past what is in its way. A spotlight has one part of the map, a lamp six.
+float lamplit(int i, vec3 n, vec3 way, float facing) {
+    float code = u_lamp_color[i].w;
+    if (code < 1.0 || v_tint.w > 0.1) return 1.0;
+    int tile = int(code) - 1;
+    float soft = fract(code) * 8.0 * u_soft;
+    float far = max(u_lamp_place[i].w, 0.5);
+    const float near = 0.08;
+    bool spot = u_lamp_dir[i].w > -1.5;
+    float spread = spot ? tan(min(acos(clamp(u_lamp_dir[i].w, -1.0, 1.0)) * 1.04 + 0.01, 1.45)) : 1.06;
+    float size = floor(float(textureSize(u_lamp_map, 0).x) / 6.0);
+    float d = length(way);
+    vec3 p = n * (2.0 * d * spread / size * (1.5 + 3.0 * (1.0 - facing)) + 0.01 + (0.004 + soft * 0.024) * d * sqrt(1.0 - facing * facing)) - way;
+    vec3 f = u_lamp_dir[i].xyz;
+    if (!spot) {
+        vec3 a = abs(p);
+        if (a.x >= a.y && a.x >= a.z) {
+            f = vec3(sign(p.x), 0.0, 0.0);
+            tile += p.x > 0.0 ? 0 : 1;
+        } else if (a.y >= a.z) {
+            f = vec3(0.0, sign(p.y), 0.0);
+            tile += p.y > 0.0 ? 2 : 3;
+        } else {
+            f = vec3(0.0, 0.0, sign(p.z));
+            tile += p.z > 0.0 ? 4 : 5;
+        }
+    }
+    float z = dot(p, f);
+    if (z < near) return 1.0;
+    vec3 side = normalize(cross(f, abs(f.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+    vec2 at = vec2(dot(p, side), dot(p, cross(side, f))) / (z * spread) * 0.5 + 0.5;
+    if (spot && (at.x < 0.0 || at.y < 0.0 || at.x > 1.0 || at.y > 1.0)) return 1.0;
+    float wide = size / float(textureSize(u_lamp_map, 0).x);
+    vec2 corner = vec2(float(tile % 6), float(tile / 6)) * wide;
+    float back = z * 0.997 - 0.004;
+    vec3 q = vec3(at, clamp((far + near - 2.0 * far * near / back) / (far - near) * 0.5 + 0.5, 0.0, 1.0));
+    float radius = 0.002 + soft * 0.012;
+    if (u_look.x > 0.5) {
+        float b = in_the_way(u_lamp_raw, corner, wide, q, clamp(soft * 0.03, 2.0 / size, 0.05), vec2(0.0));
+        if (b > 1.5) return 1.0;
+        float stop = 2.0 * far * near / (far + near - (b * 2.0 - 1.0) * (far - near));
+        radius = clamp(soft * 0.10 * (z - stop) / max(stop, 0.05) / (2.0 * z * spread), 0.0, 0.05);
+    }
+    return mix(1.0, soft_shadow(u_lamp_map, corner, wide, q, max(radius, 1.2 / size), vec2(0.0), max(u_taps - 3, 4)), u_shade);
+}
+
+// Makes a surface uneven where its picture is brighter or darker.
+vec3 bumped(vec3 n, vec2 uv, float power) {
+    vec2 texel = 1.0 / vec2(textureSize(u_texture, 0));
+    vec3 gray = vec3(0.33);
+    float h = dot(picture(uv).rgb, gray);
+    float dx = dot(picture(uv + vec2(texel.x, 0.0)).rgb, gray) - h;
+    float dy = dot(picture(uv + vec2(0.0, texel.y)).rgb, gray) - h;
+    vec3 p1 = dFdx(v_world);
+    vec3 p2 = dFdy(v_world);
+    vec2 u1 = dFdx(uv);
+    vec2 u2 = dFdy(uv);
+    vec3 a = cross(p2, n);
+    vec3 b = cross(n, p1);
+    vec3 t = a * u1.x + b * u2.x;
+    vec3 w = a * u1.y + b * u2.y;
+    float size = inversesqrt(max(max(dot(t, t), dot(w, w)), 1e-20));
+    // Far away the bumps are smaller than a point.
+    float near = clamp(1.0 - length(EYE - v_world) / 45.0, 0.0, 1.0);
+    return normalize(n - (t * size * dx + w * size * dy) * power * near * 4.0);
+}
+
+void main() {
+    // 0 lit, 1 not lit, 2 lit like a flat picture, 3 the grid of the editor.
+    float mode = v_tint.w;
+    vec3 to_eye = EYE - v_world;
+    if (mode > 2.5) {
+        vec2 at = v_side.z > 0.5 && abs(v_normal.y) > 0.5 ? v_world.xz : v_world.xy;
+        vec2 wide = max(fwidth(at), vec2(1e-5));
+        vec2 line = clamp(1.0 - abs(fract(at - 0.5) - 0.5) / wide, 0.0, 1.0);
+        vec2 strong = clamp(1.0 - abs(fract(at * 0.1 - 0.5) - 0.5) * 10.0 / wide, 0.0, 1.0);
+        float dim = clamp(1.0 - max(wide.x, wide.y) * 2.0, 0.0, 1.0);
+        float a = max(max(line.x, line.y) * 0.45 * dim, max(strong.x, strong.y) * 0.75 * clamp(1.0 - max(wide.x, wide.y) * 0.2, 0.0, 1.0));
+        o_color = vec4(v_tint.rgb, a * clamp(1.6 - length(at - EYE.xz * step(0.5, abs(v_normal.y)) - EYE.xy * step(abs(v_normal.y), 0.5)) / 60.0, 0.0, 1.0));
+        return;
+    }
+    vec3 side = abs(v_side);
+    vec2 flat_uv = side.y > max(side.x, side.z) ? v_local.xz : (side.x > side.z ? v_local.zy : v_local.xy);
+    vec2 uv = v_more.y > 0.0 ? vec2(flat_uv.x, -flat_uv.y) * v_more.y : v_uv;
+    if (v_more.z < 0.5) uv += v_extra.yz * TIME;
+    vec2 picture_size = vec2(textureSize(u_texture, 0));
+    vec2 spread = max(abs(dFdx(uv)), abs(dFdy(uv))) * picture_size;
+    if (v_more.z > 0.5 && v_more.x > 0.5) {
+        // Keep out the opposite edge and the neighbour frames of a sheet.
+        // A picture drawn small is read from a smaller copy with bigger texels.
+        vec2 half_texel = min(0.5 * exp2(ceil(log2(max(max(spread.x, spread.y), 1.0)))) / picture_size, abs(v_frame.zw) * 0.5);
+        vec2 a = v_frame.xy;
+        vec2 b = v_frame.xy + v_frame.zw;
+        uv = clamp(uv, min(a, b) + half_texel, max(a, b) - half_texel);
+    }
+    vec4 texel = picture(uv);
+    Surface s;
+    s.uv = uv;
+    s.color = v_tint.rgb * v_color.rgb * texel.rgb;
+    s.alpha = v_color.a * texel.a * v_extra.x;
+    s.normal = normalize(v_normal);
+    if (v_matter.w > 0.0 && v_more.x > 0.5 && mode < 0.5) s.normal = bumped(s.normal, uv, v_matter.w);
+    s.shine = v_matter.x;
+    s.metal = v_matter.z;
+    s.glow = s.color * v_matter.y;
+    s.position = v_world;
+    s.local = v_local;
+    s.view = normalize(to_eye);
+    s.open = 1.0;
+    s.coat = 0.0;
+    s.soft = 0.0;
+    s.sheen = vec3(0.0);
+    USER_SURFACE
+    if (s.alpha < (u_blend > 0.5 ? 0.01 : 0.5)) discard;
+
+    vec3 base = s.color;
+    vec3 color = base;
+    if (mode > 1.5) {
+        vec3 light = vec3(u_ambient) + u_sun * 0.5;
+        for (int i = 0; i < u_lamps; i++) light += u_lamp_color[i].rgb * reach(i, u_lamp_place[i].xyz - s.position);
+        color = base * light;
+    } else if (mode < 0.5) {
+        vec3 n = normalize(s.normal);
+        vec3 eye = s.view;
+        float shine = clamp(s.shine, 0.0, 1.0);
+        float metal = clamp(s.metal, 0.0, 1.0);
+        float sharp = exp2(4.0 + 6.0 * shine);
+        vec3 gleam = mix(vec3(0.6 * shine), base * (0.6 + 0.8 * shine), metal);
+        vec3 body = base * (1.0 - 0.8 * metal);
+        float diffuse = max(dot(n, SUN), 0.0);
+        float spark = diffuse > 0.0 ? pow(max(dot(n, normalize(SUN + eye)), 0.0), sharp) : 0.0;
+        float lit = diffuse > 0.0 ? sunlit(normalize(v_normal), diffuse) : 0.0;
+        vec3 ambient = mix(vec3(0.27, 0.27, 0.30), vec3(0.40, 0.44, 0.50), n.y * 0.5 + 0.5) * u_ambient * s.open;
+        color = body * (ambient + u_sun * 0.82 * diffuse * mix(u_shade_color, vec3(1.0), lit)) + u_sun * gleam * (spark * lit);
+        for (int i = 0; i < u_lamps; i++) {
+            vec3 way = u_lamp_place[i].xyz - s.position;
+            float power = reach(i, way);
+            if (power <= 0.0) continue;
+            vec3 l = normalize(way);
+            float d = max(dot(n, l), 0.0);
+            float clear = d > 0.0 ? lamplit(i, normalize(v_normal), way, max(dot(normalize(v_normal), l), 0.0)) : 0.0;
+            float k = d > 0.0 ? pow(max(dot(n, normalize(l + eye)), 0.0), sharp) : 0.0;
+            color += u_lamp_color[i].rgb * power * (body * d * mix(u_shade_color, vec3(1.0), clear) + gleam * k * clear);
+        }
+        if (s.soft > 0.0) {
+            // Leaves, wax and skin: light from behind comes through.
+            float behind = max(dot(-n, SUN), 0.0) * 0.7 + pow(max(dot(-eye, SUN), 0.0), 6.0) * 0.6;
+            color += base * u_sun * behind * s.soft * mix(1.0, sunlit(normalize(v_normal), 0.5), 0.6);
+        }
+        float glance = 1.0 - max(dot(n, eye), 0.0);
+        color += s.sheen * pow(glance, 3.0) * (ambient + u_sun * (0.25 + 0.75 * lit));
+        if (s.coat > 0.0) {
+            vec3 c = normalize(v_normal);
+            float shell = 0.05 + 0.95 * pow(1.0 - max(dot(c, eye), 0.0), 5.0);
+            float dot1 = pow(max(dot(c, normalize(SUN + eye)), 0.0), 900.0);
+            color = color * (1.0 - shell * s.coat * 0.6) + (sky_color(reflect(-eye, c), 0.0) * mix(0.35, 1.0, u_ambient) * shell + u_sun * dot1 * lit * 2.0) * s.coat;
+            for (int i = 0; i < u_lamps; i++) {
+                vec3 way = u_lamp_place[i].xyz - s.position;
+                float power = reach(i, way);
+                if (power > 0.0) color += u_lamp_color[i].rgb * power * pow(max(dot(c, normalize(normalize(way) + eye)), 0.0), 900.0) * s.coat;
+            }
+        }
+        // Smooth things show the sky.
+        float rim = pow(1.0 - max(dot(n, eye), 0.0), 5.0);
+        float mirror = shine * shine * mix(0.08 + 0.5 * rim, 1.0, metal) * s.open;
+        if (mirror > 0.004) {
+            vec3 seen = sky_color(reflect(-eye, n), (1.0 - shine) * 6.0) * mix(0.35, 1.0, u_ambient);
+            // A blue sky would turn gold green.
+            seen = mix(seen, vec3(dot(seen, vec3(0.3, 0.55, 0.15)) * 1.25), 0.75 * metal);
+            color += seen * mix(vec3(1.0), base, metal) * mirror;
+        }
+    }
+    color += s.glow;
+    float fog = 1.0 - exp(-0.0006 * u_fog * dot(to_eye, to_eye));
+    o_color = vec4(mix(color, u_fog_color, fog), u_blend > 0.5 ? s.alpha : 1.0);
+    o_move = v_was.z > 0.001 ? (v_was.xy / v_was.z - v_now.xy / max(v_now.z, 0.001)) * 0.5 : vec2(0.0);
+}
+"""
+
+/// Draws one triangle over the whole picture.
+const COVER_VERTEX: str = """
+#version 300 es
+precision highp float;
+out vec2 v_uv;
+void main() {
+    vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+    v_uv = p * 0.5 + 0.5;
+    gl_Position = vec4(p, 0.9999999, 1.0);
+}
+"""
+
+const SKY_IN: str = """
+#version 300 es
+precision highp float;
+in vec2 v_uv;
+layout(location = 0) out vec4 o_color;
+layout(location = 1) out vec2 o_move;
+uniform vec3 u_ahead;
+uniform mat4 u_was;
+uniform vec2 u_shift;
+uniform vec3 u_fog_color;
+uniform float u_fog;
+uniform vec3 u_right;
+uniform vec3 u_up;
+"""
+
+const SKY_MAIN: str = """
+void main() {
+    vec2 p = v_uv * 2.0 - 1.0 - u_shift;
+    vec3 dir = normalize(u_ahead + u_right * p.x + u_up * p.y);
+    vec3 high = sky_base(dir, 0.0);
+    // Far mist lies on the horizon.
+    high = mix(high, u_fog_color, u_fog * exp(-max(dir.y, 0.0) * 9.0));
+    float near_sun = max(dot(dir, SUN), 0.0);
+    // A picture has a sun of its own.
+    float disc = u_sky_kind > 0 ? 0.0 : 1.0;
+    o_color = vec4(high + u_sun * disc * (smoothstep(0.9994, 0.9998, near_sun) * 3.0 + pow(near_sun, 200.0) * 0.35 + pow(near_sun, 12.0) * 0.12), 1.0);
+    vec3 was = (u_was * vec4(dir, 0.0)).xyw;
+    o_move = was.z > 0.001 ? (was.xy / was.z - p) * 0.5 : vec2(0.0);
+}
+"""
+
+const DIM_FRAGMENT: str = """
+#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 o_color;
+uniform sampler2D u_picture;
+uniform vec2 u_step;
+// Above 0: keep only what is brighter than this.
+uniform float u_least;
+void main() {
+    vec3 c = texture(u_picture, v_uv + u_step * vec2(-1.0, -1.0)).rgb + texture(u_picture, v_uv + u_step * vec2(1.0, -1.0)).rgb
+        + texture(u_picture, v_uv + u_step * vec2(-1.0, 1.0)).rgb + texture(u_picture, v_uv + u_step * vec2(1.0, 1.0)).rgb;
+    c *= 0.25;
+    if (u_least > 0.0) {
+        float top = max(c.r, max(c.g, c.b));
+        c *= smoothstep(u_least, u_least + 0.6, top);
+        // One very bright dot must not flicker.
+        c = min(c, vec3(12.0));
+    }
+    o_color = vec4(c, 1.0);
+}
+"""
+
+/// How much of the light from everywhere is blocked by things nearby, from depth alone.
+const CORNERS_FRAGMENT: str = """
+#version 300 es
+precision highp float;
+precision highp sampler2D;
+in vec2 v_uv;
+out vec4 o_color;
+uniform sampler2D u_depth;
+// Half the picture at distance 1, and the near and far planes.
+uniform vec4 u_lens;
+uniform float u_mist;
+float away(vec2 uv) {
+    float z = textureLod(u_depth, uv, 0.0).r * 2.0 - 1.0;
+    return 2.0 * u_lens.z * u_lens.w / (u_lens.w + u_lens.z - z * (u_lens.w - u_lens.z));
+}
+vec3 place(vec2 at) {
+    // The middle of the texel the depth is read from; half a texel aside makes stripes.
+    vec2 size = vec2(textureSize(u_depth, 0));
+    vec2 uv = (floor(at * size) + 0.5) / size;
+    float d = away(uv);
+    return vec3((uv * 2.0 - 1.0) * u_lens.xy * d, -d);
+}
+void main() {
+    vec2 here = v_uv + 0.25 / vec2(textureSize(u_depth, 0));
+    vec3 p = place(here);
+    float d = -p.z;
+    if (d > 60.0) {
+        o_color = vec4(1.0);
+        return;
+    }
+    vec2 texel = 1.0 / vec2(textureSize(u_depth, 0));
+    // The side that is not over an edge tells the slope.
+    vec3 r = place(here + vec2(texel.x, 0.0)) - p;
+    vec3 l = p - place(here - vec2(texel.x, 0.0));
+    vec3 t = place(here + vec2(0.0, texel.y)) - p;
+    vec3 b = p - place(here - vec2(0.0, texel.y));
+    vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(t.z) < abs(b.z) ? t : b));
+    float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float reach = 0.55;
+    vec2 wide = min(reach / d / u_lens.xy * 0.5, vec2(0.12));
+    float dark = 0.0;
+    for (int i = 0; i < 14; i++) {
+        float far = (float(i) + 0.5) / 14.0;
+        float a = float(i) * 2.3999632 + turn;
+        vec3 v = place(here + vec2(cos(a), sin(a)) * wide * far) - p;
+        float len = length(v) + 0.0001;
+        dark += max(dot(v / len, n) - 0.12, 0.0) * clamp(1.0 - len / (reach * 1.6), 0.0, 1.0);
+    }
+    // Mist hides the corners behind it.
+    float light = mix(1.0, clamp(1.0 - dark / 14.0 * 3.2, 0.0, 1.0), exp(-0.0006 * u_mist * d * d));
+    // The depth goes along, so blurring can stop at edges.
+    o_color = vec4(mix(light, 1.0, smoothstep(35.0, 60.0, d)), 0.0, 0.0, 1.0);
+}
+"""
+
+/// Light that shines past things in front of the sun.
+const RAYS_FRAGMENT: str = """
+#version 300 es
+precision highp float;
+precision highp sampler2D;
+in vec2 v_uv;
+out vec4 o_color;
+uniform sampler2D u_depth;
+uniform vec2 u_from;
+uniform float u_wide;
+void main() {
+    vec2 way = (u_from - v_uv) / 40.0 * 0.92;
+    float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec2 at = v_uv + way * turn;
+    float sum = 0.0;
+    float part = 1.0;
+    for (int i = 0; i < 40; i++) {
+        if (at.x > 0.0 && at.y > 0.0 && at.x < 1.0 && at.y < 1.0) {
+            float open = step(0.99999, textureLod(u_depth, at, 0.0).r);
+            vec2 off = (at - u_from) * vec2(u_wide, 1.0);
+            sum += open * part * exp(-dot(off, off) * 14.0);
+        }
+        part *= 0.965;
+        at += way;
+    }
+    o_color = vec4(vec3(sum / 20.0), 1.0);
+}
+"""
+
+const FINAL_IN: str = """
+#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+in vec2 v_uv;
+out vec4 o_color;
+uniform sampler2D u_picture;
+uniform sampler2D u_bloom;
+uniform float u_bloom_power;
+uniform float u_exposure;
+uniform float u_contrast;
+uniform float u_saturation;
+uniform float u_vignette;
+uniform sampler2D u_corners;
+uniform sampler2D u_rays;
+uniform float u_corner_power;
+uniform vec3 u_ray_color;
+uniform vec3 u_tint;
+uniform float u_film;
+uniform vec2 RESOLUTION;
+vec4 picture(vec2 uv) { return texture(u_picture, clamp(uv, 0.0, 1.0)); }
+"""
+
+const FINAL_MAIN: str = """
+void main() {
+    vec3 c = picture(v_uv).rgb;
+    if (u_corner_power > 0.0) {
+        // Sixteen neighbours wash out the grain.
+        vec2 step2 = 1.0 / vec2(textureSize(u_corners, 0));
+        float open = texture(u_corners, v_uv + step2 * vec2(-1.0, -1.0)).r + texture(u_corners, v_uv + step2 * vec2(1.0, -1.0)).r
+            + texture(u_corners, v_uv + step2 * vec2(-1.0, 1.0)).r + texture(u_corners, v_uv + step2 * vec2(1.0, 1.0)).r;
+        c *= mix(1.0, open * 0.25, u_corner_power);
+    }
+    USER_SCREEN
+    c += texture(u_rays, v_uv).r * u_ray_color;
+    c += texture(u_bloom, v_uv).rgb * u_bloom_power;
+    c *= u_exposure * u_tint;
+    if (u_film > 0.0) {
+        // The soft curve of film: deep darks, and brightness that does not burn out.
+        vec3 x = c * 0.85;
+        c = mix(c, clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0), u_film);
+    }
+    c = (c - 0.5) * u_contrast + 0.5;
+    c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, u_saturation);
+    c = max(c, vec3(0.0));
+    // What is brighter than white turns white instead of losing its shape.
+    float top = max(c.r, max(c.g, c.b));
+    if (top > 1.0) c = mix(c / top, vec3(1.0), 1.0 - exp(-(top - 1.0) * 0.35));
+    vec2 p = v_uv - 0.5;
+    c *= mix(1.0, smoothstep(0.85, 0.25, length(p)), u_vignette);
+    // A little noise hides the steps of smooth colors.
+    c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+    o_color = vec4(c, 1.0);
+}
+"""
+
+// --- Shaders of the user -------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub enum KnobKind {
+    Number
+    Color
+    Picture
+}
+
+/// A `uniform` of a user's shader that the editor shows.
+pub struct Knob {
+    pub name: str
+    pub kind: KnobKind
+    pub start: str
+}
+
+pub struct ShaderText {
+    pub knobs: Vec<Knob>
+    /// The user's text without comments, first values and the functions of the other stage.
+    vertex: str
+    fragment: str
+    pub has_vertex: bool
+    pub has_surface: bool
+    pub has_screen: bool
+    /// It changes `alpha`, so it is drawn as see-through.
+    pub clear: bool
+}
+
+pub struct ShaderError {
+    /// 0 when the line is not known.
+    pub line: u64
+    pub text: str
+}
+
+/// Replaces comments by spaces; lines keep their numbers.
+priv fn without_comments(text: str) -> str {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let line = false
+    let block = false
+    // The mark some editors put at the start of UTF-8 files.
+    if text.len() >= 3 && text.byte(0) == 0xEF && text.byte(1) == 0xBB { i = 3 }
+    while i < text.len() {
+        let c = text.byte(i)
+        let next: u8 = if i + 1 < text.len() { text.byte(i + 1) } else { 0 }
+        if c == 10 { line = false }
+        if !line && !block && c == '/' && next == '/' { line = true }
+        if !line && !block && c == '/' && next == '*' { block = true }
+        if block && c == '*' && next == '/' {
+            block = false
+            b.push_str("  ")
+            i += 2
+            continue
+        }
+        b.push_byte(if (line || block) && c != 10 { ' ' } else if c == 13 { ' ' } else { c })
+        i += 1
+    }
+    b.to_str() ?? ""
+}
+
+/// Where the function starts and where the byte after its last brace is.
+priv fn function_range(text: str, head: str) -> Option<(u64, u64)> {
+    let .Some(from) = spot(text, head) else { return .None }
+    let depth: i64 = 0
+    for i in from..text.len() {
+        let c = text.byte(i)
+        if c == '{' { depth += 1 }
+        if c == '}' {
+            depth -= 1
+            if depth == 0 { return .Some((from, i + 1)) }
+        }
+    }
+    .None
+}
+
+priv fn blanked(text: str, range: Option<(u64, u64)>) -> str {
+    let .Some((from, to)) = range else { return text.clone() }
+    let b = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        b.push_byte(if i >= from && i < to && c != 10 { ' ' } else { c })
+    }
+    b.to_str() ?? ""
+}
+
+/// Understands a user's shader; whether it is right only the compiler can tell.
+pub fn parse_shader(raw: str) -> ShaderText {
+    let text = without_comments(raw)
+    let knobs: Vec<Knob> = []
+    let out = ""
+    for line in text.split("\n") {
+        let t = line.trim()
+        if !t.starts_with("uniform ") || !t.ends_with(";") {
+            out = "$out$line\n"
+            continue
+        }
+        let body = t[8..t.len() - 1].trim()
+        let value = ""
+        if spot(body, "=") is .Some(at) {
+            value = body[at + 1..body.len()].trim().clone()
+            body = body[0..at].trim()
+        }
+        let space = spot(body, " ") ?? 0
+        let kind = body[0..space].clone()
+        let name = body[space..body.len()].trim().clone()
+        let known: Option<KnobKind> = if kind == "float" { .Some(.Number) } else if kind == "vec3" { .Some(.Color) } else if kind == "sampler2D" { .Some(.Picture) } else { .None }
+        out = "${out}uniform $kind $name;\n"
+        if known is .Some(k) {
+            let start = value.clone()
+            if k is .Color {
+                start = value.replace("vec3", "").replace("(", " ").replace(")", " ").replace(",", " ").trim().clone()
+                if start.is_empty() { start = "1 1 1" }
+                if spot(start, " ") is .None { start = "$start $start $start" }
+            }
+            if k is .Number && start.is_empty() { start = "0" }
+            if k is .Picture { start = value.replace("\"", "").trim().clone() }
+            knobs.push(Knob { name: name.clone(), kind: k, start: start.clone() })
+        }
+    }
+    let vertex = function_range(out, "void vertex(")
+    let surface = function_range(out, "void surface(")
+    let screen = function_range(out, "vec3 screen(")
+    let clear = false
+    if surface is .Some((a, b)) { clear = out[a..b].contains(".alpha") }
+    ShaderText {
+        knobs
+        vertex: blanked(blanked(out, surface), screen)
+        fragment: blanked(out, vertex)
+        has_vertex: !(vertex is .None)
+        has_surface: !(surface is .None)
+        has_screen: !(screen is .None)
+        clear
+    }
+}
+
+/// The value a knob has for an object, or its first value.
+pub fn knob_value(k: Knob, settings: Vec<Setting>) -> str {
+    for s in settings { if s.name == k.name { return s.value.clone() } }
+    k.start.clone()
+}
+
+/// Up to three numbers from a text.
+pub fn numbers_in(text: str) -> Vec3 {
+    let v: [f32; 3] = [0.0, 0.0, 0.0]
+    let n: u64 = 0
+    for part in text.split(" ") {
+        if part.is_empty() || n == 3 { continue }
+        v[n] = (std.num.parse_f64(part) ?? 0.0).to_f32()
+        n += 1
+    }
+    vec3(v[0], v[1], v[2])
+}
+
+/// The first error in the log of a compiler, for a person.
+pub fn first_error(log: str) -> ShaderError {
+    for line in log.split("\n") {
+        let .Some(at) = spot(line, "ERROR:") else { continue }
+        // ERROR: 0:12: 'x' : undeclared identifier
+        let rest = line[at + 6..line.len()].trim()
+        let parts: Vec<str> = []
+        for p in rest.split(":") { parts.push(p.trim().clone()) }
+        if parts.len() < 3 { return ShaderError { line: 0, text: rest.clone() } }
+        let n = std.num.parse_u64(parts[1]) ?? 0
+        let text = ""
+        for i in 2..parts.len() { text = if text.is_empty() { parts[i].clone() } else { "$text: ${parts[i]}" } }
+        return ShaderError { line: if n >= USER_END { 0 } else { n }, text }
+    }
+    let short = log.trim()
+    ShaderError { line: 0, text: if short.is_empty() { "видеодрайвер не принял шейдер" } else { short.clone() } }
+}
+
+/// Lines after the user's text are numbered from here.
+const USER_END: u64 = 20000
+
+priv fn joined(parts: [str]) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..parts.len() {
+        b.push_str(parts[i].trim())
+        b.push_str("\n")
+    }
+    b.to_str() ?? ""
+}
+
+/// Whole programs: vertex text and fragment text.
+pub fn object_program(user: Option<ShaderText>) -> (str, str) {
+    let .Some(u) = user else {
+        return (
+            joined([VERTEX_IN, SHARED, VERTEX_MAIN.replace("USER_VERTEX", "")]),
+            joined([FRAGMENT_IN, SHARED, SKY_SHARED, FRAGMENT_MAIN.replace("USER_SURFACE", "")])
+        )
+    }
+    let vertex = if u.has_vertex {
+        joined([VERTEX_IN, SHARED, tools_for(u.vertex, false), user_part(u.vertex), VERTEX_MAIN.replace("USER_VERTEX", "vertex(v);")])
+    } else { joined([VERTEX_IN, SHARED, VERTEX_MAIN.replace("USER_VERTEX", "")]) }
+    let fragment = if u.has_surface {
+        joined([FRAGMENT_IN, SHARED, SKY_SHARED, tools_for(u.fragment, true), user_part(blanked(u.fragment, function_range(u.fragment, "vec3 screen("))), FRAGMENT_MAIN.replace("USER_SURFACE", "surface(s);")])
+    } else { joined([FRAGMENT_IN, SHARED, SKY_SHARED, FRAGMENT_MAIN.replace("USER_SURFACE", "")]) }
+    (vertex, fragment)
+}
+
+pub fn holes_program() -> (str, str) { (joined([VERTEX_IN, SHARED, SHADOW_MAIN.replace("USER_VERTEX", "")]), HOLES_FRAGMENT.trim().clone()) }
+
+pub fn shadow_program(user: Option<ShaderText>) -> (str, str) {
+    let call = ""
+    let own = ""
+    if user is .Some(u) {
+        if u.has_vertex {
+            call = "vertex(v);"
+            own = "${tools_for(u.vertex, false)}\n${user_part(u.vertex)}"
+        }
+    }
+    (joined([VERTEX_IN, SHARED, own, SHADOW_MAIN.replace("USER_VERTEX", call)]), SHADOW_FRAGMENT.trim().clone())
+}
+
+pub fn final_program(user: Option<ShaderText>) -> (str, str) {
+    let call = ""
+    let own = ""
+    if user is .Some(u) {
+        if u.has_screen {
+            call = "c = screen(c, v_uv);"
+            own = user_part(blanked(u.fragment, function_range(u.fragment, "void surface(")))
+        }
+    }
+    (COVER_VERTEX.trim().clone(), joined([FINAL_IN, SHARED, own, FINAL_MAIN.replace("USER_SCREEN", call)]))
+}
+
+priv fn user_part(text: str) -> str { "#line 1\n$text\n#line $USER_END" }
+
+pub fn load_shader(name: str) -> Option<str> needs { std.sys.Fs } {
+    if name.starts_with("$LAND_SHADER/") { return .Some(land_text(name)) }
+    let text: Option<str> = try { .Some(std.sys.Fs.read_text("$SHADER_DIR/$name")?) } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+    text
+}
+
+test "a user's shader is taken apart" {
+    let text = "// волны\nuniform float speed = 2.5; // как быстро\nuniform vec3 tint = vec3(1, 0.5, 0);\nuniform sampler2D map = \"noise.png\";\nfloat half_of(float x) { return x * 0.5; }\nvoid vertex(inout Vertex v) {\n    if (v.uv.x > 0.0) { v.position.y += half_of(speed); }\n}\nvoid surface(inout Surface s) { s.alpha = 0.5; }\n"
+    let s = parse_shader(text)
+    assert s.knobs.len() == 3
+    assert s.knobs[0].name == "speed" && s.knobs[0].start == "2.5"
+    assert numbers_in(s.knobs[1].start) == vec3(1.0, 0.5, 0.0)
+    assert s.knobs[2].start == "noise.png" && s.knobs[2].kind is .Picture
+    assert s.has_vertex && s.has_surface && !s.has_screen && s.clear
+    assert s.vertex.contains("half_of") && s.vertex.contains("v.position") && !s.vertex.contains("s.alpha")
+    assert !s.fragment.contains("v.position") && s.fragment.contains("s.alpha")
+    let lines: Vec<str> = []
+    for l in s.fragment.split("\n") { lines.push(l.clone()) }
+    assert lines[8].contains("surface")
+    let e = first_error("ERROR: 0:7: 'abc' : undeclared identifier\nERROR: 1 compilation errors.  No code generated.")
+    assert e.line == 7 && e.text.contains("'abc'")
+}
+
+/// Where a text first contains another one.
+pub fn spot(text: str, what: str) -> Option<u64> {
+    let at: Option<u64> = try { .Some(text.find(what)?) } catch { std.NotFound { .. } => .None }
+    at
+}

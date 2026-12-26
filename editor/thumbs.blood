@@ -1,0 +1,197 @@
+/// Small pictures of files for the browser: the engine draws a model, a material or a scene once and keeps the picture.
+namespace editor
+
+const THUMB: i32 = 160
+
+priv struct Thumb {
+    key: str
+    /// The file as it was then.
+    stamp: i64
+    texture: Option<gles.Texture>
+}
+
+/// A sound as it is drawn: how loud every part is, and its length.
+pub struct Wave {
+    pub key: str
+    stamp: i64
+    pub tops: Vec<f32>
+    pub seconds: f32
+    pub note: str
+}
+
+pub struct Thumbs {
+    all: Vec<Thumb> = []
+    pub waves: Vec<Wave> = []
+    /// Asked for and not there yet.
+    pub wanted: Vec<(Goods, str)> = []
+    pub pictures: Vec<str> = []
+    silent: Vec<str> = []
+}
+
+priv fn thumb_key(g: Goods, name: str) -> str { "${g.number()}:$name" }
+
+pub fn stamp_of(path: str) -> i64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.modified.ns } catch { std.sys.IoError { .. } => 0 }
+}
+
+/// The picture of a file, when it is ready; otherwise it is made in one of the next frames.
+pub fn Thumbs.find(mut t: Thumbs, g: Goods, name: str) -> Option<gles.Texture> {
+    let key = thumb_key(g, name)
+    for x in t.all { if x.key == key { return x.texture } }
+    if t.wanted.len() < 40 { t.wanted.push((g, name.clone())) }
+    .None
+}
+
+/// Forgets a picture, because what it shows has changed.
+pub fn Thumbs.drop(mut t: Thumbs, g: Goods, name: str) needs { gles.Gles } {
+    let key = thumb_key(g, name)
+    let kept: Vec<Thumb> = []
+    for x in move std.mem.replace(mut t.all, []) { if x.key == key { if x.texture is .Some(p) { p.destroy() } } else { kept.push(move x) } }
+    t.all = move kept
+}
+
+/// Forgets everything whose file is not the same any more.
+pub fn Thumbs.look_again(mut t: Thumbs) needs { gles.Gles, std.sys.Fs } {
+    let kept: Vec<Thumb> = []
+    for x in move std.mem.replace(mut t.all, []) {
+        let g = GOODS[std.num.parse_u64(x.key[0..1]) ?? 0]
+        if stamp_of(g.path(x.key[2..x.key.len()])) == x.stamp { kept.push(move x) } else if x.texture is .Some(p) { p.destroy() }
+    }
+    t.all = move kept
+    t.waves.retain { w => stamp_of(Goods.Sound.path(w.key)) == w.stamp }
+}
+
+pub fn Thumbs.destroy(t: Thumbs) needs { gles.Gles } { for x in t.all { if x.texture is .Some(p) { p.destroy() } } }
+
+/// The loudest places of a sound in `parts` equal pieces.
+pub fn tops_of(samples: Vec<i16>, channels: u64, parts: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let frames = samples.len() / std.num.max(channels, 1)
+    for k in 0..parts {
+        let from = frames * k / parts
+        let to = std.num.max(frames * (k + 1) / parts, from + 1)
+        // A long piece is looked at here and there.
+        let step = std.num.max((to - from) / 200, 1)
+        let top: f32 = 0.0
+        let i = from
+        while i < to && i * channels < samples.len() {
+            top = std.f32.max(top, std.f32.abs(samples[i * channels].to_f32()) / 32768.0)
+            i += step
+        }
+        out.push(top)
+    }
+    out
+}
+
+/// The wave of a sound, when it has been read; otherwise it is read in one of the next frames.
+pub fn Thumbs.wave(mut t: Thumbs, name: str) -> Option<u64> {
+    for k in 0..t.waves.len() { if t.waves[k].key == name { return .Some(k) } }
+    if t.silent.len() < 40 && !t.silent.contains(name) { t.silent.push(name.clone()) }
+    .None
+}
+
+/// Reads one of the sounds asked for.
+pub fn Thumbs.listen(mut t: Thumbs) needs { std.sys.Fs, sound.Decoder } {
+    if t.silent.is_empty() { return }
+    let name = t.silent[0].clone()
+    t.silent = []
+    let path = Goods.Sound.path(name)
+    let out = Wave { key: name.clone(), stamp: stamp_of(path), tops: [], seconds: 0.0, note: "не читается" }
+    try {
+        let c = sound.read_sound(std.sys.Fs.read(path)?)?
+        out.tops = tops_of(c.samples, c.channels.to_u64(), 48)
+        out.seconds = c.samples.len().to_f32() / c.channels.to_f32() / c.rate.to_f32()
+        out.note = "${c.rate} Гц, ${if c.channels == 2 { "стерео" } else { "моно" }}"
+    } catch { _ => {} }
+    t.waves.push(move out)
+}
+
+/// What stands before the camera for a picture of a file, and the camera.
+priv fn stage(g: Goods, name: str, mut assets: engine.Assets, looks: Vec<engine.Named>) -> Option<(engine.Scene, engine.Camera)> needs { gles.Gles, gles.Shim, std.sys.Fs } {
+    if g is .Scene {
+        let s = engine.Scene.load(engine.level_path(name)) catch { _ => return .None }
+        s.dress(looks)
+        for e in s.entities {
+            if !(e.shape is .Camera) { continue }
+            let c = engine.camera_from(e, e.position, e.orientation().axis(2), s.flat())
+            return .Some((s, c))
+        }
+        return .Some((s, engine.Camera { position: engine.vec3(5.0, 4.5, 8.0), yaw: -0.56, pitch: -0.42 }))
+    }
+    let s = engine.Scene.new_3d()
+    let sun = engine.Entity.fresh("Солнце", .Sun, engine.vec3(4.0, 7.0, 4.0), false)
+    sun.rotation = engine.vec3(-42.0, 32.0, 0.0)
+    sun.power = 1.2
+    s.entities = [move sun]
+    s.sky = engine.vec3(0.22, 0.24, 0.27)
+    s.clouds = 0.0
+    s.fog = false
+    s.bloom = 0.1
+    s.shadow_live = false
+    if g is .Prefab {
+        let .Some(p) = engine.load_prefab(name) else { return .None }
+        for e in p.entities {
+            let x = e.clone()
+            if x.parent >= 0 { x.parent += 1 }
+            x.prefab = false
+            s.entities.push(move x)
+        }
+        s.dress(looks)
+    } else {
+        let e = engine.Entity.new("Образец", if g is .Model { .Model } else { .Sphere }, engine.vec3(0.0, 0.0, 0.0))
+        if g is .Model {
+            e.model = name.clone()
+            assets.want_model(name)
+            e.scale = engine.sane_scale(assets.model(e).proportions)
+            e.color = if engine.is_glb(name) { engine.vec3(1.0, 1.0, 1.0) } else { engine.vec3(0.8, 0.8, 0.8) }
+        } else if g is .Material {
+            for m in looks { if m.name == name { e.dress(m.material) } }
+        } else { e.shader = name.clone() }
+        s.entities.push(move e)
+    }
+    let least = engine.vec3(1.0e9, 1.0e9, 1.0e9)
+    let most = engine.vec3(-1.0e9, -1.0e9, -1.0e9)
+    for i in 1..s.entities.len() {
+        if s.entities[i].shape.is_device() || s.entities[i].shape is .Group { continue }
+        let p = s.entities[i].position
+        let r = s.entities[i].scale.length() * if s.entities[i].shape is .Sphere { 0.29 } else { 0.5 }
+        least = engine.vec3(std.f32.min(least.x, p.x - r), std.f32.min(least.y, p.y - r), std.f32.min(least.z, p.z - r))
+        most = engine.vec3(std.f32.max(most.x, p.x + r), std.f32.max(most.y, p.y + r), std.f32.max(most.z, p.z + r))
+    }
+    if most.x < least.x { return .None }
+    let round = std.f32.max(most.x - least.x, std.f32.max(most.y - least.y, most.z - least.z)) * 0.5
+    let c = engine.Camera { position: engine.vec3(0.0, 0.0, 0.0), yaw: -0.6, pitch: -0.38, fov: 32.0 }
+    c.position = least.add(most).scale(0.5).sub(c.forward().scale(round / 0.27))
+    .Some((s, c))
+}
+
+/// Makes one of the wanted pictures. The window is drawn over afterwards, so nobody sees it.
+pub fn Thumbs.work(mut t: Thumbs, mut r: engine.Renderer, mut assets: engine.Assets, looks: Vec<engine.Named>) needs { gles.Gles, gles.Shim, std.sys.Fs } {
+    if t.wanted.is_empty() { return }
+    let (g, name) = t.wanted[0].clone()
+    t.wanted = []
+    let key = thumb_key(g, name)
+    for x in t.all { if x.key == key { return } }
+    let out = Thumb { key, stamp: stamp_of(g.path(name)), texture: .None }
+    if stage(g, name, mut assets, looks) is .Some((s, camera)) {
+        assets.prepare(s)
+        r.prepare(s, false, 0.0)
+        let items: Vec<engine.Item> = []
+        put_scene(s, 0.0, mut assets, mut items)
+        assets.clear_shaders = r.clear_names()
+        r.render(engine.Shot { camera, width: THUMB, height: THUMB, time: 0.5, slot: 7, several: true }, s.still_mood(), items, assets)
+        let count = (THUMB * THUMB * 4).to_u64()
+        let pixels: Vec<u8> = Vec.with_capacity(count)
+        for _i in 0..count { pixels.push(0) }
+        gles.read_pixels(0, 0, THUMB, THUMB, .Rgba, .U8, mut pixels)
+        for i in 0..count / 4 { pixels[i * 4 + 3] = 255 }
+        let p = gles.Texture.create()
+        p.bind(.Texture2D)
+        p.upload_2d(0, .Rgba8, THUMB, THUMB, .Rgba, .U8, pixels)
+        p.generate_mipmap(.Texture2D)
+        p.set_filter(.Texture2D, .LinearMipmapLinear, .Linear)
+        p.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+        out.texture = .Some(p)
+    }
+    t.all.push(move out)
+}

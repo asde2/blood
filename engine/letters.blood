@@ -1,0 +1,680 @@
+/// Fonts of the game: reads .ttf and .otf files and draws their letters as pictures.
+/// Everything is done here, so it works the same on Windows, on Linux and in a browser.
+namespace engine
+
+pub const FONT_DIR: str = "assets/fonts"
+pub const FONT_ENDINGS: [str; 3] = [".ttf", ".otf", ".ttc"]
+
+/// The code point after the last one that is known.
+const FACE_CODES: u64 = 65536
+
+pub struct Face {
+    /// The file without its ending.
+    pub name: str
+    priv data: Vec<u8>
+    /// The glyph of every code point, and how far each moves the pen, in units of the font.
+    priv map: Vec<u16>
+    priv steps: Vec<u16>
+    priv units: f32
+    /// Above the line and below it, for a size of 1.
+    pub up: f32
+    pub down: f32
+    priv long_loca: bool = false
+    priv loca: u64 = 0
+    priv glyf: u64 = 0
+    /// The outlines of an .otf: where its charstrings and subroutines begin; 0 is a .ttf.
+    priv strings: u64 = 0
+    priv global: u64 = 0
+    priv locals: Vec<u64> = []
+    /// Which part of a large font every glyph belongs to.
+    priv parts: Vec<u8> = []
+}
+
+/// A letter as a picture: one byte for each point.
+pub struct Glyph {
+    pub w: u64
+    pub h: u64
+    /// From the pen to the left side, and from the line up to the top.
+    pub left: f32
+    pub top: f32
+    pub dots: Vec<u8>
+}
+
+/// Whether a line begins here, or the two ends of a line.
+priv struct Path {
+    lines: Vec<(f32, f32, f32, f32)> = []
+    x: f32 = 0.0
+    y: f32 = 0.0
+    first_x: f32 = 0.0
+    first_y: f32 = 0.0
+}
+
+priv fn b8(d: Vec<u8>, at: u64) -> u64 { if at < d.len() { d[at].to_u64() } else { 0 } }
+
+priv fn b16(d: Vec<u8>, at: u64) -> u64 { b8(d, at) * 256 + b8(d, at + 1) }
+
+priv fn b32(d: Vec<u8>, at: u64) -> u64 { b16(d, at) * 65536 + b16(d, at + 2) }
+
+priv fn s16(d: Vec<u8>, at: u64) -> f32 {
+    let v = b16(d, at)
+    if v >= 32768 { v.to_f32() - 65536.0 } else { v.to_f32() }
+}
+
+priv fn s8(d: Vec<u8>, at: u64) -> f32 {
+    let v = b8(d, at)
+    if v >= 128 { v.to_f32() - 256.0 } else { v.to_f32() }
+}
+
+priv fn Path.start(mut p: Path, x: f32, y: f32) {
+    p.end()
+    p.x = x
+    p.y = y
+    p.first_x = x
+    p.first_y = y
+}
+
+priv fn Path.end(mut p: Path) { if p.x != p.first_x || p.y != p.first_y { p.line(p.first_x, p.first_y) } }
+
+priv fn Path.line(mut p: Path, x: f32, y: f32) {
+    p.lines.push((p.x, p.y, x, y))
+    p.x = x
+    p.y = y
+}
+
+priv fn Path.bend(mut p: Path, x1: f32, y1: f32, x2: f32, y2: f32) {
+    let (x0, y0) = (p.x, p.y)
+    for k in 1..9 {
+        let t = k.to_f32() / 8.0
+        let s = 1.0 - t
+        p.line(x0 * s * s + x1 * 2.0 * s * t + x2 * t * t, y0 * s * s + y1 * 2.0 * s * t + y2 * t * t)
+    }
+}
+
+priv fn Path.curve(mut p: Path, x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32) {
+    let (x0, y0) = (p.x, p.y)
+    for k in 1..11 {
+        let t = k.to_f32() / 10.0
+        let s = 1.0 - t
+        let a = s * s * s
+        let b = 3.0 * s * s * t
+        let c = 3.0 * s * t * t
+        let d = t * t * t
+        p.line(x0 * a + x1 * b + x2 * c + x3 * d, y0 * a + y1 * b + y2 * c + y3 * d)
+    }
+}
+
+/// Reads a font; `None` when it is not one.
+pub fn read_face(name: str, move d: Vec<u8>) -> Option<Face> {
+    // A collection keeps many; the first is taken.
+    let start: u64 = if b32(d, 0) == 0x74746366 { b32(d, 12) } else { 0 }
+    let head: u64 = 0
+    let hhea: u64 = 0
+    let hmtx: u64 = 0
+    let maxp: u64 = 0
+    let cmap: u64 = 0
+    let loca: u64 = 0
+    let glyf: u64 = 0
+    let cff: u64 = 0
+    let count = b16(d, start + 4)
+    if count == 0 || count > 200 { return .None }
+    for i in 0..count {
+        let e = start + 12 + i * 16
+        let at = b32(d, e + 8)
+        match b32(d, e) {
+            0x68656164 => { head = at }
+            0x68686561 => { hhea = at }
+            0x686D7478 => { hmtx = at }
+            0x6D617870 => { maxp = at }
+            0x636D6170 => { cmap = at }
+            0x6C6F6361 => { loca = at }
+            0x676C7966 => { glyf = at }
+            0x43464620 => { cff = at }
+            _ => {}
+        }
+    }
+    if head == 0 || hhea == 0 || hmtx == 0 || cmap == 0 || (glyf == 0 && cff == 0) { return .None }
+    let units = std.f32.max(b16(d, head + 18).to_f32(), 16.0)
+    let glyphs = b16(d, maxp + 4)
+    let wide = std.num.max(b16(d, hhea + 34), 1)
+    let map: Vec<u16> = Vec.with_capacity(FACE_CODES)
+    for _i in 0..FACE_CODES { map.push(0) }
+    read_map(d, cmap, mut map)
+    let steps: Vec<u16> = Vec.with_capacity(FACE_CODES)
+    for c in 0..FACE_CODES {
+        let g = map[c].to_u64()
+        steps.push(b16(d, hmtx + std.num.min(g, wide - 1) * 4).to_u16())
+    }
+    let up = s16(d, hhea + 4) / units
+    let down = -s16(d, hhea + 6) / units
+    let long_loca = b16(d, head + 50) != 0
+    let f = Face { name: name.clone(), data: move d, map, steps, units, up, down, long_loca, loca, glyf }
+    if glyf == 0 && !f.read_cff(cff, glyphs) { return .None }
+    .Some(move f)
+}
+
+priv fn read_map(d: Vec<u8>, cmap: u64, mut map: Vec<u16>) {
+    // Later tables only fill what is empty.
+    for i in 0..std.num.min(b16(d, cmap + 2), 40) {
+        let kind = b16(d, cmap + 4 + i * 8)
+        // 0 and 3 are Unicode; 3.0 is for signs, which stand at 0xF000.
+        if kind != 0 && kind != 3 { continue }
+        let t = cmap + b32(d, cmap + 8 + i * 8)
+        let form = b16(d, t)
+        if form == 4 {
+            let n = b16(d, t + 6) / 2
+            for s in 0..n {
+                let end = b16(d, t + 14 + s * 2)
+                let from = b16(d, t + 16 + n * 2 + s * 2)
+                let delta = b16(d, t + 16 + n * 4 + s * 2)
+                let at = t + 16 + n * 6 + s * 2
+                let range = b16(d, at)
+                if from > end || from == 0xFFFF { continue }
+                for c in from..end + 1 {
+                    let g = if range == 0 { (c + delta) % 65536 } else {
+                        let v = b16(d, at + range + (c - from) * 2)
+                        if v == 0 { 0 } else { (v + delta) % 65536 }
+                    }
+                    if map[c] == 0 { map[c] = g.to_u16() }
+                }
+            }
+        } else if form == 12 {
+            for s in 0..std.num.min(b32(d, t + 12), 100_000) {
+                let from = b32(d, t + 16 + s * 12)
+                let end = b32(d, t + 20 + s * 12)
+                let first = b32(d, t + 24 + s * 12)
+                if from > end || from >= FACE_CODES { continue }
+                for c in from..std.num.min(end + 1, FACE_CODES) {
+                    let g = first + c - from
+                    if map[c] == 0 && g < 65536 { map[c] = g.to_u16() }
+                }
+            }
+        }
+    }
+}
+
+pub fn Face.has(f: Face, c: u32) -> bool { c.to_u64() < FACE_CODES && f.map[c.to_u64()] != 0 }
+
+/// How far the pen moves after a letter, for a size of 1.
+pub fn Face.step(f: Face, c: u32) -> f32 { if c.to_u64() < FACE_CODES { f.steps[c.to_u64()].to_f32() / f.units } else { 0.6 } }
+
+pub fn Face.width(f: Face, s: str) -> f32 {
+    let w: f32 = 0.0
+    for c in s.chars() { w += f.step(c) }
+    w
+}
+
+/// A letter that is `size` points high.
+pub fn Face.draw(f: Face, c: u32, size: f32) -> Option<Glyph> {
+    if c.to_u64() >= FACE_CODES { return .None }
+    let p = Path {}
+    let g = f.map[c.to_u64()].to_u64()
+    if f.strings != 0 { f.cff_outline(g, mut p) } else { f.ttf_outline(g, mut p, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0) }
+    p.end()
+    if p.lines.is_empty() { return .None }
+    let k = size / f.units
+    let (x0, y0, x1, y1) = (std.f32.INFINITY, std.f32.INFINITY, -std.f32.INFINITY, -std.f32.INFINITY)
+    for l in p.lines {
+        x0 = std.f32.min(x0, std.f32.min(l.0, l.2))
+        x1 = std.f32.max(x1, std.f32.max(l.0, l.2))
+        y0 = std.f32.min(y0, std.f32.min(l.1, l.3))
+        y1 = std.f32.max(y1, std.f32.max(l.1, l.3))
+    }
+    let left = std.f32.floor(x0 * k) - 1.0
+    let top = std.f32.ceil(y1 * k) + 1.0
+    let w = std.f32.clamp(std.f32.ceil(x1 * k) + 1.0 - left, 1.0, 1000.0).to_u64()
+    let h = std.f32.clamp(top - std.f32.floor(y0 * k) + 1.0, 1.0, 1000.0).to_u64()
+    let sums: Vec<f32> = []
+    for _i in 0..(w + 1) * h + 2 { sums.push(0.0) }
+    for l in p.lines { cover(mut sums, w, h, l.0 * k - left, top - l.1 * k, l.2 * k - left, top - l.3 * k) }
+    let dots: Vec<u8> = Vec.with_capacity(w * h)
+    for y in 0..h {
+        let sum: f32 = 0.0
+        for x in 0..w {
+            sum += sums[y * (w + 1) + x]
+            dots.push((std.f32.min(std.f32.abs(sum), 1.0) * 255.0 + 0.5).to_u8())
+        }
+    }
+    .Some(Glyph { w, h, left, top, dots })
+}
+
+/// Adds what a line covers to the points at its right, row by row.
+priv fn cover(mut sums: Vec<f32>, w: u64, h: u64, x0: f32, y0: f32, x1: f32, y1: f32) {
+    if y0 == y1 { return }
+    let (dir, ax, ay, bx, by): (f32, f32, f32, f32, f32) = if y0 < y1 { (1.0, x0, y0, x1, y1) } else { (-1.0, x1, y1, x0, y0) }
+    let slope = (bx - ax) / (by - ay)
+    let from = std.f32.max(ay, 0.0)
+    let end = std.f32.min(by, h.to_f32())
+    let most = w.to_f32()
+    if from >= end { return }
+    let y = from
+    while y < end {
+        let row = std.f32.floor(y)
+        let next = std.f32.min(row + 1.0, end)
+        let dy = next - y
+        if dy <= 0.0 { break }
+        let xa = std.f32.clamp(ax + (y - ay) * slope, 0.0, most)
+        let xb = std.f32.clamp(ax + (next - ay) * slope, 0.0, most)
+        let line = row.to_u64() * (w + 1)
+        let (l, r) = if xa < xb { (xa, xb) } else { (xb, xa) }
+        let area = dy * dir
+        let i = l.to_u64()
+        let last = std.num.max(std.f32.ceil(r).to_u64(), i + 1)
+        if last == i + 1 {
+            let mid = (l + r) * 0.5 - i.to_f32()
+            sums[line + i] += area * (1.0 - mid)
+            sums[line + i + 1] += area * mid
+        } else {
+            // The line crosses several points of the row; each takes its share.
+            let before: f32 = 0.0
+            for q in i..last {
+                let a = std.f32.max(l, q.to_f32())
+                let b = std.f32.min(r, (q + 1).to_f32())
+                let part = (b - a) / (r - l) * area
+                let mid = (a + b) * 0.5 - q.to_f32()
+                sums[line + q] += part * (1.0 - mid) + before
+                before = part * mid
+            }
+            sums[line + last] += before
+        }
+        y = next
+    }
+}
+
+// --- .ttf ----------------------------------------------------------------------
+
+priv fn Face.ttf_outline(f: Face, g: u64, mut p: Path, m: [f32; 6], deep: u64) {
+    if deep > 6 { return }
+    let d = f.data
+    let (from, to) = if f.long_loca { (b32(d, f.loca + g * 4), b32(d, f.loca + g * 4 + 4)) } else { (b16(d, f.loca + g * 2) * 2, b16(d, f.loca + g * 2 + 2) * 2) }
+    if to <= from { return }
+    let at = f.glyf + from
+    let rings = s16(d, at)
+    if rings < 0.0 {
+        let q = at + 10
+        while true {
+            let flags = b16(d, q)
+            let part = b16(d, q + 2)
+            q += 4
+            let dx: f32 = 0.0
+            let dy: f32 = 0.0
+            if flags & 1 != 0 {
+                dx = s16(d, q)
+                dy = s16(d, q + 2)
+                q += 4
+            } else {
+                dx = s8(d, q)
+                dy = s8(d, q + 1)
+                q += 2
+            }
+            if flags & 2 == 0 {
+                dx = 0.0
+                dy = 0.0
+            }
+            let (a, b, c, e): (f32, f32, f32, f32) = (1.0, 0.0, 0.0, 1.0)
+            if flags & 8 != 0 {
+                a = s16(d, q) / 16384.0
+                e = a
+                q += 2
+            } else if flags & 64 != 0 {
+                a = s16(d, q) / 16384.0
+                e = s16(d, q + 2) / 16384.0
+                q += 4
+            } else if flags & 128 != 0 {
+                a = s16(d, q) / 16384.0
+                b = s16(d, q + 2) / 16384.0
+                c = s16(d, q + 4) / 16384.0
+                e = s16(d, q + 6) / 16384.0
+                q += 8
+            }
+            let next: [f32; 6] = [a * m[0] + b * m[2], a * m[1] + b * m[3], c * m[0] + e * m[2], c * m[1] + e * m[3], dx * m[0] + dy * m[2] + m[4], dx * m[1] + dy * m[3] + m[5]]
+            f.ttf_outline(part, mut p, next, deep + 1)
+            if flags & 32 == 0 || q >= d.len() { break }
+        }
+        return
+    }
+    let n = rings.to_u64()
+    if n == 0 { return }
+    let ends: Vec<u64> = []
+    for i in 0..n { ends.push(b16(d, at + 10 + i * 2)) }
+    let count = ends[n - 1] + 1
+    let q = at + 10 + n * 2
+    q += 2 + b16(d, q)
+    let flags: Vec<u64> = []
+    while flags.len() < count && q < d.len() {
+        let b = b8(d, q)
+        q += 1
+        flags.push(b)
+        if b & 8 != 0 {
+            let times = b8(d, q)
+            q += 1
+            for _k in 0..times { flags.push(b) }
+        }
+    }
+    if flags.len() < count { return }
+    let xs: Vec<f32> = []
+    let ys: Vec<f32> = []
+    for axis in 0..2 {
+        let short: u64 = if axis == 0 { 2 } else { 4 }
+        let same: u64 = if axis == 0 { 16 } else { 32 }
+        let v: f32 = 0.0
+        for i in 0..count {
+            if flags[i] & short != 0 {
+                let step = b8(d, q).to_f32()
+                q += 1
+                v += if flags[i] & same != 0 { step } else { -step }
+            } else if flags[i] & same == 0 {
+                v += s16(d, q)
+                q += 2
+            }
+            if axis == 0 { xs.push(v) } else { ys.push(v) }
+        }
+    }
+    let first: u64 = 0
+    for end in ends {
+        if end < first || end >= count { return }
+        let len = end - first + 1
+        let pts: Vec<(f32, f32, bool)> = []
+        for k in 0..len {
+            let i = first + k
+            pts.push((xs[i] * m[0] + ys[i] * m[2] + m[4], xs[i] * m[1] + ys[i] * m[3] + m[5], flags[i] & 1 != 0))
+        }
+        first = end + 1
+        if len < 2 { continue }
+        // Begins at a point on the line; between two that are not is one more in the middle.
+        let start: Option<u64> = .None
+        for k in 0..len { if pts[k].2 && start is .None { start = .Some(k) } }
+        let s = start ?? 0
+        let (sx, sy) = if start is .None { ((pts[0].0 + pts[len - 1].0) * 0.5, (pts[0].1 + pts[len - 1].1) * 0.5) } else { (pts[s].0, pts[s].1) }
+        p.start(sx, sy)
+        let hold: Option<(f32, f32)> = .None
+        for k in (if start is .None { 0u64 } else { 1u64 })..len {
+            let (x, y, on) = pts[(s + k) % len]
+            if hold is .Some((hx, hy)) {
+                if on {
+                    p.bend(hx, hy, x, y)
+                    hold = .None
+                } else {
+                    p.bend(hx, hy, (hx + x) * 0.5, (hy + y) * 0.5)
+                    hold = .Some((x, y))
+                }
+            } else if on { p.line(x, y) } else { hold = .Some((x, y)) }
+        }
+        if hold is .Some((hx, hy)) { p.bend(hx, hy, sx, sy) }
+        p.end()
+    }
+}
+
+// --- .otf ----------------------------------------------------------------------
+
+priv fn cff_number(d: Vec<u8>, at: u64, size: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..size { v = v * 256 + b8(d, at + i) }
+    v
+}
+
+/// An index of the format: how many things, and where the one with a number begins and ends.
+priv fn cff_item(d: Vec<u8>, at: u64, n: u64) -> (u64, u64) {
+    let count = b16(d, at)
+    if n >= count { return (0, 0) }
+    let size = b8(d, at + 2)
+    let base = at + 2 + (count + 1) * size
+    (base + cff_number(d, at + 3 + n * size, size), base + cff_number(d, at + 3 + (n + 1) * size, size))
+}
+
+priv fn cff_after(d: Vec<u8>, at: u64) -> u64 {
+    let count = b16(d, at)
+    if count == 0 { return at + 2 }
+    let (_, end) = cff_item(d, at, count - 1)
+    end
+}
+
+/// The numbers before an operator in a dictionary.
+priv fn cff_find(d: Vec<u8>, from: u64, to: u64, op: u64) -> Vec<f32> {
+    let nums: Vec<f32> = []
+    let q = from
+    while q < to {
+        let b = b8(d, q)
+        q += 1
+        if b <= 21 {
+            let code = b
+            if b == 12 {
+                code = 1200 + b8(d, q)
+                q += 1
+            }
+            if code == op { return nums }
+            nums.clear()
+        } else if b == 28 {
+            nums.push(s16(d, q))
+            q += 2
+        } else if b == 29 {
+            let v = b32(d, q)
+            nums.push(if v >= 2147483648 { -((4294967296 - v).to_f32()) } else { v.to_f32() })
+            q += 4
+        } else if b == 30 {
+            while q < to && b8(d, q) & 15 != 15 { q += 1 }
+            q += 1
+            nums.push(0.0)
+        } else if b >= 32 && b <= 246 { nums.push(b.to_f32() - 139.0) } else if b >= 247 && b <= 250 {
+            nums.push((b - 247).to_f32() * 256.0 + b8(d, q).to_f32() + 108.0)
+            q += 1
+        } else if b >= 251 && b <= 254 {
+            nums.push(-((b - 251).to_f32() * 256.0) - b8(d, q).to_f32() - 108.0)
+            q += 1
+        }
+    }
+    []
+}
+
+priv fn cff_offset(v: Vec<f32>, i: u64) -> u64 { if i < v.len() && v[i] > 0.0 { v[i].to_u64() } else { 0 } }
+
+/// Offsets above 16 million lose their last digits as f32, so this one is read whole.
+priv fn cff_place(d: Vec<u8>, from: u64, to: u64, op: u64, i: u64) -> u64 {
+    let v = cff_find(d, from, to, op)
+    cff_offset(v, i)
+}
+
+priv fn Face.read_cff(mut f: Face, cff: u64, glyphs: u64) -> bool {
+    let d = f.data.clone()
+    let names = cff + b8(d, cff + 2)
+    let tops = cff_after(d, names)
+    let words = cff_after(d, tops)
+    f.global = cff_after(d, words)
+    let (from, to) = cff_item(d, tops, 0)
+    let strings = cff_place(d, from, to, 17, 0)
+    if strings == 0 { return false }
+    f.strings = cff + strings
+    let fonts = cff_place(d, from, to, 1236, 0)
+    if fonts == 0 {
+        f.locals.push(cff_local(d, cff, from, to))
+        return true
+    }
+    let at = cff + fonts
+    for k in 0..b16(d, at) {
+        let (a, b) = cff_item(d, at, k)
+        f.locals.push(cff_local(d, cff, a, b))
+    }
+    let select = cff + cff_place(d, from, to, 1237, 0)
+    let form = b8(d, select)
+    if form == 0 { for g in 0..glyphs { f.parts.push(b8(d, select + 1 + g).to_u8()) } } else {
+        for r in 0..b16(d, select + 1) {
+            let e = select + 3 + r * 3
+            for _g in b16(d, e)..std.num.max(b16(d, e + 3), b16(d, e)) { f.parts.push(b8(d, e + 2).to_u8()) }
+        }
+    }
+    true
+}
+
+priv fn cff_local(d: Vec<u8>, cff: u64, from: u64, to: u64) -> u64 {
+    let v = cff_find(d, from, to, 18)
+    let size = cff_offset(v, 0)
+    let at = cff_offset(v, 1)
+    if size == 0 || at == 0 { return 0 }
+    let subs = cff_place(d, cff + at, cff + at + size, 19, 0)
+    if subs == 0 { 0 } else { cff + at + subs }
+}
+
+priv struct Pen {
+    stack: Vec<f32> = []
+    hints: u64 = 0
+    wide: bool = false
+    done: bool = false
+    steps: u64 = 0
+}
+
+priv fn Face.cff_outline(f: Face, g: u64, mut p: Path) {
+    let part: u64 = if g < f.parts.len() { f.parts[g].to_u64() } else { 0 }
+    let local: u64 = if part < f.locals.len() { f.locals[part] } else { 0 }
+    let (from, to) = cff_item(f.data, f.strings, g)
+    let pen = Pen {}
+    f.cff_run(from, to, local, mut p, mut pen, 0)
+}
+
+priv fn Path.go(mut p: Path, dx: f32, dy: f32) { p.line(p.x + dx, p.y + dy) }
+
+priv fn Path.sweep(mut p: Path, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32) {
+    let x1 = p.x + a
+    let y1 = p.y + b
+    let x2 = x1 + c
+    let y2 = y1 + d
+    p.curve(x1, y1, x2, y2, x2 + e, y2 + f)
+}
+
+priv fn Face.cff_run(f: Face, from: u64, to: u64, local: u64, mut p: Path, mut n: Pen, deep: u64) {
+    if deep > 10 { return }
+    let d = f.data
+    let q = from
+    while q < to && !n.done {
+        n.steps += 1
+        if n.steps > 60_000 { return }
+        let b = b8(d, q)
+        q += 1
+        if b >= 32 || b == 28 {
+            if n.stack.len() > 200 { return }
+            if b == 28 {
+                n.stack.push(s16(d, q))
+                q += 2
+            } else if b <= 246 { n.stack.push(b.to_f32() - 139.0) } else if b <= 250 {
+                n.stack.push((b - 247).to_f32() * 256.0 + b8(d, q).to_f32() + 108.0)
+                q += 1
+            } else if b <= 254 {
+                n.stack.push(-((b - 251).to_f32() * 256.0) - b8(d, q).to_f32() - 108.0)
+                q += 1
+            } else {
+                n.stack.push(s16(d, q) + b16(d, q + 2).to_f32() / 65536.0)
+                q += 4
+            }
+            continue
+        }
+        if b == 10 || b == 29 {
+            // A piece used by many letters.
+            let table = if b == 10 { local } else { f.global }
+            let count = b16(d, table)
+            let shift: f32 = if count < 1240 { 107.0 } else if count < 33900 { 1131.0 } else { 32768.0 }
+            let k = (n.stack.pop() catch { _ => 0.0 }) + shift
+            if table == 0 || k < 0.0 { return }
+            let (a, e) = cff_item(d, table, k.to_u64())
+            f.cff_run(a, e, local, mut p, mut n, deep + 1)
+            continue
+        }
+        if b == 11 { return }
+        let s = std.mem.replace(mut n.stack, [])
+        let len = s.len()
+        // The first operator may have the width of the letter before its values.
+        if !n.wide && (b == 1 || b == 3 || b == 4 || b == 14 || b == 18 || b == 19 || b == 20 || b == 21 || b == 22 || b == 23) {
+            n.wide = true
+            let extra = match b {
+                4 | 22 => len > 1
+                21 => len > 2
+                14 => len == 1 || len == 5
+                _ => len % 2 == 1
+            }
+            if extra {
+                let rest: Vec<f32> = []
+                for k in 1..len { rest.push(s[k]) }
+                s = move rest
+                len -= 1
+            }
+        }
+        match b {
+            1 | 3 | 18 | 23 => { n.hints += len / 2 }
+            19 | 20 => {
+                n.hints += len / 2
+                q += (n.hints + 7) / 8
+            }
+            21 => { if len > 1 { p.start(p.x + s[0], p.y + s[1]) } }
+            22 => { if len > 0 { p.start(p.x + s[0], p.y) } }
+            4 => { if len > 0 { p.start(p.x, p.y + s[0]) } }
+            5 => { for k in 0..len / 2 { p.go(s[k * 2], s[k * 2 + 1]) } }
+            6 | 7 => {
+                let flat = b == 6
+                for v in s {
+                    if flat { p.go(v, 0.0) } else { p.go(0.0, v) }
+                    flat = !flat
+                }
+            }
+            8 | 24 => {
+                let k: u64 = 0
+                while k + 6 <= len {
+                    p.sweep(s[k], s[k + 1], s[k + 2], s[k + 3], s[k + 4], s[k + 5])
+                    k += 6
+                }
+                if b == 24 && k + 2 <= len { p.go(s[k], s[k + 1]) }
+            }
+            25 => {
+                let k: u64 = 0
+                while k + 8 <= len {
+                    p.go(s[k], s[k + 1])
+                    k += 2
+                }
+                if k + 6 <= len { p.sweep(s[k], s[k + 1], s[k + 2], s[k + 3], s[k + 4], s[k + 5]) }
+            }
+            26 | 27 => {
+                let k: u64 = 0
+                let side: f32 = 0.0
+                if len % 4 == 1 {
+                    side = s[0]
+                    k = 1
+                }
+                while k + 4 <= len {
+                    if b == 26 { p.sweep(side, s[k], s[k + 1], s[k + 2], 0.0, s[k + 3]) } else { p.sweep(s[k], side, s[k + 1], s[k + 2], s[k + 3], 0.0) }
+                    side = 0.0
+                    k += 4
+                }
+            }
+            30 | 31 => {
+                let flat = b == 31
+                let k: u64 = 0
+                while k + 4 <= len {
+                    let last = if len - k == 5 { s[k + 4] } else { 0.0 }
+                    if flat { p.sweep(s[k], 0.0, s[k + 1], s[k + 2], last, s[k + 3]) } else { p.sweep(0.0, s[k], s[k + 1], s[k + 2], s[k + 3], last) }
+                    flat = !flat
+                    k += 4
+                }
+            }
+            14 => {
+                p.end()
+                n.done = true
+            }
+            12 => {
+                let op = b8(d, q)
+                q += 1
+                if op == 35 && len >= 12 {
+                    p.sweep(s[0], s[1], s[2], s[3], s[4], s[5])
+                    p.sweep(s[6], s[7], s[8], s[9], s[10], s[11])
+                } else if op == 34 && len >= 7 {
+                    p.sweep(s[0], 0.0, s[1], s[2], s[3], 0.0)
+                    p.sweep(s[4], 0.0, s[5], -s[2], s[6], 0.0)
+                } else if op == 36 && len >= 9 {
+                    p.sweep(s[0], s[1], s[2], s[3], s[4], 0.0)
+                    p.sweep(s[5], 0.0, s[6], s[7], s[8], -(s[1] + s[3] + s[7]))
+                } else if op == 37 && len >= 11 {
+                    let dx = s[0] + s[2] + s[4] + s[6] + s[8]
+                    let dy = s[1] + s[3] + s[5] + s[7] + s[9]
+                    p.sweep(s[0], s[1], s[2], s[3], s[4], s[5])
+                    if std.f32.abs(dx) > std.f32.abs(dy) { p.sweep(s[6], s[7], s[8], s[9], s[10], -dy) } else { p.sweep(s[6], s[7], s[8], s[9], -dx, s[10]) }
+                }
+            }
+            _ => {}
+        }
+    }
+}

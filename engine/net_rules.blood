@@ -1,0 +1,312 @@
+/// What the engine does by itself in a game with several players. Everything can be switched off:
+/// then it only connects the computers and carries messages, and the scripts do the rest.
+namespace engine
+
+@derive(Eq, Show, std.Json)
+pub struct NetRules {
+    /// Shared objects of the scene belong to the host: only there their scripts and physics run.
+    pub objects: bool = true
+    /// Everybody who comes gets a copy of the player.
+    pub players: bool = true
+    /// `Instantiate` of a shared object makes it on all computers.
+    pub spawn: bool = true
+    /// A loose thing belongs to the one who pushes it.
+    pub push: bool = true
+    /// Calls and variables of an object of somebody else go to its owner.
+    pub calls: bool = true
+    /// Sounds and effects of shared objects are heard by all.
+    pub sounds: bool = true
+    /// All players are in the scene of the host.
+    pub scene: bool = true
+    /// What belonged to a player goes away with it; otherwise the host gets it.
+    pub leave: bool = true
+    /// What is told about an object that has an owner.
+    pub place: bool = true
+    pub look: bool = true
+    pub clips: bool = true
+    pub fields: bool = true
+    /// How many times in a second.
+    pub rate: i32 = 20
+    /// How long ago others are shown, in seconds: smooth against quick. 0 shows the last news at once.
+    pub delay: f32 = 0.11
+}
+
+/// The same for one object.
+@derive(Eq, Show, std.Json)
+pub struct SyncWhat {
+    pub place: bool = true
+    pub look: bool = true
+    pub clips: bool = true
+    pub fields: bool = true
+    /// Only these variables, also those that are not shown in the editor; empty is all that are shown.
+    pub only: Vec<str> = []
+    /// 0 is as in the project.
+    pub rate: i32 = 0
+}
+
+pub const NET_FLAGS: [(str, str); 12] = [
+    ("objects", "Общими объектами управляет хозяин игры"),
+    ("players", "Каждому вошедшему даёт копию игрока"),
+    ("spawn", "Instantiate общего объекта создаёт его у всех"),
+    ("push", "Толкнул общий ящик, он на время твой"),
+    ("calls", "Вызов функции чужого объекта уходит его хозяину"),
+    ("sounds", "Звуки и эффекты общих объектов слышат все"),
+    ("scene", "Сцена у всех та же, что у хозяина игры"),
+    ("leave", "Вещи того, кто вышел, исчезают"),
+    ("move", "Передаёт место и поворот"),
+    ("look", "Передаёт цвет, размер, надпись"),
+    ("clips", "Передаёт анимации"),
+    ("fields", "Передаёт переменные export let"),
+]
+
+pub fn NetRules.flag(r: NetRules, k: u64) -> bool {
+    match k { 0 => r.objects, 1 => r.players, 2 => r.spawn, 3 => r.push, 4 => r.calls, 5 => r.sounds, 6 => r.scene, 7 => r.leave, 8 => r.place, 9 => r.look, 10 => r.clips, _ => r.fields }
+}
+
+pub fn NetRules.set_flag(mut r: NetRules, k: u64, on: bool) {
+    match k {
+        0 => { r.objects = on }
+        1 => { r.players = on }
+        2 => { r.spawn = on }
+        3 => { r.push = on }
+        4 => { r.calls = on }
+        5 => { r.sounds = on }
+        6 => { r.scene = on }
+        7 => { r.leave = on }
+        8 => { r.place = on }
+        9 => { r.look = on }
+        10 => { r.clips = on }
+        _ => { r.fields = on }
+    }
+}
+
+/// All of it on, or nothing at all.
+pub fn NetRules.set_all(mut r: NetRules, on: bool) { for k in 0..12 { r.set_flag(k, on) } }
+
+pub fn NetRules.sane(mut r: NetRules) {
+    r.rate = std.num.clamp(r.rate, 1, 120)
+    r.delay = std.f32.clamp(r.delay, 0.0, 1.0)
+}
+
+pub fn NetRules.write(r: NetRules, mut p: Parcel) {
+    let bits: u32 = 0
+    for k in 0..12 { if r.flag(k) { bits = bits | (1u32 << k.to_u32()) } }
+    p.u32(bits)
+    p.u32(r.rate.to_u32())
+    p.f32(r.delay)
+}
+
+pub fn read_rules(mut p: Opener) -> NetRules {
+    let r = NetRules {}
+    let bits = p.u32()
+    for k in 0..12 { r.set_flag(k, bits & (1u32 << k.to_u32()) != 0) }
+    r.rate = std.num.min(p.u32(), 1000).to_i32()
+    r.delay = p.f32()
+    r.sane()
+    r
+}
+
+/// The words of a table: `{ move: false, rate: 5 }`.
+pub fn Game.words(g: Game, v: Value, f: Frame, how: str) -> Vec<(str, Value)> fails { ScriptError } {
+    let .List(i) = v else { fail wrong(f, "нужны настройки в скобках { }: $how") }
+    if !g.piles[i].map { fail wrong(f, "нужны настройки в скобках { }: $how") }
+    let out: Vec<(str, Value)> = []
+    for k in 0..g.piles[i].keys.len() { out.push((g.piles[i].keys[k].clone(), g.piles[i].items[k].clone())) }
+    out
+}
+
+/// `Network.Rules({ players: false, rate: 30 })`; without anything answers what is on.
+pub fn Game.call_rules(mut g: Game, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if args.is_empty() {
+        let pairs: Vec<(str, Value)> = []
+        for k in 0..12 { pairs.push((NET_FLAGS[k].0.clone(), .Flag(g.net.rules.flag(k)))) }
+        pairs.push(("rate", .Number(g.net.rules.rate.to_f32())))
+        pairs.push(("delay", .Number(g.net.rules.delay)))
+        return g.map_of(move pairs)
+    }
+    if g.net.mode is .Client && g.net.id != 0 { fail wrong(f, "правила сети задаёт хозяин игры, у вошедшего они такие же") }
+    for (name, v) in g.words(args[0], f, "Network.Rules({ players: false })")? {
+        if name == "rate" { g.net.rules.rate = std.f32.clamp(as_number(v, f)?, 1.0, 120.0).to_i32() } else if name == "delay" { g.net.rules.delay = std.f32.clamp(as_number(v, f)?, 0.0, 1.0) } else {
+            let known = name == "all"
+            if known { g.net.rules.set_all(as_flag(v, f)?) }
+            for k in 0..12 { if NET_FLAGS[k].0 == name {
+                known = true
+                g.net.rules.set_flag(k, as_flag(v, f)?)
+            } }
+            if !known { fail wrong(f, "у правил сети нет $name. Есть: all, objects, players, spawn, push, calls, sounds, scene, leave, move, look, clips, fields, rate, delay") }
+        }
+    }
+    g.net.ruled = true
+    g.tell_rules()
+    .Null
+}
+
+/// `Network.Sync(target, { move: false, only: ["hp"], rate: 5 })`
+pub fn Game.call_sync(mut g: Game, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    let i = g.as_object(args[0], f)?
+    let r = g.net.rules.clone()
+    let s = SyncWhat { place: r.place, look: r.look, clips: r.clips, fields: r.fields }
+    if g.scene.entities[i].sync is .Some(old) { s = old.clone() }
+    if args[1] is .Flag(on) { s = SyncWhat { place: on, look: on, clips: on, fields: on } } else {
+        for (name, v) in g.words(args[1], f, "Network.Sync(gameObject, { move: false, only: [\"hp\"] })")? {
+            match name {
+                "move" => { s.place = as_flag(v, f)? }
+                "look" => { s.look = as_flag(v, f)? }
+                "clips" => { s.clips = as_flag(v, f)? }
+                "fields" => { s.fields = as_flag(v, f)? }
+                "rate" => { s.rate = std.f32.clamp(as_number(v, f)?, 0.0, 120.0).to_i32() }
+                "only" => {
+                    s.only = []
+                    for x in g.all_of(v, f)? { s.only.push(as_text(x, f)?) }
+                    s.fields = !s.only.is_empty()
+                }
+                _ => fail wrong(f, "у Network.Sync нет $name. Есть: move, look, clips, fields, only, rate")
+            }
+        }
+    }
+    g.scene.entities[i].sync = .Some(move s)
+    .Null
+}
+
+/// What is told about an object.
+pub fn Game.sync_of(g: Game, i: u64) -> SyncWhat {
+    if g.scene.entities[i].sync is .Some(s) { return s.clone() }
+    SyncWhat { place: g.net.rules.place, look: g.net.rules.look, clips: g.net.rules.clips, fields: g.net.rules.fields }
+}
+
+// --- The word of the host ----------------------------------------------------------
+
+/// Whether some script of the host wants to decide about something.
+pub fn Game.has_judge(g: Game, l: Library, name: str) -> bool {
+    if !(g.net.mode is .Host) { return false }
+    for m in g.minds { if !m.broken && !m.over && m.started && !g.gone[m.object] && !(l.scripts[m.script].method(name) is .None) { return true } }
+    false
+}
+
+/// Asks the scripts of the host. Answers why not, or nothing when it may be: `false` or a text forbids.
+pub fn Game.judge(mut g: Game, l: Library, input: Input, name: str, args: Vec<Value>, from: u32) -> Option<str> {
+    if !(g.net.mode is .Host) { return .None }
+    let before = g.net.sender
+    let why: Option<str> = .None
+    for m in 0..g.minds.len() {
+        if g.minds[m].broken || g.minds[m].over || !g.minds[m].started || g.gone[g.minds[m].object] || g.silent(g.minds[m].object) { continue }
+        let .Some(method) = l.scripts[g.minds[m].script].method(name) else { continue }
+        let give: Vec<Value> = []
+        for k in 0..std.num.min(args.len(), l.scripts[g.minds[m].script].methods[method].params.len()) { give.push(args[k].clone()) }
+        let f = Frame { locals: [], answer: .Null }
+        g.net.sender = from
+        g.thinking = g.minds[m].object
+        let v: Value = .Null
+        try { v = g.call_method(l, m, mut f, input, method, move give)? } catch {
+            ScriptError { line, text } => {
+                g.break_mind(l, m, line, text)
+                // A broken guard lets nobody through.
+                v = .Flag(false)
+            }
+        }
+        if v is .Flag(b) && !b { why = .Some("") }
+        if v is .Text(t) && !t.is_empty() { why = .Some(t.clone()) }
+        if !(why is .None) { break }
+    }
+    g.net.sender = before
+    why
+}
+
+// --- Messages of scripts -----------------------------------------------------------
+
+const MOST_FAST: u64 = 1100
+
+/// `Network.Send("name", value, to)` and `Network.SendFast`. Without `to` it goes to all others.
+pub fn Game.call_send(mut g: Game, l: Library, input: Input, fast: bool, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    let name = as_text(args[0], f)?
+    let v: Value = if args.len() > 1 { args[1].clone() } else { .Null }
+    let to: Vec<u32> = []
+    if args.len() > 2 && !(args[2] is .Null) {
+        if args[2] is .List(_) { for x in g.all_of(args[2], f)? { to.push(std.f32.clamp(as_number(x, f)?, 0.0, 1_000_000.0).to_u32()) } } else { to.push(std.f32.clamp(as_number(args[2], f)?, 0.0, 1_000_000.0).to_u32()) }
+        // An empty list is nobody.
+        if to.is_empty() { return .Null }
+    }
+    // Alone everybody is the host.
+    let me = if g.net.id == 0 { 1 } else { g.net.id }
+    let mine = to.contains(me)
+    let far: Vec<u32> = []
+    for x in to { if x != me && !far.contains(x) { far.push(x) } }
+    if g.net.id != 0 && (to.is_empty() || !far.is_empty()) {
+        g.net.order += 1
+        let p = g.note_parcel(fast, me, g.net.order, far, name, v)
+        if fast && p.bytes.len() > MOST_FAST { fail wrong(f, "SendFast: сообщение слишком большое (${p.bytes.len()} байт, можно $MOST_FAST). Большие шли через Network.Send") }
+        if g.net.mode is .Host { g.carry(p, far, me) } else { for x in g.net.links { g.net.outbox.push((x.socket, p.bytes.clone())) } }
+    }
+    if mine { g.deliver_note(l, input, name, v, me) }
+    .Null
+}
+
+priv fn Game.note_parcel(g: Game, fast: bool, from: u32, order: u32, to: Vec<u32>, name: str, v: Value) -> Parcel {
+    let p = parcel(if fast { SAY_FAST } else { SAY_NOTE })
+    p.u32(from)
+    p.u32(order)
+    p.u32(to.len().to_u32())
+    for x in to { p.u32(x) }
+    p.text(name)
+    g.pack_value(mut p, v, 0)
+    p
+}
+
+/// The host gives a message to those it is for.
+priv fn Game.carry(mut g: Game, p: Parcel, to: Vec<u32>, but: u32) {
+    for x in g.net.links { if x.known && x.player != but && (to.is_empty() || to.contains(x.player)) { g.net.outbox.push((x.socket, p.bytes.clone())) } }
+}
+
+/// `OnMessage(name, value, from)` and `Network.On(name, (value, from) => ...)`.
+priv fn Game.deliver_note(mut g: Game, l: Library, input: Input, name: str, v: Value, from: u32) {
+    let before = g.net.sender
+    g.net.sender = from
+    let key = "·net:$name"
+    for m in 0..g.minds.len() {
+        if g.minds[m].broken || g.minds[m].over || !g.minds[m].started || g.silent(g.minds[m].object) { continue }
+        if l.scripts[g.minds[m].script].method("OnMessage") is .Some(q) {
+            let args: Vec<Value> = [.Text(name.clone()), v.clone(), .Number(from.to_f32())]
+            args.truncate(l.scripts[g.minds[m].script].methods[q].params.len())
+            g.call_with(l, m, input, "OnMessage", move args)
+        }
+        let calls: Vec<u64> = []
+        for (word, q) in g.minds[m].ears { if word == key { calls.push(q) } }
+        for q in calls { g.call_back(l, m, input, q, [v.clone(), .Number(from.to_f32())]) }
+    }
+    g.net.sender = before
+}
+
+/// A message of a script has come.
+pub fn Game.hear_note(mut g: Game, l: Library, input: Input, mut r: Opener, from: u32, fast: bool) {
+    let who = r.u32()
+    let order = r.u32()
+    let count = r.u32()
+    if count > 200 { return }
+    let host = g.net.mode is .Host
+    if host { who = from }
+    let to: Vec<u32> = []
+    for _k in 0..count { to.push(r.u32()) }
+    let name = r.text()
+    let v = g.unpack_value(mut r, 0)
+    if r.bad { return }
+    if fast {
+        // What has been overtaken is old news.
+        let known = false
+        for x in mut g.net.latest { if x.0 == who && x.1 == name {
+            known = true
+            if order <= x.2 { return }
+            x.2 = order
+        } }
+        if !known && g.net.latest.len() < 5000 { g.net.latest.push((who, name.clone(), order)) }
+    }
+    if host {
+        if g.has_judge(l, "AllowMessage") {
+            let list: Vec<Value> = []
+            for x in to { list.push(.Number(x.to_f32())) }
+            let all = g.loose_list(move list, false)
+            if !(g.judge(l, input, "AllowMessage", [.Text(name.clone()), v.clone(), .Number(from.to_f32()), all], from) is .None) { return }
+        }
+        if to.is_empty() || to.len() > 1 || to[0] != 1 { g.carry(g.note_parcel(fast, who, order, to, name, v), to, from) }
+    }
+    if to.is_empty() || to.contains(g.net.id) { g.deliver_note(l, input, name, v, who) }
+}

@@ -1,0 +1,592 @@
+/// The animation panel: clips, their tracks and keys, and showing a clip in the scene.
+namespace editor
+
+pub struct Desk {
+    pub open: bool = false
+    /// The clip's file without its ending; empty when there is none.
+    pub name: str = ""
+    pub clip: engine.Clip
+    /// The object that plays it.
+    pub owner: Option<u64> = .None
+    pub time: f32 = 0.0
+    pub playing: bool = false
+    /// The chosen key: its track and place. A track after the last one means the calls.
+    pub key: Option<(u64, u64)> = .None
+    pub names: Vec<str>
+    /// The name while it is typed.
+    pub title: str = ""
+    pub scroll: u64 = 0
+    /// The next kind of track to add.
+    pub adding: i32 = 0
+    pub first: i32 = 0
+    pub last: i32 = 0
+    pub fps: f32 = 10.0
+    /// Which clip was open for which object, by their names.
+    seen: Vec<(str, str)>
+    past: Vec<engine.Clip>
+    future: Vec<engine.Clip>
+    /// The clip as it was when the button went down.
+    before: Option<engine.Clip> = .None
+}
+
+pub fn Desk.new() -> Desk { Desk { clip: engine.Clip {}, names: [], seen: [], past: [], future: [] } }
+
+pub fn Desk.can_undo(d: Desk) -> bool { d.open && !d.past.is_empty() }
+
+pub fn Desk.can_redo(d: Desk) -> bool { d.open && !d.future.is_empty() }
+
+/// Remembers a change of the clip and writes it to the disk.
+priv fn Editor.keep_clip(mut e: Editor, move before: engine.Clip) needs { std.sys.Fs } {
+    if before == e.desk.clip || e.desk.name.is_empty() { return }
+    if e.desk.past.len() >= 200 { let _ = try e.desk.past.remove(0) }
+    e.desk.past.push(move before)
+    e.desk.future = []
+    e.write_clip()
+}
+
+priv fn Editor.write_clip(mut e: Editor) needs { std.sys.Fs } {
+    e.desk.clip.save(e.desk.name) catch {
+        std.sys.IoError { .. } => e.say("Не удалось записать анимацию")
+        std.json.Bad { .. } => e.say("В анимации есть недопустимые числа")
+    }
+}
+
+/// Undoes the last change of the clip; answers whether there was one.
+pub fn Editor.undo_clip(mut e: Editor, back: bool) -> bool needs { std.sys.Fs } {
+    if !e.desk.open { return false }
+    let old = if back { e.desk.past.pop() catch { NotFound { .. } => return false } } else { e.desk.future.pop() catch { NotFound { .. } => return false } }
+    let now = std.mem.replace(mut e.desk.clip, move old)
+    if back { e.desk.future.push(move now) } else { e.desk.past.push(move now) }
+    e.desk.key = .None
+    e.write_clip()
+    true
+}
+
+pub fn Editor.toggle_desk(mut e: Editor) needs { std.sys.Fs } {
+    e.desk.open = !e.desk.open
+    if e.desk.open {
+        e.browser.open = false
+        e.reel.open = false
+    }
+    e.desk.playing = false
+    e.desk.owner = .None
+    e.brush = false
+    e.desk.names = engine.clip_names()
+}
+
+/// Opens a clip file, or none.
+pub fn Editor.open_clip(mut e: Editor, name: str) needs { std.sys.Fs } {
+    e.desk.past = []
+    e.desk.future = []
+    e.desk.key = .None
+    e.desk.before = .None
+    e.desk.scroll = 0
+    e.desk.playing = false
+    let read: Option<engine.Clip> = if name.is_empty() { .None } else { engine.load_clip(name) }
+    match move read {
+        .Some(c) => {
+            e.desk.clip = move c
+            e.desk.name = name.clone()
+        }
+        .None => {
+            e.desk.clip = engine.Clip {}
+            e.desk.name = ""
+        }
+    }
+    e.desk.title = e.desk.name.clone()
+    e.desk.time = std.f32.min(e.desk.time, e.desk.clip.length)
+}
+
+/// Whether the panel shows a clip on an object.
+pub fn Editor.desk_on(e: Editor) -> bool {
+    if !e.desk.open || e.desk.name.is_empty() { return false }
+    if e.desk.owner is .Some(o) { o < e.scene.entities.len() } else { false }
+}
+
+/// Finds whose animation is meant after another object is chosen.
+priv fn Editor.find_owner(mut e: Editor) needs { std.sys.Fs } {
+    let .Some(s) = e.selected else { return }
+    if s >= e.scene.entities.len() { return }
+    if e.desk.owner is .Some(o) { if o < e.scene.entities.len() && e.scene.holds(o, s) { return } }
+    let best = s
+    let with_clip = !e.scene.entities[s].clip.is_empty()
+    let k = e.scene.entities[s].parent
+    while k >= 0 && !with_clip {
+        let i = k.to_u64()
+        if !e.scene.entities[i].clip.is_empty() {
+            best = i
+            with_clip = true
+        } else if e.scene.entities[i].shape is .Group { best = i }
+        k = e.scene.entities[i].parent
+    }
+    e.desk.owner = .Some(best)
+    e.desk.time = 0.0
+    let name = e.scene.entities[best].clip.clone()
+    if name.is_empty() { for s in e.desk.seen { if s.0 == e.scene.entities[best].name { name = s.1.clone() } } }
+    e.open_clip(name)
+}
+
+/// The scene as the clip shows it now.
+pub fn Editor.posed(e: Editor) -> engine.Scene {
+    let s = e.scene.clone()
+    if e.desk.owner is .Some(o) { s.pose_by(o, e.desk.clip, e.desk.time, .None) }
+    s
+}
+
+/// The name a clip knows an object by; `None` when it is not a part of the owner.
+priv fn Editor.part_name(e: Editor, i: u64) -> Option<str> {
+    let .Some(o) = e.desk.owner else { return .None }
+    if i == o { return .Some("") }
+    if o >= e.scene.entities.len() || !e.scene.holds(o, i) { return .None }
+    .Some(e.scene.entities[i].name.clone())
+}
+
+/// Writes the pose an object was given in the view as a key at the present time.
+pub fn Editor.key_from_pose(mut e: Editor, i: u64, now: engine.Pose) {
+    let .Some(o) = e.desk.owner else { return }
+    let .Some(name) = e.part_name(i) else { return }
+    let s = e.scene.clone()
+    s.pose_by(o, e.desk.clip, e.desk.time, .Some(i))
+    let old = e.desk.clip.bend(name, e.desk.time)
+    let b = s.entities[i].pose().bend_to(now, old.rotation)
+    let (what, value) = match e.tool {
+        .Move => (engine.What.Position, b.position)
+        .Rotate => (engine.What.Rotation, b.rotation)
+        .Scale => (engine.What.Size, b.size)
+    }
+    e.desk.clip.put(name, what, e.desk.time, value, "")
+    e.choose_key(name, what)
+}
+
+/// Chooses the key at the present time.
+priv fn Editor.choose_key(mut e: Editor, name: str, what: engine.What) {
+    let .Some(t) = e.desk.clip.track(name, what) else { return }
+    e.desk.key = .Some((t, e.desk.clip.tracks[t].key_at(e.desk.time)))
+}
+
+/// What a setting of an object is now, as the value of a key.
+priv fn present(x: engine.Entity, w: engine.What) -> (engine.Vec3, str) {
+    match w {
+        .Color => (x.color, "")
+        .Glow => (engine.vec3(x.light, 0.0, 0.0), "")
+        .Power => (engine.vec3(x.power, 0.0, 0.0), "")
+        .Visible => (engine.vec3(if x.visible { 1.0 } else { 0.0 }, 0.0, 0.0), "")
+        .Frame => (engine.vec3(x.frame.to_f32(), 0.0, 0.0), "")
+        .Picture => (engine.vec3(0.0, 0.0, 0.0), x.texture.clone())
+        _ => (w.neutral(), "")
+    }
+}
+
+/// The object that new keys are for: the chosen one if it is a part, or the owner.
+priv fn Editor.keyed(e: Editor) -> Option<u64> {
+    if e.selected is .Some(i) { if !(e.part_name(i) is .None) { return .Some(i) } }
+    e.desk.owner
+}
+
+/// Adds a key of a kind for the chosen object at the present time.
+priv fn Editor.add_key(mut e: Editor, what: engine.What) {
+    let .Some(i) = e.keyed() else { return }
+    let .Some(name) = e.part_name(i) else { return }
+    let t = e.desk.time
+    let (value, text) = if e.desk.clip.track(name, what) is .Some(k) {
+        let at = e.desk.clip.tracks[k].key_at(t)
+        (e.desk.clip.tracks[k].value(t), if e.desk.clip.tracks[k].keys.is_empty() { "" } else { e.desk.clip.tracks[k].keys[at].text.clone() })
+    } else { present(e.scene.entities[i], what) }
+    e.desk.clip.put(name, what, t, value, text)
+    e.choose_key(name, what)
+}
+
+/// Keys at the present time for everything that already moves the chosen object.
+pub fn Editor.key_here(mut e: Editor) {
+    let .Some(i) = e.keyed() else { return }
+    let .Some(name) = e.part_name(i) else { return }
+    let kinds: Vec<engine.What> = []
+    for t in e.desk.clip.tracks { if t.target == name { kinds.push(t.what) } }
+    if kinds.is_empty() { kinds.push(match e.tool { .Move => engine.What.Position
+        .Rotate => engine.What.Rotation
+        .Scale => engine.What.Size }) }
+    for w in kinds { e.add_key(w) }
+}
+
+priv fn Editor.drop_key(mut e: Editor) {
+    let .Some((t, k)) = e.desk.key else { return }
+    e.desk.key = .None
+    if t >= e.desk.clip.tracks.len() {
+        if k < e.desk.clip.calls.len() { let _ = try e.desk.clip.calls.remove(k) }
+        return
+    }
+    if k < e.desk.clip.tracks[t].keys.len() { let _ = try e.desk.clip.tracks[t].keys.remove(k) }
+    if e.desk.clip.tracks[t].keys.is_empty() { let _ = try e.desk.clip.tracks.remove(t) }
+}
+
+/// Makes a new clip for the chosen object.
+pub fn Editor.new_clip(mut e: Editor) needs { std.sys.Fs } {
+    let .Some(o) = e.desk.owner else {
+        e.say("Сначала выбери объект, который будет двигаться")
+        return
+    }
+    let names = engine.clip_names()
+    let n: u64 = 1
+    while names.contains("Анимация $n") { n += 1 }
+    let name = "Анимация $n"
+    e.open_clip("")
+    e.desk.name = name.clone()
+    e.desk.title = name.clone()
+    e.desk.time = 0.0
+    e.write_clip()
+    e.desk.names = engine.clip_names()
+    e.desk.seen.push((e.scene.entities[o].name.clone(), name.clone()))
+    // With a script it is the script that starts it.
+    if !e.scene.entities[o].clip.is_empty() || !e.scene.entities[o].script.is_empty() { return }
+    let before = e.scene.clone()
+    e.scene.entities[o].clip = name
+    e.commit(move before)
+}
+
+/// Gives the clip the typed name, in all objects of this scene too.
+priv fn Editor.rename_clip(mut e: Editor) needs { std.sys.Fs } {
+    let old = e.desk.name.clone()
+    let name = e.desk.title.clone()
+    if name == old || old.is_empty() { return }
+    if !engine.good_name(name) || engine.clip_names().contains(name) {
+        e.desk.title = old
+        e.say("Такое имя не подходит или уже занято")
+        return
+    }
+    e.desk.name = name.clone()
+    e.write_clip()
+    let dir = engine.CLIP_DIR
+    let end = engine.CLIP_END
+    std.sys.Fs.remove("$dir/$old$end") catch { std.sys.IoError { .. } => {} }
+    let before = e.scene.clone()
+    for x in mut e.scene.entities { if x.clip == old { x.clip = name.clone() } }
+    e.commit(move before)
+    e.desk.names = engine.clip_names()
+    e.say("Анимация теперь называется $name. В скриптах имя поменяй сам")
+}
+
+const LABELS: f32 = 230.0
+const DESK_ROW: f32 = 24.0
+const TIME_DRAG: u64 = 5100
+const KEY_DRAG: u64 = 5101
+
+priv fn diamond(mut u: engine.Ui, x: f32, y: f32, c: engine.Rgba) {
+    for k in 0..6 {
+        let h = 6.0 - k.to_f32()
+        u.rect(x - h, y - k.to_f32() - 0.5, h * 2.0, 1.0, c)
+        u.rect(x - h, y + k.to_f32() - 0.5, h * 2.0, 1.0, c)
+    }
+}
+
+/// Times worth a mark on the ruler, `pixels` to a second.
+priv fn mark_step(pixels: f32) -> f32 {
+    let steps: [f32; 9] = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0]
+    for k in 0..9 { if steps[k] * pixels >= 50.0 { return steps[k] } }
+    60.0
+}
+
+/// The panel at the bottom.
+pub fn Editor.desk_panel(mut e: Editor, mut u: engine.Ui, wheel: i32, dt: f32) needs { std.sys.Fs } {
+    if !e.desk.open { return }
+    e.find_owner()
+    let y0 = e.bottom(u)
+    let high = e.prefs.layout.desk
+    u.rect(0.0, y0, u.width, high, engine.PANEL)
+    u.rect(0.0, y0, u.width, 1.0, engine.LINE)
+    let x: f32 = 10.0
+    let y = y0 + 8.0
+    let .Some(o) = e.desk.owner else {
+        u.text(x, y + 3.0, "Выбери объект или группу, которую надо оживить", engine.DIM)
+        return
+    }
+    if o >= e.scene.entities.len() {
+        e.desk.owner = .None
+        return
+    }
+    if u.pressed { e.desk.before = .Some(e.desk.clip.clone()) }
+    let owner = short_name(e.scene.entities[o].name, 16)
+    u.text(x, y + 3.0, owner, engine.TEXT)
+    x += std.f32.max(engine.text_width(owner), 90.0) + 12.0
+    let turn = u.list(x, y, 200.0, if e.desk.name.is_empty() { "нет анимации" } else { e.desk.name.clone() })
+    if turn != 0 { e.desk.names = engine.clip_names() }
+    if turn == engine.LIST_ASKS {
+        turn = 0
+        let names: Vec<str> = ["нет анимации"]
+        let at: u64 = 0
+        for n in e.desk.names {
+            if n == e.desk.name { at = names.len() }
+            names.push(n.clone())
+        }
+        u.open_list(names, at)
+    }
+    if turn != 0 {
+        let name = cycle(e.desk.names, e.desk.name, turn)
+        e.open_clip(name)
+        e.desk.seen.push((e.scene.entities[o].name.clone(), name))
+    }
+    x += 206.0
+    if u.button(x, y, 80.0, "+ Новая", e.desk.name.is_empty()) { e.new_clip() }
+    x += 92.0
+    if e.desk.name.is_empty() {
+        if !e.scene.entities[o].clip.is_empty() {
+            let inner = e.scene.entities[o].clip.clone()
+            u.text(x, y + 3.0, "Играет «$inner» из файла модели, она правится в Blender", engine.DIM)
+        } else { u.text(x, y + 3.0, "Нажми «+ Новая», потом поставь время и двигай части в сцене", engine.DIM) }
+        return
+    }
+    let title = u.field(905, x, y + 1.0, 170.0, e.desk.title)
+    e.desk.title = title
+    if u.typing != 905 { e.rename_clip() }
+    x += 182.0
+    if u.button(x, y, 90.0, if e.desk.playing { "Пауза" } else { "Показать" }, e.desk.playing) {
+        e.desk.playing = !e.desk.playing
+        if e.desk.playing && !e.desk.clip.loops && e.desk.time >= e.desk.clip.length - 0.001 { e.desk.time = 0.0 }
+    }
+    x += 96.0
+    if u.button(x, y, 90.0, "Ключ K", false) { e.key_here() }
+    x += 102.0
+    u.text(x, y + 3.0, "Длина", engine.DIM)
+    e.desk.clip.length = std.f32.clamp(u.number(5110, x + 52.0, y + 1.0, 70.0, e.desk.clip.length, 0.01, engine.gray(0.6)), 0.05, 600.0)
+    x += 130.0
+    if u.button(x, y, 100.0, if e.desk.clip.loops { "По кругу" } else { "Один раз" }, e.desk.clip.loops) { e.desk.clip.loops = !e.desk.clip.loops }
+    x += 106.0
+    if x + 230.0 < u.width {
+        let kinds: Vec<str> = []
+        for k in 0..9 { kinds.push(engine.ALL_WHAT[k].title()) }
+        let by = u.pick(x, y, 140.0, kinds, e.desk.adding.to_u64())
+        e.desk.adding = (e.desk.adding + by + 9) % 9
+        if u.button(x + 144.0, y, 84.0, "+ Дорожка", false) { e.add_key(engine.ALL_WHAT[e.desk.adding.to_u64()]) }
+    }
+    e.key_line(mut u, 10.0, y + 32.0)
+    if u.width > 1200.0 {
+        let on = e.scene.entities[o].clip == e.desk.name
+        if u.button(u.width - 220.0, y + 32.0, 210.0, "Играет сразу", on) {
+            let before = e.scene.clone()
+            e.scene.entities[o].clip = if on { "" } else { e.desk.name.clone() }
+            e.commit(move before)
+        }
+    }
+
+    // Time moves while the clip is shown.
+    if e.desk.playing {
+        e.desk.time += dt
+        if e.desk.time >= e.desk.clip.length {
+            if e.desk.clip.loops { e.desk.time = std.f32.rem_euclid(e.desk.time, e.desk.clip.length) } else {
+                e.desk.time = e.desk.clip.length
+                e.desk.playing = false
+            }
+        }
+    }
+    e.tracks(mut u, y + 66.0, y0 + high, wheel)
+    if u.released {
+        match move std.mem.replace(mut e.desk.before, .None) {
+            .Some(old) => e.keep_clip(move old)
+            .None => {}
+        }
+    }
+}
+
+/// The settings of the chosen key, or tools when none is chosen.
+priv fn Editor.key_line(mut e: Editor, mut u: engine.Ui, left: f32, y: f32) needs { std.sys.Fs } {
+    let x = left
+    let count = e.desk.clip.tracks.len()
+    if e.desk.key is .Some((t, k)) {
+        let there = if t < count { k < e.desk.clip.tracks[t].keys.len() } else { k < e.desk.clip.calls.len() }
+        if !there {
+            e.desk.key = .None
+            return
+        }
+        if t >= count {
+            u.text(x, y + 3.0, "Вызвать функцию", engine.DIM)
+            // Typing is kept when the field is left.
+            let was = e.desk.clip.clone()
+            e.desk.clip.calls[k].method = u.field(906, x + 144.0, y + 1.0, 200.0, e.desk.clip.calls[k].method)
+            e.keep_typed(move was)
+            u.text(x + 356.0, y + 3.0, "из скрипта объекта, без скобок ()", engine.DIM)
+            if u.button(x + 680.0, y, 110.0, "Убрать Del", false) { e.drop_key() }
+            return
+        }
+        let what = e.desk.clip.tracks[t].what
+        let v = e.desk.clip.tracks[t].keys[k].value
+        u.text(x, y + 3.0, what.title(), engine.TEXT)
+        x += 90.0
+        match what {
+            .Position | .Rotation | .Size | .Color => {
+                let step: f32 = if what is .Rotation { 0.5 } else if what is .Color { 0.005 } else { 0.01 }
+                v.x = u.number(5111, x, y + 1.0, 80.0, v.x, step, AXIS_COLORS[0])
+                v.y = u.number(5112, x + 84.0, y + 1.0, 80.0, v.y, step, AXIS_COLORS[1])
+                v.z = u.number(5113, x + 168.0, y + 1.0, 80.0, v.z, step, AXIS_COLORS[2])
+                if what is .Color {
+                    v = clamp_color(v)
+                    u.rect(x + 254.0, y + 2.0, 22.0, 22.0, engine.Rgba { r: v.x, g: v.y, b: v.z })
+                    x += 28.0
+                }
+                if what is .Size { v = engine.vec3(std.f32.max(v.x, 0.001), std.f32.max(v.y, 0.001), std.f32.max(v.z, 0.001)) }
+                x += 258.0
+            }
+            .Glow | .Power => {
+                v.x = std.f32.max(u.number(5111, x, y + 1.0, 80.0, v.x, 0.02, engine.gray(0.6)), 0.0)
+                x += 92.0
+            }
+            .Visible => {
+                if u.button(x, y, 80.0, if v.x > 0.5 { "да" } else { "нет" }, v.x > 0.5) { v.x = if v.x > 0.5 { 0.0 } else { 1.0 } }
+                x += 92.0
+            }
+            .Frame => {
+                let n = std.f32.max(v.x, 0.0).to_i32()
+                let by = u.choice(x, y, 110.0, "$n")
+                v.x = std.num.max(n + by, 0).to_f32()
+                x += 122.0
+            }
+            .Picture => {
+                let now = e.desk.clip.tracks[t].keys[k].text.clone()
+                if e.take_from(mut u, x, y, 220.0, .Pictures, now) is .Some(name) { e.desk.clip.tracks[t].keys[k].text = name }
+                x += 232.0
+            }
+        }
+        e.desk.clip.tracks[t].keys[k].value = v
+        if !(what is .Frame | .Picture | .Visible) {
+            let ease = e.desk.clip.tracks[t].keys[k].ease
+            let all: [engine.Ease; 3] = [.Smooth, .Line, .Step]
+            let titles: [str; 3] = ["Плавно", "Ровно", "Скачком"]
+            let at: i32 = 0
+            for n in 0..3 { if all[n] == ease { at = n.to_i32() } }
+            let by = u.pick(x, y, 140.0, titles, at.to_u64())
+            e.desk.clip.tracks[t].keys[k].ease = all[((at + by + 3) % 3).to_u64()]
+            x += 150.0
+        }
+        if u.button(x, y, 110.0, "Убрать Del", false) { e.drop_key() }
+        return
+    }
+    if u.button(x, y, 200.0, "+ Вызов функции здесь", false) {
+        e.desk.clip.calls.push(engine.Cue { time: e.desk.time, method: "MyFunction" })
+        e.desk.key = .Some((count, e.desk.clip.calls.len() - 1))
+    }
+    x += 220.0
+    let .Some(i) = e.keyed() else { return }
+    let cells = e.scene.entities[i].cols * e.scene.entities[i].rows
+    if !(e.scene.entities[i].shape is .Sprite) || cells < 2 {
+        u.text(x, y + 3.0, "Встань на нужное время и двигай, вращай или меняй размер: ключ появится сам", engine.DIM)
+        return
+    }
+    let most = cells - 1
+    u.text(x, y + 3.0, "Кадры листа с", engine.DIM)
+    e.desk.first = u.whole(5114, x + 124.0, y + 1.0, 54.0, std.num.min(e.desk.first, most), 0, most)
+    u.text(x + 186.0, y + 3.0, "по", engine.DIM)
+    e.desk.last = u.whole(5115, x + 210.0, y + 1.0, 54.0, std.num.min(e.desk.last, most), 0, most)
+    u.text(x + 272.0, y + 3.0, "в секунду", engine.DIM)
+    e.desk.fps = std.f32.clamp(u.number(5116, x + 360.0, y + 1.0, 66.0, e.desk.fps, 0.05, engine.gray(0.6)), 0.5, 60.0)
+    if u.button(x + 434.0, y, 110.0, "Разложить", true) {
+        let name = e.part_name(i) ?? ""
+        e.desk.clip.lay_frames(name, e.desk.first, e.desk.last, e.desk.fps)
+        e.desk.playing = true
+    }
+}
+
+/// Saves what was typed into a field of the panel.
+priv fn Editor.keep_typed(mut e: Editor, move was: engine.Clip) needs { std.sys.Fs } { if was != e.desk.clip { e.keep_clip(move was) } }
+
+/// The ruler and the rows with keys.
+priv fn Editor.tracks(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32, wheel: i32) {
+    let left = LABELS
+    let wide = std.f32.max(u.width - left - 24.0, 50.0)
+    let length = std.f32.max(e.desk.clip.length, 0.05)
+    let scale = wide / length
+    let count = e.desk.clip.tracks.len() + if e.desk.clip.calls.is_empty() { 0 } else { 1 }
+    let fit = std.f32.max((bottom - top - 24.0) / DESK_ROW, 0.0).to_u64()
+    if u.over(0.0, top, u.width, bottom - top) {
+        if wheel > 0 { e.desk.scroll -= std.num.min(e.desk.scroll, 1) }
+        if wheel < 0 { e.desk.scroll += 1 }
+    }
+    e.desk.scroll = std.num.min(e.desk.scroll, if count > fit { count - fit } else { 0 })
+    // The ruler.
+    u.rect(left - 8.0, top, wide + 16.0, 20.0, engine.gray(0.05))
+    let step = mark_step(scale)
+    let n: u64 = 0
+    while n.to_f32() * step <= length + 0.0001 && n < 2000 {
+        let t = n.to_f32() * step
+        u.rect(left + t * scale, top + 12.0, 1.0, 8.0, engine.gray(0.5))
+        u.text(left + t * scale + 3.0, top - 1.0, std.text.fmt_f32_fixed(t, if step < 0.1 { 2 } else if step < 1.0 { 2 } else { 0 }), engine.gray(0.55))
+        n += 1
+    }
+    let at = (u.mouse_x - left) / scale
+    let snapped = std.f32.clamp(std.f32.round(at * 100.0) / 100.0, 0.0, length)
+    for t in e.desk.clip.tracks { for k in t.keys { if std.f32.abs(k.time - at) * scale < 5.0 { snapped = k.time } } }
+    if u.active == 0 && u.pressed && u.over(left - 8.0, top, wide + 16.0, 22.0) { u.active = TIME_DRAG }
+    if u.active == TIME_DRAG && u.down {
+        e.desk.time = snapped
+        e.desk.playing = false
+        e.desk.key = .None
+    }
+    for row in 0..std.num.min(fit, count - std.num.min(e.desk.scroll, count)) {
+        let t = row + e.desk.scroll
+        let y = top + 24.0 + row.to_f32() * DESK_ROW
+        let calls = t >= e.desk.clip.tracks.len()
+        let marked = if e.desk.key is .Some((kt, _)) { kt == t } else { false }
+        u.rect(4.0, y, u.width - 8.0, DESK_ROW - 2.0, if marked { engine.gray(0.155) } else { engine.RAISED })
+        if calls { u.text(12.0, y + 1.0, "Вызовы функций", engine.DIM) } else {
+            let what = e.desk.clip.tracks[t].what.title()
+            let target = e.desk.clip.tracks[t].target.clone()
+            let missing = if e.desk.owner is .Some(o) { e.scene.track_target(o, target) is .None } else { true }
+            let line = if target.is_empty() { what } else { "${short_name(target, 13)}: $what" }
+            u.text(12.0, y + 1.0, line, if missing { engine.RED } else { engine.TEXT })
+            if u.active == 0 && u.pressed && u.over(4.0, y, LABELS - 16.0, DESK_ROW) {
+                u.active = 1
+                // The name of a row chooses its object.
+                if e.desk.owner is .Some(o) { if e.scene.track_target(o, target) is .Some(i) { e.choose(.Some(i)) } }
+            }
+        }
+        let keys = if calls { e.desk.clip.calls.len() } else { e.desk.clip.tracks[t].keys.len() }
+        let hit = false
+        for k in 0..keys {
+            let time = if calls { e.desk.clip.calls[k].time } else { e.desk.clip.tracks[t].keys[k].time }
+            let x = left + time * scale
+            let mine = e.desk.key == .Some((t, k))
+            let hot = u.active == 0 && u.over(x - 7.0, y, 14.0, DESK_ROW)
+            diamond(mut u, x, y + 11.0, if mine { engine.gray(1.0) } else if hot { engine.TEXT } else { engine.gray(0.55) })
+            if hot && u.pressed {
+                hit = true
+                u.active = KEY_DRAG
+                e.desk.key = .Some((t, k))
+                e.desk.time = time
+                e.desk.playing = false
+            }
+            if mine && u.active == KEY_DRAG && u.down && std.f32.abs(u.delta_x) > 0.0 {
+                // A key stays between its neighbours.
+                let low: f32 = 0.0
+                let high = length
+                if !calls {
+                    if k > 0 { low = e.desk.clip.tracks[t].keys[k - 1].time + 0.01 }
+                    if k + 1 < keys { high = e.desk.clip.tracks[t].keys[k + 1].time - 0.01 }
+                }
+                let to = std.f32.max(low, std.f32.min(std.f32.round(at * 100.0) / 100.0, high))
+                if calls { e.desk.clip.calls[k].time = to } else { e.desk.clip.tracks[t].keys[k].time = to }
+                e.desk.time = to
+            }
+        }
+        if !hit && u.active == 0 && u.pressed && u.over(left - 8.0, y, wide + 16.0, DESK_ROW) {
+            u.active = 1
+            e.desk.key = .None
+            e.desk.time = snapped
+            e.desk.playing = false
+        }
+    }
+    // Where the time is now.
+    let x = left + std.f32.min(e.desk.time, length) * scale
+    u.rect(x - 1.0, top, 2.0, bottom - top - 4.0, engine.Rgba { r: 1.0, g: 0.35, b: 0.32 })
+    let shown = std.text.fmt_f32_fixed(e.desk.time, 2)
+    u.text(12.0, top, "$shown сек", engine.Rgba { r: 1.0, g: 0.55, b: 0.50 })
+}
+
+/// Keys of the keyboard while the panel is open; answers whether one was used.
+pub fn Editor.desk_keys(mut e: Editor, keys: engine.Keys) -> bool needs { std.sys.Fs } {
+    if !e.desk_on() { return false }
+    if keys.hit(gles.KEY_SPACE) {
+        e.desk.playing = !e.desk.playing
+        return true
+    }
+    let before = e.desk.clip.clone()
+    if keys.hit(gles.KEY_K) { e.key_here() } else if keys.hit(gles.KEY_DELETE) && !(e.desk.key is .None) { e.drop_key() } else { return false }
+    e.keep_clip(move before)
+    true
+}

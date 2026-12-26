@@ -1,0 +1,131 @@
+{
+ "length": 7.5,
+ "bars": true,
+ "skip": true,
+ "holds": true,
+ "scene": "",
+ "once": true,
+ "keys": [
+  {
+   "time": 0.0,
+   "kind": "Camera",
+   "place": {
+    "x": 5.5,
+    "y": 2.2,
+    "z": -1.5
+   },
+   "turn": {
+    "x": 4,
+    "y": 22,
+    "z": 0
+   },
+   "number": 55,
+   "object": "",
+   "way": 0
+  },
+  {
+   "time": 0.4,
+   "kind": "Words",
+   "word": "#c_key",
+   "who": "",
+   "long": 2.6
+  },
+  {
+   "time": 1.0,
+   "kind": "Sound",
+   "word": "door",
+   "number": 1.0
+  },
+  {
+   "time": 1.0,
+   "kind": "Move",
+   "object": "Ворота",
+   "place": {
+    "x": 0,
+    "y": 1.7,
+    "z": -10
+   },
+   "turn": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "way": 0
+  },
+  {
+   "time": 1.0,
+   "kind": "Shake",
+   "number": 0.25,
+   "long": 2.2
+  },
+  {
+   "time": 3.4,
+   "kind": "Move",
+   "object": "Ворота",
+   "place": {
+    "x": 0,
+    "y": 5.0,
+    "z": -10
+   },
+   "turn": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "way": 0
+  },
+  {
+   "time": 3.4,
+   "kind": "Camera",
+   "place": {
+    "x": 0,
+    "y": 3.4,
+    "z": -3.0
+   },
+   "turn": {
+    "x": -6,
+    "y": 0,
+    "z": 0
+   },
+   "number": 55,
+   "object": "",
+   "way": 0
+  },
+  {
+   "time": 4.2,
+   "kind": "Words",
+   "word": "#c_gold",
+   "who": "",
+   "long": 2.8
+  },
+  {
+   "time": 6.4,
+   "kind": "Camera",
+   "place": {
+    "x": 0,
+    "y": 2.4,
+    "z": -11.0
+   },
+   "turn": {
+    "x": -8,
+    "y": 0,
+    "z": 0
+   },
+   "number": 42,
+   "object": "Клад",
+   "way": 0
+  },
+  {
+   "time": 6.6,
+   "kind": "Fade",
+   "number": 0.0,
+   "way": 0
+  },
+  {
+   "time": 7.5,
+   "kind": "Fade",
+   "number": 1.0,
+   "way": 0
+  }
+ ]
+}

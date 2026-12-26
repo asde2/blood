@@ -1,0 +1,112 @@
+/// Trails: a ribbon that stays behind a moving object and fades.
+namespace engine
+
+pub struct Tail {
+    object: u64
+    /// Where it was, and when.
+    points: Vec<(Vec3, f32)>
+}
+
+/// Remembers where the objects with trails have been.
+pub fn Game.draw_tails(mut g: Game) {
+    let now = g.time
+    for i in 0..g.scene.entities.len() {
+        if g.scene.entities[i].trail <= 0.0 || g.gone[i] || !g.scene.shown(i) { continue }
+        let p = g.world.colliders[i].position
+        let at: Option<u64> = .None
+        for k in 0..g.tails.len() { if g.tails[k].object == i { at = .Some(k) } }
+        let .Some(k) = at else {
+            g.tails.push(Tail { object: i, points: [(p, now)] })
+            continue
+        }
+        let n = g.tails[k].points.len()
+        if n == 0 {
+            g.tails[k].points.push((p, now))
+            continue
+        }
+        let step = p.sub(g.tails[k].points[n - 1].0).length()
+        // A jump across the level leaves no line.
+        if step > 12.0 { g.tails[k].points.clear() }
+        if step > 0.04 { g.tails[k].points.push((p, now)) }
+    }
+    for k in 0..g.tails.len() {
+        let long = g.scene.entities[g.tails[k].object].trail
+        let line = std.mem.replace(mut g.tails[k].points, [])
+        line.retain { p => now - p.1 < long }
+        if line.len() > 300 { let _ = try line.remove(0) }
+        g.tails[k].points = move line
+    }
+    let list = std.mem.replace(mut g.tails, [])
+    let gone = g.gone.clone()
+    list.retain { t => !t.points.is_empty() || !gone[t.object] }
+    g.tails = move list
+}
+
+/// The ribbon of a trail around its first point.
+priv fn Game.ribbon(g: Game, t: Tail, camera: Camera) -> MeshData {
+    let out = MeshData { vertices: [], indices: [] }
+    let i = t.object
+    let line: Vec<(Vec3, f32)> = t.points.clone()
+    if !g.gone[i] { line.push((g.world.colliders[i].position, g.time)) }
+    if line.len() < 2 { return out }
+    let origin = line[0].0
+    let wide = g.scene.entities[i].trail_width * 0.5
+    let long = std.f32.max(g.scene.entities[i].trail, 0.01)
+    let color = g.scene.entities[i].trail_color
+    let n = line.len()
+    for k in 0..n {
+        let a = line[if k == 0 { 0 } else { k - 1 }].0
+        let b = line[if k + 1 == n { k } else { k + 1 }].0
+        let p = line[k].0
+        let look = if camera.flat > 0.0 { vec3(0.0, 0.0, 1.0) } else { p.sub(camera.position) }
+        let side = b.sub(a).cross(look).normalized()
+        let left = std.f32.clamp(1.0 - (g.time - line[k].1) / long, 0.0, 1.0)
+        let w = wide * (0.15 + 0.85 * left)
+        for (s, u) in [(-1.0f32, 0.0f32), (1.0, 1.0)] {
+            push_full_vertex(mut out, p.sub(origin).add(side.scale(s * w)), vec3(0.0, 0.0, 1.0), u, left, color)
+            let last = out.vertices.len() - 1
+            out.vertices[last] = left * left * 0.9
+        }
+        if k > 0 {
+            let base = ((k - 1) * 2).to_u32()
+            let order: [u32; 6] = [0, 1, 3, 0, 3, 2]
+            for q in 0..6 { out.indices.push(base + order[q]) }
+        }
+    }
+    out
+}
+
+/// Meshes for the trails of a level.
+pub struct Ribbons { priv meshes: Vec<Mesh> }
+
+pub fn Ribbons.new() -> Ribbons { Ribbons { meshes: [] } }
+
+pub fn Ribbons.show(mut r: Ribbons, g: Game, camera: Camera, mut items: Vec<Item>) needs { gles.Gles, gles.Shim } {
+    let used: u64 = 0
+    for t in g.tails {
+        let data = g.ribbon(t, camera)
+        if data.indices.is_empty() { continue }
+        if used == r.meshes.len() { r.meshes.push(Mesh.upload(data)) } else { r.meshes[used].refill(data) }
+        items.push(Item {
+            mesh: r.meshes[used], model: Mat4.translation(t.points[0].0), color: vec3(1.0, 1.0, 1.0), texture: .None
+            blend: true, unlit: true, both_sides: true, endless: true, knobs: [], order: if g.world.flat { g.scene.entities[t.object].order - 1 } else { g.scene.entities[t.object].order }, glow: g.scene.entities[t.object].trail_glow
+        })
+        used += 1
+    }
+}
+
+pub fn Ribbons.destroy(r: Ribbons) needs { gles.Gles } { for m in r.meshes { m.destroy() } }
+
+test "a trail follows and fades" {
+    let s = Scene.sample()
+    s.entities[1].trail = 0.5
+    let g = Game.new(move s)
+    for k in 0..30 {
+        g.place(1, vec3(k.to_f32() * 0.1, 1.0, 0.0))
+        g.update(Controls {}, 0.02)
+    }
+    assert g.tails.len() == 1 && g.tails[0].points.len() > 15 && g.tails[0].points.len() < 28
+    assert !g.ribbon(g.tails[0], g.camera()).indices.is_empty()
+    for _k in 0..40 { g.update(Controls {}, 0.02) }
+    assert g.tails[0].points.len() < 2
+}
