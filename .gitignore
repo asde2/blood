@@ -1,8 +1,9 @@
 # Third-party compiler toolchain: install separately (Blood 0.0.19)
 /blood-0.0.19-windows-x86_64/
 
-# Compiled executables and build artifacts
-*.exe
+# Build artifacts
+# Note: the prebuilt Windows executables in engine/build/ are tracked on purpose,
+# so a GitHub download can be run without rebuilding.
 *.pack
 *.k2
 *.sig

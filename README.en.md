@@ -238,20 +238,32 @@ The panel opens with **Ctrl+Space** or the "Files" button. On the left you choos
 
 ## How to run
 
-A full local distribution already includes a built editor:
+### Windows build downloaded from GitHub
+
+The repository already contains prebuilt Windows executables, so the engine can be run without rebuilding:
 
 ```text
 engine/build/editor.exe   — the editor (run it from this folder)
 engine/build/game.exe     — the player (used by builds and the second game window)
 engine/build/server.exe   — the dedicated server
-blood-0.0.19-windows-x86_64/bin/blood.exe — the Blood 0.0.19 compiler
+engine/build/engine.exe   — the small engine executable from the build
+engine/build/blood-lsp.exe — the language server for Zed hints
+engine/build/game-linux, engine/build/server-linux — the Linux player and server builds
 ```
 
-Open `engine/build/editor.exe`, choose the demo project in the start window and press "Open". It contains 15 demo scenes; the "Play F5" button runs the current one.
+To run a copy downloaded from GitHub:
+
+1. On the repository page, choose **Code → Download ZIP** (or clone the repository) and extract the whole archive.
+2. Open the `engine/build` folder and run `editor.exe`.
+3. In the start window, choose the "My Project" demo project and press "Open". It contains 15 demo scenes; the "Play F5" button runs the current one.
+
+Do not copy `editor.exe` on its own: the rest of `engine/build` must stay next to it — the DLLs and the `assets`, `projects`, `levels` and `docs` folders. The Blood compiler is not needed to run the prebuilt game or editor.
+
+The Blood 0.0.19 compiler is not in the repository. A full local distribution keeps it at `blood-0.0.19-windows-x86_64/bin/blood.exe`; it is only needed for rebuilding.
 
 To rebuild the engine from source you need the Blood 0.0.19 toolchain and the usual Blood Windows requirements: Clang 16+, `lld-link`, MSVC C++ Build Tools and the Windows SDK. The prebuilt binaries in `engine/build/` are compiled for Windows x64. Packages are declared in `workspace.blood`; entry points are `engine.main`, `editor.main`, `server.main` and `web.main`. Tests are run with `blood test` from the workspace root (305 test blocks are declared in the code; some replace the filesystem, time and network through `provide`).
 
-The Git repository does not include the Blood compiler (`blood-0.0.19-windows-x86_64/`), built `.exe` files (editor, player, server, `blood-lsp.exe`, Linux builds) or `.pack` files. Third-party SDKs and their libraries are included: ANGLE lives in `gles/angle/` (DLLs, import libraries, `.def` files), Linux libraries in `gles/linux/`, and DLSS, FidelityFX, the Vulkan loader, `libEGL.dll`, `libGLESv2.dll` and `blood_upscale.dll` in `engine/build/`. Running the prebuilt `.exe` files from a full distribution needs those libraries next to them; the repository holds the sources, assets, documentation, examples and SDK libraries.
+The Git repository excludes only the Blood compiler (`blood-0.0.19-windows-x86_64/`) and `.pack` files. Prebuilt Windows executables, the Linux player/server builds and third-party SDKs are included: ANGLE lives in `gles/angle/` (DLLs, import libraries, `.def` files), Linux libraries in `gles/linux/`, and DLSS, FidelityFX, the Vulkan loader, `libEGL.dll`, `libGLESv2.dll` and `blood_upscale.dll` in `engine/build/`.
 
 ## Workspace layout
 
@@ -267,10 +279,10 @@ The Git repository does not include the Blood compiler (`blood-0.0.19-windows-x8
 | `web/` | Browser player entry point and HTML/JS page shell (`web/page/`). |
 | `server/` | Thin dedicated-server entry point; all logic is in `engine/serve.blood`. |
 | `phone/` | Platform launcher templates: Android (Java/manifest/build), iPhone (Swift/Xcode) and macOS (C). |
-| `engine/build/` | Runtime working folder: executables (not in git), SDK libraries for DLSS/FSR/ANGLE/Vulkan, assets, demo scenes, projects and documentation. |
+| `engine/build/` | Runtime working folder: prebuilt executables (Windows and Linux), SDK libraries for DLSS/FSR/ANGLE/Vulkan, assets, demo scenes, projects and documentation. |
 | `engine/build/docs/` | 29 pages of built-in Russian documentation. |
 | `engine/build/projects/Мой проект/` | Demo project: 15 scenes, 68 scripts, animations, cutscenes, dialogues, screens, effects, shaders, materials and models. |
-| `blood-0.0.19-windows-x86_64/` | Blood 0.0.19 compiler and standard library; third-party toolchain, not part of the engine. |
+| `blood-0.0.19-windows-x86_64/` | Blood 0.0.19 compiler and standard library; third-party toolchain, not part of the engine and not in the repository. |
 | `workspace.blood`, `package.lock` | Workspace definition and pinned Blood dependencies. |
 
 ### How it fits together
