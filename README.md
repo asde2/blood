@@ -49,7 +49,7 @@
 
 ## Идеи и ошибки
 
-- Есть идея? [Предложите её](https://github.com/asde2/blood/issues/new?template=idea.yml). [Список идей](https://github.com/asde2/blood/issues?q=is%3Aissue+is%3Aopen+label%3Aidea+sort%3Areactions-%2B1-desc) открыт для всех: голосуйте 👍, самые нужные поднимаются наверх.
+- Есть идея? [Предложите её](https://github.com/asde2/blood/issues/new?template=idea.yml). Это может любой, а [все идеи лежат тут](https://github.com/asde2/blood/issues?q=is%3Aissue+is%3Aopen+label%3Aidea).
 - Что-то сломалось? Откройте [issue](https://github.com/asde2/blood/issues/new/choose).
 
 ## В цифрах
