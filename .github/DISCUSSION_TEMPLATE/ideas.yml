@@ -1,0 +1,13 @@
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea / Идея
+      description: What should the engine be able to do? Что движок должен уметь?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What is it for? / Зачем это?
+      description: Which game or task needs it, and how other engines do it. Какой игре это нужно и как сделано в других движках.

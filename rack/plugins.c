@@ -449,9 +449,33 @@ static void* open_file(const char* path) {
 #define FIND(m, n) dlsym(m, n)
 typedef void* File;
 static int is_folder(const char* path) { struct stat s; return !stat(path, &s) && S_ISDIR(s.st_mode); }
+#ifdef __APPLE__
+#define INSIDE "Contents/MacOS"
+#define ENDING ""
+#include <dirent.h>
+// On a Mac every plugin is a folder, and its program may have any name.
+static void program_of(const char* path, char* file, size_t cap) {
+    char dir[1100];
+    form(dir, sizeof(dir), "%s/Contents/MacOS", path);
+    DIR* d = opendir(dir);
+    for (struct dirent* e; d && (e = readdir(d));) if (e->d_name[0] != '.') { form(file, cap, "%s/%s", dir, e->d_name); break; }
+    if (d) closedir(d);
+}
+
+// VST3 wants to know its own bundle.
+static void* bundle_of(const char* path) {
+    void* cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_LAZY);
+    if (!cf) return NULL;
+    void* (*url)(void*, const uint8_t*, long, unsigned char) = (void* (*)(void*, const uint8_t*, long, unsigned char))dlsym(cf, "CFURLCreateFromFileSystemRepresentation");
+    void* (*make)(void*, void*) = (void* (*)(void*, void*))dlsym(cf, "CFBundleCreate");
+    void* u = url ? url(NULL, (const uint8_t*)path, (long)strlen(path), 1) : NULL;
+    return u && make ? make(NULL, u) : NULL;
+}
+#else
 #define INSIDE "Contents/x86_64-linux"
-#define SLASH "/"
 #define ENDING ".so"
+#endif
+#define SLASH "/"
 #endif
 
 static int ends(const char* s, const char* with) {
@@ -478,22 +502,31 @@ static Module* module(const char* given) {
     char file[1400];
     form(file, sizeof(file), "%s", path);
     if (ends(path, ".clap")) {
+#ifdef __APPLE__
+        if (is_folder(path)) program_of(path, file, sizeof(file));
+#endif
         File f = open_file(file);
         const clap_plugin_entry_t* e = f ? (const clap_plugin_entry_t*)FIND(f, "clap_entry") : NULL;
         if (f && !e) say("Это не плагин CLAP");
-        if (e && e->init(file)) m->clap = (const clap_plugin_factory_t*)e->get_factory(CLAP_PLUGIN_FACTORY_ID);
+        if (e && e->init(path)) m->clap = (const clap_plugin_factory_t*)e->get_factory(CLAP_PLUGIN_FACTORY_ID);
         if (!m->clap) { if (e) say("Плагин не запустился"); free(m); return NULL; }
     } else {
         if (is_folder(path)) {
             const char* name = path + strlen(path);
             while (name > path && name[-1] != '/' && name[-1] != '\\') name--;
             form(file, sizeof(file), "%s" SLASH INSIDE SLASH "%.*s" ENDING, path, (int)(strlen(name) - 5), name);
+#ifdef __APPLE__
+            program_of(path, file, sizeof(file));
+#endif
         }
         File f = open_file(file);
         if (!f) { free(m); return NULL; }
 #ifdef _WIN32
         int (*begin)(void) = (int (*)(void))FIND(f, "InitDll");
         int ready = !begin || (begin() & 255);
+#elif defined(__APPLE__)
+        int (*begin)(void*) = (int (*)(void*))FIND(f, "bundleEntry");
+        int ready = !begin || (begin(bundle_of(path)) & 255);
 #else
         int (*begin)(void*) = (int (*)(void*))FIND(f, "ModuleEntry");
         int ready = !begin || (begin(f) & 255);
@@ -1246,7 +1279,16 @@ static bool CLAP_ABI gui_size(const clap_host_t* h, uint32_t w, uint32_t t) { (v
 int32_t brack_shown(int32_t h) { (void)h; return 0; }
 void brack_hide(int32_t h) { (void)h; }
 static int32_t do_show(int32_t h) { (void)h; return 0; }
+#ifdef __APPLE__
+int32_t brack_places(uint8_t* out, int32_t cap) {
+    char all[2600];
+    const char* home = getenv("HOME");
+    form(all, sizeof(all), "/Library/Audio/Plug-Ins/VST3\n/Library/Audio/Plug-Ins/CLAP\n%s/Library/Audio/Plug-Ins/VST3\n%s/Library/Audio/Plug-Ins/CLAP", home ? home : "", home ? home : "");
+    return give(all, out, cap);
+}
+#else
 int32_t brack_places(uint8_t* out, int32_t cap) { return give("/usr/lib/vst3\n/usr/lib/clap\n/usr/local/lib/vst3\n/usr/local/lib/clap", out, cap); }
+#endif
 
 #endif
 

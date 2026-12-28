@@ -9,6 +9,11 @@ Package {
             c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN"]
             libs: ["winmm"]
         }
+        macos: Link {
+            c_sources: ["mixer.c", "decode.c"]
+            c_flags: ["-std=gnu11", "-DBLOOD_SDL"]
+            libs: ["SDL3"]
+        }
         linux: Link {
             c_sources: ["mixer.c", "decode.c"]
             c_flags: ["-std=gnu11"]

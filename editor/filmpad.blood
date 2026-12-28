@@ -80,8 +80,8 @@ pub fn Editor.undo_film(mut e: Editor, back: bool) -> bool needs { std.sys.Fs } 
 
 priv fn Editor.new_film(mut e: Editor) needs { std.sys.Fs } {
     let n: u64 = 1
-    while e.reel.names.contains("Катсцена $n") { n += 1 }
-    let name = "Катсцена $n"
+    while e.reel.names.contains(e.word("Катсцена $n")) { n += 1 }
+    let name = e.word("Катсцена $n")
     let f = engine.Film {}
     f.save(name) catch { std.sys.IoError { .. } => {
         e.say("Не удалось записать катсцену")
@@ -193,7 +193,7 @@ priv fn Editor.add_film_key(mut e: Editor, kind: engine.FilmKind) {
         k.turn = s.entities[i].rotation
     }
     match kind {
-        .Words => { k.word = "Слова" }
+        .Words => { k.word = e.word("Слова") }
         .Sound => { if !e.sound_names.is_empty() { k.word = e.sound_names[0].clone() } }
         .Effect => {
             let all = e.effect_list()
@@ -436,7 +436,7 @@ priv fn Editor.film_key_line(mut e: Editor, mut u: engine.Ui, left: f32, y: f32)
     let kind = e.reel.film.keys[k].kind
     let head = if kind.of_object() { "${kind.title()}: ${short_name(e.reel.film.keys[k].object, 14)}" } else { kind.title() }
     u.text(x, y + 3.0, head, engine.TEXT)
-    x += engine.text_width(head) + 14.0
+    x += u.wide_of(head) + 14.0
     let id = 5180u64
     if u.button(u.width - 84.0, y, 74.0, "Убрать", false) {
         e.drop_film_key()
@@ -568,7 +568,7 @@ priv fn Editor.film_tracks(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f3
             if kind is .Words | .Shake {
                 let long = e.reel.film.keys[k].long * scale
                 u.box(x, y + 2.0, std.f32.min(long, left + wide - x), REEL_ROW - 6.0, 3.0, if mine { engine.gray(0.34) } else { engine.gray(0.20) }, engine.gray(0.3))
-                if kind is .Words { u.text(x + 10.0, y - 1.0, engine.shortened(e.reel.film.keys[k].word, long - 14.0), engine.gray(0.7)) }
+                if kind is .Words { u.text(x + 10.0, y - 1.0, u.brief(e.reel.film.keys[k].word, long - 14.0), engine.gray(0.7)) }
             }
             let hot = u.active == 0 && u.over(x - 7.0, y, 14.0, REEL_ROW)
             diamond(mut u, x, y + 10.0, if mine { engine.gray(1.0) } else if hot { engine.TEXT } else { engine.gray(0.55) })

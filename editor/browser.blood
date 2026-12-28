@@ -227,7 +227,7 @@ pub fn Editor.move_goods(mut e: Editor, g: Goods, old: str, new: str) needs { st
     if g is .Scene {
         if e.file == old {
             e.file = new.clone()
-            e.title = engine.level_title(new)
+            e.title = e.word(engine.level_title(new))
         }
         e.scenes = engine.level_files()
     } else {
@@ -267,11 +267,11 @@ priv fn Editor.make_folder(mut e: Editor) needs { std.sys.Fs } {
         return
     }
     let base = "${g.folder()}/${e.browser.dir}"
-    let name = "Новая папка"
+    let name = e.word("Новая папка")
     let n: u64 = 1
     while std.sys.Fs.exists("$base$name") ?? false {
         n += 1
-        name = "Новая папка $n"
+        name = e.word("Новая папка $n")
     }
     std.sys.Fs.make_dir_all("$base$name") catch { std.sys.IoError { .. } => e.say("Папка не создалась") }
     e.browser.look()
@@ -330,7 +330,7 @@ priv fn Editor.make_goods(mut e: Editor, what: i32) needs { std.sys.Fs } {
     if what == 1 { e.make_folder() }
     if what == 2 {
         e.read_materials()
-        let name = free_material("Материал")
+        let name = free_material(e.word("Материал"))
         if e.make_material(name, engine.Material {}) {
             e.after_files(.Material)
             e.open_lab(name)
@@ -384,7 +384,7 @@ priv fn Editor.face(mut e: Editor, mut u: engine.Ui, assets: engine.Assets, g: G
         .Script => {
             let badge = g.badge(name)
             let k: f32 = if s > 70.0 { 1.6 } else { 1.0 }
-            u.title(x + m - engine.text_width(badge) * k * 0.5, y + m - 11.0 * k, badge, k, c)
+            u.title(x + m - u.wide_of(badge) * k * 0.5, y + m - 11.0 * k, badge, k, c)
         }
         .Effect => {
             let shown = false
@@ -434,7 +434,7 @@ priv fn Editor.shelf_list(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32
         if kind is .Some(g) { u.box(12.0, y + 7.0, 8.0, 8.0, 2.0, g.color(), g.color()) }
         u.text(28.0, y + 0.5, if kind is .Some(g) { g.title() } else { "Всё" }, engine.TEXT)
         let count = "$n"
-        u.text(SIDE - 14.0 - engine.text_width(count), y + 0.5, count, engine.DIM)
+        u.text(SIDE - 14.0 - u.wide_of(count), y + 0.5, count, engine.DIM)
         if hot && u.pressed {
             u.active = 1
             e.browser.kind = kind
@@ -512,7 +512,7 @@ priv fn Editor.goods_card(mut e: Editor, mut u: engine.Ui, assets: engine.Assets
     if e.browser.uses.is_empty() { u.text(left, y, "Нигде не используется", engine.DIM) }
     for k in 0..e.browser.uses.len() {
         if y + 22.0 > bottom { break }
-        u.text(left, y, engine.shortened(e.browser.uses[k], inside), if k == 0 { engine.TEXT } else { engine.DIM })
+        u.text(left, y, u.brief(e.browser.uses[k], inside), if k == 0 { engine.TEXT } else { engine.DIM })
         y += 20.0
     }
 }
@@ -568,8 +568,8 @@ pub fn Editor.browser_panel(mut e: Editor, mut u: engine.Ui, assets: engine.Asse
                     e.rename_folder(path[1..path.len()].clone(), e.browser.title.clone())
                 }
             } else {
-                let t = engine.shortened(last, s + 2.0)
-                u.text(x + (s - engine.text_width(t)) * 0.5, y + s + 3.0, t, engine.TEXT)
+                let t = u.brief(engine.own(last), s + 2.0)
+                u.text(x + (s - u.wide_of(t)) * 0.5, y + s + 3.0, t, engine.TEXT)
                 if hot && u.right && u.active == 0 {
                     e.browser.titled = path
                     e.browser.title = last
@@ -585,8 +585,8 @@ pub fn Editor.browser_panel(mut e: Editor, mut u: engine.Ui, assets: engine.Asse
             continue
         }
         e.face(mut u, assets, g, name, x, y, s)
-        let t = engine.shortened(g.plain(name), s + 4.0)
-        u.text(x + (s - engine.text_width(t)) * 0.5, y + s + 3.0, t, if on { engine.TEXT } else { engine.gray(0.75) })
+        let t = u.brief(if g is .Scene { g.plain(name) } else { engine.own(g.plain(name)) }, s + 4.0)
+        u.text(x + (s - u.wide_of(t)) * 0.5, y + s + 3.0, t, if on { engine.TEXT } else { engine.gray(0.75) })
         if hot && u.pressed && u.active == 0 {
             u.active = CARRY
             let again = e.browser.picked == .Some((g, name.clone())) && e.clock - e.browser.clicked_at < 0.45
@@ -602,7 +602,7 @@ pub fn Editor.browser_panel(mut e: Editor, mut u: engine.Ui, assets: engine.Asse
         }
     }
     if spots.is_empty() {
-        u.text(x0, top + 14.0, if !e.browser.search.is_empty() { "Ничего не нашлось" } else { "Здесь пусто. Перетащи сюда файлы из Windows или нажми «Добавить файлы»" }, engine.DIM)
+        u.text(x0, top + 14.0, if !e.browser.search.is_empty() { "Ничего не нашлось" } else { "Здесь пусто. Перетащи сюда файлы или нажми «Добавить файлы»" }, engine.DIM)
     }
     if high > bottom - top {
         let part = (bottom - top) / high
@@ -636,9 +636,9 @@ pub fn Editor.browser_panel(mut e: Editor, mut u: engine.Ui, assets: engine.Asse
         }
         x += 68.0
         let here = e.browser.dir[0..e.browser.dir.len() - 1].clone()
-        let where = engine.shortened(here, 160.0)
+        let where = u.brief(here, 160.0)
         u.text(x, y + 3.0, where, engine.TEXT)
-        x += engine.text_width(where) + 14.0
+        x += u.wide_of(where) + 14.0
     }
     let right = u.width - 34.0
     if u.button(right, y, 26.0, "x", false) { e.browser.open = false }

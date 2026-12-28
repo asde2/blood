@@ -1,0 +1,470 @@
+/// Everything that the editor says, as a table: it is translated in the editor itself.
+/// Words of the engine lie in `languages/xx.txt`, what people wrote in `languages/own/xx.txt`,
+/// so a new version of the engine does not wipe it. The help has the same files, with `.help` in their names.
+namespace engine
+
+pub const OWN_LINGO: str = "languages/own"
+const SHARED_LINGO: str = "languages/share"
+
+/// What a file for a friend begins its second line with: the short name of the language.
+const LINGO_MARK: str = "#! "
+const PART_MARK: str = "#= "
+
+/// Languages that can be begun: those that are written from left to right with letters that Windows can show.
+pub const WORLD: [(str, str); 44] = [
+    ("sq", "Shqip"), ("az", "Azərbaycanca"), ("be", "Беларуская"), ("bg", "Български"), ("bs", "Bosanski"), ("ca", "Català"),
+    ("cs", "Čeština"), ("cy", "Cymraeg"), ("da", "Dansk"), ("de", "Deutsch"), ("el", "Ελληνικά"), ("en", "English"),
+    ("eo", "Esperanto"), ("es", "Español"), ("et", "Eesti"), ("eu", "Euskara"), ("fi", "Suomi"), ("fr", "Français"),
+    ("ga", "Gaeilge"), ("gl", "Galego"), ("hr", "Hrvatski"), ("hu", "Magyar"), ("hy", "Հայերեն"), ("id", "Bahasa Indonesia"),
+    ("is", "Íslenska"), ("it", "Italiano"), ("ja", "日本語"), ("ka", "ქართული"), ("kk", "Қазақша"), ("ko", "한국어"),
+    ("lt", "Lietuvių"), ("lv", "Latviešu"), ("nl", "Nederlands"), ("no", "Norsk"), ("pl", "Polski"), ("pt", "Português"),
+    ("ro", "Română"), ("sk", "Slovenčina"), ("sl", "Slovenščina"), ("sr", "Српски"), ("sv", "Svenska"), ("tr", "Türkçe"),
+    ("uk", "Українська"), ("vi", "Tiếng Việt"),
+]
+
+/// One thing to translate.
+pub struct Term {
+    /// In Russian, as it stands in the program.
+    pub from: str
+    pub english: str
+    pub part: u64
+    /// From the engine, and what somebody wrote instead of it.
+    pub given: str = ""
+    pub own: str = ""
+}
+
+pub struct TermPart {
+    pub title: str
+    /// Belongs to the pages of help.
+    pub help: bool
+}
+
+pub struct Lexicon {
+    pub code: str = ""
+    pub name: str = ""
+    pub parts: Vec<TermPart> = []
+    pub terms: Vec<Term> = []
+}
+
+pub fn Term.now(t: Term) -> str { if t.own.is_empty() { t.given.clone() } else { t.own.clone() } }
+
+/// In a file every text is one line.
+priv fn in_line(s: str) -> str { s.replace("\t", " ").replace("\r", "").replace("\n", "\\n") }
+
+/// The pairs of a file. A line `#= ` begins a part, it comes with an empty translation.
+priv fn lingo_rows(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for raw in text.split("\n") {
+        let row = if raw.ends_with("\r") { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+        if row.starts_with(PART_MARK) { out.push((row.clone(), "")) }
+        if row.starts_with("#") { continue }
+        let both = row.split("\t")
+        if both.len() < 2 { continue }
+        if both[0].is_empty() || both[1].is_empty() { continue }
+        out.push((both[0].replace("\\n", "\n"), both[1].replace("\\n", "\n")))
+    }
+    out
+}
+
+/// The name in the first line of a file.
+pub fn lingo_name(text: str) -> str {
+    for row in text.split("\n") {
+        if row.starts_with("# ") { return row[2..row.len()].trim().clone() }
+        break
+    }
+    ""
+}
+
+/// How a language is called in itself; an unknown one keeps its short name.
+pub fn world_name(code: str) -> str {
+    for (c, name) in WORLD { if c == code { return name.clone() } }
+    code.clone()
+}
+
+priv fn lexicon_text(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+/// All there is to translate, with what is translated already. `dir` is the folder of the engine.
+pub fn load_lexicon(dir: str, code: str) -> Lexicon needs { std.sys.Fs } {
+    let l = Lexicon { code: code.clone(), name: world_name(code) }
+    let places: std.Map<str, u64> = std.Map.new()
+    for help in [false, true] {
+        let ending = if help { ".help.txt" } else { ".txt" }
+        for (from, to) in lingo_rows(lexicon_text("$dir/$LINGO_DIR/en$ending")) {
+            if to.is_empty() {
+                l.parts.push(TermPart { title: from[PART_MARK.len()..from.len()].trim().clone(), help })
+                continue
+            }
+            if l.parts.is_empty() { l.parts.push(TermPart { title: "Окна и кнопки", help }) }
+            if (try places.get(from)) is .Ok(_) { continue }
+            places.insert(from.clone(), l.terms.len())
+            l.terms.push(Term { from: from.clone(), english: to.clone(), part: l.parts.len() - 1 })
+        }
+    }
+    let other = l.parts.len()
+    for own in [false, true] {
+        for ending in [".txt", ".help.txt"] {
+            let text = lexicon_text(if own { "$dir/$OWN_LINGO/$code$ending" } else { "$dir/$LINGO_DIR/$code$ending" })
+            if !lingo_name(text).is_empty() { l.name = lingo_name(text) }
+            for (from, to) in lingo_rows(text) {
+                if to.is_empty() { continue }
+                let at: u64 = 0
+                if (try places.get(from)) is .Ok(k) { at = k } else {
+                    // Something that is not in the table: it was pointed at with the mouse.
+                    if l.parts.len() == other { l.parts.push(TermPart { title: "Остальное", help: false }) }
+                    at = l.terms.len()
+                    places.insert(from.clone(), at)
+                    l.terms.push(Term { from: from.clone(), english: "", part: other })
+                }
+                if own { l.terms[at].own = to.clone() } else { l.terms[at].given = to.clone() }
+            }
+        }
+    }
+    l
+}
+
+/// How much of a part is translated, and how much there is.
+pub fn Lexicon.count(l: Lexicon, part: u64) -> (u64, u64) {
+    let done: u64 = 0
+    let all: u64 = 0
+    for t in l.terms {
+        if t.part != part { continue }
+        all += 1
+        if !t.own.is_empty() || !t.given.is_empty() { done += 1 }
+    }
+    (done, all)
+}
+
+pub fn Lexicon.find(l: Lexicon, from: str) -> Option<u64> {
+    for i in 0..l.terms.len() { if l.terms[i].from == from { return .Some(i) } }
+    .None
+}
+
+/// Writes a translation; one that is the same as that of the engine, or empty, takes the own one away.
+pub fn Lexicon.put(mut l: Lexicon, at: u64, text: str) {
+    let t = text.trim().clone()
+    l.terms[at].own = if t == l.terms[at].given { "" } else { t }
+}
+
+/// Values like {1} that the translation has lost, or that it has too many of.
+pub fn lost_values(from: str, to: str) -> str {
+    let out = ""
+    for k in 1..10 {
+        let mark = "{$k}"
+        if from.contains(mark) != to.contains(mark) { out = if out.is_empty() { mark } else { "$out $mark" } }
+    }
+    out
+}
+
+/// Keeps what people wrote. The file also says that the language exists.
+pub fn Lexicon.save(l: Lexicon, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/$OWN_LINGO")?
+    for help in [false, true] {
+        let out = std.bytes.Bytes.new()
+        out.push_str("# ${in_line(l.name)}\n")
+        let some = false
+        for t in l.terms {
+            if t.own.is_empty() || l.parts[t.part].help != help { continue }
+            some = true
+            out.push_str("${in_line(t.from)}\t${in_line(t.own)}\n")
+        }
+        let path = if help { "$dir/$OWN_LINGO/${l.code}.help.txt" } else { "$dir/$OWN_LINGO/${l.code}.txt" }
+        if help && !some {
+            if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+            continue
+        }
+        std.sys.Fs.write_atomic(path, out.view_of())?
+    }
+}
+
+/// One file with the whole language for somebody else; answers its folder.
+pub fn Lexicon.share(l: Lexicon, dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let to = "$dir/$SHARED_LINGO"
+    std.sys.Fs.make_dir_all(to)?
+    let out = std.bytes.Bytes.new()
+    out.push_str("# ${in_line(l.name)}\n$LINGO_MARK${l.code}\n")
+    for t in l.terms {
+        let now = t.now()
+        if !now.is_empty() { out.push_str("${in_line(t.from)}\t${in_line(now)}\n") }
+    }
+    std.sys.Fs.write_atomic("$to/${l.code}.txt", out.view_of())?
+    to
+}
+
+/// Takes a file that `share` made; answers the short name of its language, or nothing when it is something else.
+pub fn take_lingo(dir: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = lexicon_text(path)
+    let name = lingo_name(text)
+    let code = ""
+    for row in text.split("\n") { if row.starts_with(LINGO_MARK) { code = row[LINGO_MARK.len()..row.len()].trim().clone() } }
+    if code.is_empty() {
+        // A file from the folder of languages has only its name.
+        for part in path.replace("\\", "/").split("/") { code = part.clone() }
+        code = if code.ends_with(".txt") { code[0..code.len() - 4].clone() } else { "" }
+    }
+    let rows = lingo_rows(text)
+    if name.is_empty() || !good_code(code) || rows.is_empty() { return .None }
+    let l = load_lexicon(dir, code)
+    l.name = name
+    let places: std.Map<str, u64> = std.Map.new()
+    for i in 0..l.terms.len() { places.insert(l.terms[i].from.clone(), i) }
+    for (from, to) in rows { if (try places.get(from)) is .Ok(k) { l.put(k, to) } }
+    l.save(dir) catch { std.sys.IoError { .. } => return .None }
+    .Some(code)
+}
+
+/// A short name is also the name of a file.
+pub fn good_code(code: str) -> bool {
+    if code.len() < 2 || code.len() > 24 || code == "ru" { return false }
+    for i in 0..code.len() {
+        let c = code.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+/// A short name for a language that is not in `WORLD`.
+pub fn code_for(name: str, taken: Vec<LingoFile>) -> str {
+    let out = ""
+    for c in recased(latin_name(name), false).chars() { if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) && out.len() < 12 { out = typed_into(out, c, 12) } }
+    let base = "x-${if out.is_empty() { "own" } else { out }}"
+    let code = base.clone()
+    let n: u64 = 2
+    while taken_code(taken, code) {
+        code = "$base$n"
+        n += 1
+    }
+    code
+}
+
+priv fn taken_code(all: Vec<LingoFile>, code: str) -> bool {
+    for f in all { if f.code == code { return true } }
+    false
+}
+
+/// Removes what people wrote for a language; a language of the engine becomes as it was.
+pub fn forget_lingo(dir: str, code: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in ["$dir/$OWN_LINGO/$code.txt", "$dir/$OWN_LINGO/$code.help.txt"] { if std.sys.Fs.exists(f)? { std.sys.Fs.remove(f)? } }
+}
+
+/// The language that was chosen in the editor, for programs beside it.
+pub fn chosen_code(dir: str) -> str needs { std.sys.Fs } {
+    let c = std.json.decode<ChosenLingo>(lexicon_text("$dir/editor.json")) ?? ChosenLingo {}
+    if c.language.is_empty() { "ru" } else { c.language.clone() }
+}
+
+pub fn chosen_lingo(dir: str) -> Lingo needs { std.sys.Fs } { load_lingo(dir, chosen_code(dir)) }
+
+@derive(std.Json)
+priv struct ChosenLingo { language: str = "" }
+
+/// The words of a page: `<code>` becomes ` and `<b>` becomes **.
+priv fn page_words(html: str) -> str { html.replace("<code>", "`").replace("</code>", "`").replace("<b>", "**").replace("</b>", "**").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#x27;", "'").replace("&amp;", "&").trim().clone() }
+
+/// And back.
+priv fn words_page(s: str) -> str {
+    let safe = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    let bold = ""
+    let on = false
+    let first = true
+    for part in safe.split("**") {
+        bold = if first { part.clone() } else if on { "$bold</b>$part" } else { "$bold<b>$part" }
+        if !first { on = !on }
+        first = false
+    }
+    let out = ""
+    let code = false
+    first = true
+    for part in bold.split("`") {
+        out = if first { part.clone() } else if code { "$out</code>$part" } else { "$out<code>$part" }
+        if !first { code = !code }
+        first = false
+    }
+    out
+}
+
+priv fn page_told(l: Lingo, words: str) -> str {
+    if (try l.words.get(words)) is .Ok(t) { return t.clone() }
+    if !words.contains("{1}") { return "" }
+    let t = l.say(words)
+    if t == words { "" } else { t }
+}
+
+/// A piece between two tags, with the spaces around it as they were.
+priv fn page_piece(l: Lingo, piece: str, code: bool, mut out: std.bytes.Bytes) {
+    if !has_russian(piece) {
+        out.push_str(piece)
+        return
+    }
+    let first = true
+    let rows: Vec<str> = []
+    if code { for r in piece.split("\n") { rows.push(r.clone()) } } else { rows.push(piece.clone()) }
+    for row in rows {
+        if !first { out.push_str("\n") }
+        first = false
+        let words = page_words(row)
+        // In a file of words `\\n` is a new line, in code it is two letters.
+        let to = if !has_russian(row) { "" } else if code { page_told(l, words.replace("\\n", "\n")).replace("\n", "\\n") } else { page_told(l, words) }
+        if to.is_empty() {
+            out.push_str(row)
+            continue
+        }
+        let lead: u64 = 0
+        while lead < row.len() && (row.byte(lead) == ' ' || row.byte(lead) == '\n') { lead += 1 }
+        let tail = row.len()
+        while tail > lead && (row.byte(tail - 1) == ' ' || row.byte(tail - 1) == '\n') { tail -= 1 }
+        out.push_str(row[0..lead])
+        out.push_str(if code { to.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") } else { words_page(to) })
+        out.push_str(row[tail..row.len()])
+    }
+}
+
+/// A page of help in another language.
+pub fn speak_page(l: Lingo, html: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let from: u64 = 0
+    let code = false
+    while i < html.len() {
+        if html.byte(i) != '<' {
+            i += 1
+            continue
+        }
+        let rest = html[i..html.len()]
+        if !code && (rest.starts_with("<code>") || rest.starts_with("</code>") || rest.starts_with("<b>") || rest.starts_with("</b>")) {
+            i += 1
+            continue
+        }
+        page_piece(l, html[from..i].clone(), code, mut out)
+        let end = i
+        if rest.starts_with("<script") || rest.starts_with("<style") {
+            let close = if rest.starts_with("<script") { "</script>" } else { "</style>" }
+            end = (find_from(html, close, i) ?? (html.len() - close.len())) + close.len()
+        } else { end = (find_from(html, ">", i) ?? (html.len() - 1)) + 1 }
+        if rest.starts_with("<pre") { code = true }
+        if rest.starts_with("</pre") { code = false }
+        let tag = html[i..end].clone()
+        if rest.starts_with("<html") { tag = tag.replace("lang=\"ru\"", "lang=\"${l.code}\"") }
+        if rest.starts_with("<input") && has_russian(tag) {
+            for part in tag.split("\"") {
+                let to = page_told(l, part)
+                if has_russian(part) && !to.is_empty() { tag = tag.replace(part, to) }
+            }
+        }
+        out.push_str(tag)
+        i = end
+        from = end
+    }
+    page_piece(l, html[from..html.len()].clone(), code, mut out)
+    out.to_str() ?? html.clone()
+}
+
+/// Makes the pages of help in a language: `help/en/scripts.html`. Answers their folder.
+pub fn speak_help(dir: str, code: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = std.bytes.Bytes.new()
+    for f in ["$LINGO_DIR/en.txt", "$LINGO_DIR/en.help.txt", "$OWN_LINGO/en.txt", "$OWN_LINGO/en.help.txt", "$LINGO_DIR/$code.txt", "$LINGO_DIR/$code.help.txt", "$OWN_LINGO/$code.txt", "$OWN_LINGO/$code.help.txt"] {
+        all.push_str(lexicon_text("$dir/$f"))
+        all.push_str("\n")
+    }
+    let l = Lingo.read(code, all.to_str() ?? "")
+    let to = "$dir/help/$code"
+    std.sys.Fs.make_dir_all(to)?
+    for f in files_in("$dir/docs", [".html"]) { std.sys.Fs.write_atomic("$to/$f", std.bytes.of_str(speak_page(l, std.sys.Fs.read_text("$dir/docs/$f") ?? "")))? }
+    to
+}
+
+/// Words of a finished game that people translated: `assets/engine_words.txt`, a part for every language.
+pub const OWN_GAME_WORDS: str = "assets/engine_words.txt"
+
+/// Puts them into the project when there are any.
+pub fn keep_game_words(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let keys: Vec<str> = []
+    let (_, english) = GAME_WORDS[0]
+    for (from, _) in lingo_rows(english) { keys.push(from.clone()) }
+    let out = ""
+    for f in files_in("$dir/$OWN_LINGO", [".txt"]) {
+        if f.ends_with(".help.txt") { continue }
+        let code = f[0..f.len() - 4].clone()
+        let part = ""
+        for (from, to) in lingo_rows(lexicon_text("$dir/$OWN_LINGO/$f")) { if keys.contains(from) { part = "$part${in_line(from)}\t${in_line(to)}\n" } }
+        if !part.is_empty() { out = "$out$LINGO_MARK$code\n$part" }
+    }
+    if out.is_empty() {
+        if std.sys.Fs.exists(OWN_GAME_WORDS)? { std.sys.Fs.remove(OWN_GAME_WORDS)? }
+    } else { std.sys.Fs.write_atomic(OWN_GAME_WORDS, std.bytes.of_str(out))? }
+}
+
+/// The few words that a finished game says by itself, in the language of the computer.
+pub fn game_lingo(own: str, more: str = "") -> Lingo {
+    if own.is_empty() || own.starts_with("ru") { return Lingo.russian() }
+    let extra = ""
+    let mine = false
+    for row in more.split("\n") {
+        if row.starts_with(LINGO_MARK) { mine = own.starts_with(row[LINGO_MARK.len()..row.len()].trim()) } else if mine { extra = "$extra\n$row" }
+    }
+    let (_, spare) = GAME_WORDS[0]
+    for (code, text) in GAME_WORDS { if own.starts_with(code) { return Lingo.read(code, "$spare$text$extra") } }
+    if extra.is_empty() && (own.starts_with("be") || own.starts_with("kk")) { return Lingo.russian() }
+    Lingo.read("en", "$spare$extra")
+}
+
+test "a language is translated, given away and taken" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("x/languages")?
+        std.sys.write_text("x/languages/en.txt", "# English\n#= Окна\nОткрыть\tOpen\nНет {1}\tNo {1}\n#= Ошибки\nПродолжить\tContinue\n")?
+        std.sys.write_text("x/languages/en.help.txt", "# English\n#= Плитки\nЖми `F1`\tPress `F1`\n")?
+        std.sys.write_text("x/languages/de.txt", "# Deutsch\nОткрыть\tÖffnen\n")?
+        let l = load_lexicon("x", "it")
+        assert l.name == "Italiano" && l.terms.len() == 4 && l.parts.len() == 3 && l.parts[2].help && l.count(0) == (0, 2)
+        l.put(0, " Apri ")
+        l.put(1, "Niente\n{1}")
+        l.put(2, "Continua")
+        l.put(3, "Premi `F1`")
+        l.save("x")?
+        let again = load_lexicon("x", "it")
+        assert again.terms[0].own == "Apri" && again.terms[1].own == "Niente\n{1}" && again.count(2) == (1, 1)
+        let files = lingo_files("x")
+        assert files.len() == 4 && files[3].code == "it" && files[3].name == "Italiano" && files[3].made
+        let say = load_lingo("x", "it")
+        assert say.name == "Italiano" && say.say("Открыть") == "Apri" && say.say("Нет 5") == "Niente\n5" && say.say("Жми") == "Жми"
+        // One file for a friend.
+        assert again.share("x")? == "x/languages/share"
+        std.sys.write_text("friend.txt", std.sys.Fs.read_text("x/languages/share/it.txt")?)?
+        forget_lingo("x", "it")?
+        assert lingo_files("x").len() == 3
+        assert take_lingo("x", "friend.txt") == .Some("it") && load_lexicon("x", "it").terms[3].own == "Premi `F1`"
+        assert take_lingo("x", "x/languages/en.help.txt") is .None && take_lingo("x", "nothing.txt") is .None
+        // A language of the engine is only corrected.
+        let d = load_lexicon("x", "de")
+        d.put(0, "Öffnen")
+        assert d.terms[0].own.is_empty() && d.terms[0].given == "Öffnen"
+        d.put(0, "Auf")
+        d.save("x")?
+        assert load_lingo("x", "de").say("Открыть") == "Auf" && !lingo_files("x")[1].made
+        // Those of a finished game.
+        std.sys.Fs.make_dir_all("assets")?
+        keep_game_words("x")?
+        let words = std.sys.Fs.read_text(OWN_GAME_WORDS)?
+        assert game_lingo("it-IT", words).say("Продолжить") == "Continua" && game_lingo("de-DE", words).say("Продолжить") == game_lingo("de-DE").say("Продолжить")
+        std.sys.write_text("x/editor.json", "{\"code\":\"\",\"language\":\"it\",\"layout\":{\"list\":true}}")?
+        assert chosen_code("x") == "it" && chosen_code("y") == "ru"
+        assert lost_values("Нет {1}", "No") == "{1}" && lost_values("Нет {1}", "{1} no").is_empty()
+        // A phrase that is in no table.
+        let more = load_lexicon("x", "it")
+        more.parts.push(TermPart { title: "Остальное", help: false })
+        more.terms.push(Term { from: "Особое", english: "", part: 3 })
+        more.put(4, "Speciale")
+        more.save("x")?
+        assert load_lexicon("x", "it").terms[4].own == "Speciale" && load_lingo("x", "it").say("Особое") == "Speciale"
+    }
+}
+
+test "pages of help in another language" {
+    let l = Lingo.read("en", "Жми `F1` и **жди**\tPress `F1` and **wait**\n// Копает\t// Digs\nНайти\tFind\nПлитки\tTiles\nесли `a < b`\tif `a < b`\n")
+    let page = "<html lang=\"ru\"><style>a{}</style><h2 id=\"a\">Плитки</h2><p>Жми <code>F1</code> и <b>жди</b></p><li> если <code>a &lt; b</code></li><input placeholder=\"Найти\"><pre><code><span class=\"c\">// Копает</span>\nlet a = <b>1</b>;</code></pre><p>Тут</p><script>'<p>Плитки</p>'</script></html>"
+    assert speak_page(l, page) == "<html lang=\"en\"><style>a{}</style><h2 id=\"a\">Tiles</h2><p>Press <code>F1</code> and <b>wait</b></p><li> if <code>a &lt; b</code></li><input placeholder=\"Find\"><pre><code><span class=\"c\">// Digs</span>\nlet a = <b>1</b>;</code></pre><p>Тут</p><script>'<p>Плитки</p>'</script></html>"
+}
+
+test "short names of languages" {
+    assert good_code("it") && good_code("x-elvish") && !good_code("ru") && !good_code("../a") && !good_code("a")
+    assert code_for("Эльфийский", []).starts_with("x-") && code_for("Elvish", [LingoFile { code: "x-elvish", name: "" }]) == "x-elvish2"
+}

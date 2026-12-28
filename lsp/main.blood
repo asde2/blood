@@ -11,6 +11,9 @@ priv struct Server {
     helper: Helper
     docs: Vec<Doc>
     done: bool = false
+    /// The language chosen in the editor, and its words.
+    tongue: str = "ru"
+    lingo: engine.Lingo
 }
 
 /// A text as JSON.
@@ -129,31 +132,48 @@ priv fn Server.doc(s: Server, uri: str) -> Option<u64> {
     .None
 }
 
+/// Speaks the language of the editor: a project lies in `projects/name` of its folder.
+priv fn Server.tune(mut s: Server, uri: str) needs { std.sys.Fs } {
+    let root = root_of(path_of(uri))
+    if root.is_empty() { return }
+    let now = engine.chosen_code("$root/../..")
+    if now == s.tongue { return }
+    s.tongue = now
+    s.lingo = engine.chosen_lingo("$root/../..")
+    s.helper = Helper.new()
+    if s.lingo.code.is_empty() { return }
+    for e in mut s.helper.api {
+        e.doc = s.lingo.say(e.doc)
+        for p in mut e.params { p.doc = s.lingo.say(p.doc) }
+    }
+}
+
 /// Keeps the text and tells the editor what is wrong with it.
 priv fn Server.keep(mut s: Server, uri: str, text: str) needs { std.sys.Fs, std.sys.Stdio } {
     let d = Doc { uri: uri.clone(), text: text.clone(), outline: outline_in(text, engine.tongue_of(path_of(uri))) }
     if s.doc(uri) is .Some(i) { s.docs[i] = move d } else { s.docs.push(move d) }
     let .Some(i) = s.doc(uri) else { return }
+    s.tune(uri)
     let p = s.look_around(uri)
     s.helper.scripts = p.script_names()
     let known = !root_of(path_of(uri)).is_empty()
     let list = ""
     for x in s.helper.problems(s.docs[i].outline, p, text, known, path_of(uri)) {
-        let one = "{\"range\":${range(text, x.from, x.to)},\"severity\":${x.weight},\"source\":\"движок\",\"message\":${q(x.text)}}"
+        let one = "{\"range\":${range(text, x.from, x.to)},\"severity\":${x.weight},\"source\":${q(s.lingo.say("движок"))},\"message\":${q(s.lingo.say(x.text))}}"
         list = if list.is_empty() { one } else { "$list,$one" }
     }
     send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":${q(uri)},\"diagnostics\":[$list]}}")
 }
 
-priv fn offers_json(list: Vec<Offer>) -> str {
+priv fn offers_json(list: Vec<Offer>, l: engine.Lingo) -> str {
     let b = std.bytes.Bytes.new()
     b.push_str("{\"isIncomplete\":false,\"items\":[")
     for i in 0..list.len() {
         if i > 0 { b.push_byte(',') }
         let n = i + 10_000
         b.push_str("{\"label\":${q(list[i].label)},\"kind\":${list[i].kind},\"sortText\":\"$n\"")
-        if !list[i].detail.is_empty() { b.push_str(",\"detail\":${q(list[i].detail)}") }
-        if !list[i].doc.is_empty() { b.push_str(",\"documentation\":${page(list[i].doc)}") }
+        if !list[i].detail.is_empty() { b.push_str(",\"detail\":${q(l.say(list[i].detail))}") }
+        if !list[i].doc.is_empty() { b.push_str(",\"documentation\":${page(l.lines(list[i].doc))}") }
         if !list[i].insert.is_empty() { b.push_str(",\"insertText\":${q(list[i].insert)},\"insertTextFormat\":2") }
         b.push_byte('}')
     }
@@ -161,13 +181,13 @@ priv fn offers_json(list: Vec<Offer>) -> str {
     b.to_str() ?? "null"
 }
 
-priv fn hint_json(h: Hint) -> str {
+priv fn hint_json(h: Hint, l: engine.Lingo) -> str {
     let list = ""
     for x in h.params {
-        let one = "{\"label\":${q(x.text)},\"documentation\":${q(x.doc)}}"
+        let one = "{\"label\":${q(x.text)},\"documentation\":${q(l.say(x.doc))}}"
         list = if list.is_empty() { one } else { "$list,$one" }
     }
-    "{\"signatures\":[{\"label\":${q(h.label)},\"documentation\":${page(h.doc)},\"parameters\":[$list]}],\"activeSignature\":0,\"activeParameter\":${h.active}}"
+    "{\"signatures\":[{\"label\":${q(h.label)},\"documentation\":${page(l.lines(h.doc))},\"parameters\":[$list]}],\"activeSignature\":0,\"activeParameter\":${h.active}}"
 }
 
 /// Functions, fields and enums for the list in the editor.
@@ -259,12 +279,12 @@ priv fn Server.take(mut s: Server, body: [u8]) needs { std.sys.Fs, std.sys.Stdio
     if method == "textDocument/hover" {
         if s.helper.hover(s.docs[i].outline, p, at) is .Some((text, w)) {
             let r = range(s.docs[i].text, s.docs[i].outline.words[w].at, s.docs[i].outline.words[w].end)
-            result = "{\"contents\":${page(text)},\"range\":$r}"
+            result = "{\"contents\":${page(s.lingo.lines(text))},\"range\":$r}"
         }
     } else if method == "textDocument/completion" {
-        result = offers_json(s.helper.complete(s.docs[i].outline, p, at))
+        result = offers_json(s.helper.complete(s.docs[i].outline, p, at), s.lingo)
     } else if method == "textDocument/signatureHelp" {
-        if s.helper.signature(s.docs[i].outline, p, at) is .Some(h) { result = hint_json(h) }
+        if s.helper.signature(s.docs[i].outline, p, at) is .Some(h) { result = hint_json(h, s.lingo) }
     } else if method == "textDocument/definition" {
         if s.helper.definition(s.docs[i].outline, p, at) is .Some((file, to)) {
             if file.is_empty() { result = "{\"uri\":${q(uri)},\"range\":${range(s.docs[i].text, to, to)}}" } else {
@@ -298,7 +318,7 @@ priv fn read_head(b: [u8], from: u64) -> Option<(u64, u64)> {
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } {
-    let s = Server { helper: Helper.new(), docs: [] }
+    let s = Server { helper: Helper.new(), docs: [], lingo: engine.Lingo.russian() }
     let b = std.bytes.Bytes.new()
     while !s.done {
         let more = std.sys.Stdio.read_in(mut b) catch { std.sys.IoError { .. } => 0 }

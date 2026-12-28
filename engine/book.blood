@@ -186,7 +186,7 @@ pub fn Book.turn_page(mut b: Book) { if b.full { b.forget() } }
 /// How wide a text is with a font. `size` is the height of a line, as in `UI.Text`.
 pub fn Ui.words_width(mut u: Ui, font: str, s: str, size: f32) -> f32 {
     let want = u.book.find(font)
-    if want is .None { return text_width(s) * size / LETTER }
+    if want is .None { return u.line_width(s) * size / LETTER }
     let w: f32 = 0.0
     for c in s.chars() { w += if u.book.holder(want, c) is .Some(f) { u.book.faces[f].step(c) * size * EM } else { glyph_step(glyph_index(c)) * size / LETTER } }
     w
@@ -201,7 +201,7 @@ const BASE: f32 = 0.75
 pub fn Ui.words(mut u: Ui, font: str, x: f32, y: f32, s: str, size: f32, c: Rgba) {
     let want = u.book.find(font)
     if want is .None {
-        u.title(x, y, s, size / LETTER, c)
+        u.letters(x, y, s, size / LETTER, c)
         return
     }
     let px = x

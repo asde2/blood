@@ -1,0 +1,496 @@
+/// Translating the editor in the editor: a table of all its words, and pointing at any of them.
+namespace editor
+
+const LEXI_FIND: u64 = 5170
+const LEXI_TEXT: u64 = 5171
+const LEXI_NAME: u64 = 5172
+const LEXI_ROW: f32 = 26.0
+
+pub struct Lexipad {
+    /// The table of one language; empty while it is not loaded.
+    words: engine.Lexicon = engine.Lexicon {}
+    files: Vec<engine.LingoFile> = []
+    part: u64 = 0
+    find: str = ""
+    holes: bool = false
+    scroll: u64 = 0
+    /// How far the list of parts is scrolled.
+    slide: f32 = 0.0
+    picked: Option<u64> = .None
+    draft: str = ""
+    /// What the draft was when it was begun.
+    kept: str = ""
+    /// Rows that are seen, and what they were chosen by.
+    rows: Vec<u64> = []
+    rows_by: str = ""
+    turn: u64 = 0
+    /// The list of languages to begin with.
+    begins: bool = false
+    name: str = ""
+    sure: f32 = 0.0
+    message: str = ""
+    message_time: f32 = 0.0
+    /// The small window about words that were pointed at.
+    pub near: bool = false
+    /// For the window around: the words have changed; a language to turn on; a folder to show; a file to ask for.
+    pub changed: bool = false
+    pub speaks: Option<str> = .None
+    pub show: str = ""
+    pub asks_file: bool = false
+}
+
+/// Opens the table of a language. Without one it takes the first that is not Russian.
+pub fn Lexipad.open(mut p: Lexipad, dir: str, code: str) needs { std.sys.Fs } {
+    p.keep(dir)
+    p.files = engine.lingo_files(dir)
+    let to = if code.is_empty() || code == "ru" { if p.words.code.is_empty() { "en" } else { p.words.code.clone() } } else { code.clone() }
+    if p.words.code != to || p.words.terms.is_empty() {
+        p.words = engine.load_lexicon(dir, to)
+        p.picked = .None
+        p.scroll = 0
+        p.part = 0
+    }
+    p.turn += 1
+    p.draft = ""
+    p.kept = ""
+    if p.picked is .Some(i) { p.pick(i) }
+}
+
+priv fn Lexipad.say(mut p: Lexipad, text: str) {
+    p.message = text.clone()
+    p.message_time = 5.0
+}
+
+priv fn Lexipad.pick(mut p: Lexipad, at: u64) {
+    p.picked = .Some(at)
+    p.draft = p.words.terms[at].now()
+    p.kept = p.draft.clone()
+}
+
+/// Writes what was typed.
+pub fn Lexipad.keep(mut p: Lexipad, dir: str) needs { std.sys.Fs } {
+    let .Some(at) = p.picked else { return }
+    if p.draft == p.kept || at >= p.words.terms.len() { return }
+    let lost = engine.lost_values(p.words.terms[at].from, p.draft)
+    if !lost.is_empty() && !p.draft.trim().is_empty() {
+        p.say("Не записано: в переводе должны остаться $lost, туда встают числа и имена")
+        return
+    }
+    p.words.put(at, p.draft)
+    p.write(dir)
+    p.draft = p.words.terms[at].now()
+    p.kept = p.draft.clone()
+}
+
+priv fn Lexipad.write(mut p: Lexipad, dir: str) needs { std.sys.Fs } {
+    p.words.save(dir) catch { std.sys.IoError { .. } => p.say("Не удалось записать перевод") }
+    p.changed = true
+    p.turn += 1
+}
+
+/// The next one without a translation, after the chosen one.
+priv fn Lexipad.next_hole(mut p: Lexipad) {
+    let from: u64 = 0
+    if p.picked is .Some(at) { for k in 0..p.rows.len() { if p.rows[k] == at { from = k + 1 } } }
+    for step in 0..p.rows.len() {
+        let k = (from + step) % p.rows.len()
+        if p.words.terms[p.rows[k]].now().is_empty() {
+            p.pick(p.rows[k])
+            p.scroll = if k > 4 { k - 4 } else { 0 }
+            return
+        }
+    }
+    // Everything is translated: simply the next one.
+    if from < p.rows.len() {
+        p.pick(p.rows[from])
+        p.scroll = if from > 4 { from - 4 } else { 0 }
+    }
+}
+
+priv fn Lexipad.look(mut p: Lexipad) {
+    let by = "${p.part} ${p.holes} ${p.turn} ${p.words.code} ${p.find}"
+    if by == p.rows_by { return }
+    p.rows_by = by
+    let want = engine.recased(p.find.trim(), false)
+    p.rows = []
+    for i in 0..p.words.terms.len() {
+        let t = p.words.terms[i]
+        // What is looked for may be in any part.
+        if want.is_empty() && t.part != p.part { continue }
+        let mine = p.picked is .Some(at) && at == i
+        if p.holes && !t.now().is_empty() && !mine { continue }
+        if !want.is_empty() && !engine.recased(t.from, false).contains(want) && !engine.recased(t.english, false).contains(want) && !engine.recased(t.now(), false).contains(want) { continue }
+        p.rows.push(i)
+    }
+}
+
+/// Begins a language, or opens the one that is there.
+priv fn Lexipad.begin(mut p: Lexipad, dir: str, code: str, name: str) needs { std.sys.Fs } {
+    p.keep(dir)
+    p.words = engine.load_lexicon(dir, code)
+    if p.words.name == code || !name.is_empty() { p.words.name = name.clone() }
+    p.words.save(dir) catch { std.sys.IoError { .. } => p.say("Не удалось записать перевод") }
+    p.files = engine.lingo_files(dir)
+    p.begins = false
+    p.picked = .None
+    p.part = 0
+    p.scroll = 0
+    p.find = ""
+    p.holes = true
+    p.turn += 1
+}
+
+/// A file from a friend.
+pub fn Lexipad.take(mut p: Lexipad, dir: str, files: Vec<str>) needs { std.sys.Fs } {
+    if files.is_empty() { return }
+    p.keep(dir)
+    if engine.take_lingo(dir, files[0]) is .Some(code) {
+        p.words = engine.Lexicon {}
+        p.open(dir, code)
+        p.changed = true
+        p.speaks = .Some(code)
+        p.say("Перевод взят и включён")
+    } else { p.say("Это не файл перевода. Нужен .txt, который сделала кнопка «Отдать другу»") }
+}
+
+/// Which words a person who knows `shown` reads: Russian or English.
+priv fn reading(t: engine.Term, russian: bool) -> str { if russian || t.english.is_empty() { t.from.clone() } else { t.english.clone() } }
+
+priv fn one_line(s: str) -> str { s.replace("\n", " / ") }
+
+/// The whole table under a head; `spoken` is the language of the editor now.
+pub fn Lexipad.frame(mut p: Lexipad, mut u: engine.Ui, dir: str, spoken: str, top: f32, wheel: i32, shift: bool, dt: f32) needs { std.sys.Fs } {
+    p.sure = std.f32.max(p.sure - dt, 0.0)
+    p.message_time = std.f32.max(p.message_time - dt, 0.0)
+    let left: f32 = 30.0
+    let y = top
+    // Languages.
+    let names: Vec<str> = []
+    let codes: Vec<str> = []
+    let now: u64 = 0
+    for f in p.files {
+        if f.code == "ru" { continue }
+        if f.code == p.words.code { now = names.len() }
+        names.push(engine.own(f.name))
+        codes.push(f.code.clone())
+    }
+    let go = u.pick(left, y, 180.0, names, now)
+    if go != 0 { p.open(dir, codes[(now.to_i64() + go.to_i64()).to_u64()].clone()) }
+    if u.button(left + 186.0, y, 140.0, "+ Новый язык", p.begins) { p.begins = !p.begins }
+    let on = p.words.code == spoken
+    if u.button(left + 332.0, y, 190.0, if on { "Включён в редакторе" } else { "Включить в редакторе" }, on) && !on {
+        p.keep(dir)
+        p.speaks = .Some(p.words.code.clone())
+    }
+    if u.button(left + 528.0, y, 130.0, "Отдать другу", false) {
+        p.keep(dir)
+        let folder = p.words.share(dir) catch { std.sys.IoError { .. } => "" }
+        if folder.is_empty() { p.say("Не удалось записать перевод") } else {
+            p.show = folder
+            p.say("Файл ${p.words.code}.txt готов: друг откроет его кнопкой «Взять файл»")
+        }
+    }
+    if u.button(left + 664.0, y, 144.0, "Взять файл", false) { p.asks_file = true }
+    let made = false
+    for f in p.files { if f.code == p.words.code && f.made { made = true } }
+    if u.button(left + 814.0, y, 170.0, if p.sure > 0.0 { "Точно?" } else if made { "Удалить язык" } else { "Убрать мои правки" }, p.sure > 0.0) {
+        if p.sure > 0.0 {
+            p.sure = 0.0
+            let gone = p.words.code.clone()
+            engine.forget_lingo(dir, gone) catch { std.sys.IoError { .. } => p.say("Не удалось удалить файл") }
+            p.words = engine.Lexicon {}
+            p.picked = .None
+            p.open(dir, if made { "en" } else { gone })
+            p.changed = true
+            if made && spoken == gone { p.speaks = .Some("en") }
+        } else { p.sure = 3.0 }
+    }
+    y += 38.0
+    if p.begins {
+        p.begin_list(mut u, dir, left, y)
+        return
+    }
+    // Parts of the table with how much is done.
+    let side: f32 = 250.0
+    let low = u.height - 40.0
+    if wheel != 0 && u.over(left, y, side, low - y) { p.slide -= wheel.to_f32() * 60.0 }
+    let ry = y - p.slide
+    let last_help = false
+    u.frame_in(left, y, side, low - y)
+    for k in 0..p.words.parts.len() {
+        if p.words.parts[k].help && !last_help {
+            last_help = true
+            u.text(left + 4.0, ry + 4.0, "Справка", engine.DIM)
+            ry += 26.0
+        }
+        let (done, all) = p.words.count(k)
+        let chosen = k == p.part && p.find.trim().is_empty()
+        let high: f32 = if p.words.parts[k].help { 21.0 } else { 26.0 }
+        let hover = u.active == 0 && u.mouse_y >= y && u.mouse_y < low && u.over(left, ry, side, high)
+        if chosen || hover { u.box(left, ry, side, high, 4.0, if chosen { engine.ACCENT } else { engine.HOVER }, if chosen { engine.ACCENT } else { engine.HOVER }) }
+        let count = "$done/$all"
+        let room = side - u.line_width(count) - 26.0
+        let dy = (high - 20.0) * 0.5
+        u.plain_text(left + 8.0, ry + dy, u.brief(p.words.parts[k].title, room), engine.TEXT)
+        u.plain_text(left + side - 8.0 - u.line_width(count), ry + dy, count, if done == all { engine.Rgba { r: 0.45, g: 0.75, b: 0.45, a: 1.0 } } else { engine.DIM })
+        if hover && u.pressed {
+            u.active = 1
+            p.part = k
+            p.find = ""
+            p.scroll = 0
+        }
+        ry += high
+    }
+    u.frame_out()
+    p.slide = std.f32.clamp(p.slide, 0.0, std.f32.max(ry + p.slide - low, 0.0))
+    // The rows.
+    let x = left + side + 16.0
+    let desk: f32 = std.f32.clamp(u.width * 0.3, 300.0, 460.0)
+    let wide = u.width - x - desk - 46.0
+    let was = p.find.clone()
+    p.find = u.field(LEXI_FIND, x, y, wide - 176.0, p.find)
+    if p.find != was { p.scroll = 0 }
+    if p.find.is_empty() && u.typing != LEXI_FIND { u.text(x + 10.0, y + 2.0, "Найти по любым словам", engine.DIM) }
+    if u.button(x + wide - 170.0, y - 1.0, 170.0, "Без перевода", p.holes) {
+        p.holes = !p.holes
+        p.scroll = 0
+    }
+    p.look()
+    let head = y + 34.0
+    let fit = std.f32.max((u.height - head - 44.0) / LEXI_ROW, 1.0).to_u64()
+    let on_rows = u.mouse_x > x - 8.0
+    if wheel > 0 && on_rows { p.scroll -= std.num.min(p.scroll, 3) }
+    if wheel < 0 && on_rows { p.scroll += 3 }
+    p.scroll = std.num.min(p.scroll, if p.rows.len() > fit { p.rows.len() - fit } else { 0 })
+    let half = wide * 0.5
+    let russian = spoken == "ru"
+    let press: Option<u64> = .None
+    for k in 0..std.num.min(fit, p.rows.len()) {
+        let i = p.rows[k + p.scroll]
+        let row = head + k.to_f32() * LEXI_ROW
+        let chosen = p.picked is .Some(at) && at == i
+        let hover = u.active == 0 && u.over(x, row, wide, LEXI_ROW)
+        if chosen || hover { u.box(x, row, wide, LEXI_ROW - 1.0, 4.0, if chosen { engine.ACCENT } else { engine.HOVER }, if chosen { engine.BRIGHT_EDGE } else { engine.HOVER }) }
+        u.plain_text(x + 8.0, row + 2.0, u.fitting(one_line(reading(p.words.terms[i], russian)), half - 20.0, false), engine.TEXT)
+        let to = p.words.terms[i].now()
+        if to.is_empty() { u.text(x + half, row + 2.0, "нет перевода", engine.Rgba { r: 0.75, g: 0.42, b: 0.36, a: 1.0 }) } else { u.plain_text(x + half, row + 2.0, u.fitting(one_line(to), half - 10.0, false), if p.words.terms[i].own.is_empty() { engine.gray(0.68) } else { engine.TEXT }) }
+        if hover && u.pressed {
+            u.active = 1
+            press = .Some(i)
+        }
+    }
+    if p.rows.is_empty() { u.text(x + 8.0, head + 4.0, if p.holes { "Здесь всё переведено" } else { "Ничего не нашлось" }, engine.DIM) }
+    if press is .Some(i) {
+        p.keep(dir)
+        p.pick(i)
+        u.typing = LEXI_TEXT
+    }
+    // The chosen one.
+    let dx = x + wide + 16.0
+    u.box(dx, y, desk, u.height - y - 40.0, 8.0, engine.PANEL, engine.LINE)
+    if p.picked is .None {
+        u.wide = desk - 28.0
+        let ty = y + 14.0
+        for line in ["Щёлкни по строке и впиши перевод. Всё сохраняется само.", "Клавиша F2 в любом окне открывает перевод той надписи, на которую наведена мышь.", "Готовое видно сразу, если язык включён в редакторе."] {
+            for l in u.wrapped("", u.said(line), 20.0, u.wide) {
+                u.plain_text(dx + 14.0, ty, l, engine.DIM)
+                ty += 20.0
+            }
+            ty += 10.0
+        }
+    } else {
+        p.desk(mut u, dir, dx + 14.0, y + 12.0, desk - 28.0, russian, shift)
+        if u.button(dx + 14.0, u.height - 76.0, desk - 28.0, "Следующая без перевода", false) {
+            p.keep(dir)
+            p.next_hole()
+            u.typing = LEXI_TEXT
+        }
+    }
+    if p.message_time > 0.0 { u.text(left, u.height - 30.0, p.message, engine.TEXT) }
+}
+
+/// The words to translate, and the field for them. Answers whether it was finished with Enter.
+priv fn Lexipad.desk(mut p: Lexipad, mut u: engine.Ui, dir: str, x: f32, top: f32, wide: f32, russian: bool, shift: bool) -> bool needs { std.sys.Fs } {
+    let .Some(at) = p.picked else { return false }
+    let y = top
+    u.wide = wide
+    for k in 0..2 {
+        // The language that the person reads comes first.
+        let english = (k == 0) != russian
+        let words = if english { p.words.terms[at].english.clone() } else { p.words.terms[at].from.clone() }
+        if words.is_empty() { continue }
+        u.plain_text(x, y, if english { "English" } else { "Русский" }, engine.DIM)
+        y += 21.0
+        let lines = u.wrapped("", words, 20.0, wide)
+        for l in 0..std.num.min(lines.len(), if k == 0 { 10 } else { 6 }) {
+            u.plain_text(x, y, lines[l], if k == 0 { engine.TEXT } else { engine.gray(0.62) })
+            y += 20.0
+        }
+        y += 10.0
+    }
+    // Enter finishes, a new line is made with Shift.
+    let done = false
+    if u.typing == LEXI_TEXT && !shift {
+        let rest: Vec<u32> = []
+        for c in u.typed { if c == 13 { done = true } else { rest.push(c) } }
+        u.typed = move rest
+    }
+    p.draft = text_area(mut u, LEXI_TEXT, x, mut y, engine.own(p.words.name), p.draft, 3)
+    let lost = engine.lost_values(p.words.terms[at].from, p.draft)
+    if !p.draft.trim().is_empty() && !lost.is_empty() {
+        for l in u.wrapped("", u.said("Оставь в переводе $lost: туда встают числа и имена"), 20.0, wide) {
+            u.plain_text(x, y, l, engine.RED)
+            y += 20.0
+        }
+        y += 6.0
+    }
+    if u.main_button(x, y, (wide - 6.0) * 0.5, "Сохранить (Enter)") { done = true }
+    if !p.words.terms[at].own.is_empty() && u.button(x + (wide + 6.0) * 0.5, y, (wide - 6.0) * 0.5, "Как было", false) {
+        p.words.put(at, "")
+        p.write(dir)
+        p.pick(at)
+    }
+    if done {
+        p.keep(dir)
+        if !p.near && p.draft == p.kept {
+            p.look()
+            let next: Option<u64> = .None
+            for k in 0..p.rows.len() { if p.rows[k] == at && k + 1 < p.rows.len() { next = .Some(p.rows[k + 1]) } }
+            if next is .Some(i) {
+                p.pick(i)
+                u.typing = LEXI_TEXT
+            }
+        }
+        return p.draft == p.kept
+    }
+    false
+}
+
+/// Languages to begin with.
+priv fn Lexipad.begin_list(mut p: Lexipad, mut u: engine.Ui, dir: str, x: f32, top: f32) needs { std.sys.Fs } {
+    let y = top
+    u.text(x, y, "На какой язык переводить? Что ещё не переведено, будет по-английски.", engine.TEXT)
+    y += 34.0
+    let columns = std.f32.clamp((u.width - x * 2.0) / 176.0, 2.0, 7.0).to_u64()
+    let wide = (u.width - x * 2.0) / columns.to_f32()
+    let n: u64 = 0
+    let chosen: Option<(str, str)> = .None
+    for (code, name) in engine.WORLD {
+        let there = false
+        for f in p.files { if f.code == code { there = true } }
+        if there { continue }
+        if u.button(x + (n % columns).to_f32() * wide, y + (n / columns).to_f32() * 32.0, wide - 6.0, engine.own(name), false) { chosen = .Some((code.clone(), name.clone())) }
+        n += 1
+    }
+    y += ((n + columns - 1) / columns).to_f32() * 32.0 + 16.0
+    u.text(x, y + 3.0, "Нет в списке? Впиши название сам:", engine.DIM)
+    let at = x + u.wide_of("Нет в списке? Впиши название сам:") + 14.0
+    p.name = u.field(LEXI_NAME, at, y, 220.0, p.name)
+    if u.main_button(at + 228.0, y - 1.0, 110.0, "Начать") && !p.name.trim().is_empty() {
+        chosen = .Some((engine.code_for(p.name, p.files), p.name.trim().clone()))
+        p.name = ""
+    }
+    if chosen is .Some((code, name)) { p.begin(dir, code, name) }
+    y += 40.0
+    u.text(x, y, "Арабский, иврит и хинди пока нельзя: редактор не умеет так писать.", engine.DIM)
+}
+
+/// Words that were pointed at with F2.
+pub fn Lexipad.point(mut p: Lexipad, mut u: engine.Ui, dir: str, words: Option<str>, spoken: str) needs { std.sys.Fs } {
+    p.near = true
+    p.open(dir, spoken)
+    p.picked = .None
+    p.message_time = 0.0
+    let .Some(s) = words else { return }
+    let .Some(key) = (if u.lingo.code.is_empty() { p.key_in(s) } else { u.lingo.key_of(s) }) else { return }
+    if p.words.find(key) is .Some(i) { p.pick(i) } else {
+        p.words.parts.push(engine.TermPart { title: "Остальное", help: false })
+        p.words.terms.push(engine.Term { from: key, english: "", part: p.words.parts.len() - 1 })
+        p.pick(p.words.terms.len() - 1)
+    }
+    u.typing = LEXI_TEXT
+}
+
+/// The line of the table for Russian words with values in them.
+priv fn Lexipad.key_in(p: Lexipad, s: str) -> Option<str> {
+    let all = std.bytes.Bytes.new()
+    for t in p.words.terms { if !p.words.parts[t.part].help && !t.english.is_empty() { all.push_str("${t.from.replace("\n", "\\n")}\t.\n") } }
+    engine.Lingo.read("key", all.to_str() ?? "").key_of(s)
+}
+
+/// The small window about one phrase; answers whether it stays open.
+pub fn Lexipad.near_frame(mut p: Lexipad, mut u: engine.Ui, dir: str, spoken: str, shift: bool, escape: bool, dt: f32) needs { std.sys.Fs } {
+    p.message_time = std.f32.max(p.message_time - dt, 0.0)
+    let wide: f32 = 460.0
+    let high: f32 = 470.0
+    let x = (u.width - wide) * 0.5
+    let y = std.f32.max((u.height - high) * 0.5, 10.0)
+    u.rect(0.0, 0.0, u.width, u.height, engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.45 })
+    u.box(x, y, wide, high, 10.0, engine.RAISED, engine.BRIGHT_EDGE)
+    u.text(x + 18.0, y + 14.0, "Перевести эту надпись", engine.TEXT)
+    let names: Vec<str> = []
+    let codes: Vec<str> = []
+    let now: u64 = 0
+    for f in p.files {
+        if f.code == "ru" { continue }
+        if f.code == p.words.code { now = names.len() }
+        names.push(engine.own(f.name))
+        codes.push(f.code.clone())
+    }
+    let go = u.pick(x + wide - 178.0, y + 12.0, 160.0, names, now)
+    if go != 0 {
+        let from = if p.picked is .Some(i) { p.words.terms[i].from.clone() } else { "" }
+        p.open(dir, codes[(now.to_i64() + go.to_i64()).to_u64()].clone())
+        p.picked = if p.words.find(from) is .Some(i) { .Some(i) } else { .None }
+        if p.picked is .Some(i) { p.pick(i) }
+    }
+    let done = false
+    if p.picked is .None {
+        for l in u.wrapped("", u.said("Здесь нет надписи редактора. Наведи мышь на слова или кнопку и нажми F2. Имена объектов, файлов и слова твоей игры здесь не переводят."), 20.0, wide - 36.0) {
+            u.plain_text(x + 18.0, y + 60.0, l, engine.DIM)
+            y += 20.0
+        }
+    } else { done = p.desk(mut u, dir, x + 18.0, y + 54.0, wide - 36.0, spoken == "ru", shift) }
+    let bottom = std.f32.max((u.height - high) * 0.5, 10.0) + high
+    if p.message_time > 0.0 {
+        for l in u.wrapped("", u.said(p.message), 20.0, wide - 36.0) {
+            u.plain_text(x + 18.0, bottom - 92.0, l, engine.TEXT)
+            bottom += 20.0
+        }
+    }
+    if u.button(x + 18.0, std.f32.max((u.height - high) * 0.5, 10.0) + high - 40.0, wide - 36.0, "Закрыть (Esc)", false) || escape || done {
+        if !escape { p.keep(dir) }
+        p.near = false
+        p.picked = .None
+        u.typing = 0
+    }
+}
+
+test "the table of words is filled in" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("x/languages")?
+        std.sys.write_text("x/languages/en.txt", "# English\n#= Окна\nОткрыть\tOpen\nНет {1}\tNo {1}\n#= Ошибки\nПлохо\tBad\n")?
+        let p = Lexipad {}
+        p.open("x", "ru")
+        assert p.words.code == "en"
+        p.begin("x", "it", "Italiano")
+        p.look()
+        assert p.rows.len() == 2 && p.holes
+        p.next_hole()
+        p.draft = "Apri"
+        p.keep("x")
+        assert p.changed && engine.load_lingo("x", "it").say("Открыть") == "Apri"
+        p.look()
+        p.next_hole()
+        // A value may not be lost.
+        p.draft = "Niente"
+        p.keep("x")
+        assert !p.message.is_empty() && engine.load_lingo("x", "it").say("Нет 5") == "No 5"
+        p.draft = "Niente {1}"
+        p.keep("x")
+        assert engine.load_lingo("x", "it").say("Нет 5") == "Niente 5"
+        p.find = "bad"
+        p.look()
+        assert p.rows.len() == 1 && p.key_in("Нет 7") == .Some("Нет {1}")
+    }
+}

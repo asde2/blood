@@ -1,0 +1,263 @@
+/// The words of the editor in other languages. The words in the program are Russian; a file
+/// `languages/en.txt` has a line for each of them: the Russian words, a tab, the translation.
+/// `{1}` stands for a value: «Нет сцены {1}».
+namespace engine
+
+pub const LINGO_DIR: str = "languages"
+
+/// Words with values in them, taken apart.
+priv struct LingoShape {
+    /// The whole of it, as in the file.
+    from: str
+    parts: Vec<str>
+    to: str
+    /// How many letters are its own: the more, the surer it is.
+    own: u64
+}
+
+pub struct Lingo {
+    /// `en`; empty is Russian.
+    pub code: str = ""
+    pub name: str = "Русский"
+    words: std.Map<str, str>
+    shapes: Vec<LingoShape> = []
+    /// Words of a running game are not of the editor.
+    pub quiet: bool = false
+}
+
+pub fn Lingo.russian() -> Lingo { Lingo { words: std.Map.new() } }
+
+/// The same words for somebody else.
+pub fn Lingo.twin(l: Lingo) -> Lingo { l.clone() }
+
+/// Whether there is anything in Russian letters.
+pub fn has_russian(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i).to_u32()
+        if b >= 0xD0 && b <= 0xD3 { return true }
+    }
+    false
+}
+
+/// Between values: "a {1} b" is ["a ", " b"].
+priv fn lingo_parts(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i + 2 < s.len() {
+        if s.byte(i) == '{' && s.byte(i + 2) == '}' && s.byte(i + 1) >= '1' && s.byte(i + 1) <= '9' {
+            out.push(s[from..i].clone())
+            i += 3
+            from = i
+        } else { i += 1 }
+    }
+    out.push(s[from..s.len()].clone())
+    out
+}
+
+/// Reads a file of words. Lines that nobody can understand are passed over.
+pub fn Lingo.read(code: str, text: str) -> Lingo {
+    let l = Lingo { code: code.clone(), name: code.clone(), words: std.Map.new() }
+    for raw in text.split("\n") {
+        let row = if raw.ends_with("\r") { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+        if row.starts_with("#") {
+            if l.name == code && row.len() > 2 { l.name = row[1..row.len()].trim().clone() }
+            continue
+        }
+        let both = row.split("\t")
+        if both.len() < 2 { continue }
+        if both[0].is_empty() || both[1].is_empty() { continue }
+        let from = both[0].replace("\\n", "\n")
+        let to = both[1].replace("\\n", "\n")
+        let parts = lingo_parts(from)
+        if parts.len() == 1 {
+            l.words.insert(from, to)
+            continue
+        }
+        let own: u64 = 0
+        for p in parts { own += p.len() }
+        let known = false
+        for h in mut l.shapes {
+            if h.own == own && h.parts == parts {
+                h.to = to.clone()
+                known = true
+            }
+        }
+        if known { continue }
+        let at = l.shapes.len()
+        while at > 0 && l.shapes[at - 1].own < own { at -= 1 }
+        let _ = try l.shapes.insert(at, LingoShape { from, parts: move parts, to, own })
+    }
+    l
+}
+
+priv fn find_from(s: str, what: str, from: u64) -> Option<u64> {
+    if what.is_empty() { return .Some(from) }
+    let i = from
+    while i + what.len() <= s.len() {
+        if s.byte(i) == what.byte(0) && s[i..s.len()].starts_with(what) { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Where a name ends and advice begins: «нет имени speeed. Может, speed?».
+priv fn hint_from(s: str, at: u64, end: u64) -> Option<u64> {
+    for i in at..end {
+        if i + 2 < end && (s.byte(i) == '.' || s.byte(i) == ':') && s.byte(i + 1) == ' ' && s.byte(i + 2).to_u32() >= 0xD0 && s.byte(i + 2).to_u32() <= 0xD3 { return .Some(i) }
+    }
+    .Some(end)
+}
+
+/// The values of words, when they are of this shape.
+priv fn LingoShape.values(h: LingoShape, s: str) -> Option<Vec<str>> {
+    let last = h.parts.len() - 1
+    if s.len() < h.own || !s.starts_with(h.parts[0]) || !s.ends_with(h.parts[last]) { return .None }
+    let out: Vec<str> = []
+    let at = h.parts[0].len()
+    let end = s.len() - h.parts[last].len()
+    for k in 1..h.parts.len() {
+        if k == last {
+            if at > end { return .None }
+            out.push(s[at..end].clone())
+        } else {
+            let .Some(i) = (if h.parts[k].is_empty() { hint_from(s, at, end) } else { find_from(s, h.parts[k], at) }) else { return .None }
+            if i > end { return .None }
+            out.push(s[at..i].clone())
+            at = i + h.parts[k].len()
+        }
+    }
+    .Some(out)
+}
+
+/// A name that somebody gave: it is drawn as it is, though there may be such a word.
+pub fn own(name: str) -> str { "\u{2060}$name" }
+
+/// The words in the chosen language, or as they are.
+pub fn Lingo.say(l: Lingo, s: str) -> str { if l.code.is_empty() || !has_russian(s) || s.starts_with("\u{2060}") { s.clone() } else { l.look(s, 0) } }
+
+priv fn Lingo.look(l: Lingo, s: str, deep: u64) -> str {
+    if (try l.words.get(s)) is .Ok(t) { return t.clone() }
+    if deep > 4 { return s.clone() }
+    for h in l.shapes {
+        let .Some(values) = h.values(s) else { continue }
+        let out = h.to.clone()
+        for k in 0..values.len() {
+            let v = if has_russian(values[k]) { l.look(values[k], deep + 1) } else { values[k].clone() }
+            // A value may itself have such brackets in it.
+            out = out.replace("{${k + 1}}", v)
+        }
+        return out
+    }
+    s.clone()
+}
+
+/// The line of the file that these words are drawn by. Words that no file has stand for themselves.
+pub fn Lingo.key_of(l: Lingo, s: str) -> Option<str> {
+    if s.starts_with("\u{2060}") || !has_russian(s) { return .None }
+    if (try l.words.get(s)) is .Ok(_) { return .Some(s.clone()) }
+    for h in l.shapes { if !(h.values(s) is .None) { return .Some(h.from.clone()) } }
+    .Some(s.clone())
+}
+
+/// A text of many lines: a script with notes, or a letter for people. A line may have words after its code.
+pub fn Lingo.lines(l: Lingo, text: str) -> str {
+    if l.code.is_empty() { return text.clone() }
+    let out = ""
+    let first = true
+    for row in text.split("\n") {
+        let now = row.clone()
+        if has_russian(row) {
+            let whole = l.say(row)
+            if whole != row { now = whole } else {
+                // From the first Russian letter on.
+                let from: u64 = 0
+                while from < row.len() && !(row.byte(from).to_u32() >= 0xD0 && row.byte(from).to_u32() <= 0xD3) { from += 1 }
+                let head = row[0..from].clone()
+                let tail = l.say(row[from..row.len()].clone())
+                now = "$head$tail"
+            }
+        }
+        out = if first { now } else { "$out\n$now" }
+        first = false
+    }
+    out
+}
+
+/// The names of new objects in the language of the editor.
+pub fn Scene.speak(mut s: Scene, l: Lingo) { for e in mut s.entities { e.name = l.say(e.name) } }
+
+/// A language that can be chosen.
+pub struct LingoFile {
+    pub code: str
+    pub name: str
+    /// Not from the engine: somebody made it here.
+    pub made: bool = false
+}
+
+/// Russian and those of the files, `dir` is the folder of the engine. Those that people began come last.
+pub fn lingo_files(dir: str) -> Vec<LingoFile> needs { std.sys.Fs } {
+    let out: Vec<LingoFile> = [LingoFile { code: "ru", name: "Русский" }]
+    for (folder, made) in [(LINGO_DIR, false), (OWN_LINGO, true)] {
+        for f in files_in("$dir/$folder", [".txt"]) {
+            let code = f[0..f.len() - 4].clone()
+            // `en.help.txt` belongs to `en.txt`.
+            if code.starts_with("_") || code.contains(".") || taken_code(out, code) { continue }
+            let name = lingo_name(std.sys.Fs.read_text("$dir/$folder/$f") ?? "")
+            out.push(LingoFile { code: code.clone(), name: if name.is_empty() { world_name(code) } else { name }, made })
+        }
+    }
+    out
+}
+
+/// The language of the editor. Before it is chosen it is English.
+pub fn load_lingo(dir: str, chosen: str) -> Lingo needs { std.sys.Fs } {
+    if chosen == "ru" { return Lingo.russian() }
+    let code = "en"
+    let name = "English"
+    for f in lingo_files(dir) {
+        if f.code != chosen { continue }
+        code = f.code.clone()
+        name = f.name.clone()
+    }
+    // What is not translated is said in English. Later lines are stronger.
+    let all = ""
+    for f in [LINGO_DIR, OWN_LINGO] { all = "$all\n${std.sys.Fs.read_text("$dir/$f/en.txt") ?? ""}" }
+    if code != "en" { for f in [LINGO_DIR, OWN_LINGO] { all = "$all\n${std.sys.Fs.read_text("$dir/$f/$code.txt") ?? ""}" } }
+    let l = Lingo.read(code, all)
+    l.name = name
+    l
+}
+
+test "words of the editor in another language" {
+    let l = Lingo.read("en", "# English\nОткрыть\tOpen\r\nНет сцены {1}\tNo scene {1}\n{1}, строка {2}: {3}\t{1}, line {2}: {3}\nнет имени {1}{2}\tunknown name {1}{2}\n. Пиши: {1}\t. Write: {1}\nКопий: {1}. Они в группе {2}\tIn {2}: {1} copies\nДве\\nстроки\tTwo\\nlines\nпусто\t\n")
+    assert l.name == "English" && l.code == "en"
+    assert l.say("Открыть") == "Open" && l.say("Open") == "Open" && l.say("Неизвестное") == "Неизвестное" && l.say("пусто") == "пусто"
+    assert l.say("Нет сцены Лес") == "No scene Лес" && l.say("Нет сцены Открыть") == "No scene Open"
+    assert l.say("a.js, строка 3: нет имени shine. Пиши: transform.shine") == "a.js, line 3: unknown name shine. Write: transform.shine"
+    assert l.say("нет имени shine") == "unknown name shine"
+    assert l.say("Копий: 5. Они в группе А") == "In А: 5 copies"
+    assert l.say("Две\nстроки") == "Two\nlines"
+    assert Lingo.russian().say("Открыть") == "Открыть" && l.say(own("Открыть")) == own("Открыть")
+    assert l.lines("let x = 1 // Открыть\nОткрыть\nэто") == "let x = 1 // Open\nOpen\nэто"
+}
+
+test "a finished game speaks the language of the computer" {
+    assert game_lingo("ru-RU").say("Продолжить") == "Продолжить"
+    assert game_lingo("en-US").say("Продолжить") == "Continue" && game_lingo("fi-FI").say("Продолжить") == "Continue"
+    for (code, text) in GAME_WORDS { for w in ["Пауза", "Выход", "Качество", "Ультра"] { assert !Lingo.read(code, text).say(w).is_empty() } }
+}
+
+test "the language of the editor is found" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("x/languages")?
+        std.sys.write_text("x/languages/en.txt", "# English\nОткрыть\tOpen\nЗакрыть\tClose\nНет {1}\tNo {1}\nВот {1}\tSee {1}\n")?
+        std.sys.write_text("x/languages/de.txt", "# Deutsch\nОткрыть\tÖffnen\nВот {1}\tSieh {1}\n")?
+        assert lingo_files("x").len() == 3 && lingo_files("x")[1].name == "Deutsch"
+        assert load_lingo("x", "").code == "en" && load_lingo("x", "fr").code == "en"
+        let d = load_lingo("x", "de")
+        assert d.code == "de" && d.say("Открыть") == "Öffnen" && d.say("Закрыть") == "Close" && d.say("Нет 5") == "No 5" && d.say("Вот 5") == "Sieh 5" && d.name == "Deutsch"
+        assert load_lingo("x", "ru").code == "" && load_lingo("x", "en").say("Открыть") == "Open"
+        assert d.key_of("Вот 5") == .Some("Вот {1}") && d.key_of("Открыть") == .Some("Открыть") && d.key_of("Иное") == .Some("Иное") && d.key_of("abc") is .None
+    }
+}

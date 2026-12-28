@@ -16,7 +16,7 @@ test "a server opens scenes, obeys the console and is packed" {
         s.save("$LEVEL_DIR/Арена.json")?
         s.save("$LEVEL_DIR/Лес.json")?
         std.sys.write_text("$SCRIPT_DIR/Rules.js", "function OnCommand(name, words) { console.log(name, words.length, Network.isDedicated, Network.players.length); }")?
-        let h = Host { game: [], scripts: Library { scripts: [] }, config: ServerConfig { players: 4 }, project: Project { multiplayer: .Some(true) } }
+        let h = Host { game: [], scripts: Library { scripts: [] }, config: ServerConfig { players: 4 }, project: Project { multiplayer: .Some(true) }, lingo: Lingo.russian() }
         assert h.open("Арена", 5)
         h.step(0.016)
         // Nobody plays here, so the player of the scene is put away.

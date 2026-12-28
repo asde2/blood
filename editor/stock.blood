@@ -155,7 +155,7 @@ pub fn Stock.frame(mut s: Stock, mut u: engine.Ui, x: f32, top: f32, wide: f32, 
             for n in names { s.set(n, !all) }
         }
     }
-    u.text(x, bottom - 24.0, engine.shortened(if about.is_empty() { "Наведи на скрипт, чтобы узнать, что он делает" } else { about }, wide), engine.DIM)
+    u.text(x, bottom - 24.0, u.brief(if about.is_empty() { "Наведи на скрипт, чтобы узнать, что он делает" } else { about }, wide), engine.DIM)
 }
 
 /// Takes away scripts without a tick, and prefabs that cannot work without them.
@@ -175,10 +175,54 @@ pub fn Stock.thin_out(s: Stock, assets: str) needs { std.sys.Fs } fails { std.sy
 
 // --- Later, in a project ---------------------------------------------------------
 
+/// The things of the engine with English names and notes, for everybody who does not read Russian.
+pub const ENGLISH_DIR: str = "english"
+
+@derive(std.Json)
+priv struct PackedFile { name: str, text: str }
+
+@derive(std.Json)
+priv struct Packed { version: i32, files: Vec<PackedFile> }
+
+/// They come in one file, `english.json`, and are laid out as a folder when somebody needs them.
+pub fn unpack_english() needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$ENGLISH_DIR.json") ?? ""
+    if text.is_empty() { return }
+    // The beginning of the file says which version it is; the whole of it is read only once.
+    let mark = "$ENGLISH_DIR/version.txt"
+    let version = "${text.len()}"
+    if (std.sys.Fs.read_text(mark) ?? "") == version { return }
+    let .Ok(all) = (try std.json.decode<Packed>(text)) else { return }
+    try {
+        if std.sys.Fs.exists(ENGLISH_DIR)? { std.sys.Fs.remove_tree(ENGLISH_DIR)? }
+        for f in all.files {
+            let path = "$ENGLISH_DIR/${f.name}"
+            let end: u64 = 0
+            for i in 0..path.len() { if path.byte(i) == '/' { end = i } }
+            std.sys.Fs.make_dir_all(path[0..end].clone())?
+            std.sys.Fs.write(path, std.bytes.of_str(f.text))?
+        }
+        std.sys.write_text(mark, version)?
+    } catch { _ => {} }
+}
+
+priv fn Editor.stock_root(e: Editor) -> str needs { std.sys.Fs } {
+    if !e.lingo.code.is_empty() && (std.sys.Fs.exists("$ENGINE_DIR/$ENGLISH_DIR/${engine.SCRIPT_DIR}") ?? false) { "$ENGINE_DIR/$ENGLISH_DIR" } else { ENGINE_DIR.clone() }
+}
+
+/// Copies one script of the engine into the project.
+pub fn Editor.borrow_script(e: Editor, name: str) needs { std.sys.Fs } {
+    let dir = engine.SCRIPT_DIR
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic("$dir/$name", std.sys.Fs.read("${e.stock_root()}/$dir/$name")?)?
+    } catch { std.sys.IoError { .. } => {} }
+}
+
 /// Opens the list of scripts of the engine that this project does not have.
 pub fn Editor.open_stock(mut e: Editor) needs { std.sys.Fs } {
     e.refresh_files()
-    e.stock = read_stock("$ENGINE_DIR/${engine.SCRIPT_DIR}")
+    e.stock = read_stock("${e.stock_root()}/${engine.SCRIPT_DIR}")
     let have = e.script_files.clone()
     let online = e.project.online()
     e.stock.items.retain { x => !have.contains(x.name) && (online || !(x.name.starts_with("Network") || x.name.starts_with("Server"))) }
@@ -212,7 +256,7 @@ pub fn Editor.take_stock(mut e: Editor) needs { std.sys.Fs } {
         std.sys.Fs.make_dir_all(dir)?
         for x in e.stock.items {
             if !e.stock.on(x.name) || std.sys.Fs.exists("$dir/${x.name}")? { continue }
-            std.sys.Fs.write_atomic("$dir/${x.name}", std.sys.Fs.read("$ENGINE_DIR/$dir/${x.name}")?)?
+            std.sys.Fs.write_atomic("$dir/${x.name}", std.sys.Fs.read("${e.stock_root()}/$dir/${x.name}")?)?
             n += 1
         }
         e.say("Добавлено скриптов: $n")

@@ -1,0 +1,755 @@
+/// The time line of music: tracks go down, time goes to the right, and every track has parts.
+/// A part is notes put by hand or a function that makes them.
+namespace editor
+
+const RULER: f32 = 28.0
+const LINE_HIGH: f32 = 44.0
+const STRIP: f32 = 32.0
+const FORM_HIGH: f32 = 68.0
+/// What `Ui.active` is while a part or the edge of the time line is held.
+const LINE_HELD: u64 = 5060
+const STRIP_HELD: u64 = 5061
+const FORM_LINE: u64 = 5062
+const LOUD_LINE: u64 = 5063
+
+@derive(Copy, Eq)
+priv enum Clutch { None, Move, Right, Left, New, Seek }
+
+/// The time line as it is seen and held.
+pub struct Arrange {
+    left: f32 = 0.0
+    /// Points for one tick.
+    wide: f32 = 0.5
+    down: f32 = 0.0
+    /// How high it is.
+    high: f32 = 224.0
+    /// Chosen parts: a track and a number in it. The last one is open below.
+    picked: Vec<(u64, u64)> = []
+    /// Where playing begins.
+    cursor: i32 = 0
+    grab: Clutch = .None
+    from: f32 = 0.0
+    from_lane: i32 = 0
+    by: i32 = 0
+    by_lane: i32 = 0
+    /// Keys like Delete are for parts and not for notes.
+    focus: bool = false
+    pocket: Vec<(u64, engine.Riff)> = []
+}
+
+/// The part that is open below.
+priv fn Editor.open_part(e: Editor) -> Option<(u64, u64)> {
+    let n = e.studio.music.line.picked.len()
+    if n == 0 { return .None }
+    let (k, i) = e.studio.music.line.picked[n - 1]
+    if k == e.studio.music.lane && k < e.studio.music.song.tracks.len() && i < e.studio.music.song.tracks[k].parts.len() { .Some((k, i)) } else { .None }
+}
+
+/// The open part when it is a function.
+pub fn Editor.open_function(e: Editor) -> Option<(u64, u64)> {
+    let .Some((k, i)) = e.open_part() else { return .None }
+    if e.studio.music.song.tracks[k].parts[i].made { .Some((k, i)) } else { .None }
+}
+
+/// Chooses one part and shows its notes.
+priv fn Editor.pick_part(mut e: Editor, k: u64, i: u64) {
+    e.studio.music.line.picked = [(k, i)]
+    e.studio.music.lane = k
+    e.studio.music.picked = []
+    let p = e.studio.music.song.tracks[k].parts[i].clone()
+    e.studio.music.left = p.at.to_f32()
+    e.studio.music.wide = std.f32.clamp(760.0 / p.long.to_f32(), 0.5, 3.0)
+    let top: i32 = 0
+    let low: i32 = 200
+    for n in e.studio.music.song.tracks[k].notes {
+        if n.at < p.at || n.at >= p.end() { continue }
+        top = std.num.max(top, n.key)
+        low = std.num.min(low, n.key)
+    }
+    // The middle of its notes comes to the middle of the grid.
+    let seen: i32 = if p.made { 18 } else { 20 }
+    if e.studio.music.song.tracks[k].tool.way is .Drums { e.studio.music.high = 48.0 } else if top > 0 { e.studio.music.high = std.f32.clamp(((top + low + seen) / 2 + 1).to_f32(), (low + seen - 1).to_f32(), 119.0) }
+}
+
+/// Takes chosen parts out of their tracks and answers them.
+priv fn Editor.lift_parts(mut e: Editor) -> Vec<(u64, engine.Riff)> {
+    let out: Vec<(u64, engine.Riff)> = []
+    let chosen = e.studio.music.line.picked.clone()
+    for k in 0..e.studio.music.song.tracks.len() {
+        let rest: Vec<engine.Riff> = []
+        for i in 0..e.studio.music.song.tracks[k].parts.len() {
+            let p = e.studio.music.song.tracks[k].parts[i].clone()
+            if chosen.contains((k, i)) { out.push((k, move p)) } else { rest.push(move p) }
+        }
+        if rest.len() < e.studio.music.song.tracks[k].parts.len() {
+            e.studio.music.song.tracks[k].parts = move rest
+            e.studio.music.song.lay_out(k)
+        }
+    }
+    e.studio.music.line.picked = []
+    e.studio.music.picked = []
+    out
+}
+
+/// Puts parts into tracks; they become the chosen ones.
+priv fn Editor.set_parts(mut e: Editor, all: Vec<(u64, engine.Riff)>) {
+    // Making room can change numbers, so they are looked for afterwards.
+    for (k, p) in all { let _ = e.studio.music.song.put_part(k, p) }
+    let out: Vec<(u64, u64)> = []
+    for (k, p) in all {
+        for i in 0..e.studio.music.song.tracks[k].parts.len() {
+            if e.studio.music.song.tracks[k].parts[i].at == p.at && e.studio.music.song.tracks[k].parts[i].long == p.long && !out.contains((k, i)) { out.push((k, i)) }
+        }
+    }
+    e.studio.music.line.picked = move out
+    if e.studio.music.line.picked.len() == 1 {
+        let (k, i) = e.studio.music.line.picked[0]
+        e.pick_part(k, i)
+    }
+}
+
+priv fn Editor.chosen_parts(e: Editor) -> Vec<(u64, engine.Riff)> {
+    let out: Vec<(u64, engine.Riff)> = []
+    for (k, i) in e.studio.music.line.picked { if k < e.studio.music.song.tracks.len() && i < e.studio.music.song.tracks[k].parts.len() { out.push((k, e.studio.music.song.tracks[k].parts[i].clone())) } }
+    out
+}
+
+priv fn Editor.bar_ticks(e: Editor) -> i32 { e.studio.music.song.beats * engine.TICKS }
+
+/// The same parts once more, right after them.
+priv fn Editor.twin_parts(mut e: Editor) {
+    let all = e.chosen_parts()
+    if all.is_empty() { return }
+    let from: i32 = 1_000_000_000
+    let to: i32 = 0
+    for (_, p) in all {
+        from = std.num.min(from, p.at)
+        to = std.num.max(to, p.end())
+    }
+    for x in mut all { x.1.at += to - from }
+    e.set_parts(all)
+}
+
+priv fn Editor.copy_parts(mut e: Editor) {
+    let all = e.chosen_parts()
+    if all.is_empty() { return }
+    let from: i32 = 1_000_000_000
+    for (_, p) in all { from = std.num.min(from, p.at) }
+    for x in mut all { x.1.at -= from }
+    e.studio.music.line.pocket = move all
+}
+
+priv fn Editor.paste_parts(mut e: Editor) {
+    let all: Vec<(u64, engine.Riff)> = []
+    for (k, p) in e.studio.music.line.pocket { if k < e.studio.music.song.tracks.len() { all.push((k, p.clone())) } }
+    if all.is_empty() { return }
+    for x in mut all { x.1.at += e.studio.music.line.cursor }
+    e.set_parts(all)
+}
+
+/// Cuts chosen parts, or all under the red line, where the line stands.
+priv fn Editor.split_parts(mut e: Editor) {
+    let at = e.studio.music.line.cursor
+    let some = false
+    for k in 0..e.studio.music.song.tracks.len() {
+        let more: Vec<engine.Riff> = []
+        for i in 0..e.studio.music.song.tracks[k].parts.len() {
+            if !e.studio.music.line.picked.is_empty() && !e.studio.music.line.picked.contains((k, i)) { continue }
+            if e.studio.music.song.tracks[k].parts[i].at >= at || e.studio.music.song.tracks[k].parts[i].end() <= at { continue }
+            more.push(e.studio.music.song.tracks[k].parts[i].cut(at))
+        }
+        if more.is_empty() { continue }
+        some = true
+        for p in more { e.studio.music.song.tracks[k].parts.push(p.clone()) }
+        e.studio.music.song.lay_out(k)
+    }
+    if !some { e.say("Поставь линию внутрь куска: щёлкни по числам сверху") }
+}
+
+/// A new part on the chosen track, in the first free place after the line.
+priv fn Editor.begin_part(mut e: Editor, made: bool) {
+    let k = e.studio.music.lane
+    if k >= e.studio.music.song.tracks.len() { return }
+    let bar = e.bar_ticks()
+    let long = bar * 2
+    let at = e.studio.music.song.tracks[k].free_place(e.studio.music.line.cursor / bar * bar, long)
+    let drums = e.studio.music.song.tracks[k].tool.way is .Drums
+    let p = engine.Riff { at, long, made }
+    if made {
+        p.formula = if drums { engine.BEAT_FORMULAS[0].1.clone() } else { engine.TUNE_FORMULAS[0].1.clone() }
+        if drums { p.step = 6 }
+    }
+    e.set_parts([(k, move p)])
+    e.studio.music.line.focus = true
+}
+
+/// Moves the place where playing begins.
+pub fn Editor.seek_song(mut e: Editor, tick: i32) {
+    let all = e.studio.music.song.ticks()
+    e.studio.music.line.cursor = std.num.max(0, std.num.min(tick, all - 1))
+    if e.studio.music.playing { e.studio.wishes.push(.Seek { from: (e.studio.music.line.cursor.to_f32() * e.studio.music.song.tick_seconds() * 44100.0).to_u64() }) }
+}
+
+/// The loudness of a track is remembered for the next tracks with this instrument.
+priv fn Editor.keep_loud(mut e: Editor, k: u64) needs { std.sys.Fs } {
+    let .Some(t) = engine.tool_number(e.studio.music.song.tracks[k].tool) else { return }
+    while e.prefs.louds.len() < 16 { e.prefs.louds.push(-1.0) }
+    e.prefs.louds[t] = std.f32.round(e.studio.music.song.tracks[k].loud * 100.0) / 100.0
+    e.prefs.save(ENGINE_DIR)
+}
+
+/// A part in the time line: its name and what is in it.
+priv fn Editor.part_box(e: Editor, mut u: engine.Ui, k: u64, p: engine.Riff, x: f32, y: f32, area: f32, on: bool, ghost: bool) {
+    let c = lane_color(k)
+    let wide = e.studio.music.line.wide
+    let w = std.f32.max(p.long.to_f32() * wide, 3.0)
+    if x + w < LANES || x > area { return }
+    let a: f32 = if ghost { 0.55 } else { 1.0 }
+    let dim: f32 = if on { 0.40 } else { 0.24 }
+    u.box(x, y, w - 1.0, LINE_HIGH - 4.0, 5.0, engine.Rgba { r: c.r * dim, g: c.g * dim, b: c.b * dim, a }, if on { engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a } } else { engine.Rgba { r: c.r * 0.7, g: c.g * 0.7, b: c.b * 0.7, a } })
+    // The notes, as small lines.
+    let low: i32 = 200
+    let top: i32 = 0
+    let notes = if ghost { e.studio.music.song.part_notes(k, p) } else { [] }
+    let all = if ghost { notes } else { e.studio.music.song.tracks[k].notes.clone() }
+    for n in all {
+        if n.at < p.at || n.at >= p.end() { continue }
+        low = std.num.min(low, n.key)
+        top = std.num.max(top, n.key)
+    }
+    let room = std.num.max(top - low, 6).to_f32()
+    let last: f32 = -10.0
+    for n in all {
+        if n.at < p.at || n.at >= p.end() { continue }
+        let nx = x + (n.at - p.at).to_f32() * wide
+        if nx > area { break }
+        let nw = std.f32.max(n.long.to_f32() * wide - 0.5, 1.0)
+        // Notes too close to be told apart are drawn once in a while.
+        if nx + nw < LANES || (wide < 0.12 && nx < last + 0.7) { continue }
+        last = nx
+        u.rect(nx, y + 36.0 - (n.key - low).to_f32() / room * 15.0, nw, 2.0, engine.Rgba { r: c.r, g: c.g, b: c.b, a: a * 0.95 })
+    }
+    if w > 26.0 {
+        let name = if p.made { "y = ${p.formula}" } else if p.name.is_empty() { u.said("Ноты") } else { p.name.clone() }
+        let from = std.f32.max(x, LANES)
+        u.plain_text(from + 7.0, y, u.fitting(name, x + w - from - 12.0, false), engine.Rgba { r: 0.93, g: 0.93, b: 0.93, a })
+    }
+}
+
+pub fn Editor.time_line(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, top: f32, wheel: i32) needs { std.sys.Fs } {
+    let area = u.width - STUDIO_SIDE
+    let high = e.studio.music.line.high
+    let rows = e.studio.music.song.tracks.len()
+    let y0 = top + RULER
+    let body = high - RULER
+    let near = u.over(0.0, top, area, high) && !u.dropdown.open
+    let inside = near && u.mouse_x >= LANES
+    let wide = e.studio.music.line.wide
+    let all = e.studio.music.song.ticks()
+    let bar = e.bar_ticks()
+    // The wheel: up and down when not all tracks fit, else along the time.
+    let tall = (rows + 1).to_f32() * LINE_HIGH + 4.0
+    if near && wheel != 0 {
+        if keys.held(gles.KEY_CONTROL) {
+            let at = e.studio.music.line.left + (u.mouse_x - LANES) / wide
+            e.studio.music.line.wide = std.f32.clamp(wide * std.f32.exp(0.15 * wheel.to_f32()), 0.02, 4.0)
+            e.studio.music.line.left = at - (u.mouse_x - LANES) / e.studio.music.line.wide
+        } else if keys.held(gles.KEY_SHIFT) || (inside && tall <= body) { e.studio.music.line.left -= wheel.to_f32() * 60.0 / wide } else { e.studio.music.line.down -= wheel.to_f32() * 40.0 }
+    }
+    wide = e.studio.music.line.wide
+    // There is always some room after the end to put parts into.
+    e.studio.music.line.left = std.f32.clamp(e.studio.music.line.left, 0.0, std.f32.max((all + bar * 4).to_f32() - (area - LANES) / wide, 0.0))
+    e.studio.music.line.down = std.f32.clamp(e.studio.music.line.down, 0.0, std.f32.max(tall - body, 0.0))
+    let left = e.studio.music.line.left
+    let down = e.studio.music.line.down
+    let row_y = y0 - down
+    let snap = if wide * engine.TICKS.to_f32() >= 13.0 { engine.TICKS } else { bar }
+    let mt = left + (u.mouse_x - LANES) / wide
+    let row_f = std.f32.floor((u.mouse_y - row_y) / LINE_HIGH).to_i32()
+    u.rect(0.0, top, area, high, engine.gray(0.035))
+    u.frame_in(LANES, top, area - LANES, high)
+    for k in 0..rows {
+        let ry = row_y + k.to_f32() * LINE_HIGH
+        u.rect(LANES, ry, area - LANES, LINE_HIGH - 1.0, engine.gray(if k == e.studio.music.lane { 0.075 } else { 0.055 }))
+    }
+    let step = if wide * bar.to_f32() >= 26.0 { snap } else if wide * bar.to_f32() * 4.0 >= 26.0 { bar * 4 } else { bar * 16 }
+    let t = (left.to_i32() / step) * step
+    while (t.to_f32() - left) * wide < area - LANES {
+        let px = LANES + (t.to_f32() - left) * wide
+        u.rect(px, y0, 1.0, body, engine.gray(if t % bar == 0 { 0.20 } else { 0.10 }))
+        t += step
+    }
+    let end = LANES + (all.to_f32() - left) * wide
+    if end < area { u.rect(end, y0, area - end, body, engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.45 }) }
+    u.frame_out()
+    // Parts.
+    u.frame_in(LANES, y0, area - LANES, body)
+    let hold = e.studio.music.line.grab
+    let copying = keys.held(gles.KEY_ALT)
+    let over: Option<(u64, u64)> = .None
+    let edge: Clutch = .Move
+    let lifted: Vec<(u64, engine.Riff)> = []
+    for k in 0..rows {
+        let ry = row_y + k.to_f32() * LINE_HIGH + 2.0
+        if ry + LINE_HIGH < y0 || ry > top + high { continue }
+        for i in 0..e.studio.music.song.tracks[k].parts.len() {
+            let p = e.studio.music.song.tracks[k].parts[i].clone()
+            let px = LANES + (p.at.to_f32() - left) * wide
+            let pw = p.long.to_f32() * wide
+            let on = e.studio.music.line.picked.contains((k, i))
+            if inside && u.over(px, ry, pw, LINE_HIGH - 4.0) && u.mouse_y >= y0 {
+                over = .Some((k, i))
+                let side = std.f32.min(8.0, pw * 0.25)
+                edge = if u.mouse_x > px + pw - side { .Right } else if u.mouse_x < px + side { .Left } else { .Move }
+            }
+            if on && (hold is .Move | .Right | .Left) && u.active == LINE_HELD {
+                let q = e.held_part(p)
+                if hold is .Move && copying { e.part_box(mut u, k, p, px, ry, area, false, false) }
+                let to = k.to_i32() + if hold is .Move { e.studio.music.line.by_lane } else { 0 }
+                if to >= 0 && to < rows.to_i32() { lifted.push((to.to_u64(), move q)) }
+            } else { e.part_box(mut u, k, p, px, ry, area, on, false) }
+            if inside && over is .Some(o) && o == (k, i) && !(edge is .Move) && u.active == 0 { u.rect(if edge is .Right { px + pw - 4.0 } else { px + 1.0 }, ry + 4.0, 2.0, LINE_HIGH - 12.0, engine.gray(0.95)) }
+        }
+        if e.studio.music.song.tracks[k].parts.is_empty() && k == e.studio.music.lane && hold is .None { u.text(LANES + 14.0, ry + 9.0, "Проведи мышью: появится кусок. Или нажми «+ Функция» ниже", engine.gray(0.36)) }
+    }
+    // What is held stands over the rest.
+    for (to, q) in lifted { e.part_box(mut u, to, q, LANES + (q.at.to_f32() - left) * wide, row_y + to.to_f32() * LINE_HIGH + 2.0, area, true, true) }
+    if hold is .New && u.active == LINE_HELD && e.studio.music.line.by != 0 {
+        let a = e.studio.music.line.from.to_i32()
+        let b = a + e.studio.music.line.by
+        let px = LANES + (std.num.min(a, b).to_f32() - left) * wide
+        u.box(px, row_y + e.studio.music.line.from_lane.to_f32() * LINE_HIGH + 2.0, std.num.max(b - a, a - b).to_f32() * wide, LINE_HIGH - 4.0, 5.0, engine.gray(0.18), engine.BRIGHT_EDGE)
+    }
+    u.frame_out()
+    // The ruler and the lines of time.
+    u.rect(LANES, top, area - LANES, RULER, engine.PANEL)
+    let each = if wide * bar.to_f32() >= 34.0 { 1 } else if wide * bar.to_f32() >= 9.0 { 4 } else { 16 }
+    let b = left.to_i32() / bar / each * each
+    u.frame_in(LANES, top, area - LANES, high)
+    while ((b * bar).to_f32() - left) * wide < area - LANES {
+        let px = LANES + ((b * bar).to_f32() - left) * wide
+        u.rect(px, top + 16.0, 1.0, 12.0, engine.gray(0.3))
+        if b >= 0 { u.plain_text(px + 5.0, top + 4.0, "${b + 1}", engine.DIM) }
+        b += each
+    }
+    let cx = LANES + (e.studio.music.line.cursor.to_f32() - left) * wide
+    u.rect(cx, top, 1.5, high, engine.gray(0.72))
+    u.box(cx - 5.0, top + 1.0, 11.0, 9.0, 3.0, engine.gray(0.72), engine.gray(0.72))
+    if e.studio.music.playing && e.studio.at >= 0.0 {
+        let px = LANES + ((e.studio.at / 44100.0).to_f32() / e.studio.music.song.tick_seconds() - left) * wide
+        u.rect(px, top, 1.5, high, engine.RED)
+    }
+    u.frame_out()
+    // The mouse goes down.
+    if inside && u.pressed && u.active == 0 {
+        u.active = LINE_HELD
+        e.studio.music.line.focus = true
+        e.studio.music.line.from = mt
+        e.studio.music.line.from_lane = row_f
+        e.studio.music.line.by = 0
+        e.studio.music.line.by_lane = 0
+        if u.mouse_y < y0 {
+            e.studio.music.line.grab = .Seek
+            e.seek_song(std.f32.round(mt / engine.TICKS.to_f32()).to_i32() * engine.TICKS)
+        } else if over is .Some((k, i)) {
+            let on = e.studio.music.line.picked.contains((k, i))
+            if keys.held(gles.KEY_CONTROL) || keys.held(gles.KEY_SHIFT) {
+                e.studio.music.lane = k
+                e.studio.music.picked = []
+                if on { e.studio.music.line.picked.retain { v => v != (k, i) } } else { e.studio.music.line.picked.push((k, i)) }
+            } else if !on || e.studio.music.lane != k || e.studio.music.line.picked.len() == 1 { if !on || e.studio.music.lane != k { e.pick_part(k, i) } }
+            e.studio.music.line.grab = if e.studio.music.line.picked.contains((k, i)) { edge } else { .None }
+        } else {
+            e.studio.music.line.picked = []
+            e.studio.music.line.grab = .None
+            if row_f >= 0 && row_f < rows.to_i32() {
+                e.studio.music.lane = row_f.to_u64()
+                e.studio.music.picked = []
+                e.studio.music.line.grab = .New
+                e.studio.music.line.from = (std.f32.floor(mt / snap.to_f32()) * snap.to_f32())
+            }
+        }
+    }
+    if u.active == LINE_HELD && u.down {
+        let by = std.f32.round((mt - e.studio.music.line.from) / snap.to_f32()).to_i32() * snap
+        match hold {
+            .Seek => { if mt >= 0.0 { e.seek_song(std.f32.round(mt / engine.TICKS.to_f32()).to_i32() * engine.TICKS) } }
+            .Move => {
+                let least: i32 = 1_000_000_000
+                let (up, low) = (100i32, 0i32)
+                for (k, i) in e.studio.music.line.picked {
+                    if k >= rows || i >= e.studio.music.song.tracks[k].parts.len() { continue }
+                    least = std.num.min(least, e.studio.music.song.tracks[k].parts[i].at)
+                    up = std.num.min(up, k.to_i32())
+                    low = std.num.max(low, k.to_i32())
+                }
+                e.studio.music.line.by = std.num.max(by, -least)
+                e.studio.music.line.by_lane = std.num.max(-up, std.num.min(row_f - e.studio.music.line.from_lane, rows.to_i32() - 1 - low))
+            }
+            .None => {}
+            _ => { e.studio.music.line.by = by }
+        }
+    }
+    // It goes up.
+    if !u.down && !(hold is .None) {
+        e.studio.music.line.grab = .None
+        let by = e.studio.music.line.by
+        let shift = e.studio.music.line.by_lane
+        if hold is .New {
+            let a = e.studio.music.line.from.to_i32()
+            let from = std.num.max(std.num.min(a, a + by), 0)
+            let to = std.num.max(a, a + by)
+            let k = e.studio.music.line.from_lane.to_u64()
+            if to > from && k < rows { e.set_parts([(k, engine.Riff { at: from, long: to - from })]) }
+        } else if (hold is .Move | .Right | .Left) && (by != 0 || shift != 0) {
+            let was = e.chosen_parts()
+            let now: Vec<(u64, engine.Riff)> = []
+            e.studio.music.line.grab = hold
+            for (k, p) in was { now.push(((k.to_i32() + shift).to_u64(), e.held_part(p))) }
+            e.studio.music.line.grab = .None
+            if !(hold is .Move && copying) { let _ = e.lift_parts() }
+            e.set_parts(now)
+        }
+        e.studio.music.line.by = 0
+        e.studio.music.line.by_lane = 0
+    }
+    // The right button takes a part away.
+    if inside && u.right && over is .Some(o) {
+        e.studio.music.line.picked = [o]
+        let _ = e.lift_parts()
+    }
+    e.lane_heads(mut u, top, high, row_y)
+}
+
+/// A part as it is while its middle or its edge is held.
+priv fn Editor.held_part(e: Editor, p: engine.Riff) -> engine.Riff {
+    let q = p.clone()
+    let by = e.studio.music.line.by
+    let least = engine.TICKS / 4
+    match e.studio.music.line.grab {
+        .Move => { q.at += by }
+        .Right => { q.long = std.num.max(p.long + by, least) }
+        .Left => {
+            let d = std.num.max(std.num.min(by, p.long - least), -p.at)
+            q.at += d
+            q.long -= d
+            if q.made { q.skip += d } else { for n in mut q.notes { n.at -= d } }
+        }
+        _ => {}
+    }
+    q
+}
+
+/// The names of tracks at the left of the time line.
+priv fn Editor.lane_heads(mut e: Editor, mut u: engine.Ui, top: f32, high: f32, row_y: f32) needs { std.sys.Fs } {
+    let y0 = top + RULER
+    u.rect(0.0, top, LANES, high, engine.PANEL)
+    u.rect(LANES - 1.0, top, 1.0, high, engine.LINE)
+    u.frame_in(0.0, y0, LANES, high - RULER)
+    u.clip = std.f32.max(u.clip, y0)
+    u.floor = top + high
+    let gone: Option<u64> = .None
+    for k in 0..e.studio.music.song.tracks.len() {
+        let y = row_y + k.to_f32() * LINE_HIGH
+        if y + LINE_HIGH < y0 || y > top + high { continue }
+        let on = k == e.studio.music.lane
+        u.box(3.0, y + 1.0, LANES - 8.0, LINE_HIGH - 3.0, 5.0, if on { engine.ACCENT } else { engine.RAISED }, if on { engine.BRIGHT_EDGE } else { engine.LINE })
+        u.box(10.0, y + 10.0, 8.0, 8.0, 2.0, lane_color(k), lane_color(k))
+        let id = 1910 + k
+        let held = u.active == id && u.down
+        let loud = e.studio.music.song.tracks[k].loud
+        u.text(24.0, y + 4.0, if held { "Громкость ${std.f32.round(loud * 100.0).to_i32()}%" } else { u.brief(e.studio.music.song.tracks[k].name, 112.0) }, engine.TEXT)
+        if u.button(LANES - 94.0, y + 3.0, 26.0, "М", e.studio.music.song.tracks[k].off) { e.studio.music.song.tracks[k].off = !e.studio.music.song.tracks[k].off }
+        if u.button(LANES - 65.0, y + 3.0, 26.0, "С", e.studio.music.song.tracks[k].alone) { e.studio.music.song.tracks[k].alone = !e.studio.music.song.tracks[k].alone }
+        if u.button(LANES - 36.0, y + 3.0, 26.0, "x", false) { gone = .Some(k) }
+        // The loudness is a thin line under the name.
+        let bar = y + 32.0
+        let w = LANES - 24.0
+        let hot = u.active == 0 && u.over(8.0, bar - 3.0, w + 4.0, 11.0)
+        if hot && u.pressed { u.active = id }
+        if held { e.studio.music.song.tracks[k].loud = std.f32.round(std.f32.clamp((u.mouse_x - 10.0) / w, 0.0, 1.0) * 100.0) / 100.0 }
+        if u.active == id && u.released { e.keep_loud(k) }
+        u.box(10.0, bar, w, 5.0, 2.5, engine.gray(0.05), engine.gray(0.16))
+        u.box(10.0, bar, std.f32.max(w * e.studio.music.song.tracks[k].loud, 5.0), 5.0, 2.5, if hot || held { engine.gray(0.95) } else { engine.gray(0.62) }, engine.gray(0.62))
+        if u.active == 0 && u.over(3.0, y, LANES - 100.0, 28.0) && u.pressed {
+            u.active = 1
+            e.studio.music.lane = k
+            e.studio.music.picked = []
+            e.studio.music.line.picked = []
+            e.studio.music.line.focus = true
+            e.show_notes()
+        }
+    }
+    u.clip = 0.0
+    u.floor = 100_000.0
+    u.frame_out()
+    if gone is .Some(k) {
+        let _ = try e.studio.music.song.tracks.remove(k)
+        e.studio.music.lane = if e.studio.music.lane > 0 { e.studio.music.lane - 1 } else { 0 }
+        e.studio.music.picked = []
+        e.studio.music.line.picked = []
+    }
+    let names: Vec<str> = ["+ Дорожка"]
+    for k in 0..16 { names.push(engine.TOOL_NAMES_RU[k].clone()) }
+    let act = u.pick(3.0, top + 1.0, LANES - 8.0, names, 0)
+    if act > 0 && e.studio.music.song.tracks.len() < 32 {
+        e.studio.music.song.tracks.push(e.new_lane((act - 1).to_u64()))
+        e.studio.music.lane = e.studio.music.song.tracks.len() - 1
+        e.studio.music.picked = []
+        e.studio.music.line.picked = []
+        e.studio.music.line.down = 100_000.0
+        e.show_notes()
+    }
+}
+
+/// The strip between the time line and the notes: what can be done with parts. Its edge is pulled up and down.
+pub fn Editor.part_strip(mut e: Editor, mut u: engine.Ui, y: f32, room: f32) needs { std.sys.Fs } {
+    let area = u.width - STUDIO_SIDE
+    u.rect(0.0, y, area, STRIP, engine.PANEL)
+    let hot = u.active == 0 && u.over(0.0, y - 3.0, area, 6.0)
+    if hot && u.pressed { u.active = STRIP_HELD }
+    if u.active == STRIP_HELD && u.down { e.studio.music.line.high += u.mouse_y - y }
+    e.studio.music.line.high = std.f32.clamp(e.studio.music.line.high, RULER + LINE_HIGH * 2.0, std.f32.max(room - 240.0, RULER + LINE_HIGH * 2.0))
+    u.rect(0.0, y, area, if hot || u.active == STRIP_HELD { 2.0 } else { 1.0 }, if hot || u.active == STRIP_HELD { engine.gray(0.7) } else { engine.LINE })
+    let by = y + 3.0
+    let x: f32 = 6.0
+    if u.button(x, by, 84.0, "+ Ноты", false) { e.begin_part(false) }
+    if u.main_button(x + 88.0, by, 104.0, "+ Функция") { e.begin_part(true) }
+    if u.button(x + 204.0, by, 76.0, "Копия", false) { e.twin_parts() }
+    if u.button(x + 284.0, by, 96.0, "Разрезать", false) { e.split_parts() }
+    if u.button(x + 384.0, by, 76.0, "Убрать", false) { let _ = e.lift_parts() }
+    let tx = x + 476.0
+    u.text(tx, by + 3.0, "Тональность", engine.DIM)
+    let names: Vec<str> = []
+    for k in 0..12i32 { names.push(engine.key_letter(k, u.lingo.code)) }
+    let now = (e.studio.music.song.root % 12).to_u64()
+    let kx = tx + word_room(u, "Тональность") + 3.0
+    let turn = u.pick(kx, by, 78.0, names, now)
+    if turn != 0 { e.studio.music.song.root = 60 + now.to_i32() + turn }
+    let scales: Vec<str> = []
+    for s in engine.SCALE_NAMES { scales.push(s.clone()) }
+    let go = u.pick(kx + 82.0, by, 168.0, scales, std.num.min(e.studio.music.song.scale, 9))
+    if go != 0 { e.studio.music.song.scale = (std.num.min(e.studio.music.song.scale, 9).to_i32() + go).to_u64() }
+    if turn != 0 || go != 0 {
+        e.studio.music.song.root = 60 + (e.studio.music.song.root % 12)
+        e.studio.music.song.lay_all()
+    }
+}
+
+/// How much place a word takes in the chosen language, with a gap after it.
+pub fn word_room(u: engine.Ui, s: str) -> f32 { u.line_width(u.said(s)) + 7.0 }
+
+/// The function of the open part: two rows over the notes.
+pub fn Editor.form_bar(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32, k: u64, i: u64) {
+    u.rect(x, y, w, FORM_HIGH, engine.gray(0.075))
+    u.rect(x, y + FORM_HIGH - 1.0, w, 1.0, engine.LINE)
+    let drums = e.studio.music.song.tracks[k].tool.way is .Drums
+    let p = e.studio.music.song.tracks[k].parts[i].clone()
+    let f = engine.read_formula(p.formula)
+    u.text(x + 10.0, y + 7.0, "y =", engine.TEXT)
+    let fw = std.f32.max(w - 40.0 - 376.0, 120.0)
+    p.formula = u.long_field(FORM_LINE, x + 38.0, y + 6.0, fw, p.formula)
+    let bx = x + 38.0 + fw + 8.0
+    let names: Vec<str> = ["Примеры"]
+    if drums { for z in engine.BEAT_FORMULAS { names.push(z.0.clone()) } } else { for z in engine.TUNE_FORMULAS { names.push(z.0.clone()) } }
+    let go = u.pick(bx, y + 5.0, 112.0, names, 0)
+    if go > 0 { p.formula = if drums { engine.BEAT_FORMULAS[(go - 1).to_u64()].1.clone() } else { engine.TUNE_FORMULAS[(go - 1).to_u64()].1.clone() } }
+    if u.main_button(bx + 116.0, y + 5.0, 112.0, "Случайная") { p.formula = engine.chance_formula(mut e.studio.music.seed, drums) }
+    if u.button(bx + 232.0, y + 5.0, 130.0, "Сделать нотами", false) {
+        let notes: Vec<engine.Note> = []
+        for n in e.studio.music.song.part_notes(k, p) { notes.push(engine.Note { at: n.at - p.at, long: n.long, key: n.key, loud: n.loud }) }
+        p.notes = move notes
+        p.made = false
+        p.skip = 0
+    }
+    let y2 = y + 37.0
+    let at = x + 10.0
+    u.text(at, y2 + 3.0, "Шаг", engine.DIM)
+    let steps: Vec<str> = []
+    let now: u64 = 1
+    for q in 0..6 {
+        steps.push(SNAPS[q].1.clone())
+        if SNAPS[q].0 == p.step { now = q }
+    }
+    at += word_room(u, "Шаг")
+    let turn = u.pick(at, y2, 78.0, steps, now)
+    if turn != 0 { p.step = SNAPS[(now.to_i32() + turn).to_u64()].0 }
+    at += 88.0
+    if drums {
+        // A voice for every drum.
+        let kinds: Vec<str> = []
+        for d in engine.DRUM_NAMES { kinds.push(d.clone()) }
+        for v in 0..std.num.min(f.count(), 4) {
+            if v >= p.drums.len() { break }
+            let was = std.num.max(0, std.num.min(p.drums[v] - 36, 11))
+            let d = u.pick(at, y2, 100.0, kinds, was.to_u64())
+            if d != 0 { p.drums[v] = 36 + was + d }
+            at += 104.0
+        }
+    } else {
+        u.text(at, y2 + 3.0, "Октава", engine.DIM)
+        at += word_room(u, "Октава")
+        p.octave = u.whole(1960, at, y2, 56.0, p.octave, -4, 4)
+        at += 66.0
+        u.text(at, y2 + 3.0, "Длина нот", engine.DIM)
+        p.gate = std.f32.clamp(u.number(1961, at + word_room(u, "Длина нот"), y2, 62.0, p.gate, 0.01, engine.gray(0.6)), 0.05, 4.0)
+        at += word_room(u, "Длина нот") + 72.0
+        if u.button(at, y2 - 1.0, 90.0, "Слитно", p.joined) { p.joined = !p.joined }
+        at += 98.0
+    }
+    while p.knobs.len() < 4 { p.knobs.push(1.0) }
+    let used = f.knobs
+    let more = engine.read_formula(p.loud).knobs
+    for q in 0..4 { if more[q] { used[q] = true } }
+    let letters: [str; 4] = ["a", "b", "c", "d"]
+    for q in 0..4 {
+        if !used[q] || at + 92.0 > x + w - 130.0 { continue }
+        u.plain_text(at, y2 + 3.0, letters[q], engine.TEXT)
+        p.knobs[q] = u.number(1962 + q, at + 14.0, y2, 70.0, p.knobs[q], 0.01, lane_color(q))
+        at += 92.0
+    }
+    // The loudness can be a function too.
+    let word = word_room(u, "Сила")
+    let lw = std.f32.min(x + w - at - word - 8.0, 200.0)
+    if lw > 60.0 {
+        u.text(at, y2 + 3.0, "Сила", engine.DIM)
+        p.loud = u.long_field(LOUD_LINE, at + word, y2, lw, p.loud)
+        if p.loud.is_empty() && u.typing != LOUD_LINE { u.text(at + word + 10.0, y2 + 2.0, "0.8 или функция", engine.gray(0.36)) }
+    }
+    if p != e.studio.music.song.tracks[k].parts[i] {
+        e.studio.music.song.tracks[k].parts[i] = move p
+        e.studio.music.song.lay_out(k)
+        // The change is heard at once.
+        if e.studio.music.playing { e.studio.music.wants = true }
+    }
+}
+
+/// What is wrong with the function, or how it works, over the notes.
+pub fn Editor.form_words(e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32, k: u64, i: u64) {
+    let p = e.studio.music.song.tracks[k].parts[i].clone()
+    let wrong = engine.read_formula(p.formula).error.clone()
+    let words = if p.formula.trim().is_empty() { "Впиши функцию: x это время в долях, n номер ноты, y ступень лада" } else if !wrong.is_empty() { "$wrong" } else {
+        let l = if p.loud.trim().is_empty() { "" } else { engine.read_formula(p.loud).error.clone() }
+        if l.is_empty() { return }
+        "Сила: $l"
+    }
+    let shown = u.brief(words, w - 40.0)
+    u.box(x + 10.0, y + 8.0, u.line_width(shown) + 20.0, 26.0, 5.0, engine.gray(0.10), if p.formula.trim().is_empty() { engine.EDGE } else { engine.RED })
+    u.plain_text(x + 20.0, y + 11.0, shown, engine.TEXT)
+}
+
+/// The line of the function itself, behind its notes.
+pub fn Editor.form_curve(e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32, h: f32, high: i32, k: u64, i: u64) {
+    if e.studio.music.song.tracks[k].tool.way is .Drums { return }
+    let p = e.studio.music.song.tracks[k].parts[i].clone()
+    let f = engine.read_formula(p.formula)
+    let steps = engine.scale_steps(e.studio.music.song.scale)
+    let root = e.studio.music.song.root + p.octave * 12
+    let (left, wide) = (e.studio.music.left, e.studio.music.wide)
+    let a = std.f32.max(x + (p.at.to_f32() - left) * wide, x)
+    let b = std.f32.min(x + (p.end().to_f32() - left) * wide, x + w)
+    u.frame_in(x, y, w, h)
+    for v in 0..std.num.min(f.count(), 4) {
+        let px = a
+        let was: Option<engine.Point> = .None
+        while px <= b {
+            let value = p.value(f, v, (px - x) / wide + left - p.at.to_f32())
+            if value == value && std.f32.abs(value) < 80.0 {
+                let to = engine.Point { x: px, y: y + (high.to_f32() - 0.5 - engine.scale_place(root, steps, value)) * KEY_HIGH }
+                if was is .Some(q) { if std.f32.abs(q.y - to.y) < 60.0 { u.line(q, to, 1.5, engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.42 }) } }
+                was = .Some(to)
+            } else { was = .None }
+            px += 4.0
+        }
+    }
+    u.frame_out()
+}
+
+/// Keys for parts; answers whether they were for them.
+pub fn Editor.part_keys(mut e: Editor, keys: engine.Keys) -> bool {
+    let ctrl = keys.held(gles.KEY_CONTROL)
+    if ctrl && keys.hit(gles.KEY_E) {
+        e.split_parts()
+        return true
+    }
+    if keys.hit(gles.KEY_HOME) { e.seek_song(0) }
+    if !e.studio.music.line.focus { return false }
+    if ctrl && keys.hit(gles.KEY_A) {
+        e.studio.music.line.picked = []
+        for k in 0..e.studio.music.song.tracks.len() { for i in 0..e.studio.music.song.tracks[k].parts.len() { e.studio.music.line.picked.push((k, i)) } }
+    }
+    if ctrl && keys.hit(gles.KEY_C) { e.copy_parts() }
+    if ctrl && keys.hit(gles.KEY_X) {
+        e.copy_parts()
+        let _ = e.lift_parts()
+    }
+    if ctrl && keys.hit(gles.KEY_V) { e.paste_parts() }
+    if ctrl && keys.hit(gles.KEY_D) { e.twin_parts() }
+    if keys.hit(gles.KEY_DELETE) { let _ = e.lift_parts() }
+    true
+}
+
+test "parts are moved, repeated, cut and put on other tracks" {
+    provide { std.sys.MemFs } {
+        for g in GOODS { std.sys.Fs.make_dir_all(g.folder())? }
+        let e = Editor.new(engine.Scene.new_3d())
+        e.studio.music.fresh = "Линия"
+        e.new_song()
+        let bar = e.bar_ticks()
+        e.begin_part(true)
+        assert e.open_function() is .Some(o) && o == (0, 0)
+        let many = e.studio.music.song.tracks[0].notes.len()
+        assert many > 4
+        // The next one goes after it.
+        e.begin_part(false)
+        assert e.studio.music.song.tracks[0].parts.len() == 2 && e.studio.music.song.tracks[0].parts[1].at == bar * 2
+        assert e.open_function() is .None
+        e.pick_part(0, 0)
+        e.twin_parts()
+        // The copy took the place of the empty part.
+        assert e.studio.music.song.tracks[0].parts.len() == 2 && e.studio.music.song.tracks[0].notes.len() == many * 2
+        e.copy_parts()
+        e.studio.music.line.cursor = bar * 6
+        e.paste_parts()
+        assert e.studio.music.song.tracks[0].parts.len() == 3 && e.studio.music.line.picked.len() == 1
+        // Cut in the middle: it sounds the same.
+        let was = e.studio.music.song.tracks[0].notes.clone()
+        e.studio.music.line.cursor = bar * 7
+        e.split_parts()
+        assert e.studio.music.song.tracks[0].parts.len() == 4
+        let now = e.studio.music.song.tracks[0].notes.clone()
+        was.sort_by_key { n => n.at }
+        now.sort_by_key { n => n.at }
+        assert was == now
+        // Held by the left edge a function does not move its notes.
+        e.studio.music.line.picked = [(0, 0)]
+        e.studio.music.line.grab = .Left
+        e.studio.music.line.by = bar
+        let q = e.held_part(e.studio.music.song.tracks[0].parts[0])
+        assert q.at == bar && q.long == bar && q.skip == bar
+        e.studio.music.line.grab = .Move
+        assert e.held_part(e.studio.music.song.tracks[0].parts[0]).at == bar
+        let gone = e.lift_parts()
+        assert gone.len() == 1 && e.studio.music.song.tracks[0].parts.len() == 3
+        e.set_parts([(1, gone[0].1.clone())])
+        assert e.studio.music.lane == 1 && e.studio.music.song.tracks[1].notes.len() == many
+    }
+}
+
+test "loudness goes from one project to the next" {
+    provide { std.sys.MemFs } {
+        for g in GOODS { std.sys.Fs.make_dir_all(g.folder())? }
+        std.sys.Fs.make_dir_all(ENGINE_DIR)?
+        let e = Editor.new(engine.Scene.new_3d())
+        e.studio.music.fresh = "Первая"
+        e.new_song()
+        e.studio.music.song.tracks[1].loud = 0.33
+        e.keep_loud(1)
+        let next = Editor.new(engine.Scene.new_3d())
+        next.prefs = load_prefs(ENGINE_DIR)
+        next.studio.music.fresh = "Вторая"
+        next.new_song()
+        assert std.f32.abs(next.studio.music.song.tracks[1].loud - 0.33) < 0.001
+        assert next.studio.music.song.tracks[0].loud > 0.4
+    }
+}

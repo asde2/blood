@@ -1,5 +1,5 @@
 // A small software mixer: 44100 Hz stereo, 32 voices, its own thread. Windows hears it through
-// waveOut, Linux through ALSA (PipeWire and PulseAudio answer there too).
+// waveOut, macOS through SDL3, Linux through ALSA (PipeWire and PulseAudio answer there too).
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
@@ -175,6 +175,51 @@ static void close_device(void) {
     DeleteCriticalSection(&g_lock);
 }
 
+#elif defined(BLOOD_SDL)
+
+// The few things of SDL3 that are needed here.
+typedef struct SDL_AudioStream SDL_AudioStream;
+typedef struct { int format, channels, freq; } SDL_AudioSpec;
+typedef void (*SDL_AudioStreamCallback)(void*, SDL_AudioStream*, int, int);
+extern _Bool SDL_InitSubSystem(uint32_t);
+extern SDL_AudioStream* SDL_OpenAudioDeviceStream(uint32_t, const SDL_AudioSpec*, SDL_AudioStreamCallback, void*);
+extern _Bool SDL_ResumeAudioStreamDevice(SDL_AudioStream*);
+extern _Bool SDL_PutAudioStreamData(SDL_AudioStream*, const void*, int);
+extern int SDL_GetAudioStreamData(SDL_AudioStream*, void*, int);
+extern void SDL_DestroyAudioStream(SDL_AudioStream*);
+#define SPEAKERS 0xFFFFFFFFu
+#define MICROPHONE 0xFFFFFFFEu
+#define S16 0x8010
+
+static SDL_AudioStream* g_out;
+
+static void more_sound(void* unused, SDL_AudioStream* s, int wanted, int all) {
+    static int16_t pcm[FRAMES * 2];
+    (void)unused;
+    (void)all;
+    for (; wanted > 0 && g_running; wanted -= (int)sizeof(pcm)) {
+        mix(pcm);
+        SDL_PutAudioStreamData(s, pcm, (int)sizeof(pcm));
+    }
+}
+
+int32_t bsound_open(void) {
+    if (g_running) return 1;
+    // 0x10 is sound.
+    if (!SDL_InitSubSystem(0x10u)) return 0;
+    SDL_AudioSpec f = {S16, 2, RATE};
+    g_out = SDL_OpenAudioDeviceStream(SPEAKERS, &f, more_sound, NULL);
+    if (!g_out) return 0;
+    g_running = 1;
+    SDL_ResumeAudioStreamDevice(g_out);
+    return 1;
+}
+
+static void close_device(void) {
+    SDL_DestroyAudioStream(g_out);
+    g_out = NULL;
+}
+
 #else
 
 typedef struct _snd_pcm snd_pcm_t;
@@ -183,7 +228,8 @@ static int (*pcm_set_params)(snd_pcm_t*, int, int, unsigned, unsigned, int, unsi
 static long (*pcm_writei)(snd_pcm_t*, const void*, unsigned long);
 static int (*pcm_recover)(snd_pcm_t*, int, int);
 static int (*pcm_close)(snd_pcm_t*);
-static snd_pcm_t* g_out;
+static long (*pcm_readi)(snd_pcm_t*, void*, unsigned long);
+static snd_pcm_t *g_out, *g_ear;
 static pthread_t g_thread;
 
 static void silence(const char* f, int l, const char* n, int e, const char* m, ...) {
@@ -212,6 +258,7 @@ int32_t bsound_open(void) {
     pcm_open = (__typeof__(pcm_open))dlsym(lib, "snd_pcm_open");
     pcm_set_params = (__typeof__(pcm_set_params))dlsym(lib, "snd_pcm_set_params");
     pcm_writei = (__typeof__(pcm_writei))dlsym(lib, "snd_pcm_writei");
+    pcm_readi = (__typeof__(pcm_readi))dlsym(lib, "snd_pcm_readi");
     pcm_recover = (__typeof__(pcm_recover))dlsym(lib, "snd_pcm_recover");
     pcm_close = (__typeof__(pcm_close))dlsym(lib, "snd_pcm_close");
     int (*quiet)(void*) = (__typeof__(quiet))dlsym(lib, "snd_lib_error_set_handler");
@@ -395,10 +442,51 @@ void bsound_deaf(void) {
     waveInClose(g_ear);
     bsound_heard(rest, 0);
 }
+#elif defined(BLOOD_SDL)
+static SDL_AudioStream* g_ear;
+
+int32_t bsound_listen(void) {
+    if (g_ear) return 1;
+    SDL_AudioSpec f = {S16, 1, RATE};
+    if (!SDL_InitSubSystem(0x10u)) return 0;
+    g_ear = SDL_OpenAudioDeviceStream(MICROPHONE, &f, NULL, NULL);
+    if (g_ear) SDL_ResumeAudioStreamDevice(g_ear);
+    return g_ear != NULL;
+}
+
+int32_t bsound_heard(int16_t* out, size_t cap) {
+    int n = g_ear ? SDL_GetAudioStreamData(g_ear, out, (int)(cap > 1u << 20 ? 1u << 20 : cap) * 2) : 0;
+    return n > 0 ? n / 2 : 0;
+}
+
+void bsound_deaf(void) {
+    if (g_ear) SDL_DestroyAudioStream(g_ear);
+    g_ear = NULL;
+}
 #else
-int32_t bsound_listen(void) { return 0; }
-int32_t bsound_heard(int16_t* out, size_t cap) { (void)out; (void)cap; return 0; }
-void bsound_deaf(void) {}
+int32_t bsound_listen(void) {
+    if (g_ear) return 1;
+    // 1 is a microphone, the second 1 is "do not wait"; half a second is kept for a slow frame.
+    if (!g_running || !pcm_readi || pcm_open(&g_ear, "default", 1, 1) < 0) { g_ear = NULL; return 0; }
+    if (pcm_set_params(g_ear, 2, 3, 1, RATE, 1, 500000) < 0) { pcm_close(g_ear); g_ear = NULL; return 0; }
+    int16_t first[1];
+    // Reading starts it.
+    pcm_readi(g_ear, first, 1);
+    return 1;
+}
+
+int32_t bsound_heard(int16_t* out, size_t cap) {
+    if (!g_ear || cap == 0) return 0;
+    long n = pcm_readi(g_ear, out, cap);
+    // -11 only says that nothing new was heard.
+    if (n < 0 && n != -11) pcm_recover(g_ear, (int)n, 1);
+    return n > 0 ? (int32_t)n : 0;
+}
+
+void bsound_deaf(void) {
+    if (g_ear) pcm_close(g_ear);
+    g_ear = NULL;
+}
 #endif
 
 void bsound_stop(int32_t voice) {

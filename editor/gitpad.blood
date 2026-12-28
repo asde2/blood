@@ -350,7 +350,7 @@ priv fn code_words(code: str) -> (str, engine.Rgba) {
     if code.contains("U") || code == "AA" || code == "DD" { return ("спор", engine.RED) }
     if code.contains("?") || code.contains("A") { return ("новый", engine.Rgba { r: 0.45, g: 0.82, b: 0.48, a: 1.0 }) }
     if code.contains("D") { return ("удалён", engine.Rgba { r: 0.90, g: 0.48, b: 0.44, a: 1.0 }) }
-    if code.contains("R") { return ("имя", engine.Rgba { r: 0.55, g: 0.70, b: 0.98, a: 1.0 }) }
+    if code.contains("R") { return ("новое имя", engine.Rgba { r: 0.55, g: 0.70, b: 0.98, a: 1.0 }) }
     ("изменён", engine.Rgba { r: 0.95, g: 0.76, b: 0.36, a: 1.0 })
 }
 
@@ -418,7 +418,7 @@ pub fn Editor.git_panel(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, whee
     let ax: f32 = 646.0
     let aw = std.f32.max(u.width - ax - 30.0 - 230.0, 120.0)
     e.git.address = u.long_field(997, ax, y, aw, e.git.address)
-    if e.git.address.is_empty() && u.typing != 997 { u.text(ax + 9.0, y + 3.0, engine.shortened("Общая папка или адрес сервера", aw - 16.0), engine.DIM) }
+    if e.git.address.is_empty() && u.typing != 997 { u.text(ax + 9.0, y + 3.0, u.brief("Общая папка или адрес сервера", aw - 16.0), engine.DIM) }
     if u.button(ax + aw + 6.0, y, 108.0, if e.git.ahead > 0 { "Отправить: ${e.git.ahead}" } else { "Отправить" }, false) && !working { e.git_send() }
     if u.button(ax + aw + 118.0, y, 108.0, if e.git.behind > 0 { "Забрать: ${e.git.behind}" } else { "Забрать" }, false) && !working { e.git_fetch() }
     y += 38.0
@@ -480,7 +480,7 @@ pub fn Editor.git_changes(mut e: Editor, mut u: engine.Ui, x: f32, top: f32, w: 
         u.text(x + 14.0, y + 3.0, word, tint)
         let fight = word == "спор"
         let room = w - 96.0 - (if fight { 146.0 } else if hot { 92.0 } else { 8.0 })
-        u.text(x + 84.0, y + 3.0, short_end(c.path, room), engine.TEXT)
+        u.text(x + 84.0, y + 3.0, short_end(u, c.path, room), engine.TEXT)
         if fight {
             if u.button(x + w - 146.0, y, 66.0, "Моё", false) && !working { e.git_settle(c.path, true) }
             if u.button(x + w - 76.0, y, 66.0, "Чужое", false) && !working { e.git_settle(c.path, false) }
@@ -563,8 +563,8 @@ pub fn Editor.git_history(mut e: Editor, mut u: engine.Ui, x: f32, top: f32, w: 
         // A thread of versions.
         u.rect(x + 18.0, y, 2.0, 46.0, engine.gray(0.22))
         u.box(x + 14.0, y + 10.0, 10.0, 10.0, 5.0, if k == 0 { engine.Rgba { r: 0.45, g: 0.82, b: 0.48, a: 1.0 } } else { engine.gray(0.55) }, engine.PANEL)
-        u.text(x + 34.0, y + 2.0, engine.shortened(e.git.history[k].words, w - 48.0), engine.TEXT)
-        u.text(x + 34.0, y + 21.0, engine.shortened("${e.git.history[k].when}, ${e.git.history[k].who}", w - 48.0), engine.DIM)
+        u.text(x + 34.0, y + 2.0, u.brief(e.git.history[k].words, w - 48.0), engine.TEXT)
+        u.text(x + 34.0, y + 21.0, u.brief("${e.git.history[k].when}, ${e.git.history[k].who}", w - 48.0), engine.DIM)
         if hot && u.pressed && u.active == 0 {
             u.active = 1
             e.git.version = if on { "" } else { e.git.history[k].id.clone() }
@@ -590,7 +590,7 @@ pub fn Editor.git_history(mut e: Editor, mut u: engine.Ui, x: f32, top: f32, w: 
         if on || hot { u.box(x + 6.0, y, w - 12.0, 25.0, 4.0, if on { engine.ACCENT } else { engine.HOVER }, engine.HOVER) }
         let (word, tint) = code_words(code)
         u.text(x + 14.0, y + 3.0, word, tint)
-        u.text(x + 84.0, y + 3.0, short_end(path, w - 96.0 - (if hot { 112.0 } else { 8.0 })), engine.TEXT)
+        u.text(x + 84.0, y + 3.0, short_end(u, path, w - 96.0 - (if hot { 112.0 } else { 8.0 })), engine.TEXT)
         if hot && !code.starts_with("D") && u.button(x + w - 116.0, y, 106.0, "Взять отсюда", false) && !working {
             if e.dirty { e.save() }
             e.git.act(["checkout", e.git.version.clone(), "--", path.clone()], "Файл взят из этой версии", true)
@@ -605,15 +605,15 @@ pub fn Editor.git_history(mut e: Editor, mut u: engine.Ui, x: f32, top: f32, w: 
 }
 
 /// The end of a path is worth more than its beginning.
-priv fn short_end(path: str, room: f32) -> str {
-    if engine.text_width(path) <= room { return path.clone() }
+priv fn short_end(u: engine.Ui, path: str, room: f32) -> str {
+    if u.wide_of(path) <= room { return path.clone() }
     let from: u64 = 0
     for k in 0..path.len() {
         if path.byte(k) != '/' { continue }
         from = k + 1
-        if engine.text_width(path[from..path.len()]) + 24.0 <= room { return ".../${path[from..path.len()]}" }
+        if u.wide_of(path[from..path.len()]) + 24.0 <= room { return ".../${path[from..path.len()]}" }
     }
-    engine.shortened(path[from..path.len()].clone(), room)
+    u.brief(path[from..path.len()].clone(), room)
 }
 
 /// The difference by lines.
@@ -621,10 +621,10 @@ pub fn Editor.git_lines(mut e: Editor, mut u: engine.Ui, x: f32, top: f32, w: f3
     if w < 120.0 { return }
     u.box(x, top, w, bottom - top, 6.0, engine.gray(0.035), engine.LINE)
     if e.git.lines.is_empty() {
-        u.text(x + 14.0, top + 10.0, engine.shortened("Щёлкни по файлу, и здесь будет видно, что в нём поменялось", w - 24.0), engine.DIM)
+        u.text(x + 14.0, top + 10.0, u.brief("Щёлкни по файлу, и здесь будет видно, что в нём поменялось", w - 24.0), engine.DIM)
         return
     }
-    u.text(x + 12.0, top + 8.0, short_end(e.git.file, w - 24.0), engine.TEXT)
+    u.text(x + 12.0, top + 8.0, short_end(u, e.git.file, w - 24.0), engine.TEXT)
     let list = top + 34.0
     let fit = std.f32.max((bottom - list - 6.0) / 20.0, 1.0).to_u64()
     let n = e.git.lines.len()
@@ -644,7 +644,7 @@ pub fn Editor.git_lines(mut e: Editor, mut u: engine.Ui, x: f32, top: f32, w: f3
             continue
         }
         let tint = if c == '+' { engine.Rgba { r: 0.62, g: 0.92, b: 0.64, a: 1.0 } } else if c == '-' { engine.Rgba { r: 0.95, g: 0.62, b: 0.60, a: 1.0 } } else { engine.gray(0.62) }
-        u.text(x + 12.0, y, engine.shortened(line, w - 22.0), tint)
+        u.text(x + 12.0, y, u.brief(line, w - 22.0), tint)
     }
 }
 

@@ -212,11 +212,7 @@ pub fn write_midi(s: Song) -> Vec<u8> {
         let part: Vec<u8> = [0, 0xFF, 3]
         midi_long(mut part, t.name.len())
         for k in 0..t.name.len() { part.push(t.name.byte(k)) }
-        let program: u8 = 0
-        for k in 0..15 {
-            let r = ready_tool(k)
-            if r.way == t.tool.way && r.wave == t.tool.wave && r.second == t.tool.second && r.ratio == t.tool.ratio && r.attack == t.tool.attack { program = TOOL_PROGRAMS[k] }
-        }
+        let program: u8 = if tool_number(t.tool) is .Some(k) { if k < 15 { TOOL_PROGRAMS[k] } else { 0 } } else { 0 }
         for b in [0u8, 0xC0 + channel.to_u8(), program] { part.push(b) }
         let all: Vec<(i32, i32, i32, i32)> = []
         for n in t.notes {
@@ -260,4 +256,14 @@ test "a .mid file of another program" {
         return }
     assert s.speed == 120.0 && s.tracks.len() == 1 && s.tracks[0].notes.len() == 2
     assert s.tracks[0].notes[0].long == 24 && s.tracks[0].notes[1].at == 24 && s.tracks[0].notes[1].long == 12
+}
+
+/// Which ready instrument this is; small changes do not matter.
+pub fn tool_number(t: Tool) -> Option<u64> {
+    if t.way is .Drums { return .Some(15) }
+    for k in 0..15 {
+        let r = ready_tool(k)
+        if r.way == t.way && r.wave == t.wave && r.second == t.second && r.ratio == t.ratio && r.attack == t.attack { return .Some(k) }
+    }
+    .None
 }

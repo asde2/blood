@@ -1,0 +1,557 @@
+/// Functions written by a person, like `4sin(x) + 3sin(2.5x)`: read once, counted many times.
+namespace engine
+
+@derive(Copy, Eq, Show)
+priv enum FormOp { Num, X, N, Knob, Add, Sub, Mul, Div, Mod, Pow, Neg, Not, Lt, Le, Gt, Ge, Same, Other, And, Or, Only, Call }
+
+@derive(Copy, Eq, Show)
+priv struct FormStep {
+    op: FormOp
+    v: f64 = 0.0
+    /// Which function, and how many values it takes; or which letter.
+    k: u64 = 0
+    n: u64 = 0
+}
+
+/// Voices are written through `;`. Every one is a list of steps for a small stack.
+pub struct Formula {
+    voices: Vec<Vec<FormStep>> = []
+    /// What is wrong with it, in words.
+    pub error: str = ""
+    /// Which of the letters a, b, c, d are in it.
+    pub knobs: [bool; 4] = [false; 4]
+}
+
+/// Name, least and most values. The order is that of `form_call`.
+const FORM_NAMES: [(str, u64, u64); 45] = [
+    ("sin", 1, 1), ("cos", 1, 1), ("tan", 1, 1), ("tg", 1, 1), ("asin", 1, 1), ("acos", 1, 1), ("atan", 1, 1), ("tanh", 1, 1), ("sqrt", 1, 1),
+    ("abs", 1, 1), ("floor", 1, 1), ("ceil", 1, 1), ("round", 1, 1), ("frac", 1, 1), ("sign", 1, 1), ("exp", 1, 1), ("ln", 1, 1), ("log", 1, 1),
+    ("min", 2, 9), ("max", 2, 9), ("mod", 2, 2), ("pow", 2, 2), ("clamp", 3, 3), ("if", 2, 3), ("mix", 3, 3),
+    ("tri", 1, 1), ("saw", 1, 1), ("square", 1, 1), ("noise", 1, 1), ("rnd", 1, 1), ("fib", 1, 1), ("prime", 1, 1), ("euclid", 2, 3), ("chaos", 2, 2), ("pidigit", 1, 1), ("collatz", 1, 1),
+    ("ctg", 1, 1), ("cbrt", 1, 1), ("log2", 1, 1), ("hypot", 2, 2), ("gcd", 2, 2), ("bits", 1, 1), ("bell", 1, 1), ("step", 2, 2), ("pick", 2, 40),
+]
+
+priv struct FormReader {
+    s: Vec<u32> = []
+    at: u64 = 0
+    out: Vec<FormStep> = []
+    error: str = ""
+    bars: u64 = 0
+    deep: u64 = 0
+    knobs: [bool; 4] = [false; 4]
+}
+
+priv fn form_digit(c: u32) -> bool { c >= '0' && c <= '9' }
+
+priv fn form_letter(c: u32) -> bool { (c >= 'a' && c <= 'z') || c == 0x3C0 }
+
+/// Signs that people take from other places become those that are read here.
+priv fn form_signs(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in recased(text, false).chars() {
+        let now: u32 = if c == 0x445 { 'x' } else if c == 0x430 { 'a' } else if c == 0x441 { 'c' } else if c == 0x435 { 'e' } else if c == 0x443 { 'y' } else if c == 0xD7 || c == 0xB7 || c == 0x22C5 { '*' } else if c == 0xF7 || c == ':' { '/' } else if c == 0x2212 || c == 0x2013 { '-' } else if c == '[' { '(' } else if c == ']' { ')' } else { c }
+        if now == 0xB2 || now == 0xB3 {
+            out.push('^')
+            out.push(if now == 0xB2 { '2' } else { '3' })
+        } else if now == 0x2264 || now == 0x2265 {
+            out.push(if now == 0x2264 { '<' } else { '>' })
+            out.push('=')
+        } else { out.push(now) }
+    }
+    out
+}
+
+priv fn FormReader.fail(mut p: FormReader, text: str) { if p.error.is_empty() { p.error = "$text" } }
+
+priv fn FormReader.look(mut p: FormReader) -> u32 {
+    while p.at < p.s.len() && (p.s[p.at] == ' ' || p.s[p.at] == '\t' || p.s[p.at] == '\n') { p.at += 1 }
+    if p.at < p.s.len() { p.s[p.at] } else { 0 }
+}
+
+priv fn FormReader.next_is(p: FormReader, c: u32) -> bool { p.at + 1 < p.s.len() && p.s[p.at + 1] == c }
+
+priv fn FormReader.put(mut p: FormReader, op: FormOp) { p.out.push(FormStep { op }) }
+
+priv fn FormReader.any(mut p: FormReader) {
+    p.deep += 1
+    if p.deep > 60 {
+        p.fail("слишком много скобок")
+        return
+    }
+    p.all()
+    while p.error.is_empty() && p.look() == '|' && p.next_is('|') && p.bars == 0 {
+        p.at += 2
+        p.all()
+        p.put(.Or)
+    }
+    p.deep -= 1
+}
+
+priv fn FormReader.all(mut p: FormReader) {
+    p.compare()
+    while p.error.is_empty() && p.look() == '&' {
+        p.at += if p.next_is('&') { 2 } else { 1 }
+        p.compare()
+        p.put(.And)
+    }
+}
+
+/// `8 <= x < 16` is two comparisons; the middle is read twice.
+priv fn FormReader.compare(mut p: FormReader) {
+    p.sum()
+    let again: Option<u64> = .None
+    while p.error.is_empty() {
+        let c = p.look()
+        let wide = p.next_is('=')
+        let op: FormOp = if c == '<' { if wide { .Le } else { .Lt } } else if c == '>' { if wide { .Ge } else { .Gt } } else if c == '=' { .Same } else if c == '!' && wide { .Other } else { return }
+        if again is .Some(from) {
+            let here = p.at
+            p.at = from
+            p.sum()
+            p.at = here
+        }
+        p.at += if wide { 2 } else { 1 }
+        let from = p.at
+        p.sum()
+        p.put(op)
+        if !(again is .None) { p.put(.And) }
+        again = .Some(from)
+    }
+}
+
+priv fn FormReader.sum(mut p: FormReader) {
+    p.product()
+    while p.error.is_empty() {
+        let c = p.look()
+        if c != '+' && c != '-' { return }
+        p.at += 1
+        p.product()
+        p.put(if c == '+' { .Add } else { .Sub })
+    }
+}
+
+/// Whether something that can be multiplied without a sign begins here: `2x`, `3(x + 1)`.
+priv fn FormReader.begins(mut p: FormReader) -> bool {
+    let c = p.look()
+    form_digit(c) || form_letter(c) || c == '(' || c == '.' || (c == '|' && p.bars == 0 && !p.next_is('|'))
+}
+
+priv fn FormReader.product(mut p: FormReader) {
+    p.sign()
+    while p.error.is_empty() {
+        let c = p.look()
+        if c == '*' || c == '/' || c == '%' {
+            p.at += 1
+            p.sign()
+            p.put(if c == '*' { .Mul } else if c == '/' { .Div } else { .Mod })
+        } else if p.begins() {
+            p.power()
+            p.put(.Mul)
+        } else { return }
+    }
+}
+
+priv fn FormReader.sign(mut p: FormReader) {
+    let c = p.look()
+    if c == '-' || c == '+' || (c == '!' && !p.next_is('=')) {
+        p.at += 1
+        p.deep += 1
+        if p.deep > 60 { p.fail("слишком много знаков подряд") } else { p.sign() }
+        p.deep -= 1
+        if c == '-' { p.put(.Neg) } else if c == '!' { p.put(.Not) }
+        return
+    }
+    p.power()
+}
+
+priv fn FormReader.power(mut p: FormReader) {
+    p.atom()
+    if p.error.is_empty() && p.look() == '^' {
+        p.at += 1
+        p.sign()
+        p.put(.Pow)
+    }
+}
+
+priv fn FormReader.atom(mut p: FormReader) {
+    if !p.error.is_empty() { return }
+    let c = p.look()
+    if form_digit(c) || c == '.' {
+        let v: f64 = 0.0
+        let part: f64 = 0.0
+        let some = false
+        while p.at < p.s.len() && (form_digit(p.s[p.at]) || (p.s[p.at] == '.' && part == 0.0)) {
+            if p.s[p.at] == '.' { part = 1.0 } else {
+                some = true
+                let d = (p.s[p.at] - '0').to_f64()
+                if part == 0.0 { v = v * 10.0 + d } else {
+                    part = part * 0.1
+                    v += d * part
+                }
+            }
+            p.at += 1
+        }
+        if !some { p.fail("точка стоит сама по себе") }
+        p.out.push(FormStep { op: .Num, v })
+        return
+    }
+    if c == '(' {
+        let bars = p.bars
+        p.bars = 0
+        p.at += 1
+        p.any()
+        if p.look() != ')' { p.fail("скобка ( не закрыта") }
+        p.at += 1
+        p.bars = bars
+        return
+    }
+    if c == '|' {
+        p.at += 1
+        p.bars += 1
+        p.sum()
+        if p.look() != '|' { p.fail("черта | не закрыта") }
+        p.at += 1
+        p.bars -= 1
+        p.out.push(FormStep { op: .Call, k: 9, n: 1 })
+        return
+    }
+    if form_letter(c) {
+        p.name()
+        return
+    }
+    if c == 0 { p.fail("формула оборвалась: чего-то не хватает в конце") } else if c == ')' { p.fail("лишняя скобка )") } else { p.fail("не понимаю знак ${typed_into("", c, 1)}") }
+}
+
+/// Letters in a row: the longest name that they begin with.
+priv fn FormReader.name(mut p: FormReader) {
+    let word = ""
+    let end = p.at
+    while end < p.s.len() && (form_letter(p.s[end]) || (form_digit(p.s[end]) && word == "log")) {
+        word = typed_into(word, p.s[end], 40)
+        end += 1
+    }
+    let best: Option<u64> = .None
+    let long: u64 = 0
+    for k in 0..FORM_NAMES.len() {
+        let n = FORM_NAMES[k].0
+        if word.starts_with(n) && n.len() > long {
+            best = .Some(k)
+            long = n.len()
+        }
+    }
+    if best is .Some(k) {
+        p.at += long
+        p.call(k)
+        return
+    }
+    for (n, v) in [("pi", std.f64.PI), ("π", std.f64.PI), ("phi", 1.618033988749895), ("e", 2.718281828459045)] {
+        if word.starts_with(n) && (n != "e" || word == "e" || word.len() > 1) {
+            p.at += text_length(n)
+            p.out.push(FormStep { op: .Num, v })
+            return
+        }
+    }
+    let c = p.s[p.at]
+    if c == 'x' || c == 't' { p.put(.X) } else if c == 'n' { p.put(.N) } else if c >= 'a' && c <= 'd' {
+        p.knobs[(c - 'a').to_u64()] = true
+        p.out.push(FormStep { op: .Knob, k: (c - 'a').to_u64() })
+    } else {
+        p.fail("не знаю слово $word")
+        return
+    }
+    p.at += 1
+}
+
+priv fn FormReader.call(mut p: FormReader, k: u64) {
+    let (name, least, most) = FORM_NAMES[k]
+    let n: u64 = 0
+    if p.look() == '(' {
+        let bars = p.bars
+        p.bars = 0
+        p.at += 1
+        while p.error.is_empty() {
+            p.any()
+            n += 1
+            if p.look() != ',' { break }
+            p.at += 1
+        }
+        if p.look() != ')' { p.fail("скобка после $name не закрыта") }
+        p.at += 1
+        p.bars = bars
+    } else {
+        // `sin 2x` takes everything that is multiplied without a sign.
+        let c = p.look()
+        if c == '-' { p.sign() } else { p.power() }
+        while p.error.is_empty() && p.begins() {
+            p.power()
+            p.put(.Mul)
+        }
+        n = 1
+    }
+    if n < least || n > most { p.fail(if least == 1 && most == 1 { "у $name одно значение: $name(x)" } else if least == most { "у $name значений должно быть $least, через запятую" } else { "у $name значений должно быть от $least до $most, через запятую" }) }
+    p.out.push(FormStep { op: .Call, k, n })
+}
+
+/// Reads a formula. A broken one has words in `error` and no voices.
+pub fn read_formula(text: str) -> Formula {
+    let f = Formula {}
+    let p = FormReader { s: form_signs(text) }
+    // People write «y = » too.
+    if p.look() == 'y' {
+        p.at += 1
+        if p.look() == '=' { p.at += 1 } else { p.at = 0 }
+    }
+    while p.error.is_empty() {
+        p.any()
+        while p.error.is_empty() && p.look() == '{' {
+            p.at += 1
+            p.any()
+            if p.look() != '}' { p.fail("скобка { не закрыта") }
+            p.at += 1
+            p.put(.Only)
+        }
+        if !p.error.is_empty() { break }
+        f.voices.push(std.mem.replace(mut p.out, []))
+        let c = p.look()
+        if c == 0 { break }
+        if c != ';' {
+            p.fail(if c == ')' { "лишняя скобка )" } else if c == '|' { "лишняя черта |" } else { "не понимаю знак ${typed_into("", c, 1)}" })
+            break
+        }
+        p.at += 1
+        if p.look() == 0 { break }
+        if f.voices.len() >= 8 { p.fail("голосов может быть не больше восьми") }
+    }
+    if !p.error.is_empty() { f.voices = [] }
+    f.error = p.error.clone()
+    f.knobs = p.knobs
+    f
+}
+
+pub fn Formula.count(f: Formula) -> u64 { f.voices.len() }
+
+const NAN_F64: f64 = 0.0 / 0.0
+
+priv fn form_true(v: f64) -> bool { v == v && v != 0.0 }
+
+priv fn form_bool(v: bool) -> f64 { if v { 1.0 } else { 0.0 } }
+
+priv fn form_frac(x: f64) -> f64 { x - std.f64.floor(x) }
+
+priv fn form_mod(a: f64, b: f64) -> f64 { if b == 0.0 { NAN_F64 } else { a - std.f64.floor(a / b) * b } }
+
+/// The same number always gives the same chance.
+priv fn form_rnd(x: f64) -> f64 { form_frac(std.f64.sin(std.f64.floor(x) * 127.1 + 311.7) * 43758.5453) }
+
+priv const PI_DIGITS: str = "31415926535897932384626433832795028841971693993751058209749445923078164062862089986280348253421170679"
+
+priv fn form_call(k: u64, v: Vec<f64>) -> f64 {
+    let x = v[0]
+    // Nothing comes out of nothing; `if` decides for itself.
+    if x != x { return NAN_F64 }
+    match k {
+        0 => std.f64.sin(x)
+        1 => std.f64.cos(x)
+        2 | 3 => std.f64.tan(x)
+        4 => if x < -1.0 || x > 1.0 { NAN_F64 } else { std.f64.asin(x) }
+        5 => if x < -1.0 || x > 1.0 { NAN_F64 } else { std.f64.acos(x) }
+        6 => std.f64.atan(x)
+        7 => std.f64.tanh(x)
+        8 => if x < 0.0 { NAN_F64 } else { std.f64.sqrt(x) }
+        9 => std.f64.abs(x)
+        10 => std.f64.floor(x)
+        11 => std.f64.ceil(x)
+        12 => std.f64.floor(x + 0.5)
+        13 => form_frac(x)
+        14 => if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
+        15 => std.f64.exp(std.f64.min(x, 100.0))
+        16 => if x <= 0.0 { NAN_F64 } else { std.f64.ln(x) }
+        17 => if x <= 0.0 { NAN_F64 } else { std.f64.ln(x) / 2.302585092994046 }
+        18 => {
+            let m = x
+            for q in v { m = std.f64.min(m, q) }
+            m
+        }
+        19 => {
+            let m = x
+            for q in v { m = std.f64.max(m, q) }
+            m
+        }
+        20 => form_mod(x, v[1])
+        21 => std.f64.pow(x, v[1])
+        22 => std.f64.max(v[1], std.f64.min(x, v[2]))
+        23 => if form_true(x) { v[1] } else if v.len() > 2 { v[2] } else { NAN_F64 }
+        24 => x + (v[1] - x) * v[2]
+        25 => 1.0 - 4.0 * std.f64.abs(form_frac(x + 0.25) - 0.5)
+        26 => form_frac(x) * 2.0 - 1.0
+        27 => if form_frac(x) < 0.5 { 1.0 } else { -1.0 }
+        28 => {
+            let a = form_rnd(x)
+            let b = form_rnd(x + 1.0)
+            let t = form_frac(x)
+            (a + (b - a) * t * t * (3.0 - 2.0 * t)) * 2.0 - 1.0
+        }
+        29 => form_rnd(x)
+        30 => {
+            let a: f64 = 0.0
+            let b: f64 = 1.0
+            let n = std.f64.min(std.f64.max(std.f64.floor(x), 0.0), 70.0).to_u64()
+            for _i in 0..n {
+                let c = a + b
+                a = b
+                b = c
+            }
+            a
+        }
+        31 => {
+            let n = std.f64.min(std.f64.floor(x), 1.0e9)
+            if n < 2.0 { return 0.0 }
+            let m = n.to_u64()
+            let d: u64 = 2
+            while d * d <= m {
+                if m % d == 0 { return 0.0 }
+                d += 1
+            }
+            1.0
+        }
+        32 => {
+            // `k` hits spread as evenly as can be over `n` steps; the third value is the step.
+            let hits = std.f64.floor(x)
+            let all = std.f64.floor(v[1])
+            if all < 1.0 || hits < 1.0 { return 0.0 }
+            let i = form_mod(std.f64.floor(v[v.len() - 1]), all)
+            form_bool(form_mod(i * hits, all) < hits)
+        }
+        33 => {
+            let r = std.f64.max(0.0, std.f64.min(x, 4.0))
+            let z = 0.31
+            for _i in 0..std.f64.min(std.f64.max(std.f64.floor(v[1]), 0.0), 4000.0).to_u64() { z = r * z * (1.0 - z) }
+            z
+        }
+        34 => (PI_DIGITS.byte(form_mod(std.f64.floor(x), 101.0).to_u64()) - '0').to_f64()
+        35 => {
+            let m = std.f64.min(std.f64.max(std.f64.floor(x), 1.0), 1.0e9).to_u64()
+            let n: u64 = 0
+            while m != 1 && n < 500 {
+                m = if m % 2 == 0 { m / 2 } else { m * 3 + 1 }
+                n += 1
+            }
+            n.to_f64()
+        }
+        36 => 1.0 / std.f64.tan(x)
+        37 => if x < 0.0 { -std.f64.pow(-x, 1.0 / 3.0) } else { std.f64.pow(x, 1.0 / 3.0) }
+        38 => if x <= 0.0 { NAN_F64 } else { std.f64.ln(x) / 0.6931471805599453 }
+        39 => std.f64.sqrt(x * x + v[1] * v[1])
+        40 => {
+            let a = std.f64.min(std.f64.abs(std.f64.floor(x)), 1.0e12).to_u64()
+            let b = std.f64.min(std.f64.abs(std.f64.floor(v[1])), 1.0e12).to_u64()
+            while b != 0 {
+                let c = a % b
+                a = b
+                b = c
+            }
+            a.to_f64()
+        }
+        41 => {
+            let m = std.f64.min(std.f64.max(std.f64.floor(x), 0.0), 1.0e12).to_u64()
+            let n: u64 = 0
+            while m > 0 {
+                n += m & 1
+                m = m >> 1
+            }
+            n.to_f64()
+        }
+        42 => std.f64.exp(-x * x)
+        43 => std.f64.floor(x / v[1]) * v[1]
+        // `pick(n, 0, 4, 5, 3)`: one of the others by its number, in a circle.
+        _ => v[1 + form_mod(std.f64.floor(x), (v.len() - 1).to_f64()).to_u64()]
+    }
+}
+
+/// The value of one voice; not a number where there is none.
+pub fn Formula.at(f: Formula, voice: u64, x: f64, n: f64, knobs: [f64; 4]) -> f64 {
+    if voice >= f.voices.len() { return NAN_F64 }
+    let s: Vec<f64> = []
+    for q in f.voices[voice] {
+        match q.op {
+            .Num => s.push(q.v)
+            .X => s.push(x)
+            .N => s.push(n)
+            .Knob => s.push(knobs[q.k])
+            .Neg | .Not => {
+                let a = s.pop() catch { NotFound { .. } => return NAN_F64 }
+                s.push(if q.op is .Neg { -a } else if a != a { a } else { form_bool(a == 0.0) })
+            }
+            .Call => {
+                if s.len() < q.n { return NAN_F64 }
+                let v: Vec<f64> = []
+                for i in s.len() - q.n..s.len() { v.push(s[i]) }
+                // `euclid(3, 8)` counts by the step.
+                if q.k == 32 && q.n == 2 { v.push(n) } else if q.k == 32 { v[2] = n + v[2] }
+                for _i in 0..q.n { let _ = try s.pop() }
+                s.push(form_call(q.k, v))
+            }
+            _ => {
+                let b = s.pop() catch { NotFound { .. } => return NAN_F64 }
+                let a = s.pop() catch { NotFound { .. } => return NAN_F64 }
+                let r = match q.op {
+                    .Add => a + b
+                    .Sub => a - b
+                    .Mul => a * b
+                    .Div => if b == 0.0 { NAN_F64 } else { a / b }
+                    .Mod => form_mod(a, b)
+                    .Pow => std.f64.pow(a, b)
+                    .Lt => form_bool(a < b)
+                    .Le => form_bool(a <= b)
+                    .Gt => form_bool(a > b)
+                    .Ge => form_bool(a >= b)
+                    .Same => form_bool(std.f64.abs(a - b) < 1.0e-9)
+                    .Other => form_bool(std.f64.abs(a - b) >= 1.0e-9)
+                    .And => form_bool(form_true(a) && form_true(b))
+                    .Or => form_bool(form_true(a) || form_true(b))
+                    _ => if form_true(b) { a } else { NAN_F64 }
+                }
+                s.push(r)
+            }
+        }
+    }
+    if s.len() == 1 { s[0] } else { NAN_F64 }
+}
+
+priv fn form_try(text: str, x: f64) -> f64 { read_formula(text).at(0, x, x, [2.0, 3.0, 4.0, 5.0]) }
+
+priv fn form_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.000001 }
+
+test "functions are read as people write them" {
+    assert form_near(form_try("2x + 1", 3.0), 7.0) && form_near(form_try("y = -x^2", 3.0), -9.0) && form_near(form_try("2^3^2", 0.0), 512.0) && form_near(form_try("2^-1", 0.0), 0.5)
+    assert form_near(form_try("sin 2x", 1.0), std.f64.sin(2.0)) && form_near(form_try("4sin(x)+3sin(2.5x)", 1.0), 4.0 * std.f64.sin(1.0) + 3.0 * std.f64.sin(2.5))
+    assert form_near(form_try("|x - 5| + |-2|", 1.0), 6.0) && form_near(form_try("2|x|x", -3.0), -18.0) && form_near(form_try("х² + 0.5", 2.0), 4.5)
+    assert form_near(form_try("10 % 4", 0.0), 2.0) && form_near(form_try("-1 % 4", 0.0), 3.0) && form_near(form_try("2(x+1)(x-1)", 3.0), 16.0)
+    assert form_near(form_try("a*x + bx + d", 10.0), 55.0) && read_formula("a + d").knobs == [true, false, false, true]
+    assert form_near(form_try("2pi x", 1.0), 2.0 * std.f64.PI) && form_near(form_try("πx", 1.0), std.f64.PI) && form_near(form_try("min(5, x, 7)", 6.0), 5.0)
+    // Conditions, pieces and places where there is nothing.
+    assert form_try("x>2 && x<=4", 4.0) == 1.0 && form_try("x<2 || x>3", 2.5) == 0.0 && form_try("8<=x<16", 16.0) == 0.0 && form_try("8<=x<16", 8.0) == 1.0
+    assert form_try("n%4 == 0", 8.0) == 1.0 && form_try("!x", 0.0) == 1.0
+    let hole = form_try("sin(x) {x < 4}", 5.0)
+    let root = form_try("sqrt(x)", -1.0)
+    let none = form_try("1/x", 0.0)
+    assert hole != hole && root != root && none != none && form_near(form_try("5 {x<4}{x>2}", 3.0), 5.0)
+    assert form_try("if(x > 3, 7, 2)", 1.0) == 2.0 && form_try("pick(x, 0, 4, 5, 3)", 6.0) == 5.0
+    // Music of numbers.
+    assert form_try("fib(x)", 10.0) == 55.0 && form_try("prime(x)", 97.0) == 1.0 && form_try("prime(x)", 91.0) == 0.0 && form_try("pidigit(x)", 2.0) == 4.0 && form_try("collatz(x)", 6.0) == 8.0 && form_try("bits(x)", 7.0) == 3.0 && form_try("gcd(x, 18)", 12.0) == 6.0
+    let hits = ""
+    for i in 0..8 { hits = "$hits${form_try("euclid(3, 8)", i.to_f64()).to_i32()}" }
+    assert hits == "10010010"
+    let c = form_try("chaos(3.8, x)", 7.0)
+    assert c > 0.0 && c < 1.0
+    // Several voices.
+    let f = read_formula("0; 2; x")
+    assert f.count() == 3 && f.at(1, 9.0, 0.0, [0.0; 4]) == 2.0 && f.at(2, 9.0, 0.0, [0.0; 4]) == 9.0
+}
+
+test "mistakes in functions are explained" {
+    for (text, words) in [("", "оборвалась"), ("2 +", "оборвалась"), ("sin(x", "не закрыта"), ("x)", "лишняя скобка"), ("зю", "не понимаю"), ("qwe", "не знаю слово qwe"), ("min(1)", "у min значений"), ("sin(1, 2)", "у sin одно"), ("|x", "не закрыта"), ("x {x>1", "не закрыта"), ("x # 2", "не понимаю знак #"), ("1;2;3;4;5;6;7;8;9", "восьми"), ("((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((x", "скобок")] {
+        let f = read_formula(text)
+        assert f.error.contains(words) && f.count() == 0
+    }
+}

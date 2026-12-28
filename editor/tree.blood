@@ -80,7 +80,7 @@ pub fn Editor.group(mut e: Editor) {
     let roots = e.chosen_roots()
     if roots.is_empty() { return }
     let n = e.next_number()
-    let g = engine.Entity.fresh("Группа $n", .Group, e.scene.entities[roots[0]].position, e.scene.flat())
+    let g = engine.Entity.fresh(e.word("Группа $n"), .Group, e.scene.entities[roots[0]].position, e.scene.flat())
     g.parent = e.scene.entities[roots[0]].parent
     let least = g.position
     let most = g.position
@@ -378,7 +378,7 @@ pub fn Editor.object_list(mut e: Editor, mut u: engine.Ui, wheel: i32, more: boo
             }
         }
         let name = short_name(e.scene.entities[i].name, std.f32.max((wide - x - (if signs { 86.0 } else { 42.0 })) / 8.0, 3.0).to_u64())
-        u.text(x + 32.0, y + 2.0, name, if e.scene.is_template(i) { engine.gray(0.62) } else if shown && !e.scene.unseen(i) { engine.TEXT } else { engine.gray(0.38) })
+        u.plain_text(x + 32.0, y + 2.0, name, if e.scene.is_template(i) { engine.gray(0.62) } else if shown && !e.scene.unseen(i) { engine.TEXT } else { engine.gray(0.38) })
         if hover && u.pressed && u.active == 0 {
             u.active = LIST_DRAG
             e.row_y = u.mouse_y

@@ -27,7 +27,7 @@ pub fn Editor.net_panel(mut e: Editor, mut u: engine.Ui) needs { std.sys.Fs } {
     y += 32.0
     if u.button(x, y, 200.0, "Всё сам", all) { r.set_all(true) }
     if u.button(x + 208.0, y, 200.0, "Всё вручную", none) { r.set_all(false) }
-    if u.button(x + 424.0, y, 150.0, "Документация", false) { e.wants = .Some(Wanted { path: "$ENGINE_DIR/docs/network.html", folder: true }) }
+    if u.button(x + 424.0, y, 150.0, "Документация", false) { e.wants = .Some(Wanted { path: e.help_page("network"), folder: true }) }
     y += 44.0
     for k in 0..12 {
         if k == 8 {
@@ -36,9 +36,9 @@ pub fn Editor.net_panel(mut e: Editor, mut u: engine.Ui) needs { std.sys.Fs } {
             y += 28.0
         }
         let on = r.flag(k)
-        if u.button(x, y, 60.0, if on { "да" } else { "нет" }, on) { r.set_flag(k, !on) }
+        if u.button(x, y, 60.0, if on { "вкл" } else { "выкл" }, on) { r.set_flag(k, !on) }
         u.text(x + 74.0, y + 3.0, engine.NET_FLAGS[k].1, if on { engine.TEXT } else { engine.DIM })
-        if u.width > 1100.0 { u.text(x + 500.0, y + 3.0, engine.shortened(NET_NOTES[k], u.width - x - 530.0), engine.gray(0.40)) }
+        if u.width > 1100.0 { u.text(x + 500.0, y + 3.0, u.brief(NET_NOTES[k], u.width - x - 530.0), engine.gray(0.40)) }
         y += 30.0
     }
     y += 10.0
@@ -66,7 +66,7 @@ pub fn Editor.sync_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: 
     y += 30.0
     let .Some(old) = e.scene.entities[i].sync else { return }
     let s = old.clone()
-    let titles: [str; 4] = ["Место", "Вид", "Анимации", "Переменные"]
+    let titles: [str; 4] = ["Место", "Внешний вид", "Анимации", "Переменные"]
     let on: [bool; 4] = [s.place, s.look, s.clips, s.fields]
     for k in 0..4 { if u.button(x + (k % 2).to_f32() * (u.half() + 4.0), y + (k / 2).to_f32() * 30.0, u.half(), titles[k], on[k]) { on[k] = !on[k] } }
     s.place = on[0]

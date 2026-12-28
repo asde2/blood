@@ -1,0 +1,431 @@
+/// Pieces of a track on the time line: notes put by hand, or a function that makes them.
+namespace engine
+
+@derive(Eq, Show, std.Json)
+pub struct Riff {
+    pub at: i32 = 0
+    pub long: i32 = 96
+    pub name: str = ""
+    /// By hand, counted from the beginning of the part. Those outside of it are kept but not heard.
+    pub notes: Vec<Note> = []
+    /// Whether the function makes the notes, and the function: `4sin(x)`.
+    pub made: bool = false
+    pub formula: str = ""
+    /// Ticks from one note to the next.
+    pub step: i32 = 12
+    /// The function begins here and not from zero, after its beginning was cut off.
+    pub skip: i32 = 0
+    pub octave: i32 = 0
+    /// How much of a step sounds.
+    pub gate: f32 = 0.9
+    /// The same notes in a row are one long note.
+    pub joined: bool = false
+    /// A function for loudness, from 0 to 1.
+    pub loud: str = ""
+    pub knobs: Vec<f32> = [1.0, 1.0, 1.0, 1.0]
+    /// Which drum every voice of the function strikes.
+    pub drums: Vec<i32> = [36, 38, 40, 42, 39, 44, 46, 47]
+}
+
+pub const SCALE_NAMES: [str; 10] = ["Мажор", "Минор", "Пентатоника", "Минорная пентатоника", "Блюз", "Гармонический минор", "Дорийский", "Фригийский", "Восточный", "Все полутона"]
+const SCALE_STEPS: [str; 10] = ["024579B", "023578A", "02479", "0357A", "03567A", "023578B", "023579A", "013578A", "014578B", "0123456789AB"]
+
+/// The steps of a scale in half tones.
+pub fn scale_steps(k: u64) -> Vec<i32> {
+    let out: Vec<i32> = []
+    let s = SCALE_STEPS[std.num.min(k, 9)]
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push(if c >= 'A' { (c - 'A').to_i32() + 10 } else { (c - '0').to_i32() })
+    }
+    out
+}
+
+/// The key of a step of the scale: 0 is its first note, 7 of seven is an octave higher.
+pub fn scale_key(root: i32, steps: Vec<i32>, d: i32) -> i32 {
+    let n = steps.len().to_i32()
+    let turn = if d >= 0 { d / n } else { -((n - 1 - d) / n) }
+    root + turn * 12 + steps[(d - turn * n).to_u64()]
+}
+
+/// The place between two keys for a value between two steps, for the picture of a function.
+pub fn scale_place(root: i32, steps: Vec<i32>, y: f32) -> f32 {
+    let d = std.f32.floor(y)
+    let a = scale_key(root, steps, d.to_i32()).to_f32()
+    let b = scale_key(root, steps, d.to_i32() + 1).to_f32()
+    a + (b - a) * (y - d)
+}
+
+pub fn Riff.end(p: Riff) -> i32 { p.at + p.long }
+
+pub fn Riff.by_function(p: Riff) -> bool { p.made }
+
+priv fn Riff.letters(p: Riff) -> [f64; 4] {
+    let k: [f64; 4] = [1.0; 4]
+    for i in 0..4 { if i < p.knobs.len() { k[i] = p.knobs[i].to_f64() } }
+    k
+}
+
+/// The value of a function at a tick of the part, for its picture.
+pub fn Riff.value(p: Riff, f: Formula, voice: u64, tick: f32) -> f32 {
+    let t = tick + p.skip.to_f32()
+    f.at(voice, (t / TICKS.to_f32()).to_f64(), std.f64.floor((t / std.num.max(p.step, 1).to_f32()).to_f64()), p.letters()).to_f32()
+}
+
+/// What sounds of a part, by the time of the song.
+pub fn Song.part_notes(s: Song, k: u64, p: Riff) -> Vec<Note> {
+    let out: Vec<Note> = []
+    if !p.by_function() {
+        for n in p.notes { if n.at >= 0 && n.at < p.long { out.push(Note { at: p.at + n.at, long: std.num.max(1, std.num.min(n.long, p.long - n.at)), key: n.key, loud: n.loud }) } }
+        return out
+    }
+    let drums = s.tracks[k].tool.way is .Drums
+    let f = read_formula(p.formula)
+    let loud = read_formula(p.loud)
+    let letters = p.letters()
+    let steps = scale_steps(s.scale)
+    let step = std.num.max(p.step, 1)
+    let root = s.root + p.octave * 12
+    // The last note of every voice, to make it longer.
+    let last: Vec<u64> = []
+    for _v in 0..f.count() { last.push(1_000_000) }
+    let i = (p.skip + step - 1) / step
+    if p.skip < 0 { i = 0 }
+    while i * step - p.skip < p.long && out.len() < 20_000 {
+        let at = i * step - p.skip
+        let x = (i * step).to_f64() / TICKS.to_f64()
+        let n = i.to_f64()
+        i += 1
+        let v: f32 = 0.8
+        if loud.count() > 0 {
+            let l = loud.at(0, x, n, letters)
+            if l == l { v = std.f32.clamp(l.to_f32(), 0.0, 1.0) }
+        }
+        let first = out.len()
+        for voice in 0..f.count() {
+            let y = f.at(voice, x, n, letters)
+            let was = last[voice]
+            last[voice] = 1_000_000
+            if y != y || std.f64.abs(y) > 200.0 || v <= 0.01 { continue }
+            let key: i32 = 0
+            if drums {
+                if y <= 0.0 { continue }
+                key = if voice < p.drums.len() { p.drums[voice] } else { 36 }
+            } else {
+                key = scale_key(root, steps, std.f64.floor(y + 0.5).to_i32())
+                if key < 12 || key > 119 { continue }
+            }
+            let long = std.num.min(if drums { step } else { std.num.max((step.to_f32() * std.f32.clamp(p.gate, 0.05, 4.0)).to_i32(), 1) }, p.long - at)
+            if p.joined && !drums && was < out.len() {
+                if out[was].key == key && out[was].at + step >= 0 {
+                    out[was].long = at + p.at - out[was].at + long
+                    last[voice] = was
+                    continue
+                }
+            }
+            // Two voices on one key are one note.
+            let twin = false
+            for q in first..out.len() { if out[q].key == key { twin = true } }
+            if twin { continue }
+            last[voice] = out.len()
+            out.push(Note { at: p.at + at, long, key, loud: std.f32.round(v * 100.0) / 100.0 })
+        }
+    }
+    out
+}
+
+priv fn note_order(n: Note) -> i64 { n.at.to_i64() * 200 + n.key.to_i64() }
+
+/// Makes the notes of a track of its parts.
+pub fn Song.lay_out(mut s: Song, k: u64) {
+    let out: Vec<Note> = []
+    for p in s.tracks[k].parts.clone() { for n in s.part_notes(k, p) { out.push(n) } }
+    out.sort_by_key { n => note_order(n) }
+    s.tracks[k].notes = move out
+}
+
+pub fn Song.settle_all(mut s: Song) { for k in 0..s.tracks.len() { let _ = s.settle(k) } }
+
+pub fn Song.lay_all(mut s: Song) { for k in 0..s.tracks.len() { s.lay_out(k) } }
+
+priv fn same_notes(a: Vec<Note>, b: Vec<Note>) -> bool {
+    if a.len() != b.len() { return false }
+    if a == b { return true }
+    let x = a.clone()
+    let y = b.clone()
+    x.sort_by_key { n => note_order(n) }
+    y.sort_by_key { n => note_order(n) }
+    x == y
+}
+
+/// After notes were changed by hand, by a keyboard or by a file: puts them back into parts.
+/// Notes that lie in no part get one of whole bars. Answers whether a function became notes.
+pub fn Song.settle(mut s: Song, k: u64) -> bool {
+    let bar = s.beats * TICKS
+    let pool = s.tracks[k].notes.clone()
+    let parts: Vec<Riff> = []
+    let turned = false
+    for old in s.tracks[k].parts.clone() {
+        let p = old.clone()
+        let shown = s.part_notes(k, p)
+        let mine: Vec<Note> = []
+        let rest: Vec<Note> = []
+        for n in pool { if n.at >= p.at && n.at < p.end() { mine.push(n) } else { rest.push(n) } }
+        pool = move rest
+        if !same_notes(shown, mine) {
+            let kept: Vec<Note> = []
+            if p.by_function() {
+                p.made = false
+                p.skip = 0
+                turned = true
+            } else {
+                for n in p.notes {
+                    if n.at < 0 || n.at >= p.long {
+                        kept.push(n)
+                        continue
+                    }
+                    // A long note that was cut by the end keeps its length.
+                    let seen = Note { at: p.at + n.at, long: std.num.max(1, std.num.min(n.long, p.long - n.at)), key: n.key, loud: n.loud }
+                    if (try mine.index_of(seen)) is .Ok(i) {
+                        let _ = try mine.remove(i)
+                        kept.push(n)
+                    }
+                }
+            }
+            for n in mine { kept.push(Note { at: n.at - p.at, long: n.long, key: n.key, loud: n.loud }) }
+            p.notes = move kept
+        }
+        parts.push(move p)
+    }
+    pool.sort_by_key { n => note_order(n) }
+    let i: u64 = 0
+    while i < pool.len() {
+        let from = std.num.max(pool[i].at, 0) / bar * bar
+        // Parts around that leave no room.
+        let wall: i32 = 1_000_000_000
+        for p in parts {
+            if p.end() <= pool[i].at { from = std.num.max(from, p.end()) }
+            if p.at > pool[i].at { wall = std.num.min(wall, p.at) }
+        }
+        let to = from
+        let own: Vec<Note> = []
+        while i < pool.len() {
+            let n = pool[i]
+            // An empty bar and more begins another part.
+            if n.at >= wall || (!own.is_empty() && n.at >= to + bar) { break }
+            to = std.num.max(to, (n.at + n.long + bar - 1) / bar * bar)
+            own.push(n)
+            i += 1
+        }
+        to = std.num.min(to, wall)
+        let joined = false
+        for p in mut parts {
+            if joined || p.by_function() || p.end() != from || p.long + to - from > bar * 32 { continue }
+            joined = true
+            let before = p.long
+            let still: Vec<Note> = []
+            for n in p.notes { if n.at < before { still.push(n) } }
+            p.notes = move still
+            p.long += to - from
+            for n in own { p.notes.push(Note { at: n.at - p.at, long: n.long, key: n.key, loud: n.loud }) }
+        }
+        if joined { continue }
+        let p = Riff { at: from, long: to - from }
+        for n in own { p.notes.push(Note { at: n.at - from, long: n.long, key: n.key, loud: n.loud }) }
+        parts.push(move p)
+    }
+    if parts != s.tracks[k].parts { s.tracks[k].parts = move parts }
+    turned
+}
+
+/// Cuts a part in two and answers the second half.
+pub fn Riff.cut(mut p: Riff, at: i32) -> Riff {
+    let q = p.clone()
+    let by = at - p.at
+    q.at = at
+    q.long = p.long - by
+    p.long = by
+    if q.by_function() { q.skip += by } else { for n in mut q.notes { n.at -= by } }
+    q
+}
+
+/// Makes room in a track: parts that are in the way are cut or go away.
+pub fn Lane.make_room(mut l: Lane, from: i32, to: i32) {
+    let out: Vec<Riff> = []
+    for p in l.parts.clone() {
+        if p.end() <= from || p.at >= to {
+            out.push(p.clone())
+            continue
+        }
+        let head = p.clone()
+        if p.end() > to {
+            let tail = head.cut(to)
+            out.push(move tail)
+        }
+        if p.at < from {
+            let _ = head.cut(from)
+            out.push(move head)
+        }
+    }
+    l.parts = move out
+}
+
+/// Puts a part into a track and answers its number.
+pub fn Song.put_part(mut s: Song, k: u64, p: Riff) -> u64 {
+    s.tracks[k].make_room(p.at, p.end())
+    s.tracks[k].parts.push(p.clone())
+    s.lay_out(k)
+    s.grow()
+    s.tracks[k].parts.len() - 1
+}
+
+/// The song gets longer when a part goes past its end.
+pub fn Song.grow(mut s: Song) {
+    let bar = s.beats * TICKS
+    for t in s.tracks { for p in t.parts { s.bars = std.num.max(s.bars, std.num.min((p.end() + bar - 1) / bar, 200)) } }
+}
+
+/// The first place at or after a tick where nothing lies for so long.
+pub fn Lane.free_place(l: Lane, from: i32, long: i32) -> i32 {
+    let at = from
+    for _k in 0..l.parts.len() + 1 {
+        let hit = false
+        for p in l.parts {
+            if p.at < at + long && p.end() > at {
+                at = p.end()
+                hit = true
+            }
+        }
+        if !hit { break }
+    }
+    at
+}
+
+// --- Functions by chance -----------------------------------------------------------------------------
+
+pub const TUNE_FORMULAS: [(str, str); 14] = [
+    ("Волна", "4sin(x) + 3sin(2.5x)"), ("Прыжки", "|8sin(x / 2)|"), ("Лесенка", "n % 8"), ("Туда и обратно", "7tri(x / 8)"), ("Аккорд", "0; 2; 4"),
+    ("Аккорды по кругу", "pick(x / 4, 0, 5, 3, 4); pick(x / 4, 2, 7, 5, 6); pick(x / 4, 4, 9, 7, 8)"), ("Хаос", "8chaos(3.8, n % 32)"), ("Фибоначчи", "fib(n % 24) % 8"), ("Цифры числа пи", "pidigit(n)"),
+    ("Плавная случайность", "6noise(x / 2)"), ("Коллатц", "collatz(n % 16 + 1) % 12"), ("Счёт единиц", "2bits(n)"), ("С паузами", "5sin(3x) {x % 4 < 3}"), ("Крути буквы a и b", "4a*sin(b*x)"),
+]
+
+pub const BEAT_FORMULAS: [(str, str); 8] = [
+    ("Прямая бочка", "n % 4 == 0; n % 8 == 4; n % 2 == 0"), ("Рок", "n % 16 == 0 || n % 16 == 10; n % 8 == 4; n % 2 == 0"), ("По кругу 3 из 8", "euclid(3, 8); n % 16 == 12; n % 2 == 1"),
+    ("По кругу 5 из 16", "euclid(5, 16); euclid(2, 16, 4); 1"), ("Ломаный", "pick(n, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0); n % 16 == 4 || n % 16 == 12; n % 2 == 0"), ("Простые числа", "prime(n % 32); n % 8 == 4; 1"),
+    ("Случайный хэт", "n % 8 == 0; n % 8 == 4; rnd(n) - 0.4"), ("Дробь в конце", "n % 8 == 0; n % 8 == 4 || n % 64 >= 60; n % 2 == 0"),
+]
+
+priv fn roll_whole(mut seed: u32, from: i32, to: i32) -> i32 { from + (next_random(mut seed) * ((to - from + 1).to_f32() - 0.01)).to_i32() }
+
+/// A number with a half or a tenth: such ones go round slowly and do not repeat at once.
+priv fn roll_part(mut seed: u32, from: f32, to: f32) -> str {
+    let v = from + next_random(mut seed) * (to - from)
+    let ten = std.f32.round(v * 10.0).to_i32()
+    if ten % 10 == 0 { "${ten / 10}" } else { "${ten / 10}.${ten % 10}" }
+}
+
+/// A function by chance, of kinds that sound well. `seed` changes with every call.
+pub fn chance_formula(mut seed: u32, drums: bool) -> str {
+    for _k in 0..3 { let _ = next_random(mut seed) }
+    if drums {
+        let kick = match roll_whole(mut seed, 0, 3) { 0 => "n % 4 == 0", 1 => "euclid(${roll_whole(mut seed, 3, 7)}, 16)", 2 => "n % 16 == 0 || n % 16 == ${roll_whole(mut seed, 6, 11)}", _ => "euclid(3, 8)" }
+        let snare = match roll_whole(mut seed, 0, 2) { 0 => "n % 8 == 4", 1 => "n % 16 == ${roll_whole(mut seed, 10, 13)} || n % 8 == 4", _ => "euclid(2, 16, 4)" }
+        let hat = match roll_whole(mut seed, 0, 3) { 0 => "n % 2 == 0", 1 => "1", 2 => "rnd(n) - 0.${roll_whole(mut seed, 2, 6)}", _ => "euclid(${roll_whole(mut seed, 5, 13)}, 16)" }
+        return "$kick; $snare; $hat"
+    }
+    let a = roll_whole(mut seed, 3, 6)
+    match roll_whole(mut seed, 0, 9) {
+        0 | 1 => "${a}sin(${roll_part(mut seed, 0.6, 3.2)}x) + ${roll_whole(mut seed, 1, 4)}cos(${roll_part(mut seed, 1.5, 5.5)}x)"
+        2 => "|${a + 2}sin(x / ${roll_whole(mut seed, 2, 5)})| + ${roll_whole(mut seed, 0, 3)}(n % 2)"
+        3 => "${a + 3}chaos(3.${roll_whole(mut seed, 6, 9)}, n % ${roll_whole(mut seed, 1, 4) * 8})"
+        4 => "fib(n % 24) % ${roll_whole(mut seed, 5, 11)}"
+        5 => "n * ${roll_whole(mut seed, 2, 5)} % ${roll_whole(mut seed, 7, 13)}"
+        6 => "${a}noise(x / ${roll_whole(mut seed, 1, 3)}) + ${roll_whole(mut seed, 1, 3)}(n % ${roll_whole(mut seed, 2, 4)})"
+        7 => "pick(n, 0, ${roll_whole(mut seed, 1, 4)}, ${roll_whole(mut seed, 3, 7)}, ${roll_whole(mut seed, 2, 9)}) + pick(x / 4, 0, ${roll_whole(mut seed, 3, 5)}, ${roll_whole(mut seed, 1, 4)}, 4)"
+        8 => "${a}tri(x / ${roll_whole(mut seed, 4, 8)}) + ${roll_whole(mut seed, 1, 3)}sin(${roll_part(mut seed, 2.0, 6.0)}x)"
+        _ => "collatz(n % ${roll_whole(mut seed, 10, 20)} + 1) % ${roll_whole(mut seed, 7, 12)}"
+    }
+}
+
+test "parts of a track keep notes that were written by hand" {
+    let s = Song { bars: 4, tracks: [Lane {}] }
+    // Music from before parts: two pieces with an empty bar between them.
+    s.tracks[0].notes = [Note { at: 0, long: 20, key: 60 }, Note { at: 100, long: 100, key: 62 }, Note { at: 384, long: 10, key: 64 }]
+    assert !s.settle(0)
+    assert s.tracks[0].parts.len() == 2 && s.tracks[0].parts[0].at == 0 && s.tracks[0].parts[0].long == 288 && s.tracks[0].parts[1].at == 384 && s.tracks[0].parts[1].long == 96
+    let was = s.clone()
+    assert !s.settle(0) && s == was
+    // Another note in the first part, one gone, and one right after it.
+    s.tracks[0].notes = [Note { at: 0, long: 20, key: 60 }, Note { at: 48, long: 6, key: 70 }, Note { at: 290, long: 6, key: 71 }]
+    let _ = s.settle(0)
+    assert s.tracks[0].parts.len() == 2 && s.tracks[0].parts[0].notes.len() == 3 && s.tracks[0].parts[0].long == 384 && s.tracks[0].parts[1].notes.is_empty()
+    // Moved with everything in it.
+    let p = s.tracks[0].parts[0].clone()
+    let _ = try s.tracks[0].parts.remove(0)
+    p.at = 480
+    assert s.put_part(0, p) == 1 && s.bars == 9 && s.tracks[0].notes[0].at == 480 && s.tracks[0].notes.len() == 3
+    // Cut in two, and one half covered by another part.
+    let q = s.tracks[0].parts[1].cut(528)
+    assert q.at == 528 && q.long == 336
+    s.tracks[0].parts.push(q)
+    s.lay_out(0)
+    assert s.tracks[0].notes.len() == 3 && s.tracks[0].notes[1].at == 528
+    s.tracks[0].make_room(400, 600)
+    s.lay_out(0)
+    assert s.tracks[0].notes.len() == 1 && s.tracks[0].parts.len() == 2
+    // A long note is cut by the end of its part and comes back when the part is longer.
+    let t = Song { bars: 2, tracks: [Lane { parts: [Riff { long: 24, notes: [Note { at: 12, long: 60, key: 50 }] }] }] }
+    t.lay_out(0)
+    assert t.tracks[0].notes[0].long == 12
+    t.tracks[0].notes.push(Note { at: 0, long: 5, key: 51 })
+    let _ = t.settle(0)
+    t.tracks[0].parts[0].long = 96
+    t.lay_out(0)
+    assert t.tracks[0].notes.len() == 2 && t.tracks[0].notes[1].long == 60
+}
+
+test "parts by functions" {
+    let s = Song { bars: 2, tracks: [Lane { parts: [Riff { long: 96, made: true, formula: "n % 8", step: 12 }] }, Lane { tool: ready_tool(15), parts: [Riff { long: 96, made: true, formula: "n % 4 == 0; n % 8 == 4", step: 6 }] }] }
+    s.lay_all()
+    let n = s.tracks[0].notes.clone()
+    assert n.len() == 8 && n[0].key == 60 && n[1].key == 62 && n[2].key == 64 && n[7].key == 72 && n[1].at == 12 && n[1].long == 10
+    assert s.tracks[1].notes.len() == 6 && s.tracks[1].notes[0].key == 36 && s.tracks[1].notes[2].key == 38
+    // The scale, one octave down, joined notes, two voices, a pause.
+    s.scale = 1
+    s.tracks[0].parts[0].formula = "x < 2; 4 {x < 1}"
+    s.tracks[0].parts[0].octave = -1
+    s.tracks[0].parts[0].joined = true
+    s.lay_out(0)
+    let m = s.tracks[0].notes.clone()
+    assert m.len() == 3 && m[0].key == 50 && m[0].long == 46 && m[1].key == 55 && m[1].long == 22 && m[2].key == 48
+    // The second half goes on with the function.
+    s.tracks[0].parts[0] = Riff { long: 96, made: true, formula: "n", step: 12 }
+    s.scale = 9
+    let q = s.tracks[0].parts[0].cut(50)
+    s.tracks[0].parts.push(q)
+    s.lay_out(0)
+    assert s.tracks[0].notes.len() == 8 && s.tracks[0].notes[7].key == 67 && s.tracks[0].notes[7].at == 84
+    // A broken function is quiet; a note by hand turns a function into notes.
+    s.tracks[0].parts[1].formula = "n +"
+    s.lay_out(0)
+    assert s.tracks[0].notes.len() == 5
+    s.tracks[0].notes[0].key = 70
+    assert s.settle(0) && !s.tracks[0].parts[0].made && s.tracks[0].parts[0].notes.len() == 5 && !s.settle(0)
+    assert scale_key(60, scale_steps(0), -1) == 59 && scale_key(60, scale_steps(0), -7) == 48 && scale_key(60, scale_steps(0), 8) == 74 && scale_key(60, scale_steps(2), 5) == 72
+    let kept = std.json.decode<Song>(std.json.encode(s))?
+    assert kept == s
+}
+
+test "ready and chance functions can be read" {
+    for (_, f) in TUNE_FORMULAS { assert read_formula(f).error.is_empty() }
+    for (_, f) in BEAT_FORMULAS { assert read_formula(f).error.is_empty() }
+    let seed: u32 = 5
+    for k in 0..300 {
+        let f = chance_formula(mut seed, k % 3 == 0)
+        let r = read_formula(f)
+        assert r.error.is_empty()
+        let s = Song { bars: 4, tracks: [Lane { tool: ready_tool(if k % 3 == 0 { 15 } else { 0 }), parts: [Riff { long: 384, made: true, formula: f.clone() }] }] }
+        s.lay_out(0)
+        if s.tracks[0].notes.len() <= 3 { assert f == "" }
+    }
+}

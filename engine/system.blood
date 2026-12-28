@@ -1,0 +1,33 @@
+/// What differs between Windows, macOS and Linux for the engine itself.
+namespace engine
+
+/// The file of a program that lies in the folder of the engine: `game` is `game.exe`, `game-mac` or `game-linux`.
+pub fn program_file(name: str) -> str {
+    match std.os.target() {
+        .Windows => "$name.exe"
+        .MacOs => "$name-mac"
+        _ => "$name-linux"
+    }
+}
+
+/// Fonts of the system for letters that the engine does not have. Signs are drawn differently in China,
+/// Japan and Korea, so the one for this language goes first.
+pub fn system_fonts(code: str) -> Vec<str> {
+    match std.os.target() {
+        .Windows => {
+            let list: [str; 6] = if code == "ja" { ["segoeui.ttf", "YuGothM.ttc", "msgothic.ttc", "msyh.ttc", "malgun.ttf", "simsun.ttc"] } else if code == "ko" { ["segoeui.ttf", "malgun.ttf", "msyh.ttc", "YuGothM.ttc", "msgothic.ttc", "simsun.ttc"] } else { ["segoeui.ttf", "msyh.ttc", "malgun.ttf", "YuGothM.ttc", "msgothic.ttc", "simsun.ttc"] }
+            let out: Vec<str> = []
+            for f in list { out.push("C:/Windows/Fonts/$f") }
+            out
+        }
+        .MacOs => {
+            let chinese = "/System/Library/Fonts/Hiragino Sans GB.ttc"
+            let first = if code == "ja" { "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc" } else if code == "ko" { "/System/Library/Fonts/AppleSDGothicNeo.ttc" } else { chinese }
+            ["$first", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/System/Library/Fonts/STHeiti Light.ttc", "$chinese", "/System/Library/Fonts/AppleSDGothicNeo.ttc"]
+        }
+        _ => ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+    }
+}
+
+test "programs have the name of their system" { assert program_file("game").starts_with("game") && program_file("game").len() > 4 }

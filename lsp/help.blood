@@ -369,7 +369,7 @@ pub fn Helper.signature(h: Helper, o: Outline, p: Project, at: u64) -> Option<Hi
     if i > 0 && o.words[i - 1].text == "new" {
         if name != "Vector3" && name != "Vector2" && name != "Color" { return .None }
         let color = name == "Color"
-        let params: Vec<Param> = if color { [Param { text: "r: number", doc: "красный, от 0 до 1" }, Param { text: "g: number", doc: "зелёный" }, Param { text: "b: number", doc: "синий" }] } else { [Param { text: "x: number", doc: "вправо" }, Param { text: "y: number", doc: "вверх" }, Param { text: "z: number", doc: "назад, вперёд это минус" }] }
+        let params: Vec<Param> = if color { [Param { text: "r: number", doc: "Красный, от 0 до 1." }, Param { text: "g: number", doc: "Зелёный, от 0 до 1." }, Param { text: "b: number", doc: "Синий, от 0 до 1." }] } else { [Param { text: "x: number", doc: "вправо" }, Param { text: "y: number", doc: "вверх" }, Param { text: "z: number", doc: "назад, вперёд это минус" }] }
         return .Some(Hint { label: if color { "Color(r: number, g: number, b: number)" } else { "$name(x: number, y: number, z: number)" }, doc: "", params, active: n })
     }
     let found: Option<u64> = .None

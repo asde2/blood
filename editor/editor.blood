@@ -150,8 +150,16 @@ pub struct Editor {
     pub reel: Reel = Reel {}
     /// The language of the computer.
     pub own_language: str = ""
+    /// The words for new things, in the language of the editor.
+    pub lingo: engine.Lingo
+    /// Languages that can be chosen, read when the settings are opened, and that another one was chosen.
+    pub tongues: Vec<engine.LingoFile> = []
+    pub speaks: bool = false
     pub speech: SpeechPad = SpeechPad {}
     pub builds: BuildPad = BuildPad {}
+    pub lexi: Lexipad = Lexipad {}
+    /// The language whose pages of help are made.
+    pub helps: str = ""
 }
 
 /// A shader as the inspector needs it.
@@ -193,7 +201,7 @@ pub fn Editor.caught(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32, ki
 
 /// A list of things in the project with "nothing" at the top; the new name when another one was chosen.
 pub fn Editor.take_from(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32, what: Shelf, now: str, none: str = "нет") -> Option<str> needs { std.sys.Fs } {
-    let go = u.list(x, y, w, if now.is_empty() { none } else { now })
+    let go = u.list(x, y, w, if now.is_empty() { none.clone() } else { engine.own(now) })
     let kinds: Vec<Goods> = match what {
         .Pictures => [.Picture]
         .Models => [.Model]
@@ -243,7 +251,7 @@ pub fn Editor.take_from(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32,
     let names: Vec<str> = [none.clone()]
     let at: u64 = 0
     for k in 0..all.len() {
-        names.push(all[k].clone())
+        names.push(engine.own(all[k]))
         if all[k] == now { at = k + 1 }
     }
     u.open_list(names, at)
@@ -284,8 +292,12 @@ pub fn Editor.new(move scene: engine.Scene) -> Editor {
         scenes: []
         dust: engine.Dust.new()
         sound_names: []
+        lingo: engine.Lingo.russian()
     }
 }
+
+/// A name for a new thing in the language of the editor.
+pub fn Editor.word(e: Editor, s: str) -> str { e.lingo.say(s) }
 
 pub fn Editor.say(mut e: Editor, text: str) {
     e.message = text.clone()
@@ -339,16 +351,20 @@ pub fn Editor.place(e: Editor) -> engine.Vec3 {
 
 /// Puts a new object in front of the camera and selects it.
 pub fn Editor.add(mut e: Editor, shape: engine.Shape) {
-    let title = shape_title(shape, e.scene.flat())
+    let title = e.word(shape_title(shape, e.scene.flat()))
     let n = e.next_number()
     let x = engine.Entity.fresh("$title $n", shape, e.place(), e.scene.flat())
+    x.text = e.word(x.text)
     if x.shape is .Camera { x.watch = .Fixed }
     // Lights are easier to find above the things they light.
     if !e.scene.flat() && shape is .Sun | .Lamp | .Spot { x.position.y += 2.5 }
     if shape is .Lamp | .Spot { x.casts = .On }
     if shape is .Speaker { x.sound = "music" }
-    if shape is .Particles && !(e.dust.find("Огонь") is .None) {
-        x.effect = "Огонь"
+    let fire = ""
+    // Effects of the engine are either Russian or English.
+    for n in [e.word("Огонь"), "Fire", "Огонь"] { if fire.is_empty() && !(e.dust.find(n) is .None) { fire = n.clone() } }
+    if shape is .Particles && !fire.is_empty() {
+        x.effect = fire
         x.scale = engine.vec3(0.5, 0.5, 0.5)
     }
     if shape is .Model && !e.models.is_empty() { x.model = e.models[0].clone() }
@@ -376,7 +392,7 @@ pub fn Editor.add(mut e: Editor, shape: engine.Shape) {
 /// An invisible box that scripts notice when something enters it.
 pub fn Editor.add_zone(mut e: Editor) {
     let n = e.next_number()
-    let x = engine.Entity.fresh("Зона $n", .Cube, e.place(), e.scene.flat())
+    let x = engine.Entity.fresh(e.word("Зона $n"), .Cube, e.place(), e.scene.flat())
     x.scale = engine.vec3(2.0, 2.0, 2.0)
     x.body = .Ghost
     x.visible = false
@@ -681,6 +697,15 @@ pub fn Editor.play_scene(mut e: Editor, name: str) needs { std.sys.Fs } {
     e.watch_running(10.0)
 }
 
+/// Puts the notes of a new file into the language of the editor.
+pub fn speak_file(l: engine.Lingo, path: str) needs { std.sys.Fs } {
+    if l.code.is_empty() { return }
+    let was = std.sys.Fs.read_text(path) ?? ""
+    let now = l.lines(was)
+    // The file stays Russian when it cannot be written.
+    if now != was { std.sys.Fs.write_atomic(path, std.bytes.of_str(now)) catch { std.sys.IoError { .. } => {} } }
+}
+
 /// Makes a new script for the selected object and opens it.
 pub fn Editor.new_script(mut e: Editor) needs { std.sys.Fs } {
     let .Some(i) = e.selected else { return }
@@ -688,6 +713,7 @@ pub fn Editor.new_script(mut e: Editor) needs { std.sys.Fs } {
         e.say("Не удалось создать файл скрипта")
         return
     } }
+    speak_file(e.lingo, "${engine.SCRIPT_DIR}/$name")
     e.scene.entities[i].script = name.clone()
     e.scene.entities[i].settings = []
     e.refresh_files()
@@ -768,7 +794,7 @@ priv fn Editor.autosave_path(e: Editor) -> str {
 }
 
 pub fn Editor.save(mut e: Editor) needs { std.sys.Fs } {
-    let title = engine.level_title(e.file)
+    let title = e.word(engine.level_title(e.file))
     try {
         std.sys.Fs.make_dir_all(engine.LEVEL_DIR)?
         e.scene.save(e.path())?
@@ -830,7 +856,7 @@ pub fn Editor.reload(mut e: Editor) needs { std.sys.Fs } {
 
 /// Opens a level, with the unsaved changes of last time if there are any.
 pub fn Editor.open(mut e: Editor, file: str) -> bool needs { std.sys.Fs } {
-    let title = engine.level_title(file)
+    let title = e.word(engine.level_title(file))
     try {
         let loaded = engine.Scene.load(engine.level_path(file))?
         e.read_materials()
@@ -884,8 +910,10 @@ pub fn Editor.go(mut e: Editor, file: str) needs { std.sys.Fs } {
 pub fn Editor.new_scene(mut e: Editor, flat: bool) needs { std.sys.Fs } {
     e.autosave()
     e.file = engine.new_level_file()
-    e.title = engine.level_title(e.file)
-    e.show(if flat { engine.Scene.new_2d() } else { engine.Scene.new_3d() })
+    e.title = e.word(engine.level_title(e.file))
+    let fresh = if flat { engine.Scene.new_2d() } else { engine.Scene.new_3d() }
+    fresh.speak(e.lingo)
+    e.show(move fresh)
     e.look_at_scene()
     e.history = History.new()
     e.dirty = true
@@ -898,7 +926,7 @@ pub fn Editor.new_scene(mut e: Editor, flat: bool) needs { std.sys.Fs } {
 pub fn Editor.copy_scene(mut e: Editor) needs { std.sys.Fs } {
     e.autosave()
     e.file = engine.new_level_file()
-    e.title = engine.level_title(e.file)
+    e.title = e.word(engine.level_title(e.file))
     e.dirty = true
     e.save()
     let title = e.title.clone()
@@ -907,7 +935,7 @@ pub fn Editor.copy_scene(mut e: Editor) needs { std.sys.Fs } {
 
 /// Gives the scene the typed name.
 pub fn Editor.rename_scene(mut e: Editor) needs { std.sys.Fs } {
-    let old = engine.level_title(e.file)
+    let old = e.word(engine.level_title(e.file))
     if e.title == old { return }
     let name = e.title.clone()
     e.title = old

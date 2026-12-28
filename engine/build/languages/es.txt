@@ -1,0 +1,1967 @@
+# Español
+Брось материал на объект	Suelta el material sobre un objeto
+На такой объект материал не надеть	Este objeto no admite materiales
+Брось анимацию на объект	Suelta la animación sobre un objeto
+Заготовка не читается	No se puede leer el prefab
+Брось это на объект	Suéltalo sobre un objeto
+Такое имя не подходит	Ese nombre no sirve
+Такой файл уже есть	Ya existe ese archivo
+Не получилось: файл занят другой программой?	No funcionó: ¿otro programa usa el archivo?
+Готово: {1}	Listo: {1}
+Готово: {1}. Исправлено файлов, где он был нужен: {2}	Listo: {1}. Archivos corregidos: {2}
+Сначала выбери слева, где сделать папку	Primero elige a la izquierda dónde crear la carpeta
+Сцены лежат без папок	Las escenas no llevan carpetas
+Новая папка	Carpeta nueva
+Новая папка {1}	Carpeta nueva {1}
+Папка не создалась	No se creó la carpeta
+Такое имя не подходит или уже есть	Nombre no válido o ya usado
+Копия не записалась	No se guardó la copia
+Копия: {1}	Copia: {1}
+Эта сцена открыта. Сначала открой другую	Esta escena está abierta. Abre otra primero
+Не удалился: файл занят другой программой?	No se borró: ¿otro programa usa el archivo?
+Файл убран в папку {1}	Archivo movido a la carpeta {1}
+Материал	Material
+Не удалось создать файл скрипта	No se pudo crear el script
+Всё	Todo
+{1} МБ	{1} MB
+{1} КБ	{1} KB
+Переименовать	Renombrar
+{1} с	{1} s
+вершин: {1}	vértices: {1}
+Слушать	Escuchar
+Править	Editar
+Открыть	Abrir
+В сцену	A la escena
+На объект	Al objeto
+Папка	Carpeta
+Копия	Copiar
+Точно?	¿Seguro?
+Удалить	Borrar
+Где используется	Dónde se usa
+(открытая сцена не сохранена)	(la escena abierta no está guardada)
+Нигде не используется	No se usa
+Ничего не нашлось	No se encontró nada
+Здесь пусто. Перетащи сюда файлы из Windows или нажми «Добавить файлы»	Está vacío. Arrastra archivos desde Windows o pulsa «Añadir archivos»
+Создать	Crear
+Скрипт	Script
+Сцена 3D	Escena 3D
+Сцена 2D	Escena 2D
+Добавить файлы	Añadir archivos
+Назад	Atrás
+Обновить	Actualizar
+Размер	Tamaño
+Поиск	Buscar
+На «{1}»	A «{1}»
+Linux и Steam Deck	Linux y Steam Deck
+Браузер	Navegador
+iPhone и iPad	iPhone y iPad
+Сервер	Servidor
+Папка с программой. Для Steam, itch.io или друга	Carpeta con el programa. Para Steam, itch.io o un amigo
+Архив с программой. Proton и Wine не нужны	Archivo comprimido con el programa, sin Proton ni Wine
+Страница: itch.io, свой сайт, значок на телефоне без магазина	Página web: itch.io, tu sitio, icono en el móvil sin tienda
+Файл .apk, готовый к установке на телефон или планшет	Archivo .apk listo para el móvil o la tableta
+Программа для Intel и Apple Silicon	Programa para Intel y Apple Silicon
+Проект для Xcode: приложение из него собирают только на Mac	Proyecto de Xcode: solo un Mac puede crear la app
+Программа без окна, к которой подключаются игроки. Windows и Linux	Programa sin ventana al que se conectan los jugadores. Windows y Linux
+Собираю: {1}...	Compilando: {1}...
+Сначала включи мультиплеер: Проект, Настройки проекта	Primero activa el multijugador: Proyecto, Ajustes del proyecto
+сервер	servidor
+Готово: {1}, {2}	Listo: {1}, {2}
+Готово: {1} в папке {2} внутри проекта	Listo: {1} en la carpeta {2} del proyecto
+Не удалось собрать: закрой запущенную игру или сервер и попробуй ещё раз	No se pudo compilar: cierra el juego o servidor abierto
+Не удалось собрать: рядом с редактором не хватает его файлов или место занято	No se pudo compilar: faltan archivos junto al editor o el disco está lleno
+Готовая игра складывается в папку проекта. Там же лежит записка, как её запустить или выложить.	El juego terminado va a la carpeta del proyecto, con una nota sobre cómo ejecutarlo o publicarlo.
+Собираю...	Compilando...
+Заново	Otra vez
+Собрать	Compilar
+Не получилось взять {1}	No se pudo tomar {1}
+Добавлено в проект: {1}	Añadido al proyecto: {1}
+Добавлено в проект файлов: {1}	Archivos añadidos: {1}
+{1}: звук нужен в .wav, .ogg или .mp3	{1}: el sonido debe ser .wav, .ogg o .mp3
+{1}: сохрани модель из Blender в .glb	{1}: guarda el modelo de Blender en .glb
+Не знаю, что делать с файлом {1}	No sé qué hacer con el archivo {1}
+нет	ninguno
+Положи картинки PNG или JPG в папку assets/textures	Pon imágenes PNG o JPG en assets/textures
+Положи модели .glb или .obj в папку assets/models	Pon modelos .glb o .obj en assets/models
+Скриптов ещё нет. Нажми «Новый скрипт»	Aún no hay scripts. Pulsa «Nuevo script»
+Шейдеров ещё нет: «Проект», «Шейдеры»	Aún no hay shaders: «Proyecto», «Shaders»
+Положи звуки .wav в папку assets/sounds	Pon sonidos .wav en assets/sounds
+Эффектов ещё нет. Нажми «Новый»	Aún no hay efectos. Pulsa «Nuevo»
+Анимаций ещё нет. Сделай её на панели «Анимация» или возьми модель .glb с анимацией	Aún no hay animaciones. Haz una en el panel «Animación» o usa un modelo .glb con animación
+Положи модели в папку assets/models или сделай заготовку	Pon modelos en assets/models o crea un prefab
+Огонь	Fuego
+Выбери справа форму или веди по земле левой кнопкой. Shift: опускать, B: закончить	Elige una forma a la derecha o pinta el terreno con el botón izquierdo. Shift: bajar, B: terminar
+Выбери плитку справа и рисуй левой кнопкой. Shift: стереть, Ctrl: взять плитку из сцены, B: закончить	Elige una casilla a la derecha y pinta con el botón izquierdo. Shift: borrar, Ctrl: tomar casilla, B: terminar
+Зона {1}	Zona {1}
+Квадрат	Cuadrado
+Круг	Círculo
+Объектов «{1}» несколько, поэтому этот теперь «{2}»	Hay varios «{1}», así que este ahora es «{2}»
+Нет сцены {1}	No hay escena {1}
+Не открывается сцена {1}	No se abre la escena {1}
+Сохранено: {1}	Guardado: {1}
+Не удалось записать файл	No se pudo escribir el archivo
+Не удалось сохранить: в сцене есть недопустимые числа	No se guardó: la escena tiene números no válidos
+Открыто то, что было сохранено	Abierto como se guardó
+Эта сцена ещё не сохранялась	Esta escena aún no se ha guardado
+Файл сцены повреждён	El archivo de la escena está dañado
+Открыт: {1}	Abierto: {1}
+Восстановлены несохранённые изменения	Se recuperaron los cambios sin guardar
+Не открывается: {1}	No se abre: {1}
+Файл повреждён: {1}	Archivo dañado: {1}
+Новая сцена: {1}. Имя можно поменять справа	Escena nueva: {1}. El nombre se cambia a la derecha
+Это копия: {1}	Es una copia: {1}
+Сцена с таким именем уже есть	Ya hay una escena con ese nombre
+Сцена теперь называется {1}	La escena ahora se llama {1}
+Не удалось переименовать сцену	No se pudo renombrar la escena
+Не удалось удалить сцену	No se pudo borrar la escena
+Сцена удалена	Escena borrada
+Не удалось записать project.json	No se pudo escribir project.json
+Не удалось записать эффект	No se pudo guardar el efecto
+Такое имя не подходит или уже занято	Nombre no válido o ya usado
+Эффект	Efecto
+простой	simple
+Новый	Nuevo
+Слой 1	Capa 1
+Нет файла этого эффекта	Falta el archivo de este efecto
+{1} копия	{1} copia
+Удалить файл	Borrar archivo
+Эффект «{1}» удалён	Efecto «{1}» borrado
+Эффект целиком	Efecto entero
+Имя	Nombre
+Идёт всё время	Siempre activo
+Играет один раз	Una sola vez
+Длится, секунд	Duración, s
+Трясёт камеру	Sacude la cámara
+Звук	Sonido
+Слои	Capas
+Добавить	Añadir
+Слой {1}	Capa {1}
+Убрать	Quitar
+Откуда и сколько	De dónde y cuánto
+Место	Posición
+Размер места	Tamaño del área
+Штук в секунду	Por segundo
+Сразу на старте	Al empezar
+Начать через	Empieza tras
+Идёт (0: всегда)	Dura (0: siempre)
+Полёт	Vuelo
+Живут, секунд	Vida, segundos
+Скорость	Velocidad
+Разброс, °	Dispersión, °
+Разнобой	Variedad
+Падают (-: вверх)	Caen (-: suben)
+Тормозят	Frenan
+Качает ветром	Los mece el viento
+Летят от середины	Desde el centro
+Летят вверх	Vuelan arriba
+Отскакивают	Rebotan
+Летят сквозь всё	Atraviesan todo
+Летят вместе с объектом	Siguen al objeto
+Остаются, где вылетели	Se quedan donde salieron
+Вид	Vista
+Картинка	Imagen
+Размер в начале	Tamaño inicial
+Размер в конце	Tamaño final
+Цвет в начале	Color inicial
+Цвет в конце	Color final
+Непрозрачность	Opacidad
+Проявляются	Aparecen
+Светятся, как огонь	Brillan como fuego
+Обычные, как дым	Normales como humo
+Яркость	Brillo
+Вытянуть по полёту	Estirar al volar
+Повёрнуты как попало	Giro al azar
+Стоят ровно	Rectos
+Крутятся, °/с	Giran, °/s
+Лежат на земле	Planos en el suelo
+Смотрят в камеру	Miran a la cámara
+Кадров в ряд	Cuadros por fila
+Рядов кадров	Filas de cuadros
+Свет вокруг	Luz alrededor
+Яркость света	Brillo de la luz
+Достаёт на	Alcance
+Не удалось записать катсцену	No se pudo guardar la cinemática
+Катсцена {1}	Cinemática {1}
+Не удалось переименовать катсцену	No se pudo renombrar la cinemática
+Сначала выбери объект в сцене	Primero elige un objeto en la escena
+Слова	Texto
+нет катсцен	sin cinemáticas
++ Новая	+ Nueva
+Нажми «+ Новая», потом лети к нужному виду и жми «+ Камера»	Pulsa «+ Nueva», vuela hasta la vista y pulsa «+ Cámara»
+Пауза	Pausa
+Показать	Mostrar
+Глазами камеры	Por la cámara
++ Камера	+ Cámara
++ Движение	+ Movimiento
++ Ещё	+ Más
+Длина	Largo
+Свойства	Propiedades
+Чёрные полосы	Barras negras
+Можно пропустить	Se puede saltar
+Игрок стоит	El jugador espera
+Идёт с начала сцены «{1}»	Empieza con la escena «{1}»
+Идёт в «{1}»	Se ve en «{1}»
+Только один раз	Solo una vez
+Точно удалить?	¿Borrar de verdad?
+Не удалось удалить катсцену	No se pudo borrar la cinemática
+плавно	suave
+ровно	uniforme
+стоит, потом прыжок	quieto, luego salta
+не выбрано	sin elegir
+Щёлкни по ромбику, чтобы его настроить. K: ключ камеры, пробел: показать, Del: убрать ключ	Haz clic en un rombo para ajustarlo. K: clave de cámara, Espacio: ver, Supr: quitar
+дальше	luego
+Взять вид отсюда	Usar esta vista
+Перейти к ней	Ir a ella
+высота	altura
+угол	ángulo
+смотрит на	mira a
+(никуда)	(a nada)
+Поставь время и двигай объект в сцене: ключ появится сам	Fija el tiempo y mueve un objeto: la clave aparece sola
+Один раз	Una vez
+По кругу	En bucle
+громкость	volumen
+кто (можно пусто)	quién (opcional)
+секунд	segundos
+темнота	sombra
+Светло	Claro
+Темно	Oscuro
+Появляется	Aparece
+Исчезает	Desaparece
+размер	tamaño
+сила	nivel
+Дверь.Открыть(); монеты += 5	Door.Open(); coins += 5
+Время катсцены ждёт, пока говорят	La cinemática espera mientras hablan
+{1} сек	{1} s
+Пока пусто. Наведи вид и нажми «+ Камера», передвинь время, наведи снова и нажми ещё раз	Vacío. Busca una vista y pulsa «+ Cámara», mueve el tiempo y repite
+ Это не текст: по строкам не сравнить	 No es texto: no se puede comparar
+ Файл пустой или поменялось только имя	 El archivo está vacío o solo cambió el nombre
+Одно и то же место поменяли двое. Выбери слева у красных файлов, чьё оставить	Dos cambiaron lo mismo. Elige a la izquierda, en los archivos rojos, qué versión queda
+Сохранять нечего: с прошлой версии ничего не изменилось	Nada que guardar: no hay cambios desde la última versión
+Там уже есть чужие изменения. Сначала нажми «Забрать»	Ya hay cambios de otros. Primero pulsa «Traer»
+Там пока ничего нет: сначала кто-то должен нажать «Отправить»	Aún no hay nada: alguien debe pulsar «Enviar»
+По этому адресу нет проекта. Проверь адрес	No hay proyecto en esa dirección
+Нет доступа к этому адресу. Проверь адрес и доступ	Sin acceso a esa dirección
+Сервер не отвечает: проверь интернет и адрес	El servidor no responde: revisa internet y la dirección
+Сервер не пустил: неверный логин или пароль	El servidor rechazó: usuario o contraseña incorrectos
+Сервер просит логин. Один раз выполни «git pull» в обычной консоли, Git его запомнит	El servidor pide usuario. Ejecuta una vez «git pull» en la consola y Git lo recordará
+Такое имя уже занято	Ese nombre ya está usado
+Сначала сохрани версию: иначе твои изменения пропадут	Primero guarda una versión o perderás los cambios
+Git не справился	Git no pudo hacerlo
+Git ответил: {1}	Git respondió: {1}
+Начало	Inicio
+Готово: первая версия сохранена	Listo: primera versión guardada
+Перед возвратом к «{1}»	Antes de volver a «{1}»
+Возврат к «{1}»	Vuelta a «{1}»
+Проект снова как в версии «{1}». Прошлое состояние осталось в истории	El proyecto vuelve a la versión «{1}». Lo anterior queda en el historial
+Напиши, куда отправлять: папку или адрес своего сервера	Escribe adónde enviar: carpeta o dirección del servidor
+Не получилось создать папку {1}	No se pudo crear la carpeta {1}
+Отправлено	Enviado
+Напиши, откуда забирать: папку или адрес своего сервера	Escribe de dónde traer: carpeta o dirección del servidor
+Перед обменом	Antes de sincronizar
+Забрал всё новое	Todo lo nuevo traído
+спор	conflicto
+новый	nuevo
+удалён	borrado
+имя	nombre
+изменён	cambiado
+Ищу Git...	Buscando Git...
+Git не установлен	Git no está instalado
+Это бесплатная программа, которая помнит все версии проекта.	Es un programa gratuito que recuerda todas las versiones.
+Поставь её, во всех вопросах жми Next, потом открой редактор заново.	Instálalo, pulsa Next en todo y vuelve a abrir el editor.
+Скачать Git	Descargar Git
+Проверить ещё раз	Comprobar otra vez
+Версии проекта	Versiones del proyecto
+Редактор будет помнить каждую сохранённую версию. Любую можно вернуть.	El editor recordará cada versión guardada. Puedes volver a cualquiera.
+Всё хранится в папке проекта, никакие сайты не нужны.	Todo queda en la carpeta del proyecto, sin sitios web.
+Твоё имя	Tu nombre
+Готовлю...	Preparando...
+Начать хранить версии	Empezar a guardar versiones
+Я	Yo
+Или скачай проект друга: папка или адрес сервера	O descarga el proyecto de un amigo: carpeta o dirección
+Ветка	Rama
+Перед переходом на другую ветку	Antes de cambiar de rama
+Ветка сменилась	Rama cambiada
+Имя новой	Nombre nuevo
+Новая ветка: дальше версии сохраняются в неё	Rama nueva: las versiones se guardan ahí
+Влить ветку...	Fusionar rama...
+Перед слиянием	Antes de fusionar
+Готово: {1} теперь и здесь	Listo: {1} ya está aquí también
+Общая папка или адрес сервера	Carpeta compartida o dirección del servidor
+Отправить: {1}	Enviar: {1}
+Отправить	Enviar
+Забрать: {1}	Traer: {1}
+Забрать	Traer
+Идёт слияние: выбери у красных файлов, чьё оставить, и закончи	Fusionando: elige qué versión queda en los archivos rojos y termina
+Твоё имя для версий	Tu nombre para las versiones
+Запомнить	Recordar
+Скачать	Descargar
+Проект «{1}» уже есть рядом с этим	El proyecto «{1}» ya está al lado
+Скачано: открой проект «{1}» в списке проектов	Descargado: abre «{1}» en la lista de proyectos
+С прошлой версии ничего не менялось	Sin cambios desde la última versión
+Изменилось файлов: {1}	Archivos cambiados: {1}
+Моё	Lo mío
+Чужое	Lo suyo
+Вернуть	Deshacer
+Закончить слияние	Terminar fusión
+Сначала выбери, чьё оставить, у всех красных файлов	Primero elige versión en todos los archivos rojos
+Слияние закончено	Fusión terminada
+Точно? Чужие изменения уйдут	¿Seguro? Se perderán los cambios ajenos
+Отменить слияние	Cancelar fusión
+Всё как до слияния	Todo como antes de fusionar
+Что сделал: новый враг, починил дверь	Qué hiciste: nuevo enemigo, puerta arreglada
+Работаю...	Trabajando...
+Сохранить версию	Guardar versión
+Без названия	Sin título
+Версия сохранена	Versión guardada
+Осталось моё	Queda lo mío
+Взято чужое	Se toma lo suyo
+Новый файл убран в папку {1}	Archivo nuevo movido a {1}
+Не получилось убрать {1}	No se pudo quitar {1}
+Файл снова как в прошлой версии	El archivo vuelve a la última versión
+История: {1}	Historial: {1}
+Точно? Нынешнее останется в истории	¿Seguro? Lo actual queda en el historial
+Вернуть проект к этой версии	Volver el proyecto a esta versión
+Взять отсюда	Tomar de aquí
+Файл взят из этой версии	Archivo tomado de esta versión
+Щёлкни по файлу, и здесь будет видно, что в нём поменялось	Haz clic en un archivo para ver los cambios
+Картинки	Imágenes
+Модели	Modelos
+Материалы	Materiales
+Звуки	Sonidos
+Скрипты	Scripts
+Заготовки	Prefabs
+Эффекты	Efectos
+Анимации	Animaciones
+Сцены	Escenas
+Шейдеры	Shaders
+картинка	imagen
+модель	modelo
+материал	material
+звук	sonido
+скрипт	script
+заготовка	prefab
+эффект	efecto
+анимация	animación
+сцена	escena
+шейдер	shader
+сцена {1}	escena {1}
+настройки проекта	ajustes del proyecto
+скрипт {1}	script {1}
+Спрятанных и запертых объектов нет	No hay objetos ocultos ni bloqueados
+Показано и отперто объектов: {1}	Objetos mostrados y desbloqueados: {1}
+Выбери несколько объектов: Ctrl+щелчок или рамка	Elige varios objetos: Ctrl+clic o marco
+Выбери хотя бы три объекта	Elige al menos tres objetos
+Вид скопирован. Выбери другие объекты и нажми Ctrl+Shift+V	Aspecto copiado. Elige otros objetos y pulsa Ctrl+Shift+V
+Сначала скопируй вид: Ctrl+Shift+C	Primero copia un aspecto: Ctrl+Shift+C
+В 2D вид всегда один	En 2D solo hay una vista
+Место камеры {1} запомнено. Вернуться: клавиша {2}	Posición {1} guardada. Volver: tecla {2}
+Места {1} ещё нет. Запомнить: Shift+{2}	Aún no hay posición {1}. Guardar: Shift+{2}
+Имя объекта не подходит для файла, поменяй его	El nombre del objeto no sirve para un archivo
+Заготовка {1} уже есть. Сделай то же ещё раз, чтобы заменить её	El prefab {1} ya existe. Repite para reemplazarlo
+Заготовка {1} сохранена. Она в «+ Добавить», а в скрипте: Instantiate("{2}", место)	Prefab {1} guardado. Está en «+ Añadir», y en script: Instantiate("{2}", place)
+Не удалось сохранить: в объекте есть недопустимые числа	No se guardó: el objeto tiene números no válidos
+Заготовка {1} не читается	No se puede leer el prefab {1}
+У камеры уже есть скрипт. Убери его или сделай повороты в нём	La cámara ya tiene un script. Quítalo o haz los giros en él
+Теперь камерой управляет скрипт {1}, его можно править	Ahora la cámara la mueve el script {1}, puedes editarlo
+Сначала сделай камеру, которая смотрит за этим объектом	Primero haz una cámara que mire a este objeto
+На одном экране не больше четырёх игроков	No más de cuatro jugadores en una pantalla
+Камера {1}	Cámara {1}
+Готово: {1} {2}, клавиши: {3}. Другие клавиши задаёт скрипт: Input.device = "gamepad1"	Listo: {1} {2}, teclas: {3}. Otras teclas por script: Input.device = "gamepad1"
+коробка	caja
+шар	esfera
+цилиндр	cilindro
+конус	cono
+Форма	Forma
+Сдвиг (1: весь объект)	Desplazar (1: objeto)
+Размер (1: весь объект)	Tamaño (1: objeto)
+Поворот, °	Rotación, °
+Коллизия: свои фигуры	Colisión: formas propias
+Коллизия: как сам объект	Colisión: como el objeto
+Собрать фигуры по модели	Formas desde el modelo
+Кто ходит, тот капсула этого размера	Quien camina es una cápsula de este tamaño
+Фигура {1}	Forma {1}
+По модели, до	Del modelo, hasta
+Модель ещё не загрузилась	El modelo aún no se ha cargado
+В этой модели нечего обводить	No hay nada que rodear en este modelo
+Готово, фигур: {1}. Щёлкни по фигуре справа, и её можно двигать, растягивать и крутить мышью	Listo, formas: {1}. Haz clic en una a la derecha para moverla, estirarla y girarla
+Коллизия и хитбоксы	Colisión y hitboxes
+Зоны: где попали, чем ударили	Zonas: dónde dieron, con qué golpean
+Готовые: голова, тело, ноги	Listas: cabeza, cuerpo, piernas
+Включена сразу	Activa desde el inicio
+Выключена, пока не включит скрипт	Apagada hasta que la active un script
+Лучи попадают	Los rayos aciertan
+Лучи не замечают (оружие)	Los rayos la ignoran (arma)
+Мой проект	Mi proyecto
+Папка projects не открывается	No se abre la carpeta projects
+Такое имя не подходит: без пробелов по краям и знаков / : * ? < > |	Nombre no válido: sin espacios en los bordes ni / : * ? < > |
+Проект с таким именем уже есть	Ya hay un proyecto con ese nombre
+Не удалось создать проект	No se pudo crear el proyecto
+Проект теперь называется {1}	El proyecto ahora se llama {1}
+Не удалось переименовать: закрой файлы этого проекта	No se pudo renombrar: cierra los archivos del proyecto
+Проект убран в папку deleted_projects	Proyecto movido a la carpeta deleted_projects
+Не удалось удалить: закрой файлы этого проекта	No se pudo borrar: cierra los archivos del proyecto
+Проекты	Proyectos
+Пока пусто. Создай первый проект справа	Vacío. Crea tu primer proyecto a la derecha
+Готово	Listo
+Отмена	Cancelar
+Скрипты нового проекта	Scripts del proyecto nuevo
+Все	Todos
+Ни одного	Ninguno
+Новый проект	Proyecto nuevo
+Пустой 3D	Vacío 3D
+Пустой 2D	Vacío 2D
+Пример с готовыми сценами	Ejemplo con escenas listas
+Скрипты: все, они нужны примеру	Scripts: todos, el ejemplo los necesita
+Мультиплеер: есть, это часть примера	Multijugador: sí, parte del ejemplo
+Скрипты: все. Выбрать...	Scripts: todos. Elegir...
+Скрипты: {1} из {2}. Выбрать...	Scripts: {1} de {2}. Elegir...
+Мультиплеер: да	Multijugador: sí
+Мультиплеер: нет	Multijugador: no
+Посадки	Plantas
+Поднять	Subir
+Опустить	Bajar
+Сгладить	Suavizar
+Выровнять	Aplanar
+Неровно	Rugoso
+Красить	Pintar
+Сажать	Plantar
+Убрать посадки	Quitar plantas
+Ровно	Plano
+Холмы	Colinas
+Горы вокруг	Montañas alrededor
+Остров	Isla
+Каньон	Cañón
+Другой вариант	Otra variante
+Высота	Altura
+Крупность	Escala
+Форма заменит вылепленное	La forma reemplaza lo esculpido
+Квадратов	Cuadros
+Добавить воду	Añadir agua
+Слои земли	Capas del suelo
+Кисти	Pinceles
+Размер кисти	Tamaño del pincel
+Сила	Fuerza
+Веди по земле. Shift: наоборот	Pinta el terreno. Shift: al revés
+Shift: первым слоем	Shift: con la primera capa
+Добавить слой	Añadir capa
+С компьютера	Del ordenador
+Или брось картинку на землю	O suelta una imagen en el terreno
+Слоёв {1}, больше нельзя	Capas: {1}, no caben más
+Повтор картинки	Repetir imagen
+Рельеф	Relieve
+Блеск	Brillo
+Оттенок	Tinte
+Нормали	Normales
+Повторы спрятаны	Repetición oculta
+Повторы видны	Repetición visible
+Убрать слой {1}	Quitar capa {1}
+Четвёртый выше	Cuarta arriba
+Покрасить по склонам и высоте	Pintar por pendiente y altura
+Слоёв уже {1}. Брось картинку на строку слоя справа, она заменит старую	Ya hay {1} capas. Suelta la imagen sobre una capa a la derecha para cambiarla
+Слой {1} на кисти. Веди по земле левой кнопкой	Capa {1} en el pincel. Pinta con el botón izquierdo
+Что	Qué
+Густота	Densidad
+Размер от	Tamaño desde
+Размер до	Tamaño hasta
+Твёрдые: ствол не пройти	Sólidas: los troncos paran
+Сквозь них можно пройти	Se pueden atravesar
+Shift: убирать	Shift: quitar
+Вода	Agua
+Вода добавлена. Подними или опусти её зелёной стрелкой	Agua añadida. Súbela o bájala con la flecha verde
+Выбери справа, что сажать	Elige a la derecha qué plantar
+Посажено уже очень много	Ya hay demasiadas plantas
+Нет такой заготовки: {1}	No existe ese prefab: {1}
+Пауза. F6: дальше, F7: один кадр, Esc: назад в редактор	Pausa. F6: seguir, F7: un cuadro, Esc: volver al editor
+Окно меняется только в готовой игре, не в редакторе	La ventana solo cambia en el juego terminado
+F5: назад в редактор, F6: пауза	F5: volver al editor, F6: pausa
+Esc: назад в редактор, F6: пауза	Esc: volver al editor, F6: pausa
+Наведи мышь на объект, чтобы увидеть его переменные	Apunta a un objeto para ver sus variables
+место	lugar
+Windows не смог это открыть	Windows no pudo abrirlo
+Папка проекта не открывается	No se abre la carpeta del proyecto
+Строка {1}: {2}	Línea {1}: {2}
+Сохранение {1} не читается	No se puede leer la partida {1}
+Игра собрана, но иконка не записалась	Juego compilado, pero sin icono
+Не нашёлся game.exe рядом с редактором	Falta game.exe junto al editor
+Снимок в папке проекта: {1}	Captura en la carpeta del proyecto: {1}
+Снимок не записался	No se guardó la captura
+{1} — есть несохранённые изменения	{1} — cambios sin guardar
+Не удалось открыть окно	No se pudo abrir la ventana
+Видеокарта не приняла шейдер: {1}	La tarjeta gráfica no aceptó un shader: {1}
+Не удалось запустить графику. Обнови драйвер видеокарты	No se pudo iniciar la gráfica. Actualiza el controlador
+Шар	Esfera
+Куб	Cubo
+Цилиндр	Cilindro
+Конус	Cono
+Пол	Suelo
+Модель	Modelo
+День	Día
+Закат	Atardecer
+Студия	Estudio
+Ночь	Noche
+Солнце	Sol
+Образец	Muestra
+Лампа	Lámpara
+Не удалось записать шейдер материала	No se guardó el shader del material
+Не удалось записать материал	No se guardó el material
+Не удалось записать материал: в нём недопустимые числа	No se guardó el material: números no válidos
+Материал {1} уже есть	El material {1} ya existe
+Теперь это {1}, объекты во всех сценах поправлены	Ahora es {1}, objetos de todas las escenas corregidos
+Не удалось переименовать материал	No se pudo renombrar el material
+Материал {1} удалён, объекты сохранили свой вид	Material {1} borrado, los objetos conservan su aspecto
+Не удалось удалить материал	No se pudo borrar el material
+Пока ни одного	Aún ninguno
+Надеть на выбранные	Poner a los elegidos
+Сначала выбери объект	Primero elige un objeto
+В проекте нет моделей	El proyecto no tiene modelos
+Крутить	Girar
+Крутится	Girando
+Создай материал слева	Crea un material a la izquierda
+Перейти к узлам	Pasar a nodos
+Карты	Mapas
+Найти набор	Buscar juego
+Сделать самому	Hacerlos
+Сила рельефа	Fuerza del relieve
+Карта для DirectX	Mapa para DirectX
+Карта для OpenGL	Mapa para OpenGL
+Шероховатость	Rugosidad
+Металл	Metal
+Затенение	Oclusión
+Сила затенения	Fuerza de oclusión
+Глубина	Profundidad
+Свечение	Emisión
+Сила свечения	Fuerza de emisión
+Цвет свечения	Color de emisión
+Мелкий узор	Patrón fino
+Повтор узора	Repetir patrón
+Сила узора	Fuerza del patrón
+Слои поверх	Capas encima
+Слой {1}: есть	Capa {1}: sí
+Слой {1}: спрятан	Capa {1}: oculta
+Где	Dónde
+сверху	encima
+в ямках	en huecos
+пятнами	a manchas
+по картинке	por imagen
+Маска	Máscara
+Цвет слоя	Color de capa
+Сколько	Cuánto
+Мягкость края	Borde suave
+Рваный край	Borde roto
+Повтор	Repetición
+Блеск слоя	Brillo de capa
+Металл слоя	Metal de capa
+Снег	Nieve
+Мох	Musgo
+Ржавчина	Óxido
+Пыль	Polvo
+Пустой	Vacío
+Особое	Especial
+Лак	Barniz
+Просвечивает	Translúcido
+Качается на ветру	Se mece al viento
+Бархат	Terciopelo
+Светится по краю	Brilla en el borde
+Картинка с трёх сторон: да	Imagen por tres lados: sí
+Картинка с трёх сторон: нет	Imagen por tres lados: no
+Сначала выбери картинку материала	Primero elige la imagen del material
+Рядом нет карт. Они называются так же, а в конце _normal, _roughness, _height...	No hay mapas al lado. Se llaman igual con _normal, _roughness, _height...
+Нашлось карт: {1}	Mapas encontrados: {1}
+Карты не получились: картинка не читается	No salieron los mapas: imagen ilegible
+Готово: рельеф и шероховатость надеты, карта высоты лежит рядом	Listo: relieve y rugosidad puestos, el mapa de altura queda al lado
+Готовые	Listos
+Прежние узлы вернёт Ctrl+Z	Ctrl+Z devuelve los nodos anteriores
++ Узел	+ Nodo
+Разложить	Ordenar
+Всё видно	Ver todo
+Без узлов	Sin nodos
+В скрипте: {1}	En un script: {1}
+Отцепить	Soltar
+как есть	tal cual
+Вернуть материал на образец	Volver el material a la muestra
+Показать этот узел на образце	Mostrar este nodo
+Правая кнопка или пробел: новый узел	Botón derecho o Espacio: nodo nuevo
+Тяни от кружка к кружку: линия	Arrastra de círculo a círculo: línea
+Правой кнопкой двигай поле	Mueve el campo con el botón derecho
+Колесо: ближе и дальше	Rueda: acercar y alejar
+Alt и тяни: копия	Alt y arrastrar: copia
+Delete: удалить	Supr: borrar
+Ctrl+Z: отмена	Ctrl+Z: deshacer
+F: всё видно	F: ver todo
+У самого объекта	Del propio objeto
+На такие объекты материал не надеть	Estos objetos no admiten material
+Материал {1} надет, объектов: {2}	Material {1} puesto, objetos: {2}
+свой вид	aspecto propio
+Материалов ещё нет: «Проект», «Материалы»	Aún no hay materiales: «Proyecto», «Materiales»
+Сделать из вида материал	Crear material de este aspecto
+Свой вид	Aspecto propio
+Файл	Archivo
+Правка	Edición
+Объект	Objeto
+Проект	Proyecto
+Справка	Ayuda
+Зона (невидимая)	Zona (invisible)
+Пустая группа	Grupo vacío
++ Новая 3D-сцена	+ Nueva escena 3D
++ Новая 2D-сцена	+ Nueva escena 2D
+{1} (первая)	{1} (primera)
+Новая 3D-сцена	Nueva escena 3D
+Новая 2D-сцена	Nueva escena 2D
+Открыть сцену...	Abrir escena...
+Копия сцены	Copiar escena
+Сохранить	Guardar
+Вернуть сохранённое	Volver a lo guardado
+Собрать игру для Windows	Compilar para Windows
+Собрать для телефона, Mac, браузера...	Compilar para móvil, Mac, navegador...
+К списку проектов	A la lista de proyectos
+Копировать	Copiar
+Вставить	Pegar
+Копия рядом	Duplicar
+Выбрать всё	Seleccionar todo
+Снять выбор	Quitar selección
+Найти объект	Buscar objeto
+Найти команду или что угодно	Buscar un comando o lo que sea
+Копировать вид	Copiar aspecto
+Вставить вид	Pegar aspecto
+Добавить...	Añadir...
+Сгруппировать	Agrupar
+Разгруппировать	Desagrupar
+Вынести из группы	Sacar del grupo
+Поставить на землю	Poner en el suelo
+Размножить рядами	Multiplicar en filas
+Второй игрок на этом экране	Segundo jugador en esta pantalla
+Разбросать копии вокруг	Esparcir copias alrededor
+Расставить...	Alinear...
+Запереть от щелчков	Bloquear clics
+Спрятать в редакторе	Ocultar en el editor
+Сохранить заготовку в проект	Guardar prefab en el proyecto
+Заготовка этой сцены	Prefab de esta escena
+Двигать	Mover
+Вращать	Girar
+Кисть	Pincel
+Одинаково по X	Igual en X
+Одинаково по Y	Igual en Y
+Одинаково по Z	Igual en Z
+Равные промежутки	Espacios iguales
+Повернуть как попало	Girar al azar
+Убрать поворот	Quitar giro
+Размер как у главного	Tamaño del principal
+Прилипание к сетке	Ajustar a la cuadrícula
+Шаг сетки: {1}	Paso de cuadrícula: {1}
+сменить	cambiar
+Шаг поворота: {1}°	Paso de giro: {1}°
+Смотреть сверху	Desde arriba
+Смотреть спереди	De frente
+Смотреть сбоку	De lado
+Показать спрятанное и отпереть всё	Mostrar oculto y desbloquear todo
+Список объектов	Lista de objetos
+Файлы проекта	Archivos del proyecto
+Ctrl+Пробел	Ctrl+Espacio
+Анимация	Animación
+Катсцены	Cinemáticas
+Кнопки сверху	Botones de arriba
+Подсказки снизу	Consejos abajo
+Сетка	Cuadrícula
+Вернуть размеры панелей	Restaurar paneles
+Настройки проекта	Ajustes del proyecto
+Интерфейс	Interfaz
+Диалоги	Diálogos
+Переводы	Traducciones
+Звук и музыка	Sonido y música
+Версии (Git)	Versiones (Git)
+Сеть: что делает движок	Red: qué hace el motor
+Запустить ещё одну копию игры	Abrir otra copia del juego
+Открыть папку проекта	Abrir carpeta del proyecto
+Сборка игры	Compilar el juego
+Как писать скрипты	Cómo escribir scripts
+Python, Lua, C# и другие языки	Python, Lua, C# y otros lenguajes
+Все команды	Todos los comandos
+Красивая картинка	Imagen bonita
+Хитбоксы	Hitboxes
+Интерфейс мышкой	Interfaz con el ratón
+Меню из скрипта	Menú desde un script
+Ландшафт и материалы	Terreno y materiales
+Сглаживание, DLSS и FSR	Suavizado, DLSS y FSR
+Игра по сети и вдвоём	Jugar en red y en pareja
+Удобства и мелочи	Comodidades
+Умные враги, движения, сигналы	Enemigos listos, movimiento, señales
+Сборка: Windows, Linux, браузер	Compilar: Windows, Linux, navegador
+Карты из плиток	Mapas de casillas
+Подсказки в Zed	Ayudas en Zed
+Положи файлы .glb или .obj в папку assets/models	Pon archivos .glb o .obj en assets/models
++ Добавить	+ Añadir
+Сетка {1}	Rejilla {1}
+Играть F5	Jugar F5
+Файлы	Archivos
+Найти Ctrl+P	Buscar Ctrl+P
+Иначе скрипт и физика общего объекта идут у каждого сами по себе	Si no, el script y la física del objeto común van por separado en cada equipo
+Иначе создавай сам: Network.Spawn("Игрок", место, номер)	Si no, créalo tú: Network.Spawn("Player", place, number)
+Иначе он появится только у тебя, а для всех есть Network.Spawn	Si no, solo lo ves tú; para todos hay Network.Spawn
+Иначе хозяина меняет только Network.SetOwner	Si no, solo Network.SetOwner cambia el dueño
+Иначе функция сработает у тебя, а другим шли Rpc или Send	Si no, la función solo actúa en ti; a otros usa Rpc o Send
+Иначе каждый слышит только своё	Si no, cada uno oye solo lo suyo
+Иначе каждый открывает сцены сам, а о чужой узнаёт из OnHostScene	Si no, cada uno abre escenas solo y se entera por OnHostScene
+Иначе они переходят к хозяину игры	Si no, pasan al anfitrión
+Для объектов, у которых есть владелец	Para objetos con dueño
+Что в игре по сети делает движок	Qué hace el motor en red
+Соединяет игроков и носит сообщения он всегда. Остальное можно забрать себе и написать в скриптах.	Siempre conecta jugadores y lleva mensajes. Lo demás puedes hacerlo tú en scripts.
+Всё сам	Todo solo
+Всё вручную	Todo a mano
+Документация	Documentación
+Что передаёт об объекте с владельцем. У отдельного объекта это можно поменять справа в сцене	Qué envía de un objeto con dueño. Uno solo se cambia a la derecha en la escena
+да	sí
+Сколько раз в секунду	Veces por segundo
+Больше: точнее, но тяжелее для сети	Más: más exacto, pero más carga de red
+Задержка показа, секунд	Retraso al mostrar, s
+Больше: плавнее. 0: сразу, как пришло, без сглаживания	Más: más suave. 0: al llegar, sin suavizar
+Передаёт: своё	Envía: propio
+Передаёт: как в проекте	Envía: como el proyecto
+Переменные	Variables
+Раз в секунду	Por segundo
+0: как в проекте	0: como el proyecto
+Расставить	Alinear
+Играть запустить	Jugar iniciar
+Играть	Jugar
+Собрать: {1}	Compilar: {1}
+Сборка	Compilación
+Добавить: {1}	Añadir: {1}
+Заготовка	Prefab
+Сцена {1}	Escena {1}
+Сцена	Escena
+Что сделать или найти?	¿Qué hacer o buscar?
+строка {1}: {2}	línea {1}: {2}
+Файл {1} уже есть	El archivo {1} ya existe
+Создан {1}	Creado {1}
+Не удалось создать файл	No se pudo crear el archivo
+Переведено на JavaScript: {1}. Старые файлы в папке deleted_files	Pasados a JavaScript: {1}. Los viejos están en deleted_files
+Переведено: {1}, а {2} не получилось, он остался на C#	Pasados: {1}, pero {2} quedó en C#
+Не удалось записать файлы: возможно, они открыты в другой программе	No se escribieron: quizá están abiertos en otro programa
+Не удалось поправить сцены	No se pudieron corregir las escenas
+Другое окончание это другой язык: создай новый скрипт	Otra extensión es otro lenguaje: crea un script nuevo
+Не удалось переименовать: файл занят другой программой	No se pudo renombrar: archivo en uso
+Копия: {1} {2}{3}	Copia: {1} {2}{3}
+Не удалось скопировать файл	No se pudo copiar el archivo
+{1} удалён. Если передумаешь, он в папке deleted_files проекта	{1} borrado. Sigue en deleted_files del proyecto
+Не удалось удалить: файл занят другой программой	No se pudo borrar: archivo en uso
+Настройки	Ajustes
+Сеть	Red
+Закрыть (Esc)	Cerrar (Esc)
+Новый {1}:	Nuevo {1}:
+Язык:	Lenguaje:
+Языки можно мешать, их видно по окончанию файла	Se pueden mezclar lenguajes, lo dice la extensión
+Взять стандартные	Tomar estándar
+Открыть папку	Abrir carpeta
+Перевести C# в JavaScript	Pasar C# a JavaScript
+нигде не используется	sin usar
+объектов {1}: {2}	objetos {1}: {2}
+Пока пусто	Vacío
+обычное	normal
+чёткое (FSR 1)	nítido (FSR 1)
+по кадрам (TAAU)	por cuadros (TAAU)
+Игра	Juego
+Название	Título
+Версия	Versión
+Иконка	Icono
+Первая сцена	Primera escena
+Язык новых скриптов	Lenguaje de scripts nuevos
+Мультиплеер по сети	Multijugador en red
+обычный	normal
+Шрифт игры	Fuente del juego
+Окно	Ventana
+Разрешение	Resolución
+Или точно	O exacta
+На весь экран	Pantalla completa
+Готовое меню на Escape	Menú listo en Escape
+Окно можно растягивать	Ventana redimensionable
+Чувствительность мыши	Sensibilidad del ratón
+Редактор	Editor
+Язык редактора	Idioma del editor
+Скрипты открывать в	Abrir scripts con
+Выбрать другую программу	Elegir otro programa
+Редактор рисует через	El editor dibuja con
+Редактор сменит движок рисования после перезапуска	El editor cambiará los gráficos al reiniciar
+Графика игры	Gráficos del juego
+Низко	Bajo
+Средне	Medio
+Высоко	Alto
+Ультра	Ultra
+Рисовать через	Dibujar con
+без предела	sin límite
+Целевой FPS	FPS objetivo
+Ждать монитор (vsync)	Esperar monitor (vsync)
+Сглаживание краёв	Suavizado
+делает увеличение	lo hace el escalado
+Тени	Sombras
+Рисовать в размере	Dibujar a tamaño
+Увеличение до экрана	Ampliar a pantalla
+DLSS и FSR работают через Direct3D 11. В игре включится само, а редактор перезапусти	DLSS y FSR necesitan Direct3D 11. En el juego va solo, reinicia el editor
+Резкость	Nitidez
+Ореолы от яркого	Resplandor
+Тени в углах	Sombras en rincones
+Показывать FPS в игре	Mostrar FPS en el juego
+DLSS и FSR на выбор игроку	El jugador elige DLSS
+как в игре	como en el juego
+На Steam Deck	En Steam Deck
+Чем больше FPS хочешь увидеть, тем важнее выключить vsync:	Cuantos más FPS quieras, más importa quitar vsync:
+с ним игра не быстрее монитора, и видеокарта отдыхает.	con él el juego no supera al monitor y la tarjeta descansa.
+F3 в игре и в редакторе показывает FPS и видеокарту.	F3 en el juego y el editor muestra FPS y la tarjeta.
+F11 в игре: на весь экран.	F11 en el juego: pantalla completa.
+Блокнот	Bloc de notas
+как в Windows	como en Windows
+У этого плагина нет своего окна, крути ручки здесь	Este plugin no tiene ventana, gira los mandos aquí
+Подключена клавиатура {1}. Играй, звучит выбранная дорожка	Teclado {1} conectado. Toca, suena la pista elegida
+Играй. Нажми «Стоп», когда хватит	Toca. Pulsa «Parar» al terminar
+Записано. Ctrl+Z уберёт	Grabado. Ctrl+Z lo quita
+{1}: это эффект, а не инструмент. Добавь его дорожке ниже	{1}: es un efecto, no un instrumento. Añádelo abajo a la pista
+{1}: это инструмент, а не эффект	{1}: es un instrumento, no un efecto
+Плагины VST3 и CLAP	Plugins VST3 y CLAP
+Что в файле {1}	Qué hay en {1}
+Закрыть	Cerrar
+Найти	Buscar
+инструмент	instrumento
+Плагинов не нашлось	No se encontraron plugins
+Ничего похожего	Nada parecido
+Свои клади в папку plugins рядом с editor.exe, общие Windows находятся сами	Pon los tuyos en plugins junto a editor.exe; los de Windows se encuentran solos
+Окно плагина	Ventana del plugin
+Ручки	Mandos
+Найти ручку	Buscar mando
+Широкий 21:9	Ancha 21:9
+Старый 4:3	Antigua 4:3
+Телефон лёжа	Móvil horizontal
+Телефон стоя	Móvil vertical
+Главное меню	Menú principal
+Полоски и очки	Barras y puntos
+Инвентарь	Inventario
+Магазин	Tienda
+Конец игры	Fin del juego
+Экран {1} не читается	No se puede leer la pantalla {1}
+Не удалось записать экран	No se guardó la pantalla
+Экран	Pantalla
+Надпись	Texto
+Кнопка	Botón
+Галочка	Casilla
+1=Один, 2=Два, 3=Три	1=Uno, 2=Dos, 3=Tres
+заголовок	title
+Моя игра	Mi juego
+итог	result
+Очков: {очки:0}	Puntos: {score:0}
+Выход	Salir
+Загрузить	Cargar
+Продолжить	Continuar
+Ещё раз	Otra vez
+Музыка	Música
+Мышь	Ratón
+Качество	Calidad
+low=Низко, medium=Средне, high=Высоко, ultra=Ультра	low=Bajo, medium=Medio, high=Alto, ultra=Ultra
+Кадров	Cuadros
+0=Сколько выйдет, 30=30, 60=60, 120=120, 144=144, 240=240	0=Los que salgan, 30=30, 60=60, 120=120, 144=144, 240=240
+Язык	Idioma
+Во весь экран	Pantalla completa
+У тебя {монеты:0}	Tienes {coins:0}
+Вперёд	Adelante
+Создай экран слева: пустой или готовый	Crea una pantalla a la izquierda: vacía o lista
+Русский	Ruso
+Текст игрока	Texto del jugador
+{1}%  Колесо: ближе, правая кнопка: двигать, Ctrl: без прилипания	{1}%  Rueda: acercar, botón derecho: mover, Ctrl: sin ajuste
+Имя нового экрана	Nombre de la pantalla
+Создать...	Crear...
+Сам экран	La pantalla misma
+Выше	Subir
+Ниже	Bajar
+Строки можно таскать мышью	Las filas se arrastran
+Удалить экран	Borrar pantalla
+Не удалось удалить экран	No se pudo borrar la pantalla
+Не удалось переименовать экран	No se pudo renombrar la pantalla
+{1} (нет такого)	{1} (no existe)
+Открыт с начала сцены	Abierta al empezar
+Главное меню: один раз	Menú principal: una vez
+Только в сценах (пусто: везде)	Solo en escenas (vacío: todas)
+Клавиша: escape, tab, i	Tecla: escape, tab, i
+Показывать курсор мыши	Mostrar el cursor
+Останавливать игру	Detener el juego
+Затемнить игру	Oscurecer juego
+сразу	de golpe
+из прозрачного	desde transparente
+снизу	desde abajo
+слева	desde la izquierda
+вырастает	crece
+За сколько секунд	En cuántos segundos
+Размер листа	Tamaño de hoja
+Ширина	Ancho
+Лист растянется сам на всё окно	Llena toda la ventana
+Как это работает	Cómo funciona
+Открыть экран из скрипта:	Abrir desde un script:
+В словах можно писать значения:	En textos caben valores:
+«монеты» берётся из	«coins» sale de
+Save.Set("монеты", 5), а с точкой	Save.Set("coins", 5), y con punto
+это переменная скрипта объекта.	es una variable del script.
+Что это	Qué es
+Что показывать: жизни или Игрок.hp	Mostrar: health o Player.hp
+Что менять: Settings.musicVolume	Cambia: Settings.musicVolume
+Что включать: Settings.fullscreen	Activa: Settings.fullscreen
+Куда писать: имя	Escribe en: name
+Что выбирать: Settings.quality	Elige: Settings.quality
+От	De
+До	A
+Букв не больше	Máximo de letras
+Варианты: low=Низко, high=Высоко	Opciones: low=Bajo, high=Alto
+Промежуток	Espacio
+Штук в ряду	Por fila
+Повторить для списка: вещи	Repetir para lista: items
+По ширине	A lo ancho
+у левого края	a la izquierda
+по центру	en el centro
+у правого края	a la derecha
+растянуть	estirar
+По высоте	A lo alto
+у верха	arriba
+у низа	abajo
+Слева и справа	Izquierda y derecha
+Отступ и ширина	Margen y ancho
+Сверху и снизу	Arriba y abajo
+Отступ и высота	Margen y alto
+Буквы	Letras
+Шрифт	Fuente
+Ровнять	Alinear
+влево	izquierda
+вправо	derecha
+Цвет букв	Color de letra
+Свои шрифты: assets/fonts (.ttf, .otf)	Fuentes propias: assets/fonts
+Окрасить	Teñir
+Цвет	Color
+Под мышью	Bajo el ratón
+Заполнение	Relleno
+Скругление	Redondeo
+Рамка	Borde
+Цвет рамки	Color del borde
+Тень	Sombra
+Растёт под мышью	Crece bajo el ratón
+Или имя со значением: {item.картинка}	O un valor: {item.picture}
+Края не тянуть	No estirar bordes
+Когда видно	Cuándo se ve
+Если: монеты >= 10 (пусто: всегда)	Si: coins >= 10 (vacío: siempre)
+Спрятано, пока не покажет скрипт	Oculto hasta que un script lo muestre
+Не хватать мышью здесь	No agarrar con el ratón
+Что делает	Qué hace
+не выбран	sin elegir
+не выбрана	sin elegir
+Диалог	Diálogo
+Катсцена	Cinemática
+Действие: монеты -= 5; Дверь.Open()	Acción: coins -= 5; Door.Open()
+Сигнал: его слышит Events.On	Señal: la oye Events.On
+Номер или имя сохранения	Número o nombre de la partida
+Язык: en (пусто: следующий)	Idioma: en (vacío: siguiente)
+Адрес: https://...	Dirección: https://...
+1/8 три	1/8 tresillo
+1/16 три	1/16 tresillo
+Музыка не читается	No se puede leer la música
+Музыка не записалась	No se guardó la música
+Готово. В скрипте: Sound.Music("{1}")	Listo. En un script: Sound.Music("{1}")
+Не удалось записать музыку	No se pudo guardar la música
+Музыки в проекте ещё нет. Как её назвать?	Aún no hay música. ¿Cómo se llamará?
+Музыка сохранена	Música guardada
+{1} не читается: это не ноты .mid	{1} no es un archivo .mid
+Ноты	Notas
+Ноты взяты: {1}, дорожек: {2}. Инструменты можно сменить справа	Notas: {1}, pistas: {2}. Los instrumentos se cambian a la derecha
+Не удалось записать ноты	No se pudieron guardar las notas
+Ноты записаны: {1}	Notas guardadas: {1}
+Стоп	Parar
+Темп	Tempo
+Тактов	Compases
+Долей	Pulsos
+Качание	Swing
+Стоп запись	Parar grabación
+Запись нот	Grabar notas
+Клавиши Z и Q	Teclas Z y Q
+Играй на клавиатуре: ряд Z X C V и ряд Q W E R, чёрные клавиши над ними	Toca en el teclado: filas Z X C V y Q W E R, las negras están encima
+Сочинить...	Componer...
+Прежнюю музыку вернёт Ctrl+Z	Ctrl+Z devuelve la música anterior
+Сохранить в игру	Guardar en el juego
+Ноты .mid	Notas .mid
+Взять из файла	De archivo
+Записать в файл	A archivo
+По сетке	Rejilla
+Щелчки	Clics
+Окт. {1}	Oct. {1}
+Громкость	Volumen
++ Дорожка	+ Pista
+Добавь дорожку слева внизу	Añade una pista abajo a la izquierda
+Сменить инструмент	Cambiar instrumento
+Звук из проекта	Sonido del proyecto
+Плагин VST3 или CLAP	Plugin VST3 o CLAP
+У каждой строки свой барабан	Cada fila es un tambor
+Плагин {1}	Plugin {1}
+Октава	Octava
+Его клавиша: {1}	Su tecla: {1}
+Затихает, с	Relajación, s
+Звенит, с	Resuena, s
+Волна	Onda
+Отношение тонов	Relación de tonos
+Вторая волна	Segunda onda
+Сколько второй	Cuánta segunda
+Она выше на полутонов	Más alta, semitonos
+Биение	Desafinar
+Шум	Ruido
+Нарастает, с	Ataque, s
+Спадает, с	Caída, s
+Держится (доля)	Sostén (parte)
+Срез верха, Гц	Pasabajos, Hz
+Открыт в начале	Abierto al inicio
+Закрывается за, с	Se cierra en, s
+Звон среза	Resonancia
+Дрожание	Vibrato
+Скорость дрожания	Velocidad de vibrato
+Дорожка	Pista
+Влево и вправо	Izquierda/derecha
+Эхо в такт	Eco a compás
+Помещение	Reverberación
+Искажение	Distorsión
++ Эффект: плагин VST3 или CLAP	+ Efecto: plugin VST3 o CLAP
+Щелчок: нота, тяни край: длиннее	Clic: nota, arrastra el borde: más larga
+Правая кнопка: стереть	Botón derecho: borrar
+Shift и тяни: выделить	Shift y arrastrar: seleccionar
+Колесо: выше, ниже	Rueda: arriba, abajo
+Ctrl+колесо: крупнее	Ctrl+rueda: ampliar
+Ctrl+D: повторить дальше	Ctrl+D: repetir después
+Не удалось записать переводы	No se guardaron las traducciones
+Не всё удалось записать	No se guardó todo
+Новых слов не нашлось. Слова внутри скриптов пиши так: Lang.Get("имя")	No hay palabras nuevas. En scripts escribe: Lang.Get("name")
+Добавлено строк: {1}. Слова внутри скриптов пиши так: Lang.Get("имя")	Filas añadidas: {1}. En scripts escribe: Lang.Get("name")
++ Язык	+ Idioma
++ Строка	+ Fila
+Собрать слова из игры	Reunir palabras del juego
+В Excel (CSV)	A Excel (CSV)
+Файл занят: закрой его в Excel	Archivo en uso: ciérralo en Excel
+Взять из CSV	De CSV
+Переводы взяты из {1}	Traducciones tomadas de {1}
+Нет файла {1} в папке проекта, или он сохранён не в UTF-8	No hay {1} en la carpeta del proyecto o no está en UTF-8
+Где пусто	Dónde falta
+Добавь язык, например русский, и нажми «Собрать слова из игры».	Añade un idioma y pulsa «Reunir palabras del juego».
+Все надписи экранов, диалогов и катсцен попадут в таблицу, останется вписать перевод.	Los textos de pantallas, diálogos y cinemáticas irán a la tabla, solo falta traducir.
+языки	idiomas
+нет перевода	sin traducción
+В 2D с видом сверху земли нет	En 2D desde arriba no hay suelo
+Под объектом ничего нет	No hay nada bajo el objeto
+Поставь, сколько копий делать	Indica cuántas copias hacer
+Слишком много: за раз не больше {1} объектов	Demasiados: máximo {1} objetos por vez
+Копий: {1}. Они лежат в новой группе	Copias: {1}. Están en un grupo nuevo
+Размножить	Multiplicar
+Вправо, штук	A la derecha
+Вверх, штук	Arriba
+Вглубь, штук	Al fondo
+Поставить рядами	Poner en filas
+Разбросать, штук	Esparcir, cuántos
+Как далеко	Qué tan lejos
+Разный размер	Tamaño distinto
+Разбросать вокруг	Esparcir alrededor
+Игроки	Jugadores
+Враги	Enemigos
+Предметы	Objetos
+Двери, кнопки, платформы	Puertas, botones, plataformas
+Меню и сцены	Menús y escenas
+Движение и вид	Movimiento y aspecto
+Для демо-сцен	Para las demos
+Другие	Otros
+Наведи на скрипт, чтобы узнать, что он делает	Apunta a un script para saber qué hace
+Добавлено скриптов: {1}	Scripts añadidos: {1}
+Не удалось скопировать скрипты	No se pudieron copiar los scripts
+Все стандартные скрипты уже есть в проекте	El proyecto ya tiene todos los scripts estándar
+Стандартные скрипты, которых нет в проекте. Отметь нужные	Scripts estándar que faltan. Marca los que necesites
+Дб	dB
+Выровнять до верха	Normalizar
+До, %	Hasta, %
+Плавное начало	Entrada suave
+Плавный конец	Salida suave
+Задом наперёд	Al revés
+Тишина	Silencio
+Во сколько раз	Cuántas veces
+Длина, тон тот же	Duración, mismo tono
+Высота тона	Tono
+Полутонов	Semitonos
+Эхо	Eco
+Через, с	Tras, s
+Повторы	Repeticiones
+Мягкость стен	Paredes blandas
+Срезать верх	Pasabajos
+Выше, Гц	Sobre, Hz
+Звон	Resonancia
+Срезать низ	Pasaaltos
+Ниже, Гц	Bajo, Hz
+Эквалайзер, дб	Ecualizador, dB
+Старая приставка	Consola antigua
+Бит	Bits
+Гц	Hz
+Хор	Coro
+Флэнжер	Flanger
+Дрожит громкость	Trémolo
+Дрожит тон	Vibrato
+Робот	Robot
+Компрессор	Compresor
+Порог, дб	Umbral, dB
+Сжатие	Compresión
+Подъём, дб	Ganancia, dB
+Схватывает, с	Ataque, s
+Отпускает, с	Liberación, s
+Убрать шум	Quitar ruido
+Тише, дб	Más bajo, dB
+Шире в стерео	Estéreo más ancho
+Сторона	Lado
+Обрезать тишину	Recortar silencio
+Звуковая карта не отвечает	La tarjeta de sonido no responde
+Звук {1} не читается	No se puede leer el sonido {1}
+Микрофон ничего не записал	El micrófono no grabó nada
+Запись	Grabación
+Микрофон не найден или Windows не разрешает его слушать	No hay micrófono o Windows no lo permite
+Для дорожки нужен звук из файла, а {1} не читается	La pista necesita un sonido de archivo y {1} no se lee
+Звуковой редактор	Editor de sonido
+Сделать звук	Crear sonido
+Идёт запись	Grabando
+Остановить	Detener
+Выбери звук слева, запиши голос или сделай новый звук	Elige un sonido a la izquierda, graba tu voz o crea uno nuevo
+Звук {1} не сохранён. Нажми ещё раз, чтобы бросить его	{1} no está guardado. Pulsa otra vez para descartarlo
+В проекте нет звуков	El proyecto no tiene sonidos
+Не удалось записать звук	No se pudo guardar el sonido
+Сохранено: {1}. В скрипте: Sound.Play("{2}")	Guardado: {1}. En un script: Sound.Play("{2}")
+Вырезать	Cortar
+Наложить	Mezclar
+Оставить	Dejar solo
+Сначала выдели кусок мышкой	Primero marca un trozo con el ratón
+Сохранить *	Guardar *
+Весь звук	Todo el sonido
+Стерео	Estéreo
+Моно	Mono
+Выделено {1}	Marcado {1}
+Всего {1}, {2} Гц	Total {1}, {2} Hz
+Сначала скопируй кусок	Primero copia un trozo
+Обработка куска	Procesar el trozo
+Обработка всего звука	Procesar todo
+Громче	Más alto
+Наоборот	Invertir
+До верха	Normalizar
+Без тишины	Sin silencio
+Применить	Aplicar
+Послушать	Escuchar
+Готовые голоса	Voces listas
+Плагин VST3 или CLAP...	Plugin VST3 o CLAP...
+Плагин: {1}	Plugin: {1}
+Пробел: играть	Espacio: reproducir
+Колесо: ближе, правая кнопка: двигать	Rueda: acercar, botón derecho: mover
+Ctrl+Z: отмена, Ctrl+S: сохранить	Ctrl+Z: deshacer, Ctrl+S: guardar
+Мой звук	Mi sonido
+Нажми, и получится новый	Pulsa y saldrá uno nuevo
+Выбери слева, что сделать	Elige a la izquierda qué hacer
+Чуть другой	Algo distinto
+Ещё такой	Otro igual
+Сохранить в проект	Guardar en el proyecto
+Сначала сделай звук	Primero crea un sonido
+В редактор волны	Al editor de onda
+Прошлые	Anteriores
+Тон в начале, Гц	Tono inicial, Hz
+Тон в конце, Гц	Tono final, Hz
+Быстрее в начале (меньше 1)	Rápido al inicio (<1)
+Скачок тона, полутонов	Salto, semitonos
+Когда скачок (доля)	Cuándo salta
+Сколько раз	Cuántas veces
+Дрожание, полутонов	Vibrato, semitonos
+Дрожит раз в секунду	Vibrato por segundo
+Держится, с	Sostén, s
+Удар в начале	Golpe inicial
+Ширина квадрата	Ancho del cuadrado
+Ширина плывёт	Ancho varía
+Второй голос	Segunda voz
+На сколько полутонов	Por semitonos
+Добавить шума	Añadir ruido
+Срез верха в начале, Гц	Pasabajos inicial, Hz
+Срез верха в конце, Гц	Pasabajos final, Hz
+Срез низа, Гц	Pasaaltos, Hz
+Повторить раз	Repetir veces
+Не удалось записать диалог	No se pudo guardar el diálogo
+Торговец	Mercader
+Привет! Хочешь купить ключ за 5 монет?	¡Hola! ¿Quieres comprar una llave por 5 monedas?
+Да, беру	Sí, la quiero
+У меня нет столько	No tengo tanto
+Не сейчас	Ahora no
+Держи! У тебя осталось {монеты} {монеты|монета|монеты|монет}.	¡Toma! Te quedan {coins} {coins|moneda|monedas}.
+Тогда приходи, когда накопишь.	Entonces vuelve cuando ahorres.
+Как скажешь.	Como quieras.
+Условие	Condición
+Действие	Acción
+Случай	Azar
+Конец	Fin
+раз	uno
+два	dos
+Попробовать	Probar
+Создай диалог слева	Crea un diálogo a la izquierda
+Начало: {1}	Inicio: {1}
+(пусто)	(vacío)
+Тяни нить от кружка справа к другому блоку или в пустое место. Колесо: ближе	Tira un hilo del círculo derecho a otro bloque o al vacío. Rueda: acercar
+Так это увидит игрок. Для пробы у него 10 монет. Esc: хватит	Así lo ve el jugador. Para probar tiene 10 monedas. Esc: salir
+Удалить диалог	Borrar diálogo
+Не удалось удалить диалог	No se pudo borrar el diálogo
+Не удалось переименовать диалог	No se pudo renombrar el diálogo
+С этого блока диалог начинается	El diálogo empieza aquí
+Начинать диалог отсюда	Empezar aquí
+Кто говорит	Quién habla
+Что говорит	Qué dice
+Портрет	Retrato
+Озвучка	Voz
+Дальше само через, с	Sigue solo tras, s
+несколько: через ;	varias: con ;
+Один из путей выпадет сам	Sale uno de los caminos al azar
+Здесь диалог кончается	Aquí acaba el diálogo
+Ответ {1}	Respuesta {1}
+Путь {1}	Camino {1}
+Виден, если (пусто: всегда)	Se ve si (vacío: siempre)
+Что сделать	Qué hacer
+Убрать ответ	Quitar respuesta
+Убрать путь	Quitar camino
++ Ответ игрока	+ Respuesta del jugador
++ Путь	+ Camino
+Ответ	Respuesta
+Убрать блок	Quitar bloque
+Начать из скрипта:	Empezar desde un script:
+Окно со словами	Ventana de texto
+внизу	abajo
+вверху	arriba
+посередине	en medio
+Размер букв	Tamaño de letra
+Цвет окна	Color de ventana
+Цвет слов	Color del texto
+Цвет имени	Color del nombre
+Букв в секунду	Letras por segundo
+Звук букв	Sonido letra
+Игрок стоит, пока говорят	El jugador espera al hablar
+Такое же окно всем диалогам	La misma ventana para todos
+Не удалось записать диалог {1}	No se pudo guardar el diálogo {1}
+Окно поменялось во всех диалогах	Ventana cambiada en todos los diálogos
+не читается	ilegible
+{1} Гц, {2}	{1} Hz, {2}
+стерео	estéreo
+моно	mono
+Тайлсет	Casillas
+Плитка, пикселей	Casilla, píxeles
+Зазор, пикселей	Hueco, píxeles
+Ластик	Goma
+Заливка	Rellenar
+Выбери картинку тайлсета	Elige la imagen de casillas
+Плитка {1}, всего {2}	Casilla {1}, total {2}
+Веди, чтобы взять несколько сразу.	Arrastra para tomar varias.
+Правая кнопка: через плитку можно	Botón derecho: la casilla
+пройти, на ней будет кружок.	se atraviesa, tendrá un círculo.
+Не удалось записать анимацию	No se pudo guardar la animación
+В анимации есть недопустимые числа	La animación tiene números no válidos
+Сначала выбери объект, который будет двигаться	Primero elige el objeto que se moverá
+Анимация {1}	Animación {1}
+Анимация теперь называется {1}. В скриптах имя поменяй сам	La animación ahora es {1}. Cambia tú el nombre en los scripts
+Выбери объект или группу, которую надо оживить	Elige un objeto o grupo para animar
+нет анимации	sin animación
+Играет «{1}» из файла модели, она правится в Blender	Suena «{1}» del archivo del modelo, se edita en Blender
+Нажми «+ Новая», потом поставь время и двигай части в сцене	Pulsa «+ Nueva», fija el tiempo y mueve las partes en la escena
+Ключ K	Clave K
+Играет сразу	Empieza sola
+Вызвать функцию	Llamar función
+из скрипта объекта, без скобок ()	del script del objeto, sin ()
+Убрать Del	Quitar Supr
+Плавно	Suave
+Скачком	A saltos
++ Вызов функции здесь	+ Llamada aquí
+Встань на нужное время и двигай, вращай или меняй размер: ключ появится сам	Ve a un tiempo y mueve, gira o escala: la clave aparece sola
+Кадры листа с	Cuadros de
+по	a
+в секунду	por segundo
+Вызовы функций	Llamadas
+Группа {1}	Grupo {1}
+Скопировано объектов: {1}	Objetos copiados: {1}
+Поиск, объектов: {1}	Buscar, objetos: {1}
+Вынести: {1}	Sacar: {1}
+Положить: {1}	Meter: {1}
+Выбери объект, которым рисовать, и снова нажми B	Elige un objeto para pintar y pulsa B otra vez
+Кисть: веди левой кнопкой, с Shift стирает. B: закончить	Pincel: arrastra con el izquierdo, con Shift borra. B: terminar
+Настройки сцены	Ajustes de la escena
+Игра начинается с неё	El juego empieza aquí
+Начинать игру с неё	Empezar el juego aquí
+Готовый вид	Aspecto listo
+Фон	Fondo
+Небо	Cielo
+Цвет фона	Color de fondo
+Цвет неба	Color del cielo
+Скайбокс	Cielo 360
+Облака	Nubes
+Звёзды	Estrellas
+Повернуть	Girar
+Яркость неба	Brillo del cielo
+Туман и тени	Niebla y sombras
+Туман: есть	Niebla: sí
+Туман: нет	Niebla: no
+Цвет тумана: свой	Color de niebla: propio
+Цвет тумана: как у неба	Color de niebla: del cielo
+Цвет тумана	Color de niebla
+Чёткие	Nítidas
+Мягкие	Suaves
+Живые	Reales
+Мульт	Dibujo
+Тени с резким краем	Sombras de borde nítido
+Тени с ровным мягким краем	Sombras de borde suave parejo
+У ног резкие, дальше мягче, как в жизни	Nítidas a los pies, más suaves lejos, como en la vida
+Резкие цветные тени, как в мультике	Sombras nítidas de color, como en dibujos
+Мягкость теней	Suavidad
+Темнота теней	Oscuridad
+Дальность теней	Alcance de sombras
+Чем дальше, тем мягче: да	Más suave lejos: sí
+Чем дальше, тем мягче: нет	Más suave lejos: no
+Цвет теней	Color de sombras
+Звук места	Sonido del lugar
+Обычный	Normal
+Комната	Habitación
+Зал	Sala
+Пещера	Cueva
+Под водой	Bajo el agua
+За стеной	Tras la pared
+Приглушить	Apagar sonido
+Общий свет	Luz ambiente
+Вид сверху, без тяжести	Desde arriba, sin gravedad
+Вид сбоку, с тяжестью	De lado, con gravedad
+Тяжесть	Gravedad
+Пиксели: чёткие	Píxeles: nítidos
+Пиксели: сглажены	Píxeles: suaves
+Обработка картинки	Efectos de imagen
+Ореолы	Resplandor
+Контраст	Contraste
+Насыщенность	Saturación
+Тёмные края	Bordes oscuros
+Лучи солнца	Rayos de sol
+Как в кино	Como en el cine
+Оттенок всего	Tinte general
+Режим	Modo
+Заменить на скрипт камеры	Cambiar por un script de cámara
+Щёлкни по объекту...	Haz clic en un objeto...
+За кем смотреть?	¿A quién mirar?
+За кем: {1}	Mira a: {1}
+Высота кадра	Alto del cuadro
+Угол обзора, °	Campo de visión, °
+Расстояние	Distancia
+Поставить как я сейчас вижу	Poner como lo veo ahora
+Посмотреть через неё	Mirar por ella
+Ширина луча, °	Ancho del haz, °
+Слышно на (0: везде)	Se oye a (0: todo)
+Высота букв	Alto de letra
+Включено	Encendido
+Выключено	Apagado
+сами решают	deciden solas
+бросает	proyecta
+не бросает	no proyecta
+Мягкость тени	Suavidad de sombra
+Рядов	Filas
+Кадр	Cuadro
+Кадров в секунду	Cuadros por segundo
+Сколько (0: все)	Cuántos (0: todos)
+Отразить	Reflejar
+Картинка едет вбок	Imagen va de lado
+Картинка едет вверх	Imagen sube
+Светится сам	Brilla solo
+Шейдер	Shader
+Править шейдер	Editar shader
+Физика	Física
+Стоит	Estático
+Падает	Cae
+Ходит	Camina
+Сквозной	Fantasma
+Чтобы ходил, дай ему скрипт: Player3D.js, Player2D.js или PlayerTop.js	Para que camine ponle un script: Player3D.js, Player2D.js o PlayerTop.js
+Метка	Etiqueta
+След	Estela
+След есть, виден в игре	Estela: sí, se ve en el juego
+Следа нет	Sin estela
+Цвет следа	Color de estela
+Светится	Brilla
+Меняем все: {1}	Cambian todos: {1}
+В: {1}	En: {1}
+Вынести	Sacar
+Поворот	Rotación
+Положение	Posición
+Слой	Capa
+Касается как круг	Toca como círculo
+Касается как коробка	Toca como caja
+Видно в игре	Visible en el juego
+В игре не видно	Invisible en el juego
+видна только тень	solo la sombra
+Чужие тени на нём: видны	Sombras ajenas: sí
+Чужие тени на нём: не видны	Sombras ajenas: no
+Ошибка, строка {1}:	Error, línea {1}:
+щёлкни...	haz clic...
+Щёлкни по объекту в сцене или в списке. Ещё его можно перетащить сюда из списка	Haz clic en un objeto de la escena o la lista. También puedes arrastrarlo aquí
+щёлкни по объекту...	haz clic en un objeto...
++ объект	+ objeto
+только в скрипте	solo en el script
+Новый скрипт	Nuevo script
+Сначала выбери или создай скрипт	Primero elige o crea un script
+И ещё	Otro más
+убрать	quitar
+ещё скрипт	otro script
+Такой скрипт на объекте уже есть	El objeto ya tiene ese script
+Заготовка: только для Instantiate	Prefab: solo para Instantiate
+Сделать заготовкой	Hacer prefab
+По сети	En red
+у каждого свой	cada uno el suyo
+общий	común
+игрок: каждому	jugador: para cada uno
+Каждый, кто подключится, получит свою копию этого объекта	Cada quien que entra recibe su copia de este objeto
+Скрипт работает у всех	El script corre para todos
+Скрипт работает у владельца	El script corre en el dueño
+Сеть вручную: решают скрипты	Red a mano: deciden los scripts
+Левая кнопка: рисовать   Shift: стирать   Ctrl: взять плитку из сцены   Правая кнопка: двигать вид   Колесо: ближе   B или Esc: закончить	Izquierdo: pintar   Shift: borrar   Ctrl: tomar casilla   Derecho: mover vista   Rueda: acercar   B o Esc: terminar
+Левая кнопка: кисть   Shift: наоборот   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить	Izquierdo: pincel   Shift: al revés   [ y ]: tamaño   Derecho + WASD: volar   B: terminar
+Правая кнопка: двигать вид   Колесо: ближе   B: рисовать плитками   Ctrl+P: найти всё   Alt: тянуть копию   F: к объекту   Ctrl+щелчок: выбрать ещё   Ctrl+G: группа	Derecho: mover vista   Rueda: acercar   B: pintar casillas   Ctrl+P: buscar todo   Alt: arrastrar copia   F: al objeto   Ctrl+clic: elegir más   Ctrl+G: grupo
+Правая кнопка + WASD: полёт   Колесо: ближе   Ctrl+P: найти всё   Alt: тянуть копию   F: к объекту   Ctrl+щелчок: выбрать ещё   Ctrl+G: группа   F5: играть	Derecho + WASD: volar   Rueda: acercar   Ctrl+P: buscar todo   Alt: arrastrar copia   F: al objeto   Ctrl+clic: elegir más   Ctrl+G: grupo   F5: jugar
+Значения	Valores
+Поверхность	Superficie
+Узоры	Patrones
+Математика	Matemáticas
+Найти узел	Buscar nodo
+Такого узла нет	No existe ese nodo
+Так получится круг, это нельзя	Haría un círculo, no se puede
+Не открывается картинка {1}	No se abre la imagen {1}
+Не открывается модель {1}	No se abre el modelo {1}
+Не читается звук {1}	No se puede leer el sonido {1}
+Видно	Visible
+Печатай, чтобы найти	Escribe para buscar
+Ничего нет	Nada
+Телефон	Teléfono
+Рация	Radio militar
+Монстр	Monstruo
+Мультяшный	Dibujos
+Старое радио	Radio vieja
+Мощнее	Más potente
+Точка	Punto
+Коробка	Caja
+Кольцо	Anillo
+Камера	Cámara
+Движение	Movimiento
+Субтитры	Subtítulos
+Затемнение	Oscurecer
+Показать или убрать	Mostrar u ocultar
+Тряска	Sacudida
+Нет катсцены {1}	No hay cinemática {1}
+Катсцена: {1}	Cinemática: {1}
+Хитбокс	Hitbox
+Голова	Cabeza
+Тело	Cuerpo
+Ноги	Piernas
+Демо {1}	Demo {1}
+Ясный день	Día claro
+Туман	Niebla
+Кино	Cine
+Мультик	Dibujos
+Ужасы	Terror
+Матовый	Mate
+Пластик	Plástico
+Камень	Piedra
+Золото	Oro
+Зеркало	Espejo
+Неон	Neón
+Мокрый	Mojado
+В сцене нет камеры: добавь её в редакторе	La escena no tiene cámara: añádela en el editor
+Начать сцену заново	Reiniciar la escena
+В начало игры	Al inicio del juego
+На весь экран (F11)	Pantalla completa (F11)
+Сцен пока нет. Сделай первую в editor.exe	Aún no hay escenas. Crea la primera en editor.exe
+Снимок: {1}	Captura: {1}
+Картинок {1}, а можно не больше {2}	Imágenes: {1}, máximo {2}
+{1} FPS   процессор {2} мс   вызовов {3}   видно {4} из {5}	{1} FPS   procesador {2} ms   llamadas {3}   visibles {4} de {5}
+Нет анимации {1}	No hay animación {1}
+Узлы соединены по кругу	Los nodos forman un círculo
+Неизвестный узел {1}	Nodo desconocido {1}
+«{1}» не умеет сдвигать точки	«{1}» no puede mover puntos
+Нет узла «Материал»	Falta el nodo «Material»
+Ржавый металл	Metal oxidado
+Кирпич со снегом	Ladrillo con nieve
+Живая лава	Lava viva
+Голограмма	Holograma
+Мрамор	Mármol
+Дерево с лаком	Madera barnizada
+Чешуя	Escamas
+Тебя отключил хозяин игры	El anfitrión te desconectó
+Жду игроков	Esperando jugadores
+Подключаюсь	Conectando
+Не получилось подключиться	No se pudo conectar
+Связь с хозяином игры пропала	Se perdió la conexión con el anfitrión
+Нужен пароль	Hace falta contraseña
+Неверный пароль	Contraseña incorrecta
+Мест нет: играют {1}	No hay sitio: juegan {1}
+Игроков: {1}	Jugadores: {1}
+Подключено	Conectado
+Мультиплеер выключен. Включи его: Проект, Настройки проекта	Multijugador apagado. Actívalo: Proyecto, Ajustes del proyecto
+Панель	Panel
+Полоска	Barra
+Ползунок	Deslizador
+Поле ввода	Campo de texto
+Выбор	Selección
+Ряд	Fila
+Столбец	Columna
+Прокрутка	Desplazable
+Ничего	Nada
+Открыть экран поверх	Abrir pantalla encima
+Перейти на экран	Ir a pantalla
+Закрыть этот экран	Cerrar esta pantalla
+Начать сцену	Empezar escena
+Выйти из игры	Salir del juego
+Выполнить действие	Hacer acción
+Послать сигнал	Enviar señal
+Сохранить игру	Guardar partida
+Загрузить сохранение	Cargar partida
+Сменить язык	Cambiar idioma
+Открыть ссылку	Abrir enlace
+Начать диалог	Empezar diálogo
+Включить катсцену	Ver cinemática
+Синус	Seno
+Треугольник	Triángulo
+Пила	Sierra
+Грубый шум	Ruido áspero
+Мягкий шум	Ruido suave
+Монетка	Moneda
+Прыжок	Salto
+Выстрел	Disparo
+Лазер	Láser
+Взрыв	Explosión
+Удар	Golpe
+Усиление	Mejora
+Ошибка	Error
+Шаг	Paso
+Дверь	Puerta
+Победа	Victoria
+Наугад	Al azar
+Пианино	Piano
+Электропиано	Piano eléctrico
+Орган	Órgano
+Скрипки	Cuerdas
+Гитара	Guitarra
+Бас	Bajo
+Мощный бас	Bajo potente
+Лид	Lead
+Мягкий лид	Lead suave
+Пэд	Pad
+Колокольчики	Campanas
+Флейта	Flauta
+Труба	Trompeta
+8 бит	8 bits
+Ударные	Batería
+Бочка	Bombo
+Щелчок	Aro
+Малый	Caja
+Хлопок	Palma
+Хэт	Charles
+Низкий том	Tom bajo
+Открытый хэт	Charles abierto
+Средний том	Tom medio
+Тарелка	Platillo
+Высокий том	Tom alto
+Ковбелл	Cencerro
+Шейкер	Shaker
+Весёлая	Alegre
+Спокойная	Tranquila
+Бой	Batalla
+Грустная	Triste
+Страшная	De miedo
+Аккорды	Acordes
+Мелодия	Melodía
+Карта плиток	Mapa de casillas
+Ландшафт	Terreno
+Спрайт	Sprite
+Прожектор	Foco
+Группа	Grupo
+На месте	Quieta
+Глаза объекта	Ojos del objeto
+За спиной	Detrás
+Следует	Sigue
+Текст	Texto
+Куб 1	Cubo 1
+Цилиндр 3	Cilindro 3
+Общими объектами управляет хозяин игры	El anfitrión mueve los objetos comunes
+Каждому вошедшему даёт копию игрока	Cada uno que entra recibe un jugador
+Instantiate общего объекта создаёт его у всех	Instantiate de un objeto común vale para todos
+Толкнул общий ящик, он на время твой	Si empujas una caja común, es tuya un rato
+Вызов функции чужого объекта уходит его хозяину	La llamada va al dueño del objeto
+Звуки и эффекты общих объектов слышат все	Todos oyen y ven los efectos comunes
+Сцена у всех та же, что у хозяина игры	Todos tienen la escena del anfitrión
+Вещи того, кто вышел, исчезают	Las cosas del que sale desaparecen
+Передаёт место и поворот	Envía posición y giro
+Передаёт цвет, размер, надпись	Envía color, tamaño, texto
+Передаёт анимации	Envía animaciones
+Передаёт переменные export let	Envía variables export let
+{1}, строка {2}: {3}	{1}, línea {2}: {3}
+{1} обновлён	{1} actualizado
+Число	Número
+Одно число. Дай ему имя, и его можно менять из скрипта	Un número. Ponle nombre y un script podrá cambiarlo
+Один цвет	Un color
+Два числа	Dos números
+Для повтора и сдвига картинки	Para repetir y mover la imagen
+Пара	Par
+Три числа	Tres números
+Направление или место	Dirección o lugar
+Вектор	Vector
+Время	Tiempo
+Время идёт само. Волна качается от 0 до 1	El tiempo corre solo. La onda va de 0 a 1
+Секунды	Segundos
+Волна 0..1	Onda 0..1
+Мерцание	Parpadeo
+Как огонь или плохая лампа	Como fuego o una lámpara mala
+Не ниже	No menos de
+Картинка из проекта	Imagen del proyecto
+Прозрачность	Opacidad
+Красный	Rojo
+Зелёный	Verde
+Синий	Azul
+Картинка объекта	Imagen del objeto
+Цвет и картинка, которые стоят у самого объекта	Color e imagen del propio objeto
+Картинка с трёх сторон	Imagen por tres lados
+Ложится ровно на любую форму, без растягивания. Для скал и стен	Queda pareja en cualquier forma. Para rocas y muros
+Карта нормалей	Mapa de normales
+Фиолетово-синяя картинка с рельефом	Imagen violeta y azul con relieve
+Нормаль	Normal
+Ямы и выступы кажутся настоящими. Выход веди в «Где» других картинок	Los huecos parecen reales. Lleva la salida a «Dónde» de otras imágenes
+Карта высот	Mapa de altura
+Место на картинке	Lugar en la imagen
+Координаты картинки	Coordenadas de la imagen
+Картинка едет: вода, лава, лента	La imagen se mueve: agua, lava, cinta
+Скорость X	Velocidad X
+Скорость Y	Velocidad Y
+Повтор и сдвиг	Repetir y desplazar
+Сколько раз повторить	Cuántas veces repetir
+Повтор X	Repetir X
+Повтор Y	Repetir Y
+Сдвиг X	Desplazar X
+Сдвиг Y	Desplazar Y
+Поворачивает картинку вокруг середины	Gira la imagen por el centro
+Угол	Ángulo
+Делает края неровными, а воду живой	Bordes irregulares y agua viva
+Мелкость	Finura
+Пиксели	Píxeles
+Крупные квадраты	Cuadros grandes
+Место в мире	Lugar en el mundo
+Одинаково у всех объектов: узор не рвётся на стыках	Igual en todos: el patrón no se corta
+Сверху	Desde arriba
+Место на объекте	Lugar en el objeto
+Едет вместе с объектом	Va con el objeto
+Куда смотрит поверхность	Hacia dónde mira la superficie
+Вверх	Arriba
+Верх	Parte de arriba
+Там, где сверху: снег, мох, пыль	Donde es arriba: nieve, musgo, polvo
+Граница	Límite
+Мягкость	Suavidad
+Край	Borde
+Светлый ободок по краю предмета	Halo claro en el borde
+Узость	Estrechez
+Далеко ли камера	Distancia a la cámara
+0 вблизи, 1 вдали	0 cerca, 1 lejos
+Рельеф из узора	Relieve del patrón
+Любой узор становится выпуклым	Cualquier patrón gana relieve
+Сложить нормали	Sumar normales
+Крупный рельеф и мелкий вместе	Relieve grande y fino juntos
+Мягкие пятна	Manchas suaves
+Пятна разной величины: ржавчина, грязь, камень	Manchas de varios tamaños: óxido, suciedad, piedra
+Шум в объёме	Ruido en volumen
+Без швов на любой форме	Sin costuras en cualquier forma
+Ячейки	Celdas
+Чешуя, камни, пузыри	Escamas, piedras, burbujas
+До точки	Al punto
+Своё у каждой	Propio de cada una
+Шахматы	Ajedrez
+Клетки через одну	Un cuadro sí y otro no
+Клеток	Cuadros
+Кирпичи	Ladrillos
+1 на кирпиче, 0 в шве	1 en el ladrillo, 0 en la junta
+В ряду	Por fila
+Шов	Junta
+Кирпич	Ladrillo
+Своё у каждого	Propio de cada uno
+Плитка	Baldosas
+Ровные квадраты со швами	Cuadros con juntas
+Штук	Cantidad
+Полосы	Rayas
+Ровные полосы	Rayas parejas
+Волны	Olas
+Живые волны	Olas vivas
+Круг посередине	Círculo en el centro
+Дерево	Madera
+Годовые кольца	Anillos del árbol
+Колец	Anillos
+Смешать	Mezclar
+По маске: 0 даёт A, 1 даёт B	Por máscara: 0 da A, 1 da B
+Доля B	Parte de B
+Итог	Resultado
+Сложить	Sumar
+Вычесть	Restar
+Умножить	Multiplicar
+A * B. Цвет на маску тоже можно	A * B. También color por máscara
+Разделить	Dividir
+Степень	Potencia
+Делает тёмное темнее	Oscurece lo oscuro
+Ограничить	Limitar
+Не меньше и не больше	Ni menos ni más
+Меньшее	Menor
+Что меньше	Lo que sea menor
+Большее	Mayor
+Что больше	Lo que sea mayor
+Порог	Umbral
+Делает из пятен чёткую маску	Hace de las manchas una máscara clara
+Растянуть	Estirar
+Из одних границ в другие	De un rango a otro
+Было от	Era de
+Было до	Era a
+Станет от	Será de
+Станет до	Será a
+Дробная часть	Parte decimal
+Повторяет от 0 до 1	Repite de 0 a 1
+Без знака	Sin signo
+Минус становится плюсом	El menos pasa a más
+Насколько в одну сторону	Cuánto van igual
+1 в одну сторону, 0 поперёк	1 igual dirección, 0 de través
+Длина вектора	Largo del vector
+Если больше	Si es mayor
+Выбор из двух	Elegir entre dos
+Если A	Si A
+больше B	mayor que B
+то	entonces
+иначе	si no
+Своя формула	Fórmula propia
+Строка GLSL с a, b и c	Línea GLSL con a, b y c
+Формула	Fórmula
+Разобрать цвет	Separar color
+Цвет на три числа	El color en tres números
+Собрать цвет	Formar color
+Три числа в цвет	Tres números en color
+Градиент	Degradado
+Красит узор в три цвета	Pinta el patrón en tres colores
+Доля	Parte
+Сначала	Primero
+Посередине	En medio
+В конце	Al final
+Сдвиг 0.5 даёт цвет напротив	Desplazar 0.5 da el color opuesto
+Сдвиг	Desplazar
+Разница светлого и тёмного	Diferencia de claro y oscuro
+Как слой «Перекрытие» в Фотошопе	Como la capa «Superponer» de Photoshop
+Снизу	Abajo
+Сюда сходится всё	Aquí se junta todo
+Сдвиг точек	Mover puntos
+Как выглядит	Aspecto
+Внешний вид	Aspecto
+Отменить	Deshacer
+Повторить	Rehacer
+новое имя	renombrado
+вкл	sí
+выкл	no
+Выбери язык	Elige un idioma
+На нём будут окна, подсказки и справка	Para ventanas, consejos y ayuda
+Дальше	Continuar
+Поменять можно потом: справа вверху или в настройках проекта	Se cambia luego: arriba a la derecha o en ajustes
+Перевод редактора	Traducir el editor
+К проектам (Esc)	A proyectos (Esc)
+Перевести	Traducir
+Не записано: в переводе должны остаться {1}, туда встают числа и имена	No guardado: {1} debe quedarse, ahí van números y nombres
+Не удалось записать перевод	No se pudo guardar la traducción
+Перевод взят и включён	Traducción cargada y activada
+Это не файл перевода. Нужен .txt, который сделала кнопка «Отдать другу»	No es un archivo de traducción. Hace falta el .txt del botón "Dar a un amigo"
++ Новый язык	+ Idioma nuevo
+Включён в редакторе	Activo en el editor
+Включить в редакторе	Activar en el editor
+Отдать другу	Dar a un amigo
+Файл {1}.txt готов: друг откроет его кнопкой «Взять файл»	{1}.txt está listo: tu amigo lo abre con "Tomar archivo"
+Взять файл	Tomar archivo
+Удалить язык	Borrar idioma
+Убрать мои правки	Quitar mis cambios
+Не удалось удалить файл	No se pudo borrar el archivo
+Найти по любым словам	Buscar por palabras
+Без перевода	Sin traducir
+Здесь всё переведено	Aquí está todo traducido
+Щёлкни по строке и впиши перевод. Всё сохраняется само.	Haz clic en una línea y escribe la traducción. Se guarda solo.
+Клавиша F2 в любом окне открывает перевод той надписи, на которую наведена мышь.	F2 abre en cualquier ventana la traducción del texto bajo el ratón.
+Готовое видно сразу, если язык включён в редакторе.	El resultado se ve al momento si el idioma está activo en el editor.
+Следующая без перевода	Siguiente sin traducir
+Оставь в переводе {1}: туда встают числа и имена	Deja {1} en la traducción: ahí van números y nombres
+Сохранить (Enter)	Guardar (Enter)
+Как было	Como estaba
+На какой язык переводить? Что ещё не переведено, будет по-английски.	¿A qué idioma traducir? Lo que falte saldrá en inglés.
+Нет в списке? Впиши название сам:	¿No está? Escribe el nombre:
+Начать	Empezar
+Арабский, иврит и хинди пока нельзя: редактор не умеет так писать.	Árabe, hebreo e hindi aún no: el editor no sabe escribirlos.
+Остальное	Otros
+Перевести эту надпись	Traducir este texto
+Здесь нет надписи редактора. Наведи мышь на слова или кнопку и нажми F2. Имена объектов, файлов и слова твоей игры здесь не переводят.	Aquí no hay texto del editor. Apunta a un texto o botón y pulsa F2. Los nombres de objetos, archivos y los textos de tu juego no se traducen aquí.
+Перевести редактор	Traducir el editor
+Перевести самому	Traducir tú mismo
+Окна и кнопки	Ventanas y botones
+Ошибки и сообщения	Errores y mensajes
+Подсказки по командам	Ayuda de comandos
+движок	motor
+**Что принимает**	**Qué recibe**
+Ничего не отвечает.	No responde nada.
+Эту функцию вызывает сам движок.	El propio motor llama a esta función.
+Можно читать и менять.	Se puede leer y cambiar.
+Можно только читать.	Solo se puede leer.
+Функция.	Función.
+Переменная внутри функции.	Variable dentro de una función.
+Переменная, её видно в редакторе справа.	Variable, visible a la derecha en el editor.
+Переменная скрипта.	Variable del script.
+Функция из `{1}`.	Función de `{1}`.
+Переменная, её видно в редакторе справа из `{1}`.	Variable de `{1}`, visible a la derecha en el editor.
+Переменная скрипта из `{1}`.	Variable del script de `{1}`.
+Одно из имён: {1}.	Uno de los nombres: {1}.
+Клавиша. Пиши внутри `Input.GetKey(...)` или `Input.GetKeyDown(...)`.	Una tecla. Escríbela dentro de `Input.GetKey(...)` o `Input.GetKeyDown(...)`.
+Объект с этими именами.	Un objeto con estos nombres.
+Клавиши.	Teclas.
+переменная, видная в редакторе	una variable visible en el editor
+свои состояния	estados propios
+Объект, на котором висит скрипт {1}. Через точку видны его переменные и функции.	El objeto que lleva el script {1}. Tras el punto se ven sus variables y funciones.
+повторить несколько раз	repetir varias veces
+для каждого элемента	para cada elemento
+если	si
+выбор по значению	elección por valor
+вверх	arriba
+назад, вперёд это минус	atrás, el menos es adelante
+у объекта нет {1}, и ни в одном скрипте проекта тоже	un objeto no tiene {1}, y ningún script del proyecto tampoco
+у объекта нет {1}, и ни в одном скрипте проекта тоже. Может, {2}?	un objeto no tiene {1}, y ningún script del proyecto tampoco. ¿Quizá {2}?
+у списка нет {1}	una lista no tiene {1}
+у списка нет {1}. Может, {2}?	una lista no tiene {1}. ¿Quizá {2}?
+у текста нет {1}	un texto no tiene {1}
+у текста нет {1}. Может, {2}?	un texto no tiene {1}. ¿Quizá {2}?
+у попадания луча нет {1}	un impacto de rayo no tiene {1}
+у попадания луча нет {1}. Может, {2}?	un impacto de rayo no tiene {1}. ¿Quizá {2}?
+у луча нет {1}	un rayo no tiene {1}
+у {1} нет {2}	{1} no tiene {2}
+у {1} нет {2}. Может, {3}?	{1} no tiene {2}. ¿Quizá {3}?
+Плагин не открылся	El plugin no se abrió
+В файле нет плагинов	No hay plugins en el archivo
+Плагин не открылся, ошибка Windows {1}	El plugin no se abrió, error de Windows {1}
+Плагин не открылся: {1}	El plugin no se abrió: {1}
+Это не плагин CLAP	No es un plugin CLAP
+Это не плагин VST3	No es un plugin VST3
+Плагин не запустился	El plugin no arrancó
+В файле нет такого плагина	Ese plugin no está en el archivo
+Открыто слишком много плагинов	Demasiados plugins abiertos
+У плагина нет выхода звука	El plugin no tiene salida de sonido
+Плагин не хочет работать	El plugin no quiere funcionar
+Плагин остановился с ошибкой	El plugin se paró con un error
+Плагин не открыт	El plugin no está abierto
+рядом с игрой нет файла blood_upscale.dll	falta blood_upscale.dll junto al juego
+blood_upscale.dll от другой версии движка	blood_upscale.dll es de otra versión del motor
+работает только через Direct3D 11, перезапусти	solo funciona con Direct3D 11, reinicia
+OpenGL ES не принял картинку апскейлера {1}	OpenGL ES no aceptó la imagen del escalador {1}
+DLSS и FSR 4 есть только в Windows	DLSS y FSR 4 solo están en Windows
+не создалась картинка для апскейлера	no se creó la imagen del escalador
+нет файла d3dcompiler_47.dll	falta d3dcompiler_47.dll
+вычислительный шейдер не собрался	no compiló el shader de cálculo
+картинки апскейлера не подошли видеокарте	las imágenes del escalador no sirven a la gráfica
+рядом с игрой нет файла nvngx_dlss.dll	falta nvngx_dlss.dll junto al juego
+для DLSS нужна видеокарта GeForce RTX	DLSS necesita una GeForce RTX
+DLSS не запустился, проверь драйвер NVIDIA	DLSS no arrancó, revisa el driver de NVIDIA
+драйвер NVIDIA слишком старый для DLSS	el driver de NVIDIA es muy viejo para DLSS
+обнови драйвер NVIDIA: этот слишком старый для DLSS	actualiza el driver de NVIDIA: es muy viejo para DLSS
+эта видеокарта не умеет DLSS	esta gráfica no admite DLSS
+DLSS не взял такой размер картинки	DLSS no aceptó este tamaño de imagen
+DLSS работает	DLSS funciona
+рядом с игрой нет файла amd_fidelityfx_upscaler_dx12.dll	falta amd_fidelityfx_upscaler_dx12.dll junto al juego
+не открылся amd_fidelityfx_loader_dx12.dll	no se abrió amd_fidelityfx_loader_dx12.dll
+в amd_fidelityfx_loader_dx12.dll нет нужных функций	a amd_fidelityfx_loader_dx12.dll le faltan funciones
+для FSR нужен DirectX 12	FSR necesita DirectX 12
+видеокарта не открылась через DirectX 12	la gráfica no abrió con DirectX 12
+DirectX 11 и 12 не договорились	DirectX 11 y 12 no se entendieron
+DirectX 12 не увидел картинку	DirectX 12 no vio la imagen
+FSR не запустился на этой видеокарте	FSR no arrancó en esta gráfica
+FSR {1} работает	FSR {1} funciona
+FSR работает	FSR funciona
+FSR завис	FSR se colgó
+DirectX 12 остановился	DirectX 12 se detuvo
+FSR не справился с кадром	FSR falló en un fotograma
+DLSS не справился с кадром	DLSS falló en un fotograma
+картинка слишком маленькая для апскейлера	imagen muy pequeña para el escalador
+проверка	comprobando
+Языки	Lenguajes
+Команды	Comandos
+Объекты	Objetos
+Сохранения	Partidas
+Свой сервер	Servidor propio
+Версии, Git	Versiones, Git
+Плитки	Baldosas
+Графика	Gráficos
+Сеть и кооп	Red y coop
+Меню из кода	Menús por script
+Враги, движения	Enemigos, movimiento
+Удобства	Comodidades
+Поставь линию внутрь куска: щёлкни по числам сверху	Pon la línea dentro de un clip: haz clic en los números de arriba
+Проведи мышью: появится кусок. Или нажми «+ Функция» ниже	Arrastra aquí para crear un clip. O pulsa «+ Función» abajo
+Громкость {1}%	Volumen {1}%
++ Ноты	+ Notas
++ Функция	+ Función
+Разрезать	Cortar
+Тональность	Tonalidad
+Примеры	Ejemplos
+Случайная	Al azar
+Сделать нотами	Hacer notas
+Длина нот	Duración
+Слитно	Unidas
+0.8 или функция	0.8 o una función
+Впиши функцию: x это время в долях, n номер ноты, y ступень лада	Escribe una función: x es el tiempo en pulsos, n el número de nota, y el grado de la escala
+Сила: {1}	Fuerza: {1}
+Функция стала обычными нотами. Ctrl+Z вернёт её	La función pasó a ser notas. Ctrl+Z la devuelve
+Добавь дорожку: список слева вверху	Añade una pista: la lista de arriba a la izquierda
+Проведи по дорожке: новый кусок	Arrastra en la pista: clip nuevo
+Тяни кусок или его край	Arrastra el clip o su borde
+Ctrl+щелчок: выбрать ещё	Ctrl+clic: elegir más
+Правая кнопка: убрать	Botón derecho: quitar
+Ctrl+E: разрезать по линии	Ctrl+E: cortar en la línea
+Мажор	Mayor
+Минор	Menor
+Пентатоника	Pentatónica
+Минорная пентатоника	Pentatónica menor
+Блюз	Blues
+Гармонический минор	Menor armónica
+Дорийский	Dórico
+Фригийский	Frigio
+Восточный	Oriental
+Все полутона	Todos los semitonos
+Прыжки	Saltos
+Лесенка	Escalera
+Туда и обратно	Ida y vuelta
+Аккорд	Acorde
+Аккорды по кругу	Acordes en círculo
+Хаос	Caos
+Фибоначчи	Fibonacci
+Цифры числа пи	Cifras de pi
+Плавная случайность	Azar suave
+Коллатц	Collatz
+Счёт единиц	Contar unos
+С паузами	Con pausas
+Крути буквы a и b	Gira las letras a y b
+Прямая бочка	Bombo recto
+Рок	Rock
+По кругу 3 из 8	Euclides 3 de 8
+По кругу 5 из 16	Euclides 5 de 16
+Ломаный	Ritmo roto
+Простые числа	Números primos
+Случайный хэт	Charles al azar
+Дробь в конце	Redoble al final
+слишком много скобок	demasiados paréntesis
+слишком много знаков подряд	demasiados signos seguidos
+точка стоит сама по себе	hay un punto suelto
+скобка ( не закрыта	el paréntesis ( no está cerrado
+черта | не закрыта	la barra | no está cerrada
+формула оборвалась: чего-то не хватает в конце	la fórmula se corta: falta algo al final
+лишняя скобка )	sobra el paréntesis )
+не понимаю знак {1}	no entiendo el signo {1}
+не знаю слово {1}	no conozco la palabra {1}
+скобка после {1} не закрыта	el paréntesis después de {1} no está cerrado
+у {1} одно значение: {2}(x)	{1} toma un valor: {2}(x)
+у {1} значений должно быть {2}, через запятую	{1} toma {2} valores, separados por comas
+у {1} значений должно быть от {2} до {3}, через запятую	{1} toma de {2} a {3} valores, separados por comas
+лишняя черта |	sobra la barra |
+голосов может быть не больше восьми	no puede haber más de ocho voces
+как в системе	como en el sistema
+Система не смогла это открыть	El sistema no pudo abrirlo
+Здесь пусто. Перетащи сюда файлы или нажми «Добавить файлы»	Está vacío. Arrastra archivos aquí o pulsa «Añadir archivos»
+Не нашлась программа игры рядом с редактором	No se encontró el programa del juego junto al editor
+Свои клади в папку plugins рядом с редактором, общие находятся сами	Pon los tuyos en la carpeta plugins junto al editor; los del sistema se encuentran solos
+Микрофон не найден или система не разрешает его слушать	No hay micrófono o el sistema no permite escucharlo
+Игра для Mac (macOS 13 и новее, Intel и Apple Silicon)	Un juego para Mac (macOS 13 y posteriores, Intel y Apple Silicon)
+ультраскорость {1}	ultrarrendimiento {1}
+скорость {1}	rendimiento {1}
+баланс {1}	equilibrio {1}
+качество {1}	calidad {1}

@@ -85,7 +85,7 @@ pub fn Editor.effect_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y
         e.dust.clear()
     }
     if u.button(x, y, half, "Новый", false) {
-        e.add_effect(i, "Эффект", engine.Effect { layers: [engine.Layer { name: "Слой 1" }] })
+        e.add_effect(i, e.word("Эффект"), engine.Effect { layers: [engine.Layer { name: e.word("Слой 1") }] })
         e.dust.clear()
     }
     let k = e.dust.find(e.scene.entities[i].effect)
@@ -99,7 +99,7 @@ pub fn Editor.effect_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y
         return
     }
     if u.button(x, y, half, "Копия", false) {
-        let base = "${e.dust.book[k].name} копия"
+        let base = e.word("${e.dust.book[k].name} копия")
         e.add_effect(i, base, e.dust.book[k].effect.clone())
         e.dust.clear()
         return
@@ -147,7 +147,7 @@ pub fn Editor.effect_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y
         y += 30.0
     }
     if u.button(x, y, third, "Добавить", false) && count < 16 {
-        e.dust.book[k].effect.layers.push(engine.Layer { name: "Слой ${count + 1}" })
+        e.dust.book[k].effect.layers.push(engine.Layer { name: e.word("Слой ${count + 1}") })
         e.layer = count
     }
     if u.button(x + third + 4.0, y, third, "Копия", false) && e.layer < count && count < 16 {
@@ -197,7 +197,7 @@ pub fn Editor.effect_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y
             l.bounce = switch(mut u, x, mut y, if l.bounce { "Отскакивают" } else { "Летят сквозь всё" }, l.bounce)
             l.stick = switch(mut u, x, mut y, if l.stick { "Летят вместе с объектом" } else { "Остаются, где вылетели" }, l.stick)
         }
-        if part(mut u, x, mut y, "Вид", mut e.closed, 8) {
+        if part(mut u, x, mut y, "Как выглядит", mut e.closed, 8) {
             u.text(x, y + 3.0, "Картинка", engine.DIM)
             if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Pictures, l.texture) is .Some(name) { l.texture = name }
             y += 30.0

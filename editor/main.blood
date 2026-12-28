@@ -1,9 +1,11 @@
 /// The scene editor. Works on the files in `levels/` of the current folder.
 namespace editor
 
-priv fn start_editor() -> Editor needs { std.sys.Fs } {
+priv fn start_editor(lingo: engine.Lingo) -> Editor needs { std.sys.Fs } {
     engine.bring_old_scene()
     let e = Editor.new(engine.Scene.sample())
+    e.lingo = lingo.twin()
+    e.studio.synth.name = e.word(e.studio.synth.name)
     e.refresh_files()
     bring_effects()
     e.load_effects()
@@ -12,12 +14,12 @@ priv fn start_editor() -> Editor needs { std.sys.Fs } {
     let first = e.project.first(files) ?? ""
     if first.is_empty() {
         e.file = engine.new_level_file()
-        e.title = engine.level_title(e.file)
+        e.title = e.word(engine.level_title(e.file))
         e.dirty = true
     } else if !e.open(first) {
         // Leave the damaged file alone and work on a new one.
         e.file = engine.new_level_file()
-        e.title = engine.level_title(e.file)
+        e.title = e.word(engine.level_title(e.file))
         e.dirty = true
     }
     e
@@ -68,8 +70,11 @@ priv fn Editor.play_frame(mut e: Editor, assets: engine.Assets, mut ui: engine.U
         gles.buzz_pad(0.0)
         e.game[0].exchange(e.library, engine.Input.none(), e.project, dt)
         e.game[0].send_news(e.library, dt)
+        // The words of the game are its own.
+        ui.lingo.quiet = true
         e.game[0].view_texts(mut ui)
         e.game[0].script_labels(assets, mut ui)
+        ui.lingo.quiet = false
         e.game[0].console(mut ui)
         e.look_inside(mut ui)
         ui.text(16.0, ui.height - 28.0, "Пауза. F6: дальше, F7: один кадр, Esc: назад в редактор", engine.TEXT)
@@ -102,8 +107,11 @@ priv fn Editor.play_frame(mut e: Editor, assets: engine.Assets, mut ui: engine.U
         e.game[0].next_scene = .None
         e.play_scene(name)
     }
+    // The words of the game are its own.
+    ui.lingo.quiet = true
     e.game[0].view_texts(mut ui)
     e.game[0].script_labels(assets, mut ui)
+    ui.lingo.quiet = false
     e.game[0].console(mut ui)
     gles.buzz_pad(if e.game[0].buzz_left > 0.0 { e.game[0].buzz } else { 0.0 })
     ui.text(16.0, ui.height - 28.0, if e.game[0].wants_escape { "F5: назад в редактор, F6: пауза" } else { "Esc: назад в редактор, F6: пауза" }, engine.TEXT)
@@ -125,7 +133,7 @@ priv fn Editor.look_inside(e: Editor, mut u: engine.Ui) {
     let x = std.f32.min(u.mouse_x + 18.0, u.width - 330.0)
     let y = std.f32.max(std.f32.min(u.mouse_y + 10.0, u.height - high - 40.0), 4.0)
     u.box(x, y, 320.0, high, 8.0, engine.PANEL, engine.BRIGHT_EDGE)
-    u.text(x + 12.0, y + 6.0, short_name(e.game[0].scene.entities[i].name, 34), engine.TEXT)
+    u.plain_text(x + 12.0, y + 6.0, short_name(e.game[0].scene.entities[i].name, 34), engine.TEXT)
     for k in 0..lines.len() {
         let row = y + 32.0 + k.to_f32() * 22.0
         u.text(x + 12.0, row, short_name(lines[k].0, 16), engine.DIM)
@@ -142,11 +150,108 @@ priv struct Tools {
     clock: f32 = 0.0
     ui: engine.Ui
     keys: engine.Keys
+    /// The small window that F2 opens over everything.
+    lexi: Lexipad = Lexipad {}
+    /// What the mouse and the keyboard did, while that window keeps it from the others.
+    held: [f32; 2] = [0.0, 0.0]
+    held_press: bool = false
+    held_line: u64 = 0
+    held_typed: Vec<u32> = []
+}
+
+/// Before a frame: with the small window open nothing else feels the mouse or the keys. Answers whether it is open.
+priv fn Tools.near_begin(mut t: Tools) -> bool {
+    t.ui.tells = !t.lexi.near && t.keys.hit(gles.KEY_F2)
+    if !t.lexi.near { return false }
+    t.held = [t.ui.mouse_x, t.ui.mouse_y]
+    t.held_press = t.ui.pressed
+    t.held_line = t.ui.typing
+    t.held_typed = std.mem.replace(mut t.ui.typed, [])
+    t.ui.pressed = false
+    t.ui.mouse_x = -10_000.0
+    t.ui.mouse_y = -10_000.0
+    t.ui.typing = 0
+    true
+}
+
+/// After it: finds the words under the mouse, or shows the window about them. Answers whether words have changed.
+priv fn Tools.near_end(mut t: Tools, dir: str, dt: f32) -> bool needs { std.sys.Fs } {
+    let spoken = if t.ui.lingo.code.is_empty() { "ru" } else { t.ui.lingo.code.clone() }
+    if t.ui.tells {
+        t.ui.tells = false
+        t.lexi.point(mut t.ui, dir, t.ui.words_at(t.ui.mouse_x, t.ui.mouse_y), spoken)
+        return false
+    }
+    if !t.lexi.near { return false }
+    t.ui.mouse_x = t.held[0]
+    t.ui.mouse_y = t.held[1]
+    t.ui.pressed = t.held_press
+    t.ui.typing = t.held_line
+    t.ui.typed = std.mem.replace(mut t.held_typed, [])
+    t.lexi.near_frame(mut t.ui, dir, spoken, t.keys.held(gles.KEY_SHIFT), t.keys.hit(gles.KEY_ESCAPE), dt)
+    std.mem.replace(mut t.lexi.changed, false)
+}
+
+/// Takes the language of the editor from its settings.
+priv fn Tools.speak(mut t: Tools, dir: str) needs { gles.Win, std.sys.Fs } {
+    // An empty file `_missing.txt` beside the languages asks to write there what has no translation.
+    t.keep_untold(dir)
+    t.ui.lingo = engine.load_lingo(dir, load_prefs(dir).language)
+    // Letters that the engine does not have come from the system; signs are drawn differently in China and Japan.
+    t.ui.book.reload()
+    t.ui.book.more = []
+    for f in engine.system_fonts(t.ui.lingo.code) { t.ui.book.more.push(f.clone()) }
+}
+
+priv fn Tools.keep_untold(mut t: Tools, dir: str) needs { std.sys.Fs } {
+    let path = "$dir/${engine.LINGO_DIR}/_missing.txt"
+    t.ui.seeks = std.sys.Fs.exists(path) ?? false
+    if t.ui.untold.is_empty() || !(std.sys.Fs.exists(path) ?? false) { return }
+    let out = ""
+    for s in t.ui.untold { out = "$out${s.replace("\n", "\\n")}\t\n" }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(out)) catch { std.sys.IoError { .. } => {} }
+}
+
+/// The very first window: in which language to work. English is chosen at first.
+priv fn language_window(mut t: Tools) -> bool needs { gles.Win, gles.Egl, gles.Gles, gles.Shim, std.sys.Clock, std.sys.Fs } {
+    let g = Greeting.new(".")
+    let empty = engine.Scene.new().mood()
+    let assets = engine.Assets.create()
+    defer assets.destroy()
+    t.window.set_title("Blood engine")
+    let _ = t.context.set_vsync(t.meter.plan(60, true, t.window.refresh_rate()))
+    while t.window.poll() {
+        t.keys.update(t.window, false)
+        t.ui.begin(t.window)
+        t.ui.areas.clear()
+        let _ = t.window.take_wheel()
+        g.frame(mut t.ui, t.keys)
+        let camera = engine.Camera { position: engine.vec3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0 }
+        t.renderer.render(engine.Shot { camera, width: t.window.width(), height: t.window.height(), time: 0.0 }, empty, [], assets)
+        t.ui.draw_list()
+        t.ui.finish()
+        t.ui.book.fetch()
+        let _ = t.context.swap_buffers()
+        if t.window.minimized() { gles.rest(100_000) }
+        t.meter.pace()
+        if g.turned {
+            g.turned = false
+            t.ui.lingo = engine.load_lingo(".", g.code())
+        }
+        if g.done {
+            let p = load_prefs(".")
+            p.language = g.code()
+            p.save(".")
+            t.speak(".")
+            return true
+        }
+    }
+    false
 }
 
 /// Shows the projects until one is opened; `None` when the window is closed.
 priv fn hub_window(mut t: Tools) -> Option<str> needs { gles.Win, gles.Egl, gles.Gles, gles.Shim, std.sys.Clock, std.sys.Fs } {
-    let h = Hub.new()
+    let h = Hub.new(t.ui.lingo)
     t.ui.typing = 0
     let last = std.sys.Clock.now()
     t.window.set_title("Blood engine")
@@ -163,15 +268,39 @@ priv fn hub_window(mut t: Tools) -> Option<str> needs { gles.Win, gles.Egl, gles
         t.keys.update(t.window, false)
         t.ui.begin(t.window)
         t.ui.areas.clear()
-        h.frame(mut t.ui, t.window.take_wheel(), dt)
+        let wheel = t.ui.turn_list(t.window.take_wheel(), t.keys.hit(gles.KEY_UP), t.keys.hit(gles.KEY_DOWN))
+        let near = t.near_begin()
+        h.frame(mut t.ui, if near { 0 } else { wheel }, dt, t.keys.held(gles.KEY_SHIFT), t.keys.hit(gles.KEY_ESCAPE) && !near)
+        if t.near_end(".", dt) || std.mem.replace(mut h.lexi.changed, false) {
+            t.speak(".")
+            h.lingo = t.ui.lingo.twin()
+        }
         let camera = engine.Camera { position: engine.vec3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0 }
         t.renderer.render(engine.Shot { camera, width: t.window.width(), height: t.window.height(), time: 0.0 }, empty, [], assets)
+        t.ui.draw_list()
         t.ui.finish()
+        t.ui.book.fetch()
+        if h.lexi.asks_file {
+            h.lexi.asks_file = false
+            h.lexi.take(".", gles.choose_files())
+        }
+        if !h.lexi.show.is_empty() { h.show = .Some(std.mem.replace(mut h.lexi.show, "")) }
+        if !(h.lexi.speaks is .None) { h.speaks = std.mem.replace(mut h.lexi.speaks, .None) }
+        if h.speaks.clone() is .Some(code) {
+            let p = load_prefs(".")
+            p.language = code
+            p.save(".")
+            t.speak(".")
+            let was = std.mem.replace(mut h, Hub.new(t.ui.lingo))
+            h.start = was.start
+            h.translating = was.translating
+            h.lexi = move was.lexi
+        }
         let _ = t.context.swap_buffers()
         if t.window.minimized() { gles.rest(100_000) }
         t.meter.pace()
         if h.show is .Some(path) {
-            if !gles.open_folder(path) { h.message = "Windows не смог это открыть" }
+            if !gles.open_folder(path) { h.message = "Система не смогла это открыть" }
             h.show = .None
         }
         let wish = h.open.clone()
@@ -222,9 +351,8 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
     let audio = engine.Audio.create()
     let clouds = engine.Clouds.new()
     let ribbons = engine.Ribbons.new()
-    let e = start_editor()
-    t.ui.book.reload()
-    for f in ["segoeui.ttf", "msyh.ttc", "malgun.ttf", "YuGothM.ttc", "msgothic.ttc", "simsun.ttc"] { t.ui.book.more.push("C:/Windows/Fonts/$f") }
+    t.speak(ENGINE_DIR)
+    let e = start_editor(t.ui.lingo)
     e.own_language = gles.user_language()
     e.sound_names = audio.names()
     e.prefs = load_prefs(ENGINE_DIR)
@@ -233,7 +361,7 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
     let zed = !e.prefs.code.is_empty() && likes_folders(e.prefs.code)
     for x in e.programs { if x.title == "Zed" { zed = true } }
     e.studio.rack.home = gles.full_path("$ENGINE_DIR/plugins").replace("\\", "/")
-    if zed { let _ = connect_zed(gles.full_path("$ENGINE_DIR/blood-lsp.exe")) }
+    if zed { let _ = connect_zed(gles.full_path("$ENGINE_DIR/${engine.program_file("blood-lsp")}")) }
     let mouse_x = t.window.mouse_x()
     let mouse_y = t.window.mouse_y()
     let last = std.sys.Clock.now()
@@ -346,7 +474,21 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
             }
             was_looking = looking
             e.looks = looks_of(t.renderer)
-            e.frame(mut t.ui, t.keys, assets, looking, wheel, dt)
+            if t.near_begin() { e.frame(mut t.ui, engine.Keys.new(), assets, false, 0, dt) } else { e.frame(mut t.ui, t.keys, assets, looking, wheel, dt) }
+            if t.near_end(ENGINE_DIR, dt) || std.mem.replace(mut e.lexi.changed, false) {
+                e.speaks = true
+                e.helps = ""
+            }
+            if e.lexi.asks_file {
+                e.lexi.asks_file = false
+                e.lexi.take(ENGINE_DIR, gles.choose_files())
+            }
+            if !e.lexi.show.is_empty() { e.wants = .Some(Wanted { path: std.mem.replace(mut e.lexi.show, ""), folder: true }) }
+            if std.mem.replace(mut e.lexi.speaks, .None) is .Some(code) {
+                e.prefs.language = code
+                e.prefs.save(ENGINE_DIR)
+                e.speaks = true
+            }
             let files = take_drops(t.window)
             if e.browser.asks_files {
                 e.browser.asks_files = false
@@ -418,6 +560,12 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
                     e.prefs.save(ENGINE_DIR)
                 }
             }
+            if e.speaks {
+                e.speaks = false
+                t.speak(ENGINE_DIR)
+                e.lingo = t.ui.lingo.twin()
+                e.tongues = []
+            }
             e.build_now()
             if e.packed {
                 e.packed = false
@@ -428,14 +576,14 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
                 }
             }
             if e.wants is .Some(w) {
-                if likes_folders(e.prefs.code) { let _ = connect_zed(gles.full_path("$ENGINE_DIR/blood-lsp.exe")) }
+                if likes_folders(e.prefs.code) { let _ = connect_zed(gles.full_path("$ENGINE_DIR/${engine.program_file("blood-lsp")}")) }
                 let done = if w.folder { gles.open_folder(w.path) } else if e.prefs.code.is_empty() { gles.edit_file(w.path) } else { gles.open_with(e.prefs.code, w.path, if likes_folders(e.prefs.code) { "." } else { "" }) }
-                if !done { e.say("Windows не смог это открыть") }
+                if !done { e.say("Система не смогла это открыть") }
                 e.wants = .None
             }
             if e.second_game {
                 e.second_game = false
-                if !gles.open_with(gles.full_path("$ENGINE_DIR/game.exe"), engine.PROJECT_FILE, "") { e.say("Не нашёлся game.exe рядом с редактором") }
+                if !gles.open_with(gles.full_path("$ENGINE_DIR/${engine.program_file("game")}"), engine.PROJECT_FILE, "") { e.say("Не нашлась программа игры рядом с редактором") }
             }
             if !assets.problems.is_empty() {
                 e.say(assets.problems[0].clone())
@@ -513,7 +661,7 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
         }
         if shot {
             let done = engine.save_shot(engine.level_title(e.file), t.window.width(), t.window.height())
-            let text = if done is .Some(path) { "Снимок в папке проекта: $path" } else { "Снимок не записался" }
+            let text = e.word(if done is .Some(path) { "Снимок в папке проекта: $path" } else { "Снимок не записался" })
             if e.game.is_empty() { e.say(text) } else { e.game[0].toast(text, 2.5) }
         }
         t.meter.end()
@@ -522,10 +670,11 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
         t.meter.pace()
         if e.dirty != shown_dirty {
             shown_dirty = e.dirty
-            t.window.set_title(if e.dirty { "$name — есть несохранённые изменения" } else { name })
+            t.window.set_title(if e.dirty { e.word("$name — есть несохранённые изменения") } else { name })
         }
     }
     e.autosave()
+    t.keep_untold(ENGINE_DIR)
     e.prefs.save(ENGINE_DIR)
     e.thumbs.destroy()
     clouds.destroy()
@@ -551,7 +700,9 @@ priv fn run() needs {
     let renderer = engine.Renderer.create()?
     let ui = engine.Ui.create()?
     let t = Tools { window, context, renderer, meter: engine.Meter.create(), ui, keys: engine.Keys.new() }
-    while hub_window(mut t) is .Some(name) {
+    t.speak(".")
+    let ready = !load_prefs(".").language.is_empty() || language_window(mut t)
+    while ready && hub_window(mut t) is .Some(name) {
         if !project_window(mut t, name) { break }
         if !gles.enter_folder(ENGINE_DIR) { break }
     }
@@ -559,8 +710,9 @@ priv fn run() needs {
     t.renderer.destroy()
 }
 
-priv fn report(reason: str) -> u8 needs { gles.Win } {
-    gles.complain("Blood engine", reason)
+priv fn report(reason: str) -> u8 needs { gles.Win, std.sys.Fs } {
+    let l = engine.load_lingo(".", load_prefs(".").language)
+    gles.complain("Blood engine", l.say(reason))
     1
 }
 

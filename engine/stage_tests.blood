@@ -192,3 +192,86 @@ test "parts are held by the sides" {
         assert back.keys[0].word == "а" && back.keys.len() == 2
     }
 }
+
+priv fn menu_game(name: str, only: str, old: Option<Game>) -> (Game, Library) {
+    let scene = Scene.new()
+    scene.entities.push(Entity.new("Игрок", .Cube, vec3(0.0, 0.0, 0.0)))
+    let s = Screenful { at_start: true, mouse: true, stops: true, enter: 0, scenes: only.clone() }
+    s.widgets = [
+        Widget { id: 1, kind: .Button, name: "играть", x: 0.0, y: 0.0, w: 200.0, h: 40.0, deed: .Scene, deed_text: "b" },
+        Widget { id: 2, kind: .Button, name: "уровни", x: 0.0, y: 50.0, w: 200.0, h: 40.0, deed: .Change, deed_text: "Уровни" },
+        Widget { id: 3, kind: .Button, name: "выход", x: 0.0, y: 100.0, w: 200.0, h: 40.0, deed: .Quit },
+        Widget { id: 4, kind: .Button, name: "закрыть", x: 0.0, y: 150.0, w: 200.0, h: 40.0, deed: .Close },
+    ]
+    let hp = Screenful { at_start: true, enter: 0 }
+    let l = Library { scripts: [] }
+    l.screens = [NamedScreen { name: "Меню", file: move s }, NamedScreen { name: "Полоски", file: move hp }, NamedScreen { name: "Уровни", file: Screenful { mouse: true, enter: 0 } }]
+    let g = start_game(move scene, "$name.json", [], l)
+    if old is .Some(o) { g.take_over(o) }
+    (move g, move l)
+}
+
+test "the main menu does not come back in the scene that it has begun" {
+    // The button starts another scene; the menu belongs to every scene.
+    let (g, l) = menu_game("a", "", .None)
+    assert g.screens.all[0].open && g.screens.all[1].open && g.speed == 0.0
+    g.do_deed(l, Input.none(), 0, .Scene, "b")
+    assert g.next_scene == .Some("b")
+    let (g2, _l2) = menu_game("b", "", .Some(g))
+    assert !g2.screens.all[0].open && g2.screens.all[1].open && g2.speed == 1.0 && !g2.screen_mouse()
+    // The next level, by a script; then the same level again.
+    let (g3, _l3) = menu_game("c", "", .Some(g2))
+    assert !g3.screens.all[0].open
+    let (g4, _l4) = menu_game("c", "", .Some(g3))
+    assert !g4.screens.all[0].open
+    // Back in the scene of the menu.
+    let (g5, _l5) = menu_game("a", "", .Some(g4))
+    assert g5.screens.all[0].open && g5.speed == 0.0
+    // A script has opened it in the level, and it was pressed again.
+    let (h, hl) = menu_game("a", "", .None)
+    h.do_deed(hl, Input.none(), 0, .Scene, "b")
+    let (g2, l2) = menu_game("b", "", .Some(h))
+    g2.show_screen(l2, Input.none(), 0)
+    let (g6, _l6) = menu_game("b", "", .Some(g2))
+    assert !g6.screens.all[0].open
+}
+
+test "the main menu and the game in one scene" {
+    let (g, l) = menu_game("a", "", .None)
+    g.do_deed(l, Input.none(), 0, .Scene, "a")
+    let (g2, l2) = menu_game("a", "", .Some(g))
+    assert !g2.screens.all[0].open && g2.speed == 1.0
+    // The hero dies: no menu. The button «to the menu» of another screen: the menu.
+    g2.do_deed(l2, Input.none(), 1, .Again, "")
+    let (g3, l3) = menu_game("a", "", .Some(g2))
+    assert !g3.screens.all[0].open
+    g3.do_deed(l3, Input.none(), 1, .Scene, "a")
+    let (g4, l4) = menu_game("a", "", .Some(g3))
+    assert g4.screens.all[0].open
+    // Closed by its button, then the scene begins again.
+    g4.do_deed(l4, Input.none(), 0, .Close, "")
+    let (g5, _l5) = menu_game("a", "", .Some(g4))
+    assert !g5.screens.all[0].open
+    // The choice of levels instead of the menu.
+    let (h, hl) = menu_game("a", "", .None)
+    h.do_deed(hl, Input.none(), 0, .Change, "Уровни")
+    assert !h.screens.all[0].open && h.screens.all[2].open
+    h.do_deed(hl, Input.none(), 2, .Scene, "a")
+    let (h2, _hl2) = menu_game("a", "", .Some(h))
+    assert !h2.screens.all[0].open
+}
+
+test "the main menu with a scene of its own" {
+    let (g, l) = menu_game("a", "a", .None)
+    assert g.screens.all[0].open
+    g.do_deed(l, Input.none(), 0, .Scene, "b")
+    let (g2, _l2) = menu_game("b", "a", .Some(g))
+    assert !g2.screens.all[0].open
+    let (g3, _l3) = menu_game("a", "a", .Some(g2))
+    assert g3.screens.all[0].open
+    // An ordinary screen opens itself in every scene, as before.
+    let s = Screenful { at_start: true, mouse: true, menu: 0, widgets: [Widget { id: 1, kind: .Button, deed: .Scene }, Widget { id: 2, kind: .Button, deed: .Quit }] }
+    assert !s.is_menu()
+    s.menu = -1
+    assert s.is_menu()
+}

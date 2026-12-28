@@ -227,8 +227,8 @@ pub fn Editor.new_clip(mut e: Editor) needs { std.sys.Fs } {
     }
     let names = engine.clip_names()
     let n: u64 = 1
-    while names.contains("Анимация $n") { n += 1 }
-    let name = "Анимация $n"
+    while names.contains(e.word("Анимация $n")) { n += 1 }
+    let name = e.word("Анимация $n")
     e.open_clip("")
     e.desk.name = name.clone()
     e.desk.title = name.clone()
@@ -306,7 +306,7 @@ pub fn Editor.desk_panel(mut e: Editor, mut u: engine.Ui, wheel: i32, dt: f32) n
     if u.pressed { e.desk.before = .Some(e.desk.clip.clone()) }
     let owner = short_name(e.scene.entities[o].name, 16)
     u.text(x, y + 3.0, owner, engine.TEXT)
-    x += std.f32.max(engine.text_width(owner), 90.0) + 12.0
+    x += std.f32.max(u.wide_of(owner), 90.0) + 12.0
     let turn = u.list(x, y, 200.0, if e.desk.name.is_empty() { "нет анимации" } else { e.desk.name.clone() })
     if turn != 0 { e.desk.names = engine.clip_names() }
     if turn == engine.LIST_ASKS {
@@ -429,7 +429,7 @@ priv fn Editor.key_line(mut e: Editor, mut u: engine.Ui, left: f32, y: f32) need
                 x += 92.0
             }
             .Visible => {
-                if u.button(x, y, 80.0, if v.x > 0.5 { "да" } else { "нет" }, v.x > 0.5) { v.x = if v.x > 0.5 { 0.0 } else { 1.0 } }
+                if u.button(x, y, 80.0, if v.x > 0.5 { "вкл" } else { "выкл" }, v.x > 0.5) { v.x = if v.x > 0.5 { 0.0 } else { 1.0 } }
                 x += 92.0
             }
             .Frame => {

@@ -419,7 +419,7 @@ pub fn Editor.camera_to_script(mut e: Editor, i: u64) needs { std.sys.Fs } {
         return
     }
     let file = if e.scene.entities[i].watch is .Eyes { "CameraEyes.js" } else { "CameraBehind.js" }
-    if !(std.sys.Fs.exists("${engine.SCRIPT_DIR}/$file") ?? false) { borrow_file(engine.SCRIPT_DIR, file) }
+    if !(std.sys.Fs.exists("${engine.SCRIPT_DIR}/$file") ?? false) { e.borrow_script(file) }
     e.scene.entities[i].script = file.clone()
     e.scene.entities[i].settings = []
     let goal = e.scene.entities[i].target.clone()
@@ -476,7 +476,7 @@ pub fn Editor.second_player(mut e: Editor) {
         e.scene.entities.push(move part)
     }
     let view = e.scene.entities[c].clone()
-    view.name = "Камера $number"
+    view.name = e.word("Камера $number")
     if view.target.is_empty() { set_setting(mut view, "target", "$name $number") } else { view.target = "$name $number" }
     view.hand = e.scene.entities[first].hand
     view.position = view.position.add(offset)

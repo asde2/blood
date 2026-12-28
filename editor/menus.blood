@@ -115,6 +115,7 @@ pub enum Act {
     Front
     Side
     HelpHandy
+    Lingo
     HelpLand
     HelpSmooth
     HelpNet
@@ -182,7 +183,7 @@ pub fn Editor.menu_lines(e: Editor) -> Vec<Line> {
             out.push(line("Зона (невидимая)", "", .Zone))
             out.push(line("Пустая группа", "", .Shape(.Group)))
             if !e.prefabs.is_empty() { out.push(gap()) }
-            for i in 0..std.num.min(e.prefabs.len(), 60) { out.push(line(short_name(e.prefabs[i], 26).clone(), "", .Prefab(i))) }
+            for i in 0..std.num.min(e.prefabs.len(), 60) { out.push(line(engine.own(short_name(e.prefabs[i], 26)), "", .Prefab(i))) }
         }
         .Scenes => {
             out.push(line("+ Новая 3D-сцена", "", .New3d))
@@ -207,8 +208,8 @@ pub fn Editor.menu_lines(e: Editor) -> Vec<Line> {
             out.push(line("К списку проектов", "", .Leave))
         }
         .Edit => {
-            out.push(maybe("Отмена", "Ctrl+Z", .Undo, e.history.can_undo() || e.desk.can_undo()))
-            out.push(maybe("Повтор", "Ctrl+Y", .Redo, e.history.can_redo() || e.desk.can_redo()))
+            out.push(maybe("Отменить", "Ctrl+Z", .Undo, e.history.can_undo() || e.desk.can_undo()))
+            out.push(maybe("Повторить", "Ctrl+Y", .Redo, e.history.can_redo() || e.desk.can_redo()))
             out.push(gap())
             out.push(maybe("Копировать", "Ctrl+C", .Copy, some))
             out.push(maybe("Вставить", "Ctrl+V", .Paste, !e.pocket.is_empty()))
@@ -340,22 +341,24 @@ pub fn Editor.menu_lines(e: Editor) -> Vec<Line> {
             out.push(line("Карты из плиток", "", .HelpTiles))
             out.push(line("Шейдеры", "", .HelpShaders))
             out.push(line("Подсказки в Zed", "", .HelpZed))
+            out.push(line("", "", .Nothing))
+            out.push(line("Перевести редактор", "F2", .Lingo))
         }
     }
     out
 }
 
 /// Where a title of the bar begins, and how wide it is.
-priv fn title_place(at: u64) -> (f32, f32) {
+priv fn title_place(u: engine.Ui, at: u64) -> (f32, f32) {
     let x: f32 = 4.0
-    for i in 0..at { x += engine.text_width(TITLES[i].1) + 24.0 }
-    (x, engine.text_width(TITLES[at].1) + 24.0)
+    for i in 0..at { x += u.wide_of(TITLES[i].1) + 24.0 }
+    (x, u.wide_of(TITLES[at].1) + 24.0)
 }
 
 /// Left, top, width of a column, and rows in it.
 priv fn Editor.menu_place(e: Editor, u: engine.Ui, lines: Vec<Line>) -> (f32, f32, f32, u64) {
     let wide: f32 = 200.0
-    for l in lines { wide = std.f32.max(wide, engine.text_width(l.title) + engine.text_width(l.keys) + 64.0) }
+    for l in lines { wide = std.f32.max(wide, u.wide_of(l.title) + u.wide_of(l.keys) + 64.0) }
     let x: f32 = 6.0
     let y: f32 = e.top()
     if e.menu is .Scenes { x = 134.0 }
@@ -365,13 +368,13 @@ priv fn Editor.menu_place(e: Editor, u: engine.Ui, lines: Vec<Line>) -> (f32, f3
     }
     for i in 0..6 {
         if TITLES[i].0 == e.menu {
-            let (from, _) = title_place(i)
+            let (from, _) = title_place(u, i)
             x = from
             y = BAR
         }
     }
     if e.menu is .Arrange {
-        let (from, _) = title_place(2)
+        let (from, _) = title_place(u, 2)
         x = from
         y = BAR
     }
@@ -383,7 +386,7 @@ priv fn Editor.menu_place(e: Editor, u: engine.Ui, lines: Vec<Line>) -> (f32, f3
 pub fn Editor.menu_click(mut e: Editor, mut u: engine.Ui) needs { std.sys.Fs } {
     // The bar works at once and while another menu is open.
     for i in 0..6 {
-        let (x, w) = title_place(i)
+        let (x, w) = title_place(u, i)
         if !u.over(x, 0.0, w, BAR) { continue }
         let m = TITLES[i].0
         if u.pressed {
@@ -555,6 +558,7 @@ pub fn Editor.run(mut e: Editor, a: Act) needs { std.sys.Fs } {
         .Front => e.look_from(0.0, 0.0)
         .Side => e.look_from(-std.f32.PI * 0.5, 0.0)
         .HelpHandy => e.help("handy")
+        .Lingo => e.open_lingo()
         .HelpLand => e.help("land")
         .HelpSmooth => e.help("smooth")
         .HelpNet => e.help("network")
@@ -568,7 +572,17 @@ pub fn Editor.run(mut e: Editor, a: Act) needs { std.sys.Fs } {
     e.commit(move before)
 }
 
-pub fn Editor.help(mut e: Editor, page: str) { e.wants = .Some(Wanted { path: "$ENGINE_DIR/docs/$page.html", folder: true }) }
+pub fn Editor.help(mut e: Editor, page: str) needs { std.sys.Fs } { e.wants = .Some(Wanted { path: e.help_page(page), folder: true }) }
+
+/// The page in the language of the editor. Pages in other languages are made of the Russian ones and the table of words.
+pub fn Editor.help_page(mut e: Editor, page: str) -> str needs { std.sys.Fs } {
+    if e.lingo.code.is_empty() { return "$ENGINE_DIR/docs/$page.html" }
+    if e.helps != e.lingo.code {
+        let _ = engine.speak_help(ENGINE_DIR, e.lingo.code) catch { std.sys.IoError { .. } => return "$ENGINE_DIR/docs/$page.html" }
+        e.helps = e.lingo.code.clone()
+    }
+    "$ENGINE_DIR/help/${e.lingo.code}/$page.html"
+}
 
 pub fn Editor.menu_picture(e: Editor, mut u: engine.Ui) {
     if e.menu is .Closed { return }
@@ -588,7 +602,7 @@ pub fn Editor.menu_picture(e: Editor, mut u: engine.Ui) {
         }
         if lines[i].on { u.rect(px + 8.0, py + 9.0, 7.0, 7.0, if hot { engine.TEXT } else { engine.ACCENT }) }
         u.text(px + 24.0, py + 2.0, lines[i].title, if lines[i].off { engine.gray(0.32) } else { engine.TEXT })
-        u.text(px + w - 10.0 - engine.text_width(lines[i].keys), py + 2.0, lines[i].keys, if hot { engine.TEXT } else { engine.gray(0.50) })
+        u.text(px + w - 10.0 - u.wide_of(lines[i].keys), py + 2.0, lines[i].keys, if hot { engine.TEXT } else { engine.gray(0.50) })
     }
 }
 
@@ -596,13 +610,13 @@ pub fn Editor.menu_picture(e: Editor, mut u: engine.Ui) {
 pub fn Editor.top_bar(mut e: Editor, mut u: engine.Ui) needs { std.sys.Fs } {
     u.rect(0.0, 0.0, u.width, BAR, engine.gray(0.045))
     for i in 0..6 {
-        let (x, w) = title_place(i)
+        let (x, w) = title_place(u, i)
         if TITLES[i].0 == e.menu { u.box(x + 1.0, 3.0, w - 2.0, BAR - 6.0, 4.0, engine.ACCENT, engine.ACCENT) } else if u.active == 0 && u.over(x, 0.0, w, BAR) { u.box(x + 1.0, 3.0, w - 2.0, BAR - 6.0, 4.0, engine.HOVER, engine.HOVER) }
         u.text(x + 12.0, 4.0, TITLES[i].1, engine.TEXT)
     }
     let title = engine.level_title(e.file)
     let where = if e.dirty { "$title *" } else { title }
-    if u.width > 700.0 { u.text(u.width - 12.0 - engine.text_width(where), 4.0, where, engine.DIM) }
+    if u.width > 700.0 { u.text(u.width - 12.0 - u.wide_of(where), 4.0, where, engine.DIM) }
     u.rect(0.0, BAR - 1.0, u.width, 1.0, engine.LINE)
     if !e.prefs.layout.buttons { return }
     let y = BAR + 6.0

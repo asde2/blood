@@ -277,3 +277,24 @@ test "objects are put into fields of scripts and keep their places there" {
         assert g.log.is_empty()
     }
 }
+
+test "english things are unpacked and used" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("english.json", "{\"version\": 1, \"files\": [{\"name\": \"assets/scripts/Coin.js\", \"text\": \"// A coin\"}, {\"name\": \"assets/effects/Fire.fx\", \"text\": \"{}\"}]}")?
+        std.sys.Fs.make_dir_all("assets/scripts")?
+        std.sys.Fs.make_dir_all("assets/textures")?
+        std.sys.write_text("assets/scripts/Coin.js", "// Монета")?
+        std.sys.write_text("assets/textures/a.png", "x")?
+        let h = Hub.new(engine.Lingo.read("en", "Мой проект\tMy project\nКамера\tCamera\nСолнце\tSun\n"))
+        assert h.title == "My project" && h.stock.items.len() == 1
+        assert h.create()
+        assert std.sys.Fs.read_text("projects/My project/assets/scripts/Coin.js")? == "// A coin"
+        assert std.sys.Fs.exists("projects/My project/assets/effects/Fire.fx")? && std.sys.Fs.exists("projects/My project/assets/textures/a.png")?
+        let s = engine.Scene.load("projects/My project/levels/level1.json")?
+        assert s.entities[0].name == "Camera"
+        // For Russian everything is as before.
+        let r = Hub.new()
+        assert r.title == "Мой проект" && r.create()
+        assert std.sys.Fs.read_text("projects/Мой проект/assets/scripts/Coin.js")? == "// Монета"
+    }
+}

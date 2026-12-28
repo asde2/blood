@@ -481,9 +481,19 @@ pub const DRUM_NAMES: [str; 12] = ["Бочка", "Щелчок", "Малый", "
 
 pub fn key_hertz(key: f32) -> f32 { 440.0 * std.f32.pow(2.0, (key - 69.0) / 12.0) }
 
+const LATIN_LETTERS: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+const SUNG_LETTERS: [str; 12] = ["Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"]
 const KEY_LETTERS: [str; 12] = ["До", "До#", "Ре", "Ре#", "Ми", "Фа", "Фа#", "Соль", "Соль#", "Ля", "Ля#", "Си"]
 
-pub fn tone_name(key: i32) -> str { "${KEY_LETTERS[(key.to_u64()) % 12]} ${key / 12 - 1}" }
+/// The name of a key without its octave, as people who speak this language call it.
+pub fn key_letter(key: i32, code: str) -> str {
+    let k = (key.to_u64()) % 12
+    if code.is_empty() || code == "ru" || code == "uk" { return KEY_LETTERS[k].clone() }
+    if code == "es" || code == "fr" || code == "pt" || code == "it" { return SUNG_LETTERS[k].clone() }
+    LATIN_LETTERS[k].clone()
+}
+
+pub fn tone_name(key: i32, code: str) -> str { "${key_letter(key, code)} ${key / 12 - 1}" }
 
 priv fn drum(kind: u64, loud: f32) -> Vec<f32> {
     let z = match kind {

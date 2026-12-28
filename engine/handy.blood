@@ -79,6 +79,7 @@ pub fn Game.take_over(mut g: Game, old: Game) {
         g.handy.veil.to = 0.0
     }
     g.net_from(old)
+    g.menus_from(old)
     g.handy.own_language = old.handy.own_language.clone()
     g.saves.bag = old.saves.bag.clone()
     g.saves.all = clone_slots(old.saves.all)

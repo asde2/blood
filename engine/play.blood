@@ -642,30 +642,6 @@ pub fn Game.items(g: Game, mut assets: Assets) -> Vec<Item> {
     out
 }
 
-/// Cuts a text into lines that are not wider than `wide`. A word that does not fit alone is cut too.
-pub fn folded(s: str, wide: f32) -> Vec<str> {
-    let out: Vec<str> = []
-    let line = ""
-    for word in s.split(" ") {
-        let next = if line.is_empty() { word.clone() } else { "$line $word" }
-        if text_width(next) <= wide {
-            line = next
-            continue
-        }
-        if !line.is_empty() { out.push(line.clone()) }
-        line = ""
-        for c in word.chars() {
-            let more = typed_into(line, c, 1_000_000)
-            if text_width(more) > wide && !line.is_empty() {
-                out.push(line.clone())
-                line = typed_into("", c, 1_000_000)
-            } else { line = more }
-        }
-    }
-    if !line.is_empty() || out.is_empty() { out.push(line) }
-    out
-}
-
 /// The last lines of Debug.Log and errors, for the editor.
 pub fn Game.console(g: Game, mut u: Ui) {
     let wide = std.f32.min(u.width - 24.0, 860.0)
@@ -676,7 +652,7 @@ pub fn Game.console(g: Game, mut u: Ui) {
         let times = g.log[i].times
         let line = g.log[i].text.clone()
         if times > 1 { line = "$line  (x$times)" }
-        for part in folded(line, wide - 16.0) { rows.push((part.clone(), g.log[i].bad)) }
+        for part in u.wrapped("", u.said(line), LETTER, wide - 16.0) { rows.push((part.clone(), g.log[i].bad)) }
     }
     if rows.is_empty() { return }
     // Long messages must not cover the whole picture: the newest stay.
@@ -684,20 +660,9 @@ pub fn Game.console(g: Game, mut u: Ui) {
     let h = (rows.len() - first).to_f32() * 22.0 + 12.0
     let y = u.height - 40.0 - h
     u.rect(12.0, y, wide, h, Rgba { r: 0.03, g: 0.03, b: 0.03, a: 0.80 })
-    for k in first..rows.len() { u.text(20.0, y + 6.0 + (k - first).to_f32() * 22.0, rows[k].0, if rows[k].1 { RED } else { TEXT }) }
+    for k in first..rows.len() { u.plain_text(20.0, y + 6.0 + (k - first).to_f32() * 22.0, rows[k].0, if rows[k].1 { RED } else { TEXT }) }
 }
 
-test "long messages are folded" {
-    let s = "EventButton.js, строка 9: неизвестное имя color (сначала объяви: let color = 0;). Пиши: transform.color"
-    let all = folded(s, 300.0)
-    let back = ""
-    for x in all {
-        assert text_width(x) <= 300.0
-        back = if back.is_empty() { x.clone() } else { "$back $x" }
-    }
-    assert all.len() > 1 && back == s
-    assert folded("", 100.0) == [""] && folded("ааааааааааааааааааааааааааааа", 60.0).len() > 2 && folded("да", 300.0) == ["да"]
-}
 
 /// Reads the keyboard and the captured mouse.
 pub fn read_controls(window: gles.Window, keys: Keys, sensitivity: f32, dt: f32) -> Controls needs { gles.Win } {

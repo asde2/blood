@@ -33,6 +33,12 @@ pub fn find_level(files: Vec<str>, name: str) -> Option<str> {
     for f in files {
         if f == name || f == "$name.json" || level_title(f) == name { return .Some(f.clone()) }
     }
+    // «Scene 2», «Szene 2»: as the editor calls it in other languages.
+    let words = name.split(" ")
+    if words.len() == 2 {
+        let file = "${if words[0] == "Demo" { "demo" } else { "level" }}${words[1]}.json"
+        if files.contains(file) { return .Some(file) }
+    }
     .None
 }
 
@@ -77,6 +83,7 @@ test "scenes are found by any of their names" {
     let files: Vec<str> = ["level1.json", "Лес.json"]
     assert find_level(files, "Лес") == .Some("Лес.json")
     assert find_level(files, "Сцена 1") == .Some("level1.json")
+    assert find_level(files, "Scene 1") == .Some("level1.json") && find_level(files, "Scene 2") is .None
     assert find_level(files, "level1") == .Some("level1.json")
     assert find_level(files, "Поле") is .None
     assert good_name("Мой лес 2")

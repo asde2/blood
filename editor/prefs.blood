@@ -5,12 +5,18 @@ const PREFS_FILE: str = "editor.json"
 
 @derive(Eq, Show, std.Json)
 pub struct Prefs {
-    /// The program that opens scripts; empty is the choice of Windows.
+    /// The program that opens scripts; empty is the choice of the system.
     pub code: str = ""
+    /// The language of the editor: `ru`, `en`; empty is not chosen yet.
+    pub language: str = ""
     pub api: engine.Api = .Vulkan
     pub layout: Layout = Layout {}
     /// Scripts of the engine that new projects do without.
     pub without: Vec<str> = []
+    /// How loud everything is heard in the studio, the same in all projects.
+    pub volume: f32 = 0.8
+    /// The loudness that new tracks get, for every ready instrument; below zero is as it was made.
+    pub louds: Vec<f32> = []
 }
 
 /// Which panels are open and how large they are.
@@ -41,7 +47,8 @@ pub fn Prefs.save(p: Prefs, dir: str) needs { std.sys.Fs } {
     std.sys.Fs.write_atomic("$dir/$PREFS_FILE", std.bytes.of_str(std.json.encode(p))) catch { std.sys.IoError { .. } => {} }
 }
 
-const KNOWN: [(str, str); 13] = [
+const KNOWN_COUNT: u64 = 40
+const KNOWN: [(str, str); 40] = [
     ("Zed", "%LOCALAPPDATA%\\Programs\\Zed\\bin\\zed.exe"),
     ("VS Code", "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe"),
     ("VS Code", "%ProgramFiles%\\Microsoft VS Code\\Code.exe"),
@@ -55,6 +62,33 @@ const KNOWN: [(str, str); 13] = [
     ("Visual Studio 2019", "%ProgramFiles(x86)%\\Microsoft Visual Studio\\2019\\Community\\Common7\\IDE\\devenv.exe"),
     ("Geany", "%ProgramFiles%\\Geany\\bin\\geany.exe"),
     ("Блокнот", "%windir%\\System32\\notepad.exe"),
+    ("Zed", "/Applications/Zed.app"),
+    ("VS Code", "/Applications/Visual Studio Code.app"),
+    ("Cursor", "/Applications/Cursor.app"),
+    ("VSCodium", "/Applications/VSCodium.app"),
+    ("Sublime Text", "/Applications/Sublime Text.app"),
+    ("BBEdit", "/Applications/BBEdit.app"),
+    ("TextEdit", "/System/Applications/TextEdit.app"),
+    ("Zed", "~/.local/bin/zed"),
+    ("Zed", "/usr/bin/zed"),
+    ("Zed", "/usr/bin/zeditor"),
+    ("VS Code", "/usr/bin/code"),
+    ("VS Code", "/usr/share/code/bin/code"),
+    ("VS Code", "/snap/bin/code"),
+    ("Cursor", "/usr/bin/cursor"),
+    ("VSCodium", "/usr/bin/codium"),
+    ("Sublime Text", "/usr/bin/subl"),
+    ("Sublime Text", "/opt/sublime_text/sublime_text"),
+    ("Kate", "/usr/bin/kate"),
+    ("KWrite", "/usr/bin/kwrite"),
+    ("GNOME Text Editor", "/usr/bin/gnome-text-editor"),
+    ("gedit", "/usr/bin/gedit"),
+    ("Geany", "/usr/bin/geany"),
+    ("Mousepad", "/usr/bin/mousepad"),
+    ("xed", "/usr/bin/xed"),
+    ("Pluma", "/usr/bin/pluma"),
+    ("Featherpad", "/usr/bin/featherpad"),
+    ("GVim", "/usr/bin/gvim"),
 ]
 
 pub struct Program {
@@ -65,7 +99,7 @@ pub struct Program {
 /// Programs for text that this computer has.
 pub fn find_programs() -> Vec<Program> needs { gles.Win } {
     let out: Vec<Program> = []
-    for i in 0..13 {
+    for i in 0..KNOWN_COUNT {
         let (title, path) = KNOWN[i]
         if gles.has_program(path) { out.push(Program { title: title.clone(), path: path.clone() }) }
     }
@@ -74,18 +108,19 @@ pub fn find_programs() -> Vec<Program> needs { gles.Win } {
 
 /// What to call a program: a known name, or the name of its file.
 pub fn program_title(path: str) -> str {
-    if path.is_empty() { return "как в Windows" }
-    for i in 0..13 {
+    if path.is_empty() { return "как в системе" }
+    for i in 0..KNOWN_COUNT {
         let (title, known) = KNOWN[i]
         if known == path { return title.clone() }
     }
     let name = path.clone()
-    for part in path.split("\\") { name = part.clone() }
-    name
+    for part in path.replace("\\", "/").split("/") { if !part.is_empty() { name = part.clone() } }
+    if name.ends_with(".app") { name[0..name.len() - 4].clone() } else { name }
 }
 
 test "names of programs" {
-    assert program_title("") == "как в Windows"
+    assert program_title("") == "как в системе"
     assert program_title("D:\\soft\\my edit.exe") == "my edit.exe"
     assert program_title(KNOWN[1].1) == "VS Code"
+    assert program_title("/usr/local/bin/mine") == "mine" && program_title("/Applications/My Editor.app/") == "My Editor"
 }

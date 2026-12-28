@@ -204,13 +204,13 @@ priv fn Editor.knot_menu(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, x: 
             help = e.lab.kinds[k].help.clone()
         }
         u.box(sx + 14.0, ry + 7.0, 9.0, 9.0, 2.0, group_color(e.lab.kinds[k].group), group_color(e.lab.kinds[k].group))
-        u.text(sx + 30.0, ry + 1.0, engine.shortened(e.lab.kinds[k].title, 168.0), engine.TEXT)
+        u.text(sx + 30.0, ry + 1.0, u.brief(e.lab.kinds[k].title, 168.0), engine.TEXT)
         let group = e.lab.kinds[k].group.clone()
-        u.text(sx + 298.0 - engine.text_width(group), ry + 1.0, group, engine.DIM)
+        u.text(sx + 298.0 - u.wide_of(group), ry + 1.0, group, engine.DIM)
         if hot && u.pressed { chosen = .Some(k) }
     }
     if shown.is_empty() { u.text(sx + 18.0, sy + 48.0, "Такого узла нет", engine.DIM) }
-    u.text(sx + 12.0, sy + 358.0, engine.shortened(help, 290.0), engine.DIM)
+    u.text(sx + 12.0, sy + 358.0, u.brief(help, 290.0), engine.DIM)
     if enter && !shown.is_empty() { chosen = .Some(shown[e.lab.canvas.at]) }
     if chosen is .Some(k) {
         e.lab.canvas.adding = false
@@ -494,7 +494,7 @@ priv fn Editor.knot_box(e: Editor, mut u: engine.Ui, assets: engine.Assets, n: e
     // Letters smaller than this cannot be read, so they are not drawn.
     let words = z > 0.42
     let title = if n.name.is_empty() { kind.title.clone() } else { n.name.clone() }
-    if words { u.title(x + 9.0 * z, y + 2.5 * z, engine.shortened(title, KNOT_WIDE - 18.0), z, engine.TEXT) }
+    if words { u.title(x + 9.0 * z, y + 2.5 * z, u.brief(title, KNOT_WIDE - 18.0), z, engine.TEXT) }
     let dot = 4.5 * z
     for k in 0..kind.outs.len() {
         let p = pin_place(n, kind, false, k)
@@ -504,7 +504,7 @@ priv fn Editor.knot_box(e: Editor, mut u: engine.Ui, assets: engine.Assets, n: e
         u.box(x + wide - r, py - r, r * 2.0, r * 2.0, r, port_color(kind.outs[k].kind), engine.gray(0.03))
         if words {
             let t = kind.outs[k].title.clone()
-            u.title(x + wide - 11.0 * z - engine.text_width(t) * z, py - 10.0 * z, t, z, engine.gray(0.82))
+            u.title(x + wide - 11.0 * z - u.wide_of(t) * z, py - 10.0 * z, t, z, engine.gray(0.82))
         }
     }
     for k in 0..kind.inputs.len() {
@@ -516,15 +516,15 @@ priv fn Editor.knot_box(e: Editor, mut u: engine.Ui, assets: engine.Assets, n: e
             let r = if mine { dot * 1.5 } else { dot }
             u.box(x - r, py - r, r * 2.0, r * 2.0, r, port_color(port), engine.gray(0.03))
         }
-        if words { u.title(x + 11.0 * z, py - 10.0 * z, engine.shortened(kind.inputs[k].title, 96.0), z, engine.gray(0.7)) }
+        if words { u.title(x + 11.0 * z, py - 10.0 * z, u.brief(kind.inputs[k].title, 96.0), z, engine.gray(0.7)) }
         if !(e.lab.graph.wire_to(n.id, k.to_i32()) is .None) { continue }
         let v = n.value(kind, k)
         if port is .Color {
             let q = engine.numbers_in(v)
             u.box(x + wide - 40.0 * z, py - 7.0 * z, 30.0 * z, 14.0 * z, 3.0 * z, engine.Rgba { r: std.f32.min(q.x, 1.0), g: std.f32.min(q.y, 1.0), b: std.f32.min(q.z, 1.0) }, engine.gray(0.4))
         } else if words && !v.starts_with("@") && !(port is .Picture) {
-            let t = engine.shortened(v, 60.0)
-            u.title(x + wide - 10.0 * z - engine.text_width(t) * z, py - 10.0 * z, t, z, engine.DIM)
+            let t = u.brief(v, 60.0)
+            u.title(x + wide - 10.0 * z - u.wide_of(t) * z, py - 10.0 * z, t, z, engine.DIM)
         }
         if port is .Picture {
             let s = 54.0 * z

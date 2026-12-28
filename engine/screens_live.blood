@@ -12,10 +12,24 @@ pub struct OpenScreen {
     scroll: Vec<f32> = []
     /// It belongs to this scene, so its key works.
     here: bool = true
+    /// A script opened it, so it stays.
+    asked: bool = false
+    /// It was changed to from the main menu.
+    from_menu: bool = false
     pub lives: Vec<Live> = []
 }
 
+/// A main menu that has opened itself: in which scene, and where the player went from it.
+pub struct MenuMet {
+    screen: str
+    home: str
+    to: str
+}
+
 pub struct Screens {
+    met: Vec<MenuMet> = []
+    /// A button outside of the main menu has begun the next scene.
+    sent: bool = false
     pub all: Vec<OpenScreen> = []
     /// Places in `all`, the last on top.
     pub order: Vec<u64> = []
@@ -44,8 +58,45 @@ pub fn Game.take_screens(mut g: Game, all: Vec<NamedScreen>) {
         for part in g.screens.all[i].file.scenes.split(",") { if part.trim() == g.name { here = true } }
         g.screens.all[i].here = here
         if here && g.screens.all[i].file.key == "escape" { g.wants_escape = true }
-        if here && g.screens.all[i].file.at_start { g.open_screen(i) }
+        if here && g.screens.all[i].file.at_start {
+            g.open_screen(i)
+            if g.screens.all[i].file.is_menu() { g.screens.met.push(MenuMet { screen: g.screens.all[i].name.clone(), home: g.name.clone(), to: g.name.clone() }) }
+        }
     }
+}
+
+/// The main menu opens itself once, not again in the scene that it has begun.
+/// It comes back with its own scene.
+pub fn Game.menus_from(mut g: Game, old: Game) {
+    let met: Vec<MenuMet> = []
+    for m in old.screens.met {
+        let to = m.to.clone()
+        if old.screen_named(m.screen) is .Some(i) { if old.screens.all[i].open { to = g.name.clone() } }
+        met.push(MenuMet { screen: m.screen.clone(), home: m.home.clone(), to })
+    }
+    for m in g.screens.met {
+        let known = false
+        for k in 0..met.len() {
+            if met[k].screen != m.screen { continue }
+            known = true
+            let left = old.screen_named(m.screen)
+            let was_open = if left is .Some(i) { old.screens.all[i].open } else { false }
+            if g.name == met[k].home && !was_open && (met[k].to != met[k].home || old.screens.sent) {
+                met[k].to = met[k].home.clone()
+            } else if g.screen_named(m.screen) is .Some(i) {
+                if !g.screens.all[i].asked { g.hide_at_once(i) }
+            }
+        }
+        if !known { met.push(MenuMet { screen: m.screen.clone(), home: m.home.clone(), to: m.to.clone() }) }
+    }
+    g.screens.met = move met
+}
+
+/// As if it had never been opened.
+priv fn Game.hide_at_once(mut g: Game, i: u64) {
+    g.close_screen(i)
+    g.screens.all[i].leaving = false
+    g.screens.order.retain { k => k != i }
 }
 
 pub fn Game.screen_named(g: Game, name: str) -> Option<u64> {
@@ -327,6 +378,8 @@ pub fn Game.screens_step(mut g: Game, l: Library, input: Input, dt: f32) -> Inpu
 }
 
 pub fn Game.show_screen(mut g: Game, l: Library, input: Input, i: u64) {
+    g.screens.all[i].asked = true
+    g.screens.all[i].from_menu = false
     if g.screens.all[i].open { return }
     g.open_screen(i)
     g.call_all(l, input, "OnMenuOpen", [.Text(g.screens.all[i].name.clone())])
@@ -412,11 +465,16 @@ pub fn Game.do_deed(mut g: Game, l: Library, input: Input, n: u64, deed: Deed, t
                 g.write_log("Нет экрана $word", true)
                 return
             }
+            let menu = deed is .Change && (g.screens.all[n].from_menu || g.screens.all[n].file.is_menu())
             if deed is .Change { g.shut(l, input, n) }
             g.show_screen(l, input, i)
+            g.screens.all[i].from_menu = menu
         }
         .Close => g.shut(l, input, n)
-        .Scene => { g.next_scene = .Some(word) }
+        .Scene => {
+            g.next_scene = .Some(word)
+            g.screens.sent = !g.screens.all[n].from_menu
+        }
         .Again => { g.next_scene = .Some(g.name.clone()) }
         .Quit => { g.quit = true }
         .Do => g.carry_out(l, input, word)

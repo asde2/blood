@@ -481,7 +481,7 @@ priv fn Editor.hands(mut e: Editor, mut audio: engine.Audio, dt: f32) needs { ra
         if drums { continue }
         p.left -= dt / fade
         if p.voice >= 0 {
-            if p.left <= 0.0 { sound.Mixer.stop(p.voice) } else { sound.Mixer.volume(p.voice, (0.15 + p.loud * 0.75) * p.left * p.left) }
+            if p.left <= 0.0 { sound.Mixer.stop(p.voice) } else { sound.Mixer.volume(p.voice, (0.15 + p.loud * 0.75) * p.left * p.left * audio.ear / 0.8) }
         }
         if p.left > 0.0 { kept.push(move p) }
     }
@@ -564,6 +564,7 @@ pub fn Editor.start_writing(mut e: Editor) {
     if e.studio.rack.boards == 0 { e.studio.rack.keys_on = true }
     e.studio.music.playing = false
     e.studio.music.left = 0.0
+    e.studio.music.line.cursor = 0
     e.studio.music.wants = true
     e.say("Играй. Нажми «Стоп», когда хватит")
 }
@@ -661,14 +662,14 @@ pub fn Editor.plug_list(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32,
         let ry = top + r.to_f32() * 28.0
         let hot = u.active == 0 && u.over(x + 8.0, ry, w - 16.0, 27.0)
         if hot { u.box(x + 8.0, ry, w - 16.0, 27.0, 4.0, engine.HOVER, engine.HOVER) }
-        u.text(x + 16.0, ry + 2.0, engine.shortened(row.0, w - 160.0), engine.TEXT)
+        u.text(x + 16.0, ry + 2.0, u.brief(row.0, w - 160.0), engine.TEXT)
         u.text(x + w - 120.0, ry + 2.0, row.1, engine.DIM)
         if hot && u.pressed {
             u.active = 1
             chosen = .Some(row.2)
         }
     }
-    u.text(x + 16.0, y + h - 30.0, "Свои клади в папку plugins рядом с editor.exe, общие Windows находятся сами", engine.DIM)
+    u.text(x + 16.0, y + h - 30.0, "Свои клади в папку plugins рядом с редактором, общие находятся сами", engine.DIM)
     if w > 760.0 && u.button(x + w - 146.0, y + h - 34.0, 134.0, "Открыть папку", false) { e.wants = .Some(Wanted { path: "$ENGINE_DIR/plugins", folder: true }) }
     if chosen is .Some(i) {
         if e.studio.rack.looks.is_empty() { e.studio.rack.look_now = e.studio.rack.files[i].clone() } else {
@@ -714,7 +715,7 @@ pub fn Editor.plug_rows(mut e: Editor, mut u: engine.Ui, slot: u64, x: f32, mut 
     for i in 0..e.studio.rack.knobs.len() {
         let k = e.studio.rack.knobs[i].0
         let n = e.studio.rack.knobs[i].1.clone()
-        let v = u.slide(5180 + i, x, y, u.wide, engine.shortened("${n.name}: ${n.words}", u.wide - 20.0), n.at)
+        let v = u.slide(5180 + i, x, y, u.wide, u.brief("${n.name}: ${n.words}", u.wide - 20.0), n.at)
         if std.f32.abs(v - n.at) > 0.0005 {
             e.studio.rack.knobs[i].1.at = v
             e.studio.rack.turns.push((k, v))

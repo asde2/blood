@@ -821,7 +821,7 @@ priv fn complaint(mut u: engine.Ui, x: f32, mut y: f32, text: str) {
     let red = engine.RED
     let row = ""
     for w in text.split(" ") {
-        if engine.text_width(row) + engine.text_width(w) > u.wide - 12.0 {
+        if u.wide_of(row) + u.wide_of(w) > u.wide - 12.0 {
             u.text(x, y, row, red)
             y += 20.0
             row = ""
@@ -1127,7 +1127,7 @@ priv fn Editor.field_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y
             // Break the message into lines that fit.
             let row = ""
             for w in bad.text.split(" ") {
-                if engine.text_width(row) + engine.text_width(w) > u.wide - 12.0 {
+                if u.wide_of(row) + u.wide_of(w) > u.wide - 12.0 {
                     u.text(x, y, row, red)
                     y += 20.0
                     row = ""
@@ -1146,7 +1146,7 @@ priv fn Editor.field_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y
                 u.text(x, y + 2.0, short_name(name, 13), engine.DIM)
                 let next = now.clone()
                 if kind == "bool" {
-                    if u.button(x + u.half() + 4.0, y, u.half(), if now == "true" { "да" } else { "нет" }, now == "true") { next = if now == "true" { "false" } else { "true" } }
+                    if u.button(x + u.half() + 4.0, y, u.half(), if now == "true" { "вкл" } else { "выкл" }, now == "true") { next = if now == "true" { "false" } else { "true" } }
                 } else if kind == "string" {
                     next = u.field(id, x + u.half() + 4.0, y, u.half(), now)
                     // The name of an object or of a file can be dropped here too.
@@ -1302,7 +1302,7 @@ priv fn Editor.status(mut e: Editor, mut u: engine.Ui, dt: f32) {
     if !e.prefs.layout.tips {
         e.message_time -= dt
         if e.message_time > 0.0 {
-            u.rect(e.left(), e.bottom(u) - TIPS, engine.text_width(e.message) + 20.0, TIPS, engine.PANEL)
+            u.rect(e.left(), e.bottom(u) - TIPS, u.wide_of(e.message) + 20.0, TIPS, engine.PANEL)
             u.text(e.left() + 10.0, e.bottom(u) - TIPS + 3.0, e.message, engine.TEXT)
         }
         return

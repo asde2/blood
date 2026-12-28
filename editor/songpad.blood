@@ -51,6 +51,7 @@ pub struct Music {
     seed: u32 = 11
     scroll: f32 = 0.0
     fresh: str = ""
+    pub line: Arrange = Arrange {}
 }
 
 const SNAPS: [(i32, str); 6] = [(24, "1/4"), (12, "1/8"), (6, "1/16"), (3, "1/32"), (8, "1/8 три"), (4, "1/16 три")]
@@ -58,9 +59,11 @@ const KEY_HIGH: f32 = 15.0
 const KEYS_WIDE: f32 = 104.0
 const LANES: f32 = 236.0
 
-priv fn Editor.new_lane(e: Editor, tool: u64) -> engine.Lane {
-    let _ = e
-    engine.Lane { name: engine.TOOL_NAMES_RU[tool].clone(), tool: engine.ready_tool(tool) }
+pub fn Editor.new_lane(e: Editor, tool: u64) -> engine.Lane {
+    let l = engine.Lane { name: engine.TOOL_NAMES_RU[tool].clone(), tool: engine.ready_tool(tool) }
+    // As loud as this instrument was the last time, in any project.
+    if tool < e.prefs.louds.len() { if e.prefs.louds[tool] >= 0.0 { l.loud = e.prefs.louds[tool] } }
+    l
 }
 
 priv fn Editor.open_song(mut e: Editor, name: str) needs { std.sys.Fs } {
@@ -75,6 +78,11 @@ priv fn Editor.open_song(mut e: Editor, name: str) needs { std.sys.Fs } {
 }
 
 priv fn Editor.put_song(mut e: Editor, move s: engine.Song) {
+    // Music from before the time line gets its parts.
+    s.settle_all()
+    e.studio.music.line.picked = []
+    e.studio.music.line.left = 0.0
+    e.studio.music.line.cursor = 0
     e.studio.music.steady = s.clone()
     e.studio.music.song = move s
     e.studio.music.past = []
@@ -149,7 +157,7 @@ pub fn Editor.bake_song(mut e: Editor) needs { std.sys.Fs } {
         return
     }
     // Music that already plays goes on from the same place with the change.
-    let from = if e.studio.music.playing && was > 0.0 { std.num.min(was.to_u64(), e.studio.music.mix.len() - 1) } else { ((e.studio.music.left * e.studio.music.song.tick_seconds() * 44100.0).to_u64()) % std.num.max(e.studio.music.mix.len(), 1) }
+    let from = if e.studio.music.playing && was > 0.0 { std.num.min(was.to_u64(), e.studio.music.mix.len() - 1) } else { ((e.studio.music.line.cursor.to_f32() * e.studio.music.song.tick_seconds() * 44100.0).to_u64()) % std.num.max(e.studio.music.mix.len(), 1) }
     e.studio.music.playing = true
     let clip = if e.studio.rack.writing && e.studio.rack.clicks { with_clicks(e.studio.music.song, e.studio.music.mix).to_clip() } else { e.studio.music.mix.to_clip() }
     e.studio.wishes.push(.Play { clip, again: e.studio.music.song.loops, from })
@@ -188,6 +196,9 @@ priv fn Editor.try_key(mut e: Editor, key: i32) needs { std.sys.Fs } {
 
 priv fn Editor.keep_steps(mut e: Editor, u: engine.Ui) {
     if u.down || u.typing != 0 || e.studio.music.song == e.studio.music.steady { return }
+    let turned = false
+    for k in 0..e.studio.music.song.tracks.len() { if e.studio.music.song.settle(k) { turned = true } }
+    if turned { e.say("Функция стала обычными нотами. Ctrl+Z вернёт её") }
     if e.studio.music.past.len() >= 100 { let _ = try e.studio.music.past.remove(0) }
     let was = std.mem.replace(mut e.studio.music.steady, e.studio.music.song.clone())
     e.studio.music.past.push(move was)
@@ -202,6 +213,9 @@ priv fn Editor.undo_song(mut e: Editor, back: bool) {
     let now = std.mem.replace(mut e.studio.music.song, move old)
     if back { e.studio.music.future.push(move now) } else { e.studio.music.past.push(move now) }
     e.studio.music.steady = e.studio.music.song.clone()
+    let kept: Vec<(u64, u64)> = []
+    for (k, i) in e.studio.music.line.picked { if k < e.studio.music.song.tracks.len() && i < e.studio.music.song.tracks[k].parts.len() { kept.push((k, i)) } }
+    e.studio.music.line.picked = move kept
     e.studio.music.picked = []
     e.studio.music.lane = std.num.min(e.studio.music.lane, std.num.max(e.studio.music.song.tracks.len(), 1) - 1)
     e.studio.music.unsaved = true
@@ -224,18 +238,32 @@ pub fn Editor.music_mode(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, top
         return
     }
     let bar_high: f32 = 78.0
-    let x = LANES + KEYS_WIDE
-    let w = u.width - x - STUDIO_SIDE
-    let ground = bottom - 64.0
+    let y0 = top + bar_high
+    let area = u.width - STUDIO_SIDE
     e.piano_keys(keys)
-    if !e.plug_list(mut u, x - KEYS_WIDE, top + bar_high, w + KEYS_WIDE, bottom - top - bar_high, wheel) {
-    e.roll(mut u, keys, x, top + bar_high + 22.0, w, ground - top - bar_high - 22.0, wheel)
-    e.loud_lane(mut u, x, ground, w, bottom - ground)
+    if !e.plug_list(mut u, 0.0, y0, area, bottom - y0, wheel) {
+        // The notes are drawn first, so that nothing of them stands over the time line.
+        let line_end = y0 + e.studio.music.line.high
+        let y = line_end + STRIP
+        let x = KEYS_WIDE
+        let w = area - x
+        let made = e.open_function()
+        let head = y + if made is .None { 0.0 } else { FORM_HIGH }
+        let ground = bottom - if made is .None { 58.0 } else { 0.0 }
+        if u.pressed && u.over(0.0, y, area, bottom - y) { e.studio.music.line.focus = false }
+        e.roll(mut u, keys, x, head + 22.0, w, ground - head - 22.0, wheel)
+        if made is .Some((k, i)) {
+            e.form_words(mut u, x, head + 22.0, w, k, i)
+            e.form_bar(mut u, 0.0, y, area, k, i)
+        } else { e.loud_lane(mut u, x, ground, w, bottom - ground) }
+        e.time_line(mut u, keys, y0, wheel)
+        e.part_strip(mut u, line_end, bottom - y0)
     }
-    e.lanes(mut u, top + bar_high, bottom)
-    e.tool_side(mut u, u.width - STUDIO_SIDE, top + bar_high, bottom, wheel)
+    e.tool_side(mut u, area, y0, bottom, wheel)
     e.music_bar(mut u, top, bar_high)
     e.keep_steps(u)
+    // Nothing is lost when the computer goes off.
+    e.keep_song()
     if u.typing != 0 { return }
     let ctrl = keys.held(gles.KEY_CONTROL)
     if keys.hit(gles.KEY_SPACE) { e.play_song() }
@@ -246,6 +274,7 @@ pub fn Editor.music_mode(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, top
         e.keep_song()
         e.say("Музыка сохранена")
     }
+    if e.part_keys(keys) { return }
     let k = e.studio.music.lane
     if k >= e.studio.music.song.tracks.len() { return }
     if ctrl && keys.hit(gles.KEY_A) {
@@ -266,8 +295,8 @@ pub fn Editor.music_mode(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, top
     }
 }
 
-priv fn Editor.new_song(mut e: Editor) needs { std.sys.Fs } {
-    let name = if e.studio.music.fresh.is_empty() { "Музыка" } else { e.studio.music.fresh.clone() }
+pub fn Editor.new_song(mut e: Editor) needs { std.sys.Fs } {
+    let name = if e.studio.music.fresh.is_empty() { e.word("Музыка") } else { e.studio.music.fresh.clone() }
     if !engine.good_name(name) || engine.song_names().contains(name) {
         e.say("Такое имя не подходит или уже есть")
         return
@@ -290,8 +319,8 @@ pub fn Editor.take_midi(mut e: Editor, path: str) needs { std.sys.Fs } {
         e.say("$name не читается: это не ноты .mid")
         return
     }
-    let stem = if name.len() > 4 { name[0..name.len() - 4].trim().clone() } else { "Ноты" }
-    if stem.ends_with(".") || !engine.good_name(stem) { stem = "Ноты" }
+    let stem = if name.len() > 4 { name[0..name.len() - 4].trim().clone() } else { e.word("Ноты") }
+    if stem.ends_with(".") || !engine.good_name(stem) { stem = e.word("Ноты") }
     let free = stem.clone()
     let n: u64 = 2
     while engine.song_names().contains(free) {
@@ -384,20 +413,26 @@ priv fn Editor.music_bar(mut e: Editor, mut u: engine.Ui, y: f32, h: f32) needs 
     if u.main_button(12.0, row1, 96.0, if busy { "Готовлю..." } else if e.studio.music.playing { "Стоп" } else { "Играть" }) { e.play_song() }
     if u.button(112.0, row1, 88.0, "По кругу", e.studio.music.song.loops) { e.studio.music.song.loops = !e.studio.music.song.loops }
     let x: f32 = 214.0
+    // Words of any length stand in a row.
+    let tx = x + word_room(u, "Темп")
     u.text(x, row1 + 3.0, "Темп", engine.DIM)
-    e.studio.music.song.speed = std.f32.clamp(u.number(1900, x + 44.0, row1, 74.0, e.studio.music.song.speed, 0.2, engine.gray(0.6)), 30.0, 300.0)
-    u.text(x + 128.0, row1 + 3.0, "Тактов", engine.DIM)
-    e.studio.music.song.bars = u.whole(1901, x + 186.0, row1, 84.0, e.studio.music.song.bars, 1, 128)
-    u.text(x + 280.0, row1 + 3.0, "Долей", engine.DIM)
-    e.studio.music.song.beats = u.whole(1902, x + 330.0, row1, 84.0, e.studio.music.song.beats, 2, 8)
-    u.text(x + 424.0, row1 + 3.0, "Качание", engine.DIM)
-    e.studio.music.song.swing = std.f32.clamp(u.number(1903, x + 492.0, row1, 74.0, e.studio.music.song.swing, 0.004, engine.gray(0.6)), 0.0, 1.0)
+    e.studio.music.song.speed = std.f32.clamp(u.number(1900, tx, row1, 74.0, e.studio.music.song.speed, 0.2, engine.gray(0.6)), 30.0, 300.0)
+    u.text(tx + 84.0, row1 + 3.0, "Тактов", engine.DIM)
+    tx += 84.0 + word_room(u, "Тактов")
+    e.studio.music.song.bars = u.whole(1901, tx, row1, 78.0, e.studio.music.song.bars, 1, 200)
+    u.text(tx + 88.0, row1 + 3.0, "Долей", engine.DIM)
+    tx += 88.0 + word_room(u, "Долей")
+    e.studio.music.song.beats = u.whole(1902, tx, row1, 72.0, e.studio.music.song.beats, 2, 8)
+    u.text(tx + 82.0, row1 + 3.0, "Качание", engine.DIM)
+    tx += 82.0 + word_room(u, "Качание")
+    e.studio.music.song.swing = std.f32.clamp(u.number(1903, tx, row1, 74.0, e.studio.music.song.swing, 0.004, engine.gray(0.6)), 0.0, 1.0)
     let names: Vec<str> = []
     for k in 0..6 { names.push(SNAPS[k].1.clone()) }
-    u.text(x + 576.0, row1 + 3.0, "Сетка", engine.DIM)
-    let turn = u.pick(x + 622.0, row1, 92.0, names, e.studio.music.snap)
+    u.text(tx + 84.0, row1 + 3.0, "Сетка", engine.DIM)
+    tx += 84.0 + word_room(u, "Сетка")
+    let turn = u.pick(tx, row1, 92.0, names, e.studio.music.snap)
     if turn != 0 { e.studio.music.snap = (e.studio.music.snap.to_i32() + turn).to_u64() }
-    let hx = x + 728.0
+    let hx = std.f32.max(x + 728.0, tx + 102.0)
     if u.button(hx, row1, 104.0, if e.studio.rack.writing { "Стоп запись" } else { "Запись нот" }, e.studio.rack.writing) { if e.studio.rack.writing { e.stop_writing() } else { e.start_writing() } }
     if u.button(hx + 108.0, row1, 130.0, "Клавиши Z и Q", e.studio.rack.keys_on) {
         e.studio.rack.keys_on = !e.studio.rack.keys_on
@@ -417,8 +452,11 @@ priv fn Editor.music_bar(mut e: Editor, mut u: engine.Ui, y: f32, h: f32) needs 
     let mood = u.pick(x + 246.0, row2, 140.0, moods, 0)
     if mood > 0 {
         e.studio.music.song = engine.compose((mood - 1).to_u64(), e.studio.music.seed)
+        e.studio.music.song.settle_all()
         e.studio.music.lane = 0
         e.studio.music.picked = []
+        e.studio.music.line.picked = []
+        e.studio.music.line.cursor = 0
         e.show_notes()
         e.studio.music.wants = true
         e.say("Прежнюю музыку вернёт Ctrl+Z")
@@ -438,46 +476,6 @@ priv fn Editor.music_bar(mut e: Editor, mut u: engine.Ui, y: f32, h: f32) needs 
     e.studio.rack.octave = std.num.max(-3, std.num.min(e.studio.rack.octave + turn8, 4))
 }
 
-/// The tracks.
-priv fn Editor.lanes(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32) {
-    u.rect(0.0, top, LANES, bottom - top, engine.PANEL)
-    u.rect(LANES - 1.0, top, 1.0, bottom - top, engine.LINE)
-    let y = top + 8.0
-    let gone: Option<u64> = .None
-    for k in 0..e.studio.music.song.tracks.len() {
-        if y + 58.0 > bottom - 40.0 { break }
-        let on = k == e.studio.music.lane
-        u.box(6.0, y, LANES - 14.0, 56.0, 6.0, if on { engine.ACCENT } else { engine.RAISED }, if on { engine.BRIGHT_EDGE } else { engine.LINE })
-        u.box(12.0, y + 9.0, 8.0, 8.0, 2.0, lane_color(k), lane_color(k))
-        u.text(26.0, y + 3.0, engine.shortened(e.studio.music.song.tracks[k].name, 100.0), engine.TEXT)
-        if u.button(LANES - 96.0, y + 3.0, 26.0, "М", e.studio.music.song.tracks[k].off) { e.studio.music.song.tracks[k].off = !e.studio.music.song.tracks[k].off }
-        if u.button(LANES - 67.0, y + 3.0, 26.0, "С", e.studio.music.song.tracks[k].alone) { e.studio.music.song.tracks[k].alone = !e.studio.music.song.tracks[k].alone }
-        if u.button(LANES - 38.0, y + 3.0, 26.0, "x", false) { gone = .Some(k) }
-        e.studio.music.song.tracks[k].loud = u.slider(1910 + k, 12.0, y + 31.0, LANES - 26.0, "Громкость", e.studio.music.song.tracks[k].loud)
-        if u.active == 0 && u.over(6.0, y, LANES - 104.0, 30.0) && u.pressed {
-            u.active = 1
-            e.studio.music.lane = k
-            e.studio.music.picked = []
-            e.show_notes()
-        }
-        y += 60.0
-    }
-    if gone is .Some(k) {
-        let _ = try e.studio.music.song.tracks.remove(k)
-        e.studio.music.lane = if e.studio.music.lane > 0 { e.studio.music.lane - 1 } else { 0 }
-        e.studio.music.picked = []
-    }
-    let names: Vec<str> = ["+ Дорожка"]
-    for k in 0..16 { names.push(engine.TOOL_NAMES_RU[k].clone()) }
-    let act = u.pick(6.0, bottom - 34.0, LANES - 14.0, names, 0)
-    if act > 0 && e.studio.music.song.tracks.len() < 16 {
-        e.studio.music.song.tracks.push(e.new_lane((act - 1).to_u64()))
-        e.studio.music.lane = e.studio.music.song.tracks.len() - 1
-        e.studio.music.picked = []
-        e.show_notes()
-    }
-}
-
 priv fn lane_color(k: u64) -> engine.Rgba {
     let c: [(f32, f32, f32); 8] = [(0.95, 0.72, 0.30), (0.45, 0.70, 0.98), (0.52, 0.84, 0.50), (0.92, 0.48, 0.48), (0.75, 0.55, 0.95), (0.40, 0.85, 0.82), (0.95, 0.60, 0.80), (0.75, 0.75, 0.60)]
     engine.Rgba { r: c[k % 8].0, g: c[k % 8].1, b: c[k % 8].2, a: 1.0 }
@@ -493,7 +491,7 @@ priv fn Editor.roll(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, x: f32, 
     u.rect(x - KEYS_WIDE, y - 22.0, w + KEYS_WIDE, h + 22.0, engine.gray(0.03))
     let k = e.studio.music.lane
     if k >= e.studio.music.song.tracks.len() {
-        u.text(x + 20.0, y + 20.0, "Добавь дорожку слева внизу", engine.DIM)
+        u.text(x + 20.0, y + 20.0, "Добавь дорожку: список слева вверху", engine.DIM)
         return
     }
     let drums = e.studio.music.song.tracks[k].tool.way is .Drums
@@ -539,6 +537,22 @@ priv fn Editor.roll(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, x: f32, 
     }
     let end = x + (all.to_f32() - left) * wide
     if end < x + w { u.rect(std.f32.max(end, x), y - 22.0, x + w - std.f32.max(end, x), h + 22.0, engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.55 }) }
+    // What lies outside of parts is darker.
+    if !e.studio.music.song.tracks[k].parts.is_empty() {
+        let edges: Vec<(i32, i32)> = []
+        for p in e.studio.music.song.tracks[k].parts { edges.push((p.at, p.end())) }
+        edges.sort_by_key { q => q.0 }
+        let from: i32 = 0
+        edges.push((all, all))
+        for q in edges {
+            let a = std.f32.max(x + (from.to_f32() - left) * wide, x)
+            let b = std.f32.min(x + (q.0.to_f32() - left) * wide, x + w)
+            if b > a { u.rect(a, y, b - a, h, engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.36 }) }
+            if q.0 < all { u.rect(std.f32.clamp(x + (q.0.to_f32() - left) * wide, x, x + w), y, 1.0, h, lane_color(k)) }
+            from = std.num.max(from, q.1)
+        }
+    }
+    if e.open_function() is .Some((_, i)) { e.form_curve(mut u, x, y, w, h, high, k, i) }
     // Notes of other tracks shine through.
     for o in 0..e.studio.music.song.tracks.len() {
         if o == k || drums || e.studio.music.song.tracks[o].tool.way is .Drums { continue }
@@ -636,6 +650,12 @@ priv fn Editor.roll(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, x: f32, 
             e.studio.music.picked = []
         }
     }
+    let cx = x + (e.studio.music.line.cursor.to_f32() - left) * wide
+    if cx >= x && cx < x + w { u.rect(cx, y - 22.0, 1.0, h + 22.0, engine.gray(0.5)) }
+    if u.over(x, y - 22.0, w, 22.0) && u.pressed && u.active == 0 && !u.dropdown.open {
+        u.active = 1
+        e.seek_song(std.f32.round(mt / beat.to_f32()).to_i32() * beat)
+    }
     // Where it plays.
     if e.studio.music.playing && e.studio.at >= 0.0 {
         let px = x + ((e.studio.at / 44100.0).to_f32() / e.studio.music.song.tick_seconds() - left) * wide
@@ -649,11 +669,11 @@ priv fn Editor.roll(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, x: f32, 
         let ry = y + r.to_f32() * KEY_HIGH
         if ry + KEY_HIGH > y + h + 2.0 || key < 0 { break }
         if drums {
-            if key >= 36 && key < 48 { u.text(kx + 4.0, ry - 3.0, engine.shortened(engine.DRUM_NAMES[(key - 36).to_u64()], KEYS_WIDE - 6.0), if key == mk && inside { engine.TEXT } else { engine.DIM }) }
+            if key >= 36 && key < 48 { u.text(kx + 4.0, ry - 3.0, u.brief(engine.DRUM_NAMES[(key - 36).to_u64()], KEYS_WIDE - 6.0), if key == mk && inside { engine.TEXT } else { engine.DIM }) }
         } else {
             let hot = key == mk && near
             u.rect(kx, ry, KEYS_WIDE - 2.0, KEY_HIGH - 1.0, if hot { engine.gray(0.55) } else { engine.gray(if is_black(key) { 0.05 } else { 0.72 }) })
-            if key % 12 == 0 || hot { u.text(kx + 4.0, ry - 3.0, engine.tone_name(key), engine.gray(if is_black(key) && !hot { 0.7 } else { 0.05 })) }
+            if key % 12 == 0 || hot { u.text(kx + 4.0, ry - 3.0, engine.tone_name(key, u.lingo.code), engine.gray(if is_black(key) && !hot { 0.7 } else { 0.05 })) }
         }
         if u.over(kx, ry, KEYS_WIDE, KEY_HIGH) && u.pressed && u.active == 0 {
             u.active = 1
@@ -704,7 +724,10 @@ priv fn Editor.tool_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, b
     u.wide = STUDIO_SIDE - 28.0
     u.clip = top
     let t = e.studio.music.song.tracks[k].clone()
-    t.name = u.field(994, x, y, u.wide, t.name)
+    // A ready name is shown in the chosen language until it is changed.
+    let called = u.said(t.name)
+    let typed = u.field(994, x, y, u.wide, called)
+    if typed != called { t.name = move typed }
     y += 32.0
     let names: Vec<str> = ["Сменить инструмент"]
     for i in 0..16 { names.push(engine.TOOL_NAMES_RU[i].clone()) }
@@ -722,7 +745,7 @@ priv fn Editor.tool_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, b
             y += 28.0
         }
         .Plugin => {
-            u.text(x, y, engine.shortened("Плагин ${t.tool.plug.name}", u.wide), engine.TEXT)
+            u.text(x, y, u.brief("Плагин ${t.tool.plug.name}", u.wide), engine.TEXT)
             y += 26.0
             e.plug_rows(mut u, slot_of(k, 0), x, mut y)
             t.tool.octave = std.f32.round(row(mut u, 1929, x, mut y, "Октава", t.tool.octave.to_f32(), 0.02, -3.0, 3.0)).to_i32()
@@ -731,7 +754,7 @@ priv fn Editor.tool_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, b
             u.text(x, y + 3.0, "Звук", engine.DIM)
             if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Sounds, t.tool.file) is .Some(f) { t.tool.file = f }
             y += 30.0
-            t.tool.root = std.f32.round(row(mut u, 1930, x, mut y, "Его клавиша: ${engine.tone_name(t.tool.root)}", t.tool.root.to_f32(), 0.05, 12.0, 108.0)).to_i32()
+            t.tool.root = std.f32.round(row(mut u, 1930, x, mut y, "Его клавиша: ${engine.tone_name(t.tool.root, u.lingo.code)}", t.tool.root.to_f32(), 0.05, 12.0, 108.0)).to_i32()
             t.tool.release = row(mut u, 1931, x, mut y, "Затихает, с", t.tool.release, 0.003, 0.0, 5.0)
             t.tool.octave = std.f32.round(row(mut u, 1932, x, mut y, "Октава", t.tool.octave.to_f32(), 0.02, -3.0, 3.0)).to_i32()
         }
@@ -793,7 +816,7 @@ priv fn Editor.tool_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, b
     y += 4.0
     let off: Option<u64> = .None
     for i in 0..t.plugs.len() {
-        u.text(x, y + 3.0, engine.shortened("${i + 1}. ${t.plugs[i].name}", u.wide - 40.0), engine.TEXT)
+        u.text(x, y + 3.0, u.brief("${i + 1}. ${t.plugs[i].name}", u.wide - 40.0), engine.TEXT)
         if u.button(x + u.wide - 30.0, y, 30.0, "x", false) { off = .Some(i) }
         y += 30.0
         e.plug_rows(mut u, slot_of(k, i + 1), x, mut y)
@@ -801,7 +824,8 @@ priv fn Editor.tool_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, b
     if off is .Some(i) { let _ = try t.plugs.remove(i) }
     if t.plugs.len() < 8 && u.button(x, y, u.wide, "+ Эффект: плагин VST3 или CLAP", false) { e.ask_plug(slot_of(k, t.plugs.len() + 1)) }
     y += 38.0
-    for s in ["Щелчок: нота, тяни край: длиннее", "Правая кнопка: стереть", "Shift и тяни: выделить", "Колесо: выше, ниже", "Ctrl+колесо: крупнее", "Ctrl+D: повторить дальше"] {
+    let hints: Vec<str> = if e.studio.music.line.focus { ["Проведи по дорожке: новый кусок", "Тяни кусок или его край", "Alt и тяни: копия", "Ctrl+щелчок: выбрать ещё", "Правая кнопка: убрать", "Ctrl+D: повторить дальше", "Ctrl+E: разрезать по линии", "Ctrl+колесо: крупнее"] } else { ["Щелчок: нота, тяни край: длиннее", "Правая кнопка: стереть", "Shift и тяни: выделить", "Колесо: выше, ниже", "Ctrl+колесо: крупнее", "Ctrl+D: повторить дальше"] }
+    for s in hints {
         u.text(x, y, s, engine.gray(0.38))
         y += 20.0
     }

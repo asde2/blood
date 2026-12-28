@@ -108,6 +108,15 @@ priv struct Cut {
     frame: Option<[f32; 4]> = .None
 }
 
+/// Words on the screen, as they stand in the program.
+pub struct WordSpot {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub words: str
+}
+
 pub struct Ui {
     priv program: gles.Program
     priv vao: gles.VertexArray
@@ -119,6 +128,14 @@ pub struct Ui {
     priv size: Option<gles.Uniform>
     priv vertices: Vec<f32>
     pub book: Book
+    /// The language of the words that the program draws.
+    pub lingo: Lingo
+    /// Russian words that were drawn in another language, for those who translate; only when somebody asks.
+    pub seeks: bool = false
+    pub untold: Vec<str> = []
+    /// Where words were drawn in this frame, for pointing at them; only when somebody asks.
+    pub tells: bool = false
+    pub spots: Vec<WordSpot> = []
     /// The font of the game for words that have none of their own.
     pub voice: str = ""
     /// The color that is being chosen on a square, and its hue, richness and brightness.
@@ -182,7 +199,7 @@ pub fn Ui.create() -> Ui needs { gles.Gles, gles.Shim } fails { gles.ProgramErro
     let large = font_texture(FONT_LARGE, 2)
     program.use()
     for (name, slot) in [("u_small", 0i32), ("u_large", 1), ("u_picture", 2), ("u_book", 3)] { if program.uniform(name) is .Some(at) { at.set_i32(slot) } }
-    Ui { program, vao, buffer, texture, large, size: program.uniform("u_size"), zoom_at: program.uniform("u_zoom"), vertices: [], typed: [], cuts: [], book: Book.new() }
+    Ui { program, vao, buffer, texture, large, size: program.uniform("u_size"), zoom_at: program.uniform("u_zoom"), vertices: [], typed: [], cuts: [], book: Book.new(), lingo: Lingo.russian() }
 }
 
 priv fn font_texture(packed: str, k: u64) -> gles.Texture needs { gles.Gles, gles.Shim } {
@@ -238,6 +255,7 @@ pub fn Ui.begin(mut u: Ui, window: gles.Window) needs { gles.Win } {
     }
     u.vertices.clear()
     u.cuts.clear()
+    u.spots.clear()
     u.nudge = 0.0
     u.by_pad = false
     u.feed_list()
@@ -324,12 +342,40 @@ pub fn text_width(s: str) -> f32 {
     w
 }
 
-pub fn Ui.text(mut u: Ui, x: f32, y: f32, s: str, c: Rgba) { u.letters(std.f32.floor(x), std.f32.floor(y), s, 1.0, c) }
+pub fn Ui.note(mut u: Ui, x: f32, y: f32, w: f32, h: f32, s: str) { if u.tells && !u.lingo.quiet && !s.is_empty() { u.spots.push(WordSpot { x, y, w: if w > 0.0 { w } else { u.wide_of(s) }, h, words: "$s" }) } }
+
+/// The words under a point, the topmost ones.
+pub fn Ui.words_at(u: Ui, x: f32, y: f32) -> Option<str> {
+    let out: Option<str> = .None
+    for p in u.spots { if x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h { out = .Some(p.words.clone()) } }
+    out
+}
+
+pub fn Ui.text(mut u: Ui, x: f32, y: f32, s: str, c: Rgba) {
+    u.note(x, y, 0.0, LETTER, s)
+    u.letters(std.f32.floor(x), std.f32.floor(y), u.said(s), 1.0, c)
+}
+
+/// The words in the language of the editor.
+pub fn Ui.said(u: Ui, s: str) -> str { if u.lingo.quiet { s.clone() } else { u.lingo.say(s) } }
+
+/// How wide the words are when they are drawn.
+pub fn Ui.wide_of(u: Ui, s: str) -> f32 { u.line_width(u.said(s)) }
+
+/// The words with dots at the end when there is no room for all of them.
+pub fn Ui.brief(u: Ui, s: str, room: f32) -> str { u.fitting(u.said(s), room, false) }
 
 /// Text `k` times larger, for titles.
-pub fn Ui.title(mut u: Ui, x: f32, y: f32, s: str, k: f32, c: Rgba) { u.letters(x, y, s, k, c) }
+pub fn Ui.title(mut u: Ui, x: f32, y: f32, s: str, k: f32, c: Rgba) {
+    u.note(x, y, u.wide_of(s) * k, LETTER * k, s)
+    u.letters(x, y, u.said(s), k, c)
+}
 
-priv fn Ui.letters(mut u: Ui, x: f32, y: f32, s: str, k: f32, c: Rgba) {
+/// Words that are never translated: names that somebody gave.
+pub fn Ui.plain_text(mut u: Ui, x: f32, y: f32, s: str, c: Rgba) { u.letters(std.f32.floor(x), std.f32.floor(y), s, 1.0, c) }
+
+pub fn Ui.letters(mut u: Ui, x: f32, y: f32, s: str, k: f32, c: Rgba) {
+    if u.seeks && !u.lingo.quiet && has_russian(s) && !s.starts_with("\u{2060}") && !u.untold.contains(s) && u.untold.len() < 5000 { u.untold.push("$s") }
     let kind = if k == 1.0 && u.zoom < 1.5 { SMALL_LETTER } else { LARGE_LETTER }
     let side = GLYPH.to_f32()
     // Small letters stand exactly on pixels.
@@ -341,6 +387,7 @@ priv fn Ui.letters(mut u: Ui, x: f32, y: f32, s: str, k: f32, c: Rgba) {
     let rows = FONT_ROWS.to_f32()
     let px = x
     for code in s.chars() {
+        if code == 0x2060 { continue }
         let g = glyph_index(code)
         // A letter that the engine does not have may be in another font.
         if g == 31 && code != '?' {
@@ -356,11 +403,28 @@ priv fn Ui.letters(mut u: Ui, x: f32, y: f32, s: str, k: f32, c: Rgba) {
     }
 }
 
+/// How wide letters are, also those of other fonts.
+pub fn Ui.line_width(u: Ui, s: str) -> f32 {
+    let w: f32 = 0.0
+    for c in s.chars() {
+        if c == 0x2060 { continue }
+        let g = glyph_index(c)
+        if g == 31 && c != '?' {
+            if u.book.holder(.None, c) is .Some(f) {
+                w += std.f32.max(u.book.faces[f].step(c) * LETTER * EM, glyph_step(31))
+                continue
+            }
+        }
+        w += glyph_step(g)
+    }
+    w
+}
+
 /// The end of a text that fits into a width, or its beginning with dots.
-priv fn fitting(s: str, room: f32, end: bool) -> str {
-    if text_width(s) <= room { return s.clone() }
+pub fn Ui.fitting(u: Ui, s: str, room: f32, end: bool) -> str {
+    if u.line_width(s) <= room { return s.clone() }
     let out = s.clone()
-    while !out.is_empty() && text_width(out) > (if end { room } else { room - 9.0 }) {
+    while !out.is_empty() && u.line_width(out) > (if end { room } else { room - 9.0 }) {
         if end {
             let from: u64 = 1
             while from < out.len() && !out.is_char_boundary(from) { from += 1 }
@@ -376,8 +440,6 @@ pub fn Ui.put_old_letter(mut u: Ui, x: f32, y: f32, code: u32, k: f32, c: Rgba) 
     let one = typed_into("", code, 1)
     if !one.is_empty() { u.letters(x, y, one, k, c) }
 }
-
-pub fn shortened(s: str, room: f32) -> str { fitting(s, room, false) }
 
 /// Two controls side by side are this wide.
 pub fn Ui.half(u: Ui) -> f32 { (u.wide - 4.0) * 0.5 }
@@ -404,8 +466,9 @@ pub fn Ui.button(mut u: Ui, x: f32, y: f32, w: f32, label: str, on: bool) -> boo
     if hover && u.by_pad { edge = gray(0.95) }
     u.areas.push(Area { x, y, w, h: 26.0 })
     u.box(x, y, w, 26.0, 5.0, body, edge)
-    let shown = shortened(label, w - 8.0)
-    u.text(x + (w - text_width(shown)) * 0.5, y + 3.0, shown, if on || hover { gray(0.97) } else { gray(0.80) })
+    u.note(x, y, w, 26.0, label)
+    let shown = u.brief(label, w - 8.0)
+    u.plain_text(x + (w - u.line_width(shown)) * 0.5, y + 3.0, shown, if on || hover { gray(0.97) } else { gray(0.80) })
     if hover && u.pressed {
         u.active = 1
         return true
@@ -419,7 +482,9 @@ pub fn Ui.main_button(mut u: Ui, x: f32, y: f32, w: f32, label: str) -> bool {
     u.areas.push(Area { x, y, w, h: 26.0 })
     if hover && u.by_pad { u.box(x - 4.0, y - 4.0, w + 8.0, 34.0, 8.0, gray(0.05), gray(0.95)) }
     u.box(x, y, w, 26.0, 5.0, if hover { gray(0.98) } else { gray(0.86) }, gray(0.98))
-    u.text(x + (w - text_width(label)) * 0.5, y + 3.0, label, gray(0.05))
+    u.note(x, y, w, 26.0, label)
+    let shown = u.brief(label, w - 6.0)
+    u.plain_text(x + (w - u.line_width(shown)) * 0.5, y + 3.0, shown, gray(0.05))
     if hover && u.pressed {
         u.active = 1
         return true
@@ -471,10 +536,10 @@ pub fn Ui.number(mut u: Ui, id: u64, x: f32, y: f32, w: f32, value: f32, step: f
     let (body, edge) = control_colors(held && u.went > 3.0, hover)
     u.box(x, y, w, 24.0, 5.0, if typing { gray(0.04) } else { body }, if typing { gray(0.62) } else { edge })
     u.box(x + 5.0, y + 7.0, 3.0, 10.0, 1.5, tint, tint)
-    let shown = if typing { fitting(u.draft, w - 20.0, true) } else { shortened(number_text(out), w - 16.0) }
-    if typing && u.whole_draft { u.box(x + 11.0, y + 3.0, text_width(shown) + 4.0, 18.0, 2.0, gray(0.30), gray(0.30)) }
-    u.text(x + 13.0, y + 2.0, shown, TEXT)
-    if typing && !u.whole_draft { u.rect(x + 14.0 + text_width(shown), y + 4.0, 1.0, 16.0, TEXT) }
+    let shown = if typing { u.fitting(u.draft, w - 20.0, true) } else { u.fitting(number_text(out), w - 16.0, false) }
+    if typing && u.whole_draft { u.box(x + 11.0, y + 3.0, u.line_width(shown) + 4.0, 18.0, 2.0, gray(0.30), gray(0.30)) }
+    u.plain_text(x + 13.0, y + 2.0, shown, TEXT)
+    if typing && !u.whole_draft { u.rect(x + 14.0 + u.line_width(shown), y + 4.0, 1.0, 16.0, TEXT) }
     out
 }
 
@@ -525,6 +590,13 @@ pub fn typed_into(s: str, c: u32, limit: u64) -> str {
         while end > 0 && !s.is_char_boundary(end) { end -= 1 }
         return s[0..end].clone()
     }
+    // Ctrl+Backspace takes the last word away.
+    if c == 127 {
+        let end = s.len()
+        while end > 0 && s.byte(end - 1) == 32 { end -= 1 }
+        while end > 0 && s.byte(end - 1) != 32 { end -= 1 }
+        return s[0..end].clone()
+    }
     if c < 32 || (c >= 0xD800 && c < 0xE000) || text_length(s) >= limit { return s.clone() }
     let b = std.bytes.Bytes.new()
     b.push_str(s)
@@ -572,17 +644,18 @@ priv fn Ui.typing_field(mut u: Ui, id: u64, x: f32, y: f32, w: f32, value: str, 
     let (body, edge) = control_colors(false, hover)
     u.box(x, y, w, 24.0, 5.0, if on { gray(0.04) } else { body }, if on { gray(0.62) } else { edge })
     // A long text shows its end while it is typed.
-    let shown = fitting(out, w - 16.0, on)
-    u.text(x + 8.0, y + 2.0, shown, TEXT)
-    if on { u.rect(x + 9.0 + text_width(shown), y + 4.0, 1.0, 16.0, TEXT) }
+    let shown = u.fitting(out, w - 16.0, on)
+    u.plain_text(x + 8.0, y + 2.0, shown, TEXT)
+    if on { u.rect(x + 9.0 + u.line_width(shown), y + 4.0, 1.0, 16.0, TEXT) }
     out
 }
 
 /// `< value >`: answers -1 or 1 when an arrow is pressed, else 0.
 pub fn Ui.choice(mut u: Ui, x: f32, y: f32, w: f32, value: str) -> i32 {
     u.box(x, y, w, 26.0, 5.0, gray(0.045), EDGE)
-    let shown = shortened(value, w - 56.0)
-    u.text(x + (w - text_width(shown)) * 0.5, y + 3.0, shown, TEXT)
+    u.note(x, y, w, 26.0, value)
+    let shown = u.brief(value, w - 56.0)
+    u.plain_text(x + (w - u.line_width(shown)) * 0.5, y + 3.0, shown, TEXT)
     let out = 0i32
     for k in 0..2 {
         let left = k == 0
@@ -605,7 +678,8 @@ pub fn Ui.choice(mut u: Ui, x: f32, y: f32, w: f32, value: str) -> i32 {
 /// A bar for a value from 0 to 1; `id` must be unique and above 1.
 pub fn Ui.slider(mut u: Ui, id: u64, x: f32, y: f32, w: f32, label: str, value: f32) -> f32 {
     let out = u.slide(id, x, y, w, "", value)
-    u.text(x + 10.0, y + 3.0, "$label ${std.f32.round(out * 100.0).to_u64()}%", TEXT)
+    u.note(x, y, w, 26.0, label)
+    u.plain_text(x + 10.0, y + 3.0, "${u.said(label)} ${std.f32.round(out * 100.0).to_u64()}%", TEXT)
     out
 }
 
@@ -620,7 +694,8 @@ pub fn Ui.slide(mut u: Ui, id: u64, x: f32, y: f32, w: f32, label: str, value: f
     u.areas.push(Area { x, y, w, h: 26.0, slides: true })
     u.box(x, y, w, 26.0, 5.0, body, edge)
     if out > 0.02 { u.box(x, y, w * out, 26.0, 5.0, ACCENT, BRIGHT_EDGE) }
-    if !label.is_empty() { u.text(x + 10.0, y + 3.0, label, TEXT) }
+    u.note(x, y, w, 26.0, label)
+    if !label.is_empty() { u.plain_text(x + 10.0, y + 3.0, u.brief(label, w - 16.0), TEXT) }
     out
 }
 
@@ -638,8 +713,9 @@ pub fn Ui.bar(mut u: Ui, id: u64, x: f32, y: f32, w: f32, label: str, value: f32
     u.areas.push(Area { x, y, w, h: 26.0, slides: true })
     u.box(x, y, w, 26.0, 5.0, body, edge)
     if part > 0.02 { u.box(x, y, w * part, 26.0, 5.0, ACCENT, BRIGHT_EDGE) }
+    u.note(x, y, w, 26.0, label)
     let shown = std.text.fmt_f32_fixed(out, 2)
-    u.text(x + 10.0, y + 3.0, "$label $shown", TEXT)
+    u.plain_text(x + 10.0, y + 3.0, "${u.said(label)} $shown", TEXT)
     out
 }
 

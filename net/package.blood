@@ -9,6 +9,10 @@ Package {
             c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN"]
             libs: ["ws2_32", "iphlpapi"]
         }
+        macos: Link {
+            c_sources: ["wire.c"]
+            c_flags: ["-std=gnu11"]
+        }
         linux: Link {
             c_sources: ["wire.c"]
             c_flags: ["-std=gnu11"]

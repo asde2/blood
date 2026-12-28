@@ -39,15 +39,24 @@ pub struct Hub {
     /// Whether the new project is played over the network.
     pub online: bool = false
     pub choosing: bool = false
+    pub lingo: engine.Lingo
+    /// Languages of the editor, and the one that was just chosen.
+    pub tongues: Vec<engine.LingoFile> = []
+    pub speaks: Option<str> = .None
+    /// The table with the words of the editor, instead of the projects.
+    pub lexi: Lexipad = Lexipad {}
+    pub translating: bool = false
 }
 
 pub fn project_path(name: str) -> str { "$PROJECT_DIR/$name" }
 
-pub fn Hub.new() -> Hub needs { std.sys.Fs } {
-    let h = Hub { names: [] }
+pub fn Hub.new(lingo: engine.Lingo = engine.Lingo.russian()) -> Hub needs { std.sys.Fs } {
+    let h = Hub { names: [], lingo: lingo.twin() }
+    h.tongues = engine.lingo_files(".")
+    if !lingo.code.is_empty() { unpack_english() }
     h.refresh()
-    h.title = h.free_name("Мой проект")
-    h.stock = read_stock(engine.SCRIPT_DIR)
+    h.title = h.free_name(lingo.say("Мой проект"))
+    h.stock = read_stock("${h.root()}${engine.SCRIPT_DIR}")
     // As it was the last time.
     for n in load_prefs(".").without { h.stock.set(n, false) }
     h
@@ -82,6 +91,11 @@ pub fn touch_project(name: str) needs { std.sys.Fs } {
     std.sys.Fs.write_atomic(RECENT_FILE, std.bytes.of_str(std.json.encode(Recent { names }))) catch { std.sys.IoError { .. } => {} }
 }
 
+/// Where the things for a new project are taken from.
+priv fn Hub.root(h: Hub) -> str needs { std.sys.Fs } {
+    if !h.lingo.code.is_empty() && (std.sys.Fs.exists("$ENGLISH_DIR/assets") ?? false) { "$ENGLISH_DIR/" } else { "" }
+}
+
 priv fn Hub.has(h: Hub, name: str) -> bool needs { std.sys.Fs } {
     std.sys.Fs.exists(project_path(name)) ?? true
 }
@@ -114,7 +128,16 @@ pub fn Hub.create(mut h: Hub) -> bool needs { std.sys.Fs } {
     let levels = engine.LEVEL_DIR
     let made = try {
         std.sys.Fs.make_dir_all("$path/$levels")?
-        if std.sys.Fs.exists("assets")? { engine.copy_folder("assets", "$path/assets")? }
+        let root = h.root()
+        if root.is_empty() {
+            if std.sys.Fs.exists("assets")? { engine.copy_folder("assets", "$path/assets")? }
+        } else {
+            // Pictures, models and shaders are the same; what has names in it is not.
+            for f in std.sys.Fs.list("assets")? {
+                if f.kind is std.sys.FileKind.Dir && !std.sys.Fs.exists("${root}assets/${f.name}")? { engine.copy_folder("assets/${f.name}", "$path/assets/${f.name}")? }
+            }
+            engine.copy_folder("${root}assets", "$path/assets")?
+        }
         // Examples from before JavaScript may still lie beside the new ones.
         let dir = "$path/assets/scripts"
         for f in engine.files_in(dir, [".cs"]) { if std.sys.Fs.exists("$dir/${f[0..f.len() - 3]}.js")? { std.sys.Fs.remove("$dir/$f")? } }
@@ -124,12 +147,13 @@ pub fn Hub.create(mut h: Hub) -> bool needs { std.sys.Fs } {
         for d in ["textures", "models", "scripts", "sounds", "shaders"] { std.sys.Fs.make_dir_all("$path/assets/$d")? }
         let first = "level1.json"
         if h.start is .Sample {
-            engine.copy_folder(levels, "$path/$levels")?
+            engine.copy_folder("$root$levels", "$path/$levels")?
             // Screens, dialogues, cutscenes and words of the examples.
-            if std.sys.Fs.exists("example")? { engine.copy_folder("example", "$path/assets")? }
+            if std.sys.Fs.exists("${root}example")? { engine.copy_folder("${root}example", "$path/assets")? }
             first = "demo1.json"
         } else {
             let s = if h.start is .Flat { engine.Scene.new_2d() } else { engine.Scene.new_3d() }
+            s.speak(h.lingo)
             s.save("$path/$levels/$first")?
         }
         let p = engine.Project { name: name.clone(), start: first, multiplayer: .Some(h.online || h.start is .Sample) }
@@ -185,7 +209,20 @@ pub fn Hub.discard(mut h: Hub, name: str) needs { std.sys.Fs } {
 const HUB_ROW: f32 = 40.0
 
 /// One frame of the window.
-pub fn Hub.frame(mut h: Hub, mut u: engine.Ui, wheel: i32, dt: f32) needs { std.sys.Fs } {
+pub fn Hub.frame(mut h: Hub, mut u: engine.Ui, wheel: i32, dt: f32, shift: bool = false, escape: bool = false) needs { std.sys.Fs } {
+    let spoken = if h.lingo.code.is_empty() { "ru" } else { h.lingo.code.clone() }
+    if h.translating {
+        u.rect(0.0, 0.0, u.width, u.height, engine.BACK)
+        u.title(30.0, 14.0, "Перевод редактора", 1.4, engine.TEXT)
+        if u.button(u.width - 210.0, 18.0, 180.0, "К проектам (Esc)", false) || (escape && u.typing == 0) {
+            h.lexi.keep(".")
+            h.translating = false
+            h.tongues = engine.lingo_files(".")
+            return
+        }
+        h.lexi.frame(mut u, ".", spoken, 64.0, wheel, shift, dt)
+        return
+    }
     h.sure -= dt
     if h.sure <= 0.0 { h.doomed = "" }
     u.rect(0.0, 0.0, u.width, u.height, engine.BACK)
@@ -196,6 +233,19 @@ pub fn Hub.frame(mut h: Hub, mut u: engine.Ui, wheel: i32, dt: f32) needs { std.
     if h.choosing { h.script_list(mut u, left, 84.0, wide, wheel) } else { h.project_list(mut u, left, 90.0, wide, wheel) }
     h.new_project(mut u, u.width - side - 30.0, 90.0, side)
     u.text(left, u.height - 34.0, h.message, engine.TEXT)
+    // Languages are written in themselves, so everybody finds the own one.
+    let names: Vec<str> = []
+    let now: u64 = 0
+    for k in 0..h.tongues.len() {
+        names.push(engine.own(h.tongues[k].name))
+        if h.tongues[k].code == h.lingo.code || (h.lingo.code.is_empty() && h.tongues[k].code == "ru") { now = k }
+    }
+    if u.button(u.width - 30.0 - 330.0, 34.0, 144.0, "Перевести", false) {
+        h.translating = true
+        h.lexi.open(".", spoken)
+    }
+    let turn = u.pick(u.width - 30.0 - 180.0, 34.0, 180.0, names, now)
+    if turn != 0 { h.speaks = .Some(h.tongues[(now.to_i64() + turn.to_i64()).to_u64()].code.clone()) }
 }
 
 priv fn Hub.project_list(mut h: Hub, mut u: engine.Ui, x: f32, top: f32, wide: f32, wheel: i32) needs { std.sys.Fs } {
@@ -223,7 +273,7 @@ priv fn Hub.project_list(mut h: Hub, mut u: engine.Ui, x: f32, top: f32, wide: f
             if u.button(x + wide - 82.0, y + 5.0, 78.0, "Отмена", false) { h.renaming = "" }
             continue
         }
-        u.text(x + 12.0, y + 8.0, short_name(name, std.f32.max((bx - x - 24.0) / 8.0, 4.0).to_u64()), engine.TEXT)
+        u.plain_text(x + 12.0, y + 8.0, short_name(name, std.f32.max((bx - x - 24.0) / 8.0, 4.0).to_u64()), engine.TEXT)
         if u.main_button(bx, y + 5.0, 90.0, "Открыть") { h.open = .Some(name.clone()) }
         if u.button(bx + 94.0, y + 5.0, 70.0, "Папка", false) { h.show = .Some(project_path(name)) }
         if u.button(bx + 168.0, y + 5.0, 80.0, "Имя", false) {

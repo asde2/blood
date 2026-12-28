@@ -76,7 +76,7 @@ priv fn Editor.settle_plants(mut e: Editor, i: u64) {
 
 /// The group all plants are kept in, if there is one.
 pub fn Editor.plant_group(e: Editor) -> Option<u64> {
-    for k in 0..e.scene.entities.len() { if e.scene.entities[k].shape is .Group && e.scene.entities[k].name == PLANTS { return .Some(k) } }
+    for k in 0..e.scene.entities.len() { if e.scene.entities[k].shape is .Group && e.scene.entities[k].name == e.word(PLANTS) { return .Some(k) } }
     .None
 }
 
@@ -275,7 +275,7 @@ priv fn Editor.add_water(mut e: Editor, i: u64) needs { std.sys.Fs } {
     e.refresh_files()
     let p = e.scene.entities[i].position
     let s = e.scene.entities[i].scale
-    let w = engine.Entity.fresh("Вода", .Cube, engine.vec3(p.x, p.y + 0.6, p.z), false)
+    let w = engine.Entity.fresh(e.word("Вода"), .Cube, engine.vec3(p.x, p.y + 0.6, p.z), false)
     w.scale = engine.vec3(s.x, 1.0, s.z)
     w.body = .Ghost
     w.color = engine.vec3(0.10, 0.35, 0.50)
@@ -353,7 +353,7 @@ pub fn Editor.plant(mut e: Editor, i: u64, at: engine.Vec3, first: bool) needs {
     e.land_pad.rest = 0.0
     let group = e.plant_group() ?? 0
     if e.plant_group() is .None {
-        let g = engine.Entity.fresh(PLANTS, .Group, engine.vec3(0.0, 0.0, 0.0), false)
+        let g = engine.Entity.fresh(e.word(PLANTS), .Group, engine.vec3(0.0, 0.0, 0.0), false)
         g.folded = true
         e.scene.entities.push(move g)
         group = e.scene.entities.len() - 1

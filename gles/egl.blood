@@ -66,6 +66,7 @@ const EGL_PLATFORM_X11: u32 = 0x31D5u32
 const EGL_PLATFORM_ANGLE_ANGLE: u32 = 0x3202u32
 const EGL_PLATFORM_ANGLE_TYPE_ANGLE: i64 = 0x3203i64
 const EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE: i64 = 0x3208i64
+const EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE: i64 = 0x3489i64
 const EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE: i64 = 0x3450i64
 const EGL_PLATFORM_ANGLE_D3D_LUID_HIGH_ANGLE: i64 = 0x34A0i64
 const EGL_PLATFORM_ANGLE_D3D_LUID_LOW_ANGLE: i64 = 0x34A1i64
@@ -76,9 +77,11 @@ priv fn open_display(backend: Backend) -> u64 needs { Egl, Win } {
     let list: [i64; 7] = [EGL_NONE.to_i64(); 7]
     match backend {
         .Vulkan => {
-            if Win.bring_vulkan() == 0i32 { return 0u64 }
+            let found = Win.bring_vulkan()
+            if found == 0i32 { return 0u64 }
             list[0] = EGL_PLATFORM_ANGLE_TYPE_ANGLE
-            list[1] = EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE
+            // A Mac has Metal in the place of Vulkan.
+            list[1] = if found == 2i32 { EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE } else { EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE }
         }
         .Direct3D11 => {
             list[0] = EGL_PLATFORM_ANGLE_TYPE_ANGLE

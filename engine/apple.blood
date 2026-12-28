@@ -5,7 +5,7 @@ pub const MAC_DIR: str = "my_game_mac"
 pub const IPHONE_DIR: str = "my_game_iphone"
 
 const MAC_NOTE: str = """
-Игра для Mac (macOS 12 и новее, Intel и Apple Silicon)
+Игра для Mac (macOS 13 и новее, Intel и Apple Silicon)
 
 1. Перекинь на Mac файл «NAME Mac.zip» и открой его там. Появится программа «NAME».
    На Windows архив не распаковывай: Windows не умеет хранить отметку, что файл можно запускать.
@@ -13,8 +13,7 @@ const MAC_NOTE: str = """
    Открой «Системные настройки», «Конфиденциальность и безопасность» и внизу нажми «Всё равно открыть».
 3. Если пишет, что программа повреждена, открой «Терминал», набери  xattr -cr  и пробел, перетащи туда программу и нажми Enter.
 
-Игра идёт внутри WebKit, как в браузере. Игра по сети, DLSS и FSR 4 там не работают.
-Cmd+F: во весь экран, Cmd+Q: выйти.
+DLSS и FSR 4 есть только в Windows, вместо них включается апскейлер движка.
 """
 
 const IPHONE_NOTE: str = """
@@ -34,6 +33,9 @@ Apple разрешает собирать приложения только на
 
 Стик и кнопки появляются на экране сами, геймпад тоже работает. Игра по сети на iPhone не работает.
 """
+
+/// The window, the sound and the picture of a program for a Mac.
+const MAC_PARTS: [str; 3] = ["libEGL.dylib", "libGLESv2.dylib", "libSDL3.dylib"]
 
 priv fn plist_text(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
@@ -67,19 +69,25 @@ pub fn pack_mac(engine_dir: str, project: Project, minutes: u64) -> str needs { 
     <key>CFBundleShortVersionString</key><string>VERSION</string>
     <key>CFBundleVersion</key><string>BUILD</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
-    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>BloodWidth</key><integer>WIDE</integer>
-    <key>BloodHeight</key><integer>TALL</integer>
+    <key>NSMicrophoneUsageDescription</key><string>TITLE</string>
 </dict>
 </plist>
-""".trim().replace("PACKAGE", apple_package(own)).replace("VERSION", plist_text(project.version)).replace("BUILD", "$minutes").replace("WIDE", "${project.width}").replace("TALL", "${project.height}").replace("TITLE", plist_text(project.name))
+""".trim().replace("PACKAGE", apple_package(own)).replace("VERSION", plist_text(project.version)).replace("BUILD", "$minutes").replace("TITLE", plist_text(project.name))
     let root = "$name.app/Contents"
     let names: Vec<str> = ["$root/Info.plist", "$root/PkgInfo", "$root/MacOS/launcher", "$root/Resources/icon.icns"]
-    let data: Vec<Vec<u8>> = [text_bytes(about), text_bytes("APPL????"), std.sys.Fs.read("$engine_dir/web/mac/launcher")?, icns(app_picture(project.icon, 512, false))]
-    for f in web_files(engine_dir, project.name)? {
-        names.push("$root/Resources/game/${f.0}")
-        data.push(f.1.clone())
+    let data: Vec<Vec<u8>> = [text_bytes(about), text_bytes("APPL????"), std.sys.Fs.read("$engine_dir/game-mac")?, icns(app_picture(project.icon, 512, false))]
+    for f in MAC_PARTS {
+        names.push("$root/MacOS/mac/$f")
+        data.push(std.sys.Fs.read("$engine_dir/mac/$f")?)
+    }
+    // The program copies these to a folder where it may write; a new build is known by its number.
+    names.push("$root/Resources/game/version.txt")
+    data.push(text_bytes("$minutes"))
+    for f in game_files()? {
+        names.push("$root/Resources/game/$f")
+        data.push(std.sys.Fs.read(f)?)
     }
     std.sys.Fs.make_dir_all(MAC_DIR)?
     for f in std.sys.Fs.list(MAC_DIR)? { if f.name.ends_with(".zip") { std.sys.Fs.remove("$MAC_DIR/${f.name}")? } }

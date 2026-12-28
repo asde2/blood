@@ -139,6 +139,9 @@ pub struct Screenful {
     /// Opened when a scene begins: in every one, or only in these, with commas.
     pub at_start: bool = false
     pub scenes: str = ""
+    /// The main menu: after it was left it does not open itself in the next scenes.
+    /// 1 yes, 0 no, -1 by its buttons.
+    pub menu: i32 = -1
     /// Time stands still while it is open.
     pub stops: bool = false
     /// The cursor is shown.
@@ -158,8 +161,23 @@ pub struct NamedScreen {
     pub file: Screenful
 }
 
+/// Whether it is the main menu: opened at the start, begins a scene and has something else to choose.
+pub fn Screenful.is_menu(s: Screenful) -> bool {
+    if !s.at_start || s.menu == 0 { return false }
+    if s.menu == 1 { return true }
+    let begins = false
+    let more = false
+    for w in s.widgets {
+        if w.kind is .Button {
+            if w.deed is .Scene { begins = true }
+            if w.deed is .Quit || w.deed is .Load || w.deed is .Open { more = true }
+        }
+    }
+    s.mouse && begins && more
+}
+
 pub fn Screenful.copied(s: Screenful) -> Screenful {
-    let out = Screenful { wide: s.wide, high: s.high, at_start: s.at_start, scenes: s.scenes.clone(), stops: s.stops, mouse: s.mouse, key: s.key.clone(), enter: s.enter, seconds: s.seconds, dark: s.dark }
+    let out = Screenful { wide: s.wide, high: s.high, at_start: s.at_start, scenes: s.scenes.clone(), menu: s.menu, stops: s.stops, mouse: s.mouse, key: s.key.clone(), enter: s.enter, seconds: s.seconds, dark: s.dark }
     for w in s.widgets { out.widgets.push(w.copied()) }
     out
 }

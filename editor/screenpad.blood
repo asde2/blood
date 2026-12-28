@@ -100,7 +100,7 @@ priv fn Editor.turn_screen(mut e: Editor, back: bool) needs { std.sys.Fs } {
 // --- Ready screens --------------------------------------------------------------
 
 priv fn Editor.make_screen(mut e: Editor, kind: u64, wish: str) needs { std.sys.Fs } {
-    let base = if !wish.is_empty() { wish.clone() } else if kind == 0 { "Экран" } else { READY_SCREENS[kind].clone() }
+    let base = if !wish.is_empty() { wish.clone() } else if kind == 0 { e.word("Экран") } else { e.word(READY_SCREENS[kind]) }
     if !engine.good_name(base) {
         e.say("Такое имя не подходит")
         return
@@ -113,12 +113,27 @@ priv fn Editor.make_screen(mut e: Editor, kind: u64, wish: str) needs { std.sys.
     }
     e.keep_screen()
     let s = ready_screen(kind, if e.scenes.is_empty() { "" } else { engine.level_title(e.scenes[0]) })
+    s.speak(e.lingo)
     s.save(name) catch { std.sys.IoError { .. } => {
         e.say("Не удалось записать экран")
         return
     } }
     e.pad2.look()
     e.choose_screen(name)
+}
+
+/// The words and names of a ready screen in the language of the editor.
+priv fn engine.Screenful.speak(mut s: engine.Screenful, l: engine.Lingo) {
+    for w in mut s.widgets {
+        w.name = l.say(w.name)
+        w.text = l.say(w.text)
+        w.value = l.say(w.value)
+        w.when = l.say(w.when)
+        w.each = l.say(w.each)
+        w.options = l.say(w.options)
+        // A scene is found by its own name.
+        if !(w.deed is .Scene) { w.deed_text = l.say(w.deed_text) }
+    }
 }
 
 priv fn put(mut s: engine.Screenful, parent: u32, kind: engine.WidgetKind, name: str, x: f32, y: f32, w: f32, h: f32, text: str) -> u64 {
@@ -265,6 +280,7 @@ pub fn ready_screen(kind: u64, scene: str) -> engine.Screenful {
         let id = s.widgets[c].id
         if kind == 1 {
             s.at_start = true
+            s.menu = 1
             let _ = button(mut s, id, "играть", "Играть", .Scene, scene)
             let _ = button(mut s, id, "продолжить", "Загрузить", .Load, "1")
             let _ = button(mut s, id, "настройки", "Настройки", .Open, "Настройки")
@@ -397,7 +413,9 @@ pub fn ready_screen(kind: u64, scene: str) -> engine.Screenful {
 priv fn Editor.add_part(mut e: Editor, kind: engine.WidgetKind) {
     let g = fresh_widget(kind)
     g.id = e.pad2.file.new_id()
-    g.name = e.pad2.free_name(engine.recased(kind.title(), false))
+    g.name = e.pad2.free_name(engine.recased(e.word(kind.title()), false))
+    g.text = e.word(g.text)
+    g.options = e.word(g.options)
     // Into the chosen part when it holds others, else beside it.
     let parent: u32 = 0
     if e.pad2.file.at(e.pad2.picked) is .Some(i) { parent = if e.pad2.file.widgets[i].kind.holds_many() || e.pad2.file.widgets[i].kind is .Panel { e.pad2.file.widgets[i].id } else { e.pad2.file.widgets[i].parent } }
@@ -554,7 +572,7 @@ priv fn Editor.screen_bar(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f3
     let px = x + 166.0
     for k in [1u64, 2, 3, 4] {
         let t = engine.PARTS_ALL[k].title()
-        let bw = engine.text_width(t) + 22.0
+        let bw = u.wide_of(t) + 22.0
         if px + bw > x + w - 330.0 { break }
         if u.button(px, y + 6.0, bw, t, false) { e.add_part(engine.PARTS_ALL[k]) }
         px += bw + 4.0
@@ -824,7 +842,7 @@ priv fn Editor.screen_list(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f3
     let pick: Option<str> = .None
     for r in 0..std.num.min(fit, count) {
         let name = e.pad2.names[r + e.pad2.scroll].clone()
-        if u.button(10.0, y + r.to_f32() * 27.0, PAD_LIST - 20.0, short_name(name, 24), name == e.pad2.name) && name != e.pad2.name { pick = .Some(name) }
+        if u.button(10.0, y + r.to_f32() * 27.0, PAD_LIST - 20.0, engine.own(short_name(name, 24)), name == e.pad2.name) && name != e.pad2.name { pick = .Some(name) }
     }
     if pick is .Some(name) {
         e.choose_screen(name)
@@ -873,7 +891,7 @@ priv fn Editor.screen_list(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f3
         let on = id == e.pad2.picked
         if on || (hot && u.active == 0) { u.box(8.0, ry, PAD_LIST - 16.0, 21.0, 4.0, if on { engine.ACCENT } else { engine.HOVER }, if on { engine.BRIGHT_EDGE } else { engine.HOVER }) }
         let title = if e.pad2.file.widgets[i].name.is_empty() { e.pad2.file.widgets[i].kind.title() } else { e.pad2.file.widgets[i].name.clone() }
-        u.text(x, ry, engine.shortened(title, PAD_LIST - x - 16.0), if e.pad2.file.widgets[i].hidden { engine.gray(0.4) } else { engine.TEXT })
+        u.text(x, ry, u.brief(engine.own(title), PAD_LIST - x - 16.0), if e.pad2.file.widgets[i].hidden { engine.gray(0.4) } else { engine.TEXT })
         if hot && u.pressed && u.active == 0 {
             u.active = 5101
             e.pad2.picked = id
@@ -1037,9 +1055,14 @@ priv fn Editor.screen_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32,
 }
 
 priv fn Editor.screen_rows(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) {
-    u.text(x, y, short_name(e.pad2.name, 30), engine.TEXT)
+    u.plain_text(x, y, short_name(e.pad2.name, 30), engine.TEXT)
     y += 28.0
     e.pad2.file.at_start = switch(mut u, x, mut y, "Открыт с начала сцены", e.pad2.file.at_start)
+    if e.pad2.file.at_start {
+        let menu = e.pad2.file.is_menu()
+        let now = switch(mut u, x, mut y, "Главное меню: один раз", menu)
+        if now != menu { e.pad2.file.menu = if now { 1 } else { 0 } }
+    }
     if e.pad2.file.at_start || !e.pad2.file.key.is_empty() { e.pad2.file.scenes = words_row(mut u, 5120, x, mut y, "Только в сценах (пусто: везде)", e.pad2.file.scenes) }
     e.pad2.file.key = words_row(mut u, 5121, x, mut y, "Клавиша: escape, tab, i", e.pad2.file.key)
     e.pad2.file.mouse = switch(mut u, x, mut y, "Показывать курсор мыши", e.pad2.file.mouse)
@@ -1128,7 +1151,7 @@ priv fn Editor.part_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y:
         if e.pad2.fonts.is_empty() { u.text(x, y, "Свои шрифты: assets/fonts (.ttf, .otf)", engine.DIM) }
         if e.pad2.fonts.is_empty() { y += 24.0 }
     }
-    if part(mut u, x, mut y, "Вид", mut e.closed, 64) {
+    if part(mut u, x, mut y, "Как выглядит", mut e.closed, 64) {
         e.pad2.file.widgets[i].color = mix(mut u, id + 30, x, mut y, if kind is .Picture { "Окрасить" } else { "Цвет" }, e.pad2.file.widgets[i].color)
         if kind is .Button | .Field | .Choice | .Switch { e.pad2.file.widgets[i].hot = mix(mut u, id + 34, x, mut y, "Под мышью", e.pad2.file.widgets[i].hot) }
         if kind is .Bar | .Slider { e.pad2.file.widgets[i].hot = mix(mut u, id + 34, x, mut y, "Заполнение", e.pad2.file.widgets[i].hot) }

@@ -5,6 +5,7 @@ namespace editor
 pub enum Heard {
     Play { clip: sound.Clip, again: bool, from: u64 }
     Stop
+    Seek { from: u64 }
     Open { name: str }
     Listen
 }
@@ -121,10 +122,12 @@ priv fn work_on(mut t: engine.Tape, k: u64, v: [f32; 5], tail: bool) {
 
 /// Does what the studio has asked for. Called once in a frame.
 pub fn Editor.studio_work(mut e: Editor, mut audio: engine.Audio) needs { sound.Mixer, sound.Decoder, std.sys.Fs } {
+    audio.set_ear(e.prefs.volume)
     for w in move std.mem.replace(mut e.studio.wishes, []) {
         match move w {
             .Play { clip, again, from } => { if !audio.sound_out(clip, again, from) { e.say("Звуковая карта не отвечает") } }
             .Stop => audio.sound_stop()
+            .Seek { from } => audio.sound_seek(from)
             .Open { name } => {
                 let clip: Option<sound.Clip> = try { .Some(sound.read_sound(std.sys.Fs.read(engine.sound_path(name))?)?) } catch { _ => .None }
                 if clip is .Some(c) { e.take_tape(name, engine.Tape.from_clip(c)) } else { e.say("Звук $name не читается") }
@@ -139,7 +142,7 @@ pub fn Editor.studio_work(mut e: Editor, mut audio: engine.Audio) needs { sound.
                 } else if sound.Mixer.listen() != 0 {
                     e.studio.recording = true
                     e.studio.taken = []
-                } else { e.say("Микрофон не найден или Windows не разрешает его слушать") }
+                } else { e.say("Микрофон не найден или система не разрешает его слушать") }
             }
         }
     }
@@ -257,6 +260,10 @@ pub fn Editor.studio_panel(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, w
             e.studio.mode = k
         }
     }
+    // The same loudness in all projects.
+    let was = e.prefs.volume
+    e.prefs.volume = std.f32.round(u.slider(1899, u.width - 262.0, top + 7.0, 250.0, "Громкость", was) * 100.0) / 100.0
+    if u.active == 1899 && u.released { e.prefs.save(ENGINE_DIR) }
 }
 
 // --- The editor of waves ---------------------------------------------------------------------------
@@ -352,7 +359,7 @@ priv fn Editor.sound_list(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32
             }
             u.text(86.0, y + 18.0, time_text(e.thumbs.waves[k].seconds), engine.DIM)
         }
-        u.text(86.0, y + 1.0, engine.shortened(name, STUDIO_LEFT - 104.0), engine.TEXT)
+        u.text(86.0, y + 1.0, u.brief(name, STUDIO_LEFT - 104.0), engine.TEXT)
         if hot && u.pressed {
             u.active = 1
             if e.studio.unsaved && e.sure <= 0.0 {
@@ -667,7 +674,7 @@ priv fn Editor.works_side(mut e: Editor, mut u: engine.Ui, x: f32, top: f32, bot
     y += 158.0
     u.rect(left, y - 4.0, u.wide, 1.0, engine.LINE)
     let plug = e.studio.rack.wave.name.clone()
-    if u.button(left, y + 4.0, u.wide, if plug.is_empty() { "Плагин VST3 или CLAP..." } else { "Плагин: ${engine.shortened(plug, 180.0)}" }, false) { e.ask_plug(WAVE_SLOT) }
+    if u.button(left, y + 4.0, u.wide, if plug.is_empty() { "Плагин VST3 или CLAP..." } else { "Плагин: ${u.brief(plug, 180.0)}" }, false) { e.ask_plug(WAVE_SLOT) }
     y += 36.0
     if !plug.is_empty() {
         if u.main_button(left, y, half, "Применить") { e.studio.rack.wave_act = 2 }

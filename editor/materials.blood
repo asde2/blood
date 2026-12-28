@@ -266,7 +266,7 @@ priv fn Editor.lab_list(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32, 
     e.lab.fresh = u.field(962, 12.0, top + 12.0, LAB_LIST - 110.0, e.lab.fresh)
     if e.lab.fresh.is_empty() && u.typing != 962 { u.text(20.0, top + 14.0, "Имя", engine.DIM) }
     if u.main_button(LAB_LIST - 92.0, top + 11.0, 80.0, "Создать") || enter {
-        let name = if e.lab.fresh.is_empty() { free_material("Материал") } else { e.lab.fresh.clone() }
+        let name = if e.lab.fresh.is_empty() { free_material(e.word("Материал")) } else { e.lab.fresh.clone() }
         if e.make_material(name, engine.Material {}) {
             e.choose_material(name)
             e.lab.fresh = ""
@@ -289,7 +289,7 @@ priv fn Editor.lab_list(mut e: Editor, mut u: engine.Ui, top: f32, bottom: f32, 
         if on || hot { u.box(8.0, y, LAB_LIST - 16.0, 37.0, 5.0, if on { engine.ACCENT } else { engine.HOVER }, if on { engine.BRIGHT_EDGE } else { engine.HOVER }) }
         let name = e.lab.all[i].name.clone()
         if e.thumbs.find(.Material, name) is .Some(t) { u.picture(t, 12.0, y + 2.0, 33.0, 33.0, [0.0, 1.0, 1.0, -1.0], engine.gray(1.0)) } else { u.box(12.0, y + 2.0, 33.0, 33.0, 4.0, engine.gray(0.05), engine.LINE) }
-        u.text(54.0, y + 8.0, short_name(name, 20), engine.TEXT)
+        u.plain_text(54.0, y + 8.0, short_name(name, 20), engine.TEXT)
         if hot && u.pressed {
             u.active = 1
             picked = .Some(e.lab.all[i].name.clone())
@@ -392,7 +392,7 @@ pub fn Editor.lab_panel(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, asse
         e.node_side(mut u, side, top + 250.0, bottom, wheel)
     } else {
         u.rect(LAB_LIST, bottom - 34.0, mid, 34.0, engine.BACK)
-        u.title(LAB_LIST + 20.0, top + 12.0, short_name(e.lab.name, 30), 1.5, engine.TEXT)
+        u.title(LAB_LIST + 20.0, top + 12.0, engine.own(short_name(e.lab.name, 30)), 1.5, engine.TEXT)
         if u.button(LAB_LIST + mid - 172.0, top + 10.0, 160.0, "Перейти к узлам", false) { e.to_nodes() }
         e.lab_view(mut u, LAB_LIST, top, mid, bottom - top - 34.0, wheel, false)
         e.simple_side(mut u, side, top, bottom, wheel)
@@ -623,7 +623,7 @@ priv fn Editor.node_bar(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, w: f32)
         e.inspector_scroll = 0.0
     }
     if !e.lab.mistake.is_empty() { u.text(x + 14.0, y + 46.0, e.lab.mistake, engine.RED) }
-    for l in e.looks { if l.name == e.lab.study.entities[0].shader && !l.error.is_empty() { u.text(x + 14.0, y + 46.0, engine.shortened(l.error, w - 30.0), engine.RED) } }
+    for l in e.looks { if l.name == e.lab.study.entities[0].shader && !l.error.is_empty() { u.text(x + 14.0, y + 46.0, u.brief(l.error, w - 30.0), engine.RED) } }
 }
 
 /// The chosen node: what its inputs have.
@@ -642,7 +642,7 @@ priv fn Editor.node_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, b
         let key = e.lab.kinds[k].key.clone()
         u.text(x, y, e.lab.kinds[k].title, engine.TEXT)
         y += 22.0
-        for part in lines_of(e.lab.kinds[k].help, u.wide) {
+        for part in lines_of(mut u, e.lab.kinds[k].help, u.wide) {
             u.text(x, y, part, engine.DIM)
             y += 20.0
         }
@@ -749,19 +749,7 @@ priv fn Editor.node_side(mut e: Editor, mut u: engine.Ui, left: f32, top: f32, b
 const SWATCHES: [engine.Vec3; 8] = [engine.Vec3 { x: 0.95, y: 0.95, z: 0.95 }, engine.Vec3 { x: 0.05, y: 0.05, z: 0.06 }, engine.Vec3 { x: 0.80, y: 0.12, z: 0.10 }, engine.Vec3 { x: 0.95, y: 0.50, z: 0.12 }, engine.Vec3 { x: 0.95, y: 0.80, z: 0.20 }, engine.Vec3 { x: 0.20, y: 0.60, z: 0.22 }, engine.Vec3 { x: 0.12, y: 0.40, z: 0.90 }, engine.Vec3 { x: 0.50, y: 0.22, z: 0.75 }]
 
 /// Breaks a text into lines that fit.
-pub fn lines_of(text: str, wide: f32) -> Vec<str> {
-    let out: Vec<str> = []
-    let line = ""
-    for word in text.split(" ") {
-        let next = if line.is_empty() { word.clone() } else { "$line $word" }
-        if engine.text_width(next) > wide && !line.is_empty() {
-            out.push(line)
-            line = word.clone()
-        } else { line = next }
-    }
-    if !line.is_empty() { out.push(line) }
-    out
-}
+pub fn lines_of(mut u: engine.Ui, text: str, wide: f32) -> Vec<str> { u.wrapped("", u.said(text), engine.LETTER, wide) }
 
 /// Gives a material to all chosen objects; an empty name takes it off and leaves the look.
 pub fn Editor.wear_material(mut e: Editor, name: str) needs { std.sys.Fs } {

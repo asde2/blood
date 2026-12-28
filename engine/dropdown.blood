@@ -15,7 +15,8 @@ pub struct Dropdown {
     x: f32 = 0.0
     y: f32 = 0.0
     w: f32 = 0.0
-    names: Vec<str> = []
+    /// The rows as they are seen.
+    shown: Vec<str> = []
     now: u64 = 0
     find: str = ""
     /// The first row to be seen.
@@ -36,20 +37,20 @@ priv struct ListPlace { x: f32, y: f32, w: f32, rows: u64, head: f32 }
 priv fn Dropdown.found(d: Dropdown) -> Vec<u64> {
     let out: Vec<u64> = []
     let want = recased(d.find, false)
-    for k in 0..d.names.len() { if want.is_empty() || recased(d.names[k], false).contains(want) { out.push(k) } }
+    for k in 0..d.shown.len() { if want.is_empty() || recased(d.shown[k], false).contains(want) { out.push(k) } }
     out
 }
 
 priv fn Ui.list_place(u: Ui) -> ListPlace {
     let d = u.dropdown
-    let head: f32 = if d.names.len() > 8 { 30.0 } else { 0.0 }
+    let head: f32 = if d.shown.len() > 8 { 30.0 } else { 0.0 }
     let widest = d.w
-    for n in d.names { widest = std.f32.max(widest, text_width(n) + 36.0) }
+    for n in d.shown { widest = std.f32.max(widest, u.line_width(n) + 36.0) }
     let w = std.f32.min(widest, std.f32.min(420.0, u.width - 8.0))
     let x = std.f32.clamp(d.x + d.w - w, 4.0, std.f32.max(u.width - w - 4.0, 4.0))
     let below = u.height - d.y - 32.0
     let above = d.y - 6.0
-    let rows = std.num.min(std.num.max(if d.find.is_empty() { d.names.len() } else { d.found().len() }, 1), LIST_MOST)
+    let rows = std.num.min(std.num.max(if d.find.is_empty() { d.shown.len() } else { d.found().len() }, 1), LIST_MOST)
     let want = head + rows.to_f32() * LIST_ROW + 8.0
     let down = below >= want || below >= above
     let room = if down { below } else { above }
@@ -116,7 +117,8 @@ pub fn Ui.list(mut u: Ui, x: f32, y: f32, w: f32, value: str) -> i32 {
     let mine = u.dropdown.open && u.dropdown.x == x && u.dropdown.y == y
     let hover = u.active == 0 && u.over(x, y, w, 26.0)
     u.box(x, y, w, 26.0, 5.0, gray(if mine { 0.03 } else { 0.045 }), if mine { gray(0.55) } else if hover { BRIGHT_EDGE } else { EDGE })
-    u.text(x + 9.0, y + 3.0, shortened(value, w - 34.0), TEXT)
+    u.note(x, y, w, 26.0, value)
+    u.plain_text(x + 9.0, y + 3.0, u.brief(value, w - 34.0), TEXT)
     let c = if hover || mine { TEXT } else { DIM }
     let at = x + w - 14.0
     u.line(Point { x: at - 4.0, y: y + 11.0 }, Point { x: at, y: y + 15.0 }, 1.5, c)
@@ -143,8 +145,8 @@ pub fn Ui.list(mut u: Ui, x: f32, y: f32, w: f32, value: str) -> i32 {
 pub fn Ui.open_list(mut u: Ui, names: [str], now: u64) {
     if names.is_empty() { return }
     let all: Vec<str> = []
-    for n in names { all.push(n.clone()) }
-    u.dropdown.names = move all
+    for n in names { all.push(u.said(n)) }
+    u.dropdown.shown = move all
     u.dropdown.now = now
     u.dropdown.at = now
     u.dropdown.find = ""
@@ -181,7 +183,7 @@ pub fn Ui.draw_list(mut u: Ui) {
     u.box(p.x, p.y, p.w, high, 6.0, RAISED, BRIGHT_EDGE)
     if p.head > 0.0 {
         let find = u.dropdown.find.clone()
-        if find.is_empty() { u.text(p.x + 11.0, p.y + 6.0, "Печатай, чтобы найти", DIM) } else { u.text(p.x + 11.0, p.y + 6.0, fitting(find, p.w - 24.0, true), TEXT) }
+        if find.is_empty() { u.text(p.x + 11.0, p.y + 6.0, "Печатай, чтобы найти", DIM) } else { u.text(p.x + 11.0, p.y + 6.0, u.fitting(find, p.w - 24.0, true), TEXT) }
         u.rect(p.x + 1.0, p.y + p.head, p.w - 2.0, 1.0, LINE)
     }
     if found.is_empty() { u.text(p.x + 11.0, p.y + p.head + 6.0, "Ничего нет", DIM) }
@@ -191,8 +193,8 @@ pub fn Ui.draw_list(mut u: Ui) {
         let y = p.y + p.head + 4.0 + row.to_f32() * LIST_ROW
         let chosen = found[k] == u.dropdown.now
         if k == u.dropdown.at { u.box(p.x + 4.0, y, p.w - 8.0, LIST_ROW, 4.0, ACCENT, ACCENT) }
-        let name = shortened(u.dropdown.names[found[k]], p.w - 36.0)
-        u.text(p.x + 11.0, y + 2.0, name, if chosen || k == u.dropdown.at { TEXT } else { gray(0.75) })
+        let name = u.fitting(u.dropdown.shown[found[k]], p.w - 36.0, false)
+        u.plain_text(p.x + 11.0, y + 2.0, name, if chosen || k == u.dropdown.at { TEXT } else { gray(0.75) })
         if chosen {
             let cx = p.x + p.w - 20.0
             u.line(Point { x: cx, y: y + 12.0 }, Point { x: cx + 3.0, y: y + 15.0 }, 1.6, TEXT)
@@ -209,7 +211,7 @@ pub fn Ui.draw_list(mut u: Ui) {
 }
 
 test "a list finds by letters" {
-    let d = Dropdown { names: ["нет", "Coin.js", "Door.js", "Монета.js"] }
+    let d = Dropdown { shown: ["нет", "Coin.js", "Door.js", "Монета.js"] }
     assert d.found().len() == 4
     d.find = "o"
     assert d.found() == [1, 2]

@@ -25,8 +25,10 @@ pub fn Editor.open_palette(mut e: Editor) needs { std.sys.Fs } {
 }
 
 /// Whether every word of `words` is somewhere in `text`.
-priv fn has_words(text: str, words: str) -> bool {
+priv fn Editor.has_words(e: Editor, text: str, words: str) -> bool {
     let low = engine.recased(text, false)
+    // In the language of the editor too.
+    for part in text.split("|") { low = "$low ${engine.recased(e.word(part), false)}" }
     for w in engine.recased(words, false).split(" ") { if !w.is_empty() && !low.contains(w) { return false } }
     true
 }
@@ -41,37 +43,37 @@ priv fn Editor.look_up(mut e: Editor) -> Vec<Found> {
         e.menu = m
         for l in e.menu_lines() {
             if l.off || l.title.is_empty() || l.title.ends_with("...") || known.contains(l.title) || l.act is .Prefab(_) { continue }
-            if !has_words("$kind ${l.title}", words) { continue }
+            if !e.has_words("$kind|${l.title}", words) { continue }
             known.push(l.title.clone())
             out.push(Found { title: l.title.clone(), kind: kind.clone(), keys: l.keys.clone(), act: l.act })
         }
     }
     e.menu = menu
-    if has_words("Играть запустить", words) { out.push(Found { title: "Играть", kind: "", keys: "F5", act: .Play }) }
+    if e.has_words("Играть|запустить", words) { out.push(Found { title: "Играть", kind: "", keys: "F5", act: .Play }) }
     for t in TARGETS {
         let title = "Собрать: ${t.title()}"
-        if !words.trim().is_empty() && has_words("$title игру телефон", words) { out.push(Found { title, kind: "Сборка", keys: "", act: .PackFor(t) }) }
+        if !words.trim().is_empty() && e.has_words("$title|игру телефон", words) { out.push(Found { title, kind: "Сборка", keys: "", act: .PackFor(t) }) }
     }
-    for i in 0..e.prefabs.len() { if has_words("Добавить заготовка ${e.prefabs[i]}", words) { out.push(Found { title: "Добавить: ${e.prefabs[i]}", kind: "Заготовка", keys: "", act: .Prefab(i) }) } }
+    for i in 0..e.prefabs.len() { if e.has_words("Добавить|заготовка|${e.prefabs[i]}", words) { out.push(Found { title: "Добавить: ${engine.own(e.prefabs[i])}", kind: "Заготовка", keys: "", act: .Prefab(i) }) } }
     for i in 0..e.scenes.len() {
         let title = engine.level_title(e.scenes[i])
-        if has_words("Сцена $title", words) { out.push(Found { title: title.clone(), kind: "Сцена", keys: "", act: .Open(i) }) }
+        if e.has_words("Сцена|$title", words) { out.push(Found { title: title.clone(), kind: "Сцена", keys: "", act: .Open(i) }) }
     }
     // Lists that can be long wait for the first letter.
     if words.trim().is_empty() { return out }
     for i in 0..e.scene.entities.len() {
         if out.len() > 200 { break }
         let x = "${e.scene.entities[i].name} ${e.scene.entities[i].tag}"
-        if has_words("Объект $x", words) { out.push(Found { title: e.scene.entities[i].name.clone(), kind: "Объект", keys: "", act: .Take(i) }) }
+        if e.has_words("Объект|$x", words) { out.push(Found { title: e.scene.entities[i].name.clone(), kind: "Объект", keys: "", act: .Take(i) }) }
     }
     for i in 0..e.script_files.len() {
-        if has_words("Скрипт ${e.script_files[i]}", words) { out.push(Found { title: e.script_files[i].clone(), kind: "Скрипт", keys: "", act: .Code(i) }) }
+        if e.has_words("Скрипт|${e.script_files[i]}", words) { out.push(Found { title: e.script_files[i].clone(), kind: "Скрипт", keys: "", act: .Code(i) }) }
     }
     // Those that begin with the words come first.
     let low = engine.recased(words.trim(), false)
     let first: Vec<Found> = []
     let rest: Vec<Found> = []
-    for x in move out { if engine.recased(x.title, false).starts_with(low) { first.push(move x) } else { rest.push(move x) } }
+    for x in move out { if engine.recased(e.word(x.title), false).starts_with(low) { first.push(move x) } else { rest.push(move x) } }
     for x in move rest { first.push(move x) }
     first
 }
@@ -114,9 +116,10 @@ pub fn Editor.palette_frame(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, 
         let ry = y + 46.0 + n.to_f32() * 26.0
         let hot = u.over(x + 6.0, ry, wide - 12.0, 26.0)
         if i == e.palette.at || hot { u.box(x + 6.0, ry, wide - 12.0, 26.0, 5.0, if i == e.palette.at { engine.ACCENT } else { engine.HOVER }, if i == e.palette.at { engine.ACCENT } else { engine.HOVER }) }
-        u.text(x + 18.0, ry + 3.0, short_name(list[i].title, 44), engine.TEXT)
-        let right = if list[i].keys.is_empty() { list[i].kind.clone() } else { "${list[i].kind}   ${list[i].keys}" }
-        u.text(x + wide - 18.0 - engine.text_width(right), ry + 3.0, right, engine.DIM)
+        let named = list[i].act is .Take(_) | .Code(_)
+        u.text(x + 18.0, ry + 3.0, if named { engine.own(short_name(list[i].title, 44)) } else { short_name(list[i].title, 44).clone() }, engine.TEXT)
+        let right = if list[i].keys.is_empty() { u.said(list[i].kind) } else { "${u.said(list[i].kind)}   ${u.said(list[i].keys)}" }
+        u.text(x + wide - 18.0 - u.wide_of(right), ry + 3.0, right, engine.DIM)
         if hot && u.pressed { act = .Some(list[i].act) }
     }
     if enter && e.palette.at < list.len() && !fresh { act = .Some(list[e.palette.at].act) }

@@ -1,4 +1,4 @@
-/// `gles`: OpenGL ES 2.0/3.x bindings and typed helpers for Blood on Windows and Linux.
+/// `gles`: OpenGL ES 2.0/3.x bindings and typed helpers for Blood on Windows, macOS and Linux.
 Package {
     name: "gles"
     version: "0.1.0"
@@ -14,6 +14,14 @@ Package {
             c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]
             libs: ["user32", "gdi32", "shell32", "comdlg32", "libEGL", "libGLESv2"]
             lib_dirs: ["angle"]
+        }
+        macos: Link {
+            c_sources: ["mac_window.c", "gl_shim.c", "linux_upscaler.c"]
+            include_dirs: [".", "sdl3"]
+            c_flags: ["-std=gnu11"]
+            libs: ["EGL", "GLESv2", "SDL3"]
+            lib_dirs: ["mac"]
+            ld_flags: ["-Wl,-rpath,@executable_path/mac", "-Wl,-rpath,@executable_path/../Resources/engine/mac"]
         }
         linux: Link {
             c_sources: ["linux_window.c", "gl_shim.c", "linux_upscaler.c"]

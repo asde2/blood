@@ -6,20 +6,67 @@ A self-contained 2D/3D game engine and editor written in [Blood](https://github.
 
 > This is **not** the Blood language. Blood is a separate MIT-licensed project, and this engine is a large program written in it. A full local distribution ships the `blood-0.0.19-windows-x86_64/` compiler next to the engine; it is needed only for building, not for running the prebuilt `.exe` files.
 
+## Download
+
+Ready builds are on the [releases page](https://github.com/asde2/blood/releases/latest). Unpack the archive on the system where you are going to run it; a `Read me.txt` is inside.
+
+| System | File | Needs |
+|---|---|---|
+| Windows | `BloodEngine-*-Windows.zip` | Windows 10 or 11, 64 bit |
+| macOS | `BloodEngine-*-macOS.zip` | macOS 13 or newer, Intel or Apple Silicon |
+| Linux | `BloodEngine-*-Linux.tar.gz` | Ubuntu 22.04 or newer, Fedora, Arch, SteamOS, 64 bit |
+
+> The macOS build is new. It was tested through a compatibility loader, not on a real Mac yet. If you have one, please tell in [Issues](https://github.com/asde2/blood/issues) how it went.
+
+## Screenshots
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/editor.jpg" alt="Scene editor"><br><sub>Scene editor</sub></td>
+<td width="50%"><img src="docs/screenshots/music.jpg" alt="Music studio: time line, clips made by functions"><br><sub>Music studio: time line, clips made by functions</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/terrain.jpg" alt="Terrain and materials in the game"><br><sub>Terrain and materials in the game</sub></td>
+<td width="50%"><img src="docs/screenshots/materials.jpg" alt="Node editor of materials"><br><sub>Node editor of materials</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/cutscene.jpg" alt="Cutscene with subtitles"><br><sub>Cutscene with subtitles</sub></td>
+<td width="50%"><img src="docs/screenshots/shaders.jpg" alt="Custom shaders"><br><sub>Custom shaders</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/editor-2d.jpg" alt="2D mode with tiles and lights"><br><sub>2D mode with tiles and lights</sub></td>
+<td width="50%"><img src="docs/screenshots/split-screen.jpg" alt="Two players on one screen"><br><sub>Two players on one screen</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/dialogues.jpg" alt="Dialogue graph"><br><sub>Dialogue graph</sub></td>
+<td width="50%"><img src="docs/screenshots/languages.jpg" alt="The same script in 21 languages"><br><sub>The same script in 21 languages</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/interface.jpg" alt="Editor of game menus"><br><sub>Editor of game menus</sub></td>
+<td width="50%"><img src="docs/screenshots/build.jpg" alt="Building for seven targets"><br><sub>Building for seven targets</sub></td>
+</tr>
+</table>
+
+## Ideas and bugs
+
+- Have an idea? Write it in [Discussions → Ideas](https://github.com/asde2/blood/discussions/categories/ideas) and vote for the ideas of others.
+- Something is broken? Open an [issue](https://github.com/asde2/blood/issues/new/choose).
+
 ## At a glance
 
 | Item | Count |
 |---|---|
-| Engine core (`engine`, version 0.2.0) | 121 `.blood` files, 52,833 lines |
-| Editor (`editor`, version 0.1.0) | 45 `.blood` files, 17,386 lines |
-| All workspace packages | about 94,000 source lines (Blood, C, JS, Python, Swift, Java) |
-| Automated tests in code | 305 `test` blocks (226 in `engine`, 58 in `editor`, the rest in supporting packages) |
+| Engine core (`engine`, version 0.3.0) | 127 `.blood` files, about 58,000 lines |
+| Editor (`editor`, version 0.3.0) | 48 `.blood` files, about 20,000 lines |
+| All workspace packages | about 100,000 source lines (Blood, C, JS, Python, Swift, Java) |
+| Automated tests in code | 324 `test` blocks (240 in `engine`, 63 in `editor`, the rest in supporting packages) |
 | Game scripting languages | 21 |
+| Languages of the editor | 8, and your own can be added inside the editor |
 | Demo project | 15 scenes, 68 scripts, 27 textures, 15 models, 17 effects, 13 shaders, 10 materials, 5 animations, 3 screens, 2 cutscenes, 1 dialogue |
 | Built-in documentation | 29 HTML pages in `engine/build/docs/` |
 | Starter scripts and templates | about 90 files, including examples for all 21 languages |
 
-The engine and editor are early versions (0.1–0.2), and the API is still changing. The Blood 0.0.19 compiler is pre-alpha; its README has separate warnings about cryptography/TLS and about changes without backward compatibility.
+The engine and editor are early versions (0.3), and the API is still changing. The Blood 0.0.19 compiler is pre-alpha; its README has separate warnings about cryptography/TLS and about changes without backward compatibility.
 
 ## Features
 
@@ -34,7 +81,7 @@ The engine and editor are early versions (0.1–0.2), and the API is still chang
 
 ### Graphics
 
-- OpenGL ES 3.x through EGL/ANGLE; the backend can be Direct3D 11 or Vulkan. `gles/` also contains a raw FFI layer: 357 GLES 3.2 functions and 44 EGL 1.5 functions.
+- OpenGL ES 3.x through EGL/ANGLE; the backend is Direct3D 11 or Vulkan on Windows, Metal on macOS and the native driver on Linux. `gles/` also contains a raw FFI layer: 357 GLES 3.2 functions and 44 EGL 1.5 functions.
 - Batching/instancing: identical objects are drawn together (the project claims "one draw call for a thousand identical cubes").
 - Sun with a shadow map; soft, hard, "live" and toon shadows; shadows from lamps and spotlights, with the nearest lights chosen when there are too many. Per object you can disable shadow casting or receiving, or keep only the shadow. Texture cutouts produce shaped shadows.
 - Procedural sky (color, clouds, stars) or a custom 2:1 panorama / 4:3 six-face cubemap; sky rotation and brightness. HDR files are not read.
@@ -109,6 +156,8 @@ The same game code can be written in JavaScript, TypeScript, Python, Lua, GDScri
 - Sound editor: microphone recording, cut/copy/paste/overlay/trim, 26 processors (volume, speed, pitch, echo, reverb, equalizer, compressor, chorus, robot, noise reduction, etc.) and ready chains for radio, telephone, monster and cave voices.
 - Sound synthesis from scratch: ready-made buttons for coin, jump, shot, explosion, etc.; parameters for tone, jitter, noise, cuts and echo; a "slightly different" variation.
 - Music: a tracker with tracks, a note grid, note lengths, 16 instruments and effects; a mood-based music generator; recording from a MIDI keyboard or computer keys, metronome, quantization, `.mid` import/export; baking finished music into a single sound in the game.
+- A time line as in other DAWs: tracks go down, time goes right, clips can be moved, copied, stretched and split. A clip holds notes or a **function** such as `4sin(x) + 3sin(2.5x)` that makes the notes; keys and scales, chords through `;`, drums by conditions (`n % 4 == 0`), Euclidean rhythms, chaos, Fibonacci and more.
+- The listening volume is one for all projects, and new tracks remember the volume of their instrument.
 - Hosting of 64-bit VST3 and CLAP instruments and effects in the editor (plugin window, state saving, parameter knobs in the editor). Plugins do not ship with the game — audio is baked. VST2 and 32-bit plugins are not supported.
 
 ### Networking and co-op
@@ -138,7 +187,7 @@ The same game code can be written in JavaScript, TypeScript, Python, Lua, GDScri
 | Linux and Steam Deck | a single `.tar.gz` with a native executable (Proton is not required) |
 | Browser | `my_game_web` folder with the page and a zip for itch.io; WebAssembly + WebGL 2 |
 | Android | a signed `.apk` (Android 7+), no Android Studio required |
-| macOS | an archive with the application |
+| macOS | a zip with a native application for Intel and Apple Silicon |
 | iPhone/iPad | an Xcode project (can only be built on a Mac); without a Mac you can use the PWA route through Safari |
 | Server | `my_game_server` folder with `server.exe`/`server-linux` when multiplayer is enabled |
 
@@ -146,7 +195,7 @@ On Steam Deck the engine opens the game fullscreen at 1280×800, applies a separ
 
 ## Editor interface
 
-The editor UI is in Russian and uses a dark theme; script commands are in English (as in Unity). The editor is a separate `editor.exe` window that works with a project folder under `projects/<name>/`.
+The editor UI is available in English, Russian, German, Spanish, French, Portuguese, Ukrainian and Chinese; the language is chosen at the first start, and any text can be translated right in the editor. The theme is dark; script commands are in English (as in Unity). The editor is a separate `editor.exe` window that works with a project folder under `projects/<name>/`.
 
 ### 1. Start window: project list
 
@@ -238,7 +287,11 @@ The panel opens with **Ctrl+Space** or the "Files" button. On the left you choos
 
 ## How to run
 
-### Windows build downloaded from GitHub
+### Ready builds
+
+Take the archive for your system from the [releases page](https://github.com/asde2/blood/releases/latest). On Windows start `Blood Engine.exe`, on Linux the file `Blood Engine`, on macOS `Blood Engine.app` (the first time: System Settings → Privacy & Security → Open Anyway).
+
+### From the repository (Windows)
 
 The repository already contains prebuilt Windows executables, so the engine can be run without rebuilding:
 
@@ -249,6 +302,7 @@ engine/build/server.exe   — the dedicated server
 engine/build/engine.exe   — the small engine executable from the build
 engine/build/blood-lsp.exe — the language server for Zed hints
 engine/build/game-linux, engine/build/server-linux — the Linux player and server builds
+engine/build/game-mac, engine/build/mac/ — the macOS player and its libraries
 ```
 
 To run a copy downloaded from GitHub:
@@ -261,7 +315,7 @@ Do not copy `editor.exe` on its own: the rest of `engine/build` must stay next t
 
 The Blood 0.0.19 compiler is not in the repository. A full local distribution keeps it at `blood-0.0.19-windows-x86_64/bin/blood.exe`; it is only needed for rebuilding.
 
-To rebuild the engine from source you need the Blood 0.0.19 toolchain and the usual Blood Windows requirements: Clang 16+, `lld-link`, MSVC C++ Build Tools and the Windows SDK. The prebuilt binaries in `engine/build/` are compiled for Windows x64. Packages are declared in `workspace.blood`; entry points are `engine.main`, `editor.main`, `server.main` and `web.main`. Tests are run with `blood test` from the workspace root (305 test blocks are declared in the code; some replace the filesystem, time and network through `provide`).
+To rebuild the engine from source you need the Blood 0.0.19 toolchain and the usual Blood Windows requirements: Clang 16+, `lld-link`, MSVC C++ Build Tools and the Windows SDK. The prebuilt binaries in `engine/build/` are compiled for Windows x64. Packages are declared in `workspace.blood`; entry points are `engine.main`, `editor.main`, `server.main` and `web.main`. Tests are run with `blood test` from the workspace root (324 test blocks are declared in the code; some replace the filesystem, time and network through `provide`).
 
 The Git repository excludes only the Blood compiler (`blood-0.0.19-windows-x86_64/`) and `.pack` files. Prebuilt Windows executables, the Linux player/server builds and third-party SDKs are included: ANGLE lives in `gles/angle/` (DLLs, import libraries, `.def` files), Linux libraries in `gles/linux/`, and DLSS, FidelityFX, the Vulkan loader, `libEGL.dll`, `libGLESv2.dll` and `blood_upscale.dll` in `engine/build/`.
 
@@ -269,18 +323,18 @@ The Git repository excludes only the Blood compiler (`blood-0.0.19-windows-x86_6
 
 | Path | Contents |
 |---|---|
-| `engine/` | Engine core and game runtime: scenes, rendering, physics, audio, scripts, networking, UI, animation, effects, terrain, tiles, saves and builds. Entry point `engine.main`; 121 `.blood` files. |
-| `editor/` | Scene editor: project window, viewport, inspector, material/interface/dialogue/cutscene/audio/animation/build panels, Git and LSP integration. Entry point `editor.main`; 45 files. |
-| `gles/` | Raw and typed OpenGL ES 3.2 and EGL 1.5 bindings, Win32/Linux windowing, context, shaders, textures, buffers, FBO/query/fence, upscaler; ANGLE and build headers. |
+| `engine/` | Engine core and game runtime: scenes, rendering, physics, audio, scripts, networking, UI, animation, effects, terrain, tiles, saves and builds. Entry point `engine.main`; 127 `.blood` files. |
+| `editor/` | Scene editor: project window, viewport, inspector, material/interface/dialogue/cutscene/audio/animation/build panels, Git and LSP integration. Entry point `editor.main`; 48 files. |
+| `gles/` | Raw and typed OpenGL ES 3.2 and EGL 1.5 bindings, Win32/macOS/Linux windowing, context, shaders, textures, buffers, FBO/query/fence, upscaler; ANGLE and build headers. |
 | `sound/` | C mixer and WAV/MP3/OGG decoders; playback of many 16-bit samples; Blood wrapper. |
 | `net/` | C TCP/UDP transport and LAN game discovery; Blood wrapper. |
 | `rack/` | MIDI input and VST3/CLAP plugin hosting (C), keyboard handling. |
 | `lsp/` | Language server for game scripts (not for the Blood language): completions, diagnostics and go-to-definition. |
 | `web/` | Browser player entry point and HTML/JS page shell (`web/page/`). |
 | `server/` | Thin dedicated-server entry point; all logic is in `engine/serve.blood`. |
-| `phone/` | Platform launcher templates: Android (Java/manifest/build), iPhone (Swift/Xcode) and macOS (C). |
-| `engine/build/` | Runtime working folder: prebuilt executables (Windows and Linux), SDK libraries for DLSS/FSR/ANGLE/Vulkan, assets, demo scenes, projects and documentation. |
-| `engine/build/docs/` | 29 pages of built-in Russian documentation. |
+| `phone/` | Platform launcher templates: Android (Java/manifest/build), iPhone (Swift/Xcode) and the older macOS launcher (C). |
+| `engine/build/` | Runtime working folder: prebuilt executables (Windows, Linux and the macOS player), SDK libraries for DLSS/FSR/ANGLE/Vulkan, assets, demo scenes, projects and documentation. |
+| `engine/build/docs/` | 29 pages of built-in documentation in Russian; the editor translates them to English (`languages/en.help.txt`). |
 | `engine/build/projects/Мой проект/` | Demo project: 15 scenes, 68 scripts, animations, cutscenes, dialogues, screens, effects, shaders, materials and models. |
 | `blood-0.0.19-windows-x86_64/` | Blood 0.0.19 compiler and standard library; third-party toolchain, not part of the engine and not in the repository. |
 | `workspace.blood`, `package.lock` | Workspace definition and pinned Blood dependencies. |
@@ -294,16 +348,16 @@ The Git repository excludes only the Blood compiler (`blood-0.0.19-windows-x86_6
 - **Audio.** `sound/` provides the low-level mixer and decoders; `engine/audio.blood` handles in-game playback; `dsp.blood`/`synth.blood`/`song.blood` handle processing, synthesis and the tracker; `rack/` handles plugins and MIDI.
 - **Networking.** `net/wire.c` provides non-blocking TCP/UDP sockets and LAN discovery; `engine/online.blood` implements ownership, synchronization, RPCs and messages; `net_rules.blood` holds the toggleable automatic rules; `serve.blood` is the dedicated server. Transport and game logic are separate, so two `Game` instances can be tested in one process.
 - **Game builds.** `engine/platforms.blood`, `engine/phone.blood` and `engine/apple.blood` assemble the output folders: they copy `game.exe`/`server.exe`, libraries, assets and projects; for Linux they pack a tar.gz, for the browser a page and zip, for Android a signed APK, for Apple an Xcode project/archive.
-- **Tests.** 305 `test` blocks cover scenes, physics (12 tests), networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
+- **Tests.** 324 `test` blocks cover scenes, physics (12 tests), networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
 
 ## Limitations and things to know
 
-- Early stage: versions 0.1–0.2, and the API and data formats may change. The Blood 0.0.19 compiler is pre-alpha; its cryptography/TLS warnings do not concern the game features, but they show the maturity of the wider ecosystem.
+- Early stage: version 0.3, and the API and data formats may change. The Blood 0.0.19 compiler is pre-alpha; its cryptography/TLS warnings do not concern the game features, but they show the maturity of the wider ecosystem.
 - There is no built-in code editor; "Versions (Git)" needs Git installed, and LSP hints require Zed and a running `blood-lsp.exe`.
 - Physics is simplified: collision tests sample SDF shapes, so two crossing edges may interpenetrate slightly, and very fast bodies can tunnel; a walking character is always a capsule. This is not PhysX/Bullet and not a replacement for an industrial physics engine.
-- Network games are not saved and do not have automatic anti-cheat; checks live on the host side through `Allow*`. There is no online play on the web, macOS or iPhone (local two-player is possible). Synchronization rate and delay are configurable.
-- Platform limitations: Linux has no DLSS/FSR 4 (it uses the engine's own upscaler); Android has no DLSS/FSR 4; Google Play requires an AAB while the engine produces only APKs; iPhone builds require a Mac (or a PWA via Safari); HDR panoramas are not read; VST2 and 32-bit plugins are unsupported; Arabic and Hebrew are unsupported.
-- `engine/build/docs` contains detailed Russian guides for every subsystem — the most precise source of details.
+- Network games are not saved and do not have automatic anti-cheat; checks live on the host side through `Allow*`. There is no online play on the web or iPhone (local two-player is possible). Synchronization rate and delay are configurable.
+- Platform limitations: Linux and macOS have no DLSS/FSR 4 (they use the engine's own upscaler); Android has no DLSS/FSR 4; Google Play requires an AAB while the engine produces only APKs; iPhone builds require a Mac (or a PWA via Safari); HDR panoramas are not read; VST2 and 32-bit plugins are unsupported; Arabic and Hebrew are unsupported.
+- `engine/build/docs` contains detailed guides for every subsystem (Russian, shown in English when the editor is in English) — the most precise source of details.
 
 ## Licenses
 

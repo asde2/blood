@@ -4,7 +4,8 @@ Blood Engine (the `engine`, `editor` and supporting packages in this repository)
 
 | Component | Files / places | License | Copyright and upstream |
 |---|---|---|---|
-| **ANGLE** (OpenGL ES over Direct3D/Vulkan) | `gles/angle/`, `gles/linux/`, `engine/build/libEGL.dll`, `engine/build/libGLESv2.dll` | BSD-3-Clause | The ANGLE Project Authors / Google LLC — <https://chromium.googlesource.com/angle/angle> |
+| **ANGLE** (OpenGL ES over Direct3D/Vulkan) | `gles/angle/`, `gles/linux/`, `gles/mac/`, `engine/build/mac/`, `engine/build/libEGL.dll`, `engine/build/libGLESv2.dll` | BSD-3-Clause | The ANGLE Project Authors / Google LLC — <https://chromium.googlesource.com/angle/angle> |
+| **SDL3** (windows, input and sound on macOS) | `gles/sdl3/`, `gles/mac/libSDL3.dylib`, `engine/build/mac/libSDL3.dylib` | Zlib | © Sam Lantinga — <https://github.com/libsdl-org/SDL>; text in `gles/mac/LICENSES.txt` |
 | **NVIDIA DLSS** | `engine/build/nvngx_dlss.dll` | NVIDIA DLSS License | © NVIDIA Corporation — <https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt>; see also `engine/build/DLSS и FSR.txt` |
 | **AMD FidelityFX Super Resolution** | `engine/build/amd_fidelityfx_loader_dx12.dll`, `engine/build/amd_fidelityfx_upscaler_dx12.dll` | MIT | © Advanced Micro Devices, Inc. — <https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK> |
 | **Vulkan Loader** | `engine/build/vulkan-1.dll` | Apache License 2.0 | The Khronos Group Inc. — <https://github.com/KhronosGroup/Vulkan-Loader> |

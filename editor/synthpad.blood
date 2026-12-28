@@ -8,7 +8,7 @@ pub struct Synth {
     was: engine.Zap = engine.Zap { loud: -1.0 }
     /// The last ones, to come back to.
     old: Vec<engine.Zap> = []
-    name: str = "Мой звук"
+    pub name: str = "Мой звук"
     seed: u32 = 7
     scroll: f32 = 0.0
 }

@@ -18,7 +18,9 @@ pub struct Note {
 pub struct Lane {
     pub name: str = "Дорожка"
     pub tool: Tool = Tool {}
+    /// All that sounds, by time; it is made of the parts.
     pub notes: Vec<Note> = []
+    pub parts: Vec<Riff> = []
     pub loud: f32 = 0.7
     pub pan: f32 = 0.0
     pub echo: f32 = 0.0
@@ -43,6 +45,9 @@ pub struct Song {
     pub tracks: Vec<Lane> = []
     /// The end flows into the beginning.
     pub loops: bool = true
+    /// Functions give steps of this scale: its first note and which one it is.
+    pub root: i32 = 60
+    pub scale: u64 = 0
 }
 
 pub fn Song.ticks(s: Song) -> i32 { s.bars * s.beats * TICKS }

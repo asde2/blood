@@ -26,6 +26,7 @@
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
 #include <X11/extensions/XI2.h>
+#include "unix_common.h"
 
 // Parts of XInput2.h, which not every computer has.
 typedef struct { int deviceid, mask_len; unsigned char* mask; } XIEventMask;
@@ -50,7 +51,7 @@ typedef struct {
     F(XCreatePixmapCursor) F(XCreateBitmapFromData) F(XFreePixmap) F(XkbKeycodeToKeysym) F(XkbSetDetectableAutoRepeat) \
     F(XOpenIM) F(XCreateIC) F(XSetICFocus) F(XUnsetICFocus) F(XFilterEvent) F(Xutf8LookupString) F(XLookupString) \
     F(XGetEventData) F(XFreeEventData) F(XQueryExtension) F(XSetLocaleModifiers) F(XCreateColormap) F(XTranslateCoordinates) \
-    F(XVisualIDFromVisual) F(XSetClassHint) F(XGetWindowProperty) F(XFree)
+    F(XVisualIDFromVisual) F(XSetClassHint) F(XGetWindowProperty) F(XFree) F(XConvertSelection)
 #define F(name) static __typeof__(&name) p_##name;
 X_CALLS(F)
 #undef F
@@ -70,13 +71,19 @@ typedef struct GlesWindow {
     int captured;
     double moved_x, moved_y;
     int raw, resizable, fullscreen, minimized;
-    uint16_t typed[64];
+    uint16_t typed[512];
     int typed_count;
     XIC ic;
+    // Files that were dropped here, one path after another, and the window they come from.
+    char* files;
+    size_t files_at, files_end;
+    int takes_files;
+    Window giver;
 } GlesWindow;
 
 static Display* g_dpy;
 static int g_screen, g_xi;
+static Atom g_clip, g_store, g_uris, g_dnd[8];
 static Atom g_close, g_state, g_full, g_icon, g_name, g_utf8, g_hidden;
 static XIM g_im;
 static Cursor g_blank;
@@ -105,6 +112,11 @@ static int open_x(void) {
     g_icon = p_XInternAtom(g_dpy, "_NET_WM_ICON", False);
     g_name = p_XInternAtom(g_dpy, "_NET_WM_NAME", False);
     g_utf8 = p_XInternAtom(g_dpy, "UTF8_STRING", False);
+    g_clip = p_XInternAtom(g_dpy, "CLIPBOARD", False);
+    g_store = p_XInternAtom(g_dpy, "BLOOD_PASTE", False);
+    g_uris = p_XInternAtom(g_dpy, "text/uri-list", False);
+    static const char* dnd[8] = {"XdndAware", "XdndEnter", "XdndPosition", "XdndStatus", "XdndDrop", "XdndFinished", "XdndSelection", "XdndActionCopy"};
+    for (int i = 0; i < 8; i++) g_dnd[i] = p_XInternAtom(g_dpy, dnd[i], False);
     Bool ok;
     p_XkbSetDetectableAutoRepeat(g_dpy, True, &ok);
     setlocale(LC_CTYPE, "");
@@ -233,7 +245,7 @@ static void clear_input(GlesWindow* w) {
 }
 
 static void type_unit(GlesWindow* w, unsigned u) {
-    if (w->typed_count < 64) w->typed[w->typed_count++] = (uint16_t)u;
+    if (w->typed_count < 512) w->typed[w->typed_count++] = (uint16_t)u;
 }
 
 static void type_text(GlesWindow* w, const unsigned char* s, int n) {
@@ -241,7 +253,6 @@ static void type_text(GlesWindow* w, const unsigned char* s, int n) {
         unsigned c = s[i], more = c < 0x80 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
         if (more) c &= 0x3Fu >> more;
         for (i++; more > 0 && i < n; more--, i++) c = c << 6 | (s[i] & 0x3Fu);
-        if (c == 0x7F) c = 8;
         if (c >= 0x10000) {
             type_unit(w, 0xD800 + ((c - 0x10000) >> 10));
             type_unit(w, 0xDC00 + ((c - 0x10000) & 0x3FF));
@@ -313,6 +324,65 @@ uint64_t gles_window_hwnd(uint64_t handle) { W; return w ? (uint64_t)w->win : 0;
 int32_t gles_window_width(uint64_t handle) { W; return w ? w->width : 0; }
 int32_t gles_window_height(uint64_t handle) { W; return w ? w->height : 0; }
 
+static void answer_giver(GlesWindow* w, Atom kind, long good) {
+    XEvent e;
+    memset(&e, 0, sizeof(e));
+    e.xclient.type = ClientMessage;
+    e.xclient.window = w->giver;
+    e.xclient.message_type = kind;
+    e.xclient.format = 32;
+    e.xclient.data.l[0] = (long)w->win;
+    e.xclient.data.l[1] = good;
+    // The place for the action is not the same in the two answers.
+    e.xclient.data.l[kind == g_dnd[3] ? 4 : 2] = good ? (long)g_dnd[7] : 0;
+    p_XSendEvent(g_dpy, w->giver, False, NoEventMask, &e);
+    p_XFlush(g_dpy);
+}
+
+static int hex(int c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+
+// A list of links: only those to files of this computer are taken.
+static void take_links(GlesWindow* w, const char* s, size_t n) {
+    char* more = (char*)realloc(w->files, w->files_end + n + 2);
+    if (!more) return;
+    w->files = more;
+    for (size_t i = 0; i < n;) {
+        size_t end = i;
+        while (end < n && s[end] != '\r' && s[end] != '\n') end++;
+        if (end - i > 7 && !strncmp(s + i, "file://", 7)) {
+            i += 7;
+            while (i < end && s[i] != '/') i++;
+            for (; i < end; i++) {
+                int a = s[i] == '%' && i + 2 < end + 1 ? hex(s[i + 1]) : -1, b = a >= 0 ? hex(s[i + 2]) : -1;
+                if (b >= 0) { w->files[w->files_end++] = (char)(a * 16 + b); i += 2; } else w->files[w->files_end++] = s[i];
+            }
+            w->files[w->files_end++] = 0;
+        }
+        i = end;
+        while (i < n && (s[i] == '\r' || s[i] == '\n')) i++;
+    }
+}
+
+// The text another program gives: for Ctrl+V, or the files that were dropped.
+static void take_given(GlesWindow* w, XSelectionEvent* s) {
+    int files = s->selection == g_dnd[6];
+    if (s->property) {
+        Atom kind;
+        int bits;
+        unsigned long n = 0, left;
+        unsigned char* data = NULL;
+        if (p_XGetWindowProperty(g_dpy, w->win, s->property, 0, 1 << 20, True, AnyPropertyType, &kind, &bits, &n, &left, &data) == Success && data && bits == 8) {
+            if (files) take_links(w, (const char*)data, n);
+            else {
+                for (unsigned long i = 0; i < n; i++) if (data[i] < 32) data[i] = 32;
+                type_text(w, data, (int)n);
+            }
+        }
+        if (data) p_XFree(data);
+    }
+    if (files) answer_giver(w, g_dnd[5], s->property != 0);
+}
+
 static void handle_event(GlesWindow* w, XEvent* e) {
     if (e->type == GenericEvent && e->xcookie.extension == g_xi && p_XGetEventData(g_dpy, &e->xcookie)) {
         if (e->xcookie.evtype == XI_RawMotion && w->captured && w->focused) {
@@ -328,7 +398,23 @@ static void handle_event(GlesWindow* w, XEvent* e) {
     switch (e->type) {
     case ClientMessage:
         if ((Atom)e->xclient.data.l[0] == g_close) w->closed = 1;
+        if (e->xclient.message_type == g_dnd[2]) {
+            w->giver = (Window)e->xclient.data.l[0];
+            Window child;
+            int x, y;
+            // Where the files are going to fall is where the mouse is.
+            if (p_XTranslateCoordinates(g_dpy, RootWindow(g_dpy, g_screen), w->win, (int)(e->xclient.data.l[2] >> 16), (int)(e->xclient.data.l[2] & 0xFFFF), &x, &y, &child)) {
+                w->mouse_x = x;
+                w->mouse_y = y;
+            }
+            answer_giver(w, g_dnd[3], 1);
+        }
+        if (e->xclient.message_type == g_dnd[4]) {
+            w->giver = (Window)e->xclient.data.l[0];
+            p_XConvertSelection(g_dpy, g_dnd[6], g_uris, g_store, w->win, (Time)e->xclient.data.l[2]);
+        }
         break;
+    case SelectionNotify: take_given(w, &e->xselection); break;
     case DestroyNotify: w->closed = 1; break;
     case ConfigureNotify:
         if (e->xconfigure.width != w->width || e->xconfigure.height != w->height) {
@@ -351,7 +437,14 @@ static void handle_event(GlesWindow* w, XEvent* e) {
         if (w->ic) p_XUnsetICFocus(w->ic);
         break;
     case KeyPress: {
-        set_key(w, key_number(e->xkey.keycode), 1);
+        int number = key_number(e->xkey.keycode), ctrl = (e->xkey.state & ControlMask) != 0;
+        set_key(w, number, 1);
+        if (number == 46) break;
+        if (number == 8) { type_unit(w, ctrl ? 127 : 8); break; }
+        if (number == 'V' && ctrl) {
+            p_XConvertSelection(g_dpy, g_clip, g_utf8, g_store, w->win, e->xkey.time);
+            break;
+        }
         char text[64];
         KeySym s;
         Status st = 0;
@@ -456,27 +549,6 @@ void gles_drop_console(void) {
     if (access(probe, F_OK) == 0 && chdir(path) != 0) return;
 }
 
-static int run_program(char* const argv[], int wait_for_it) {
-    pid_t p = fork();
-    if (p < 0) return 0;
-    if (p == 0) {
-        if (!wait_for_it && fork() > 0) _exit(0);
-        execvp(argv[0], argv);
-        _exit(127);
-    }
-    int status = 0;
-    waitpid(p, &status, 0);
-    return WIFEXITED(status) && WEXITSTATUS(status) != 127;
-}
-
-static char* copy_text(const char* s, size_t n) {
-    char* out = (char*)malloc(n + 1);
-    if (!out) abort();
-    memcpy(out, s, n);
-    out[n] = 0;
-    return out;
-}
-
 void gles_complain(const char* title, size_t title_len, const char* text, size_t text_len) {
     char *head = copy_text(title, title_len), *body = copy_text(text, text_len);
     fprintf(stderr, "%s: %s\n", head, body);
@@ -491,7 +563,7 @@ void gles_complain(const char* title, size_t title_len, const char* text, size_t
 
 int32_t gles_open_external(const char* path, size_t path_len, int32_t text) {
     (void)text;
-    char* p = copy_text(path, path_len);
+    char* p = whole_path(path, path_len);
     char* a[] = {(char*)"xdg-open", p, NULL};
     int ok = run_program(a, 0);
     free(p);
@@ -503,13 +575,6 @@ int32_t gles_bring_vulkan(void) { return 0; }
 int32_t gles_fast_adapter(int32_t* high, int32_t* low) {
     *high = *low = 0;
     return 0;
-}
-
-int32_t gles_enter_folder(const char* path, size_t path_len) {
-    char* p = copy_text(path, path_len);
-    int ok = chdir(p) == 0;
-    free(p);
-    return ok;
 }
 
 static void warp_middle(GlesWindow* w) { p_XWarpPointer(g_dpy, None, w->win, 0, 0, 0, 0, w->width / 2, w->height / 2); }
@@ -552,11 +617,24 @@ void gles_window_mouse_delta(uint64_t handle, int32_t* dx, int32_t* dy) {
     }
 }
 
-void gles_window_accept_files(uint64_t handle, int32_t on) { (void)handle; (void)on; }
+void gles_window_accept_files(uint64_t handle, int32_t on) {
+    W;
+    if (!w || !on || w->takes_files) return;
+    w->takes_files = 1;
+    long version = 5;
+    p_XChangeProperty(g_dpy, w->win, g_dnd[0], XA_ATOM, 32, PropModeReplace, (unsigned char*)&version, 1);
+}
 
 uint64_t gles_window_take_file(uint64_t handle, uint8_t* out, uint64_t cap) {
-    (void)handle; (void)out; (void)cap;
-    return 0;
+    W;
+    if (!w || w->files_at >= w->files_end) return 0;
+    const char* s = w->files + w->files_at;
+    size_t n = strlen(s);
+    w->files_at += n + 1;
+    if (w->files_at >= w->files_end) w->files_at = w->files_end = 0;
+    if (n >= cap) return 0;
+    memcpy(out, s, n);
+    return n;
 }
 
 int32_t gles_window_refresh_rate(uint64_t handle) {
@@ -644,6 +722,7 @@ void gles_window_destroy(uint64_t handle) {
     if (w->captured) p_XUngrabPointer(g_dpy, CurrentTime);
     p_XDestroyWindow(g_dpy, w->win);
     p_XSync(g_dpy, False);
+    free(w->files);
     free(w);
 }
 
@@ -820,32 +899,15 @@ int32_t gles_on_deck(void) {
 
 // --- Files and programs --------------------------------------------------------
 
-void gles_rest(int64_t microseconds) {
-    if (microseconds <= 0) return;
-    struct timespec t = {(time_t)(microseconds / 1000000), (long)(microseconds % 1000000) * 1000};
-    nanosleep(&t, NULL);
-}
-
 int32_t gles_has_program(const char* path, size_t path_len) {
-    char* p = copy_text(path, path_len);
-    int ok = access(p, X_OK) == 0;
+    char* p = home_text(path, path_len);
+    int ok = p[0] == '/' && access(p, X_OK) == 0;
     free(p);
     return ok;
 }
 
-uint64_t gles_full_path(const char* path, size_t path_len, uint8_t* out, uint64_t cap) {
-    char *p = copy_text(path, path_len), full[PATH_MAX];
-    char* r = realpath(p, full);
-    const char* s = r ? r : p;
-    size_t n = strlen(s);
-    if (n >= cap) n = 0;
-    memcpy(out, s, n);
-    free(p);
-    return n;
-}
-
 int32_t gles_open_with(const char* program, size_t program_len, const char* path, size_t path_len, const char* folder, size_t folder_len) {
-    char *a = copy_text(program, program_len), *b = copy_text(path, path_len), *c = copy_text(folder, folder_len);
+    char *a = home_text(program, program_len), *b = copy_text(path, path_len), *c = copy_text(folder, folder_len);
     char* with[] = {a, c, b, NULL};
     char* plain[] = {a, b, NULL};
     int ok = access(a, X_OK) == 0 && run_program(folder_len > 0 ? with : plain, 0);
@@ -855,104 +917,18 @@ int32_t gles_open_with(const char* program, size_t program_len, const char* path
     return ok;
 }
 
-uint64_t gles_choose_program(uint8_t* out, uint64_t cap) {
-    (void)out; (void)cap;
-    return 0;
+// The windows of GNOME and KDE for choosing files; most systems have one of them.
+static uint64_t ask_files(int many, uint8_t* out, uint64_t cap) {
+    char* a[] = {(char*)"zenity", (char*)"--file-selection", (char*)"--separator=\n", many ? (char*)"--multiple" : NULL, NULL};
+    char* b[] = {(char*)"kdialog", (char*)"--getopenfilename", (char*)".", many ? (char*)"--multiple" : NULL, (char*)"--separate-output", NULL};
+    const char* kde = getenv("KDE_FULL_SESSION");
+    int64_t n = ask_program(kde ? b : a, out, cap);
+    if (n < 0) n = ask_program(kde ? a : b, out, cap);
+    return n > 0 ? (uint64_t)n : 0;
 }
 
-uint64_t gles_choose_files(uint8_t* out, uint64_t cap) {
-    (void)out; (void)cap;
-    return 0;
-}
-
-// --- Programs that work without a window and answer with text ---------------------
-
-#include <sys/wait.h>
-#include <errno.h>
-#include <fcntl.h>
-
-static pid_t g_run_pid;
-static int g_run_pipe = -1, g_run_code;
-static char* g_run_text;
-static size_t g_run_size, g_run_cap;
-
-int32_t gles_run_start(const char* words, size_t len, const char* folder, size_t folder_len) {
-    if (g_run_pid) return 0;
-    static char text[65536], dir[4096];
-    char* list[256];
-    int n = 0, ends[2];
-    if (len == 0 || len >= sizeof text || folder_len >= sizeof dir) return 0;
-    memcpy(text, words, len);
-    text[len] = 0;
-    memcpy(dir, folder, folder_len);
-    dir[folder_len] = 0;
-    list[n++] = text;
-    for (size_t i = 0; i < len; i++) if (text[i] == 31) { text[i] = 0; if (n < 255) list[n++] = text + i + 1; }
-    list[n] = NULL;
-    if (pipe(ends)) return 0;
-    pid_t p = fork();
-    if (p < 0) return 0;
-    if (p == 0) {
-        if (dir[0] && chdir(dir)) _exit(127);
-        int nul = open("/dev/null", O_RDONLY);
-        dup2(nul, 0); dup2(ends[1], 1); dup2(ends[1], 2);
-        close(ends[0]); close(ends[1]);
-        setenv("GIT_TERMINAL_PROMPT", "0", 1);
-        setenv("GIT_EDITOR", "true", 1);
-        execvp(list[0], list);
-        _exit(127);
-    }
-    close(ends[1]);
-    fcntl(ends[0], F_SETFL, O_NONBLOCK);
-    g_run_pid = p;
-    g_run_pipe = ends[0];
-    g_run_size = 0;
-    return 1;
-}
-
-int64_t gles_run_state(int32_t* code) {
-    *code = 0;
-    if (!g_run_pid) return -2;
-    if (g_run_pipe >= 0) {
-        for (;;) {
-            if (g_run_size + 65536 > g_run_cap) {
-                size_t cap = g_run_cap ? g_run_cap * 2 : 131072;
-                char* more = realloc(g_run_text, cap);
-                if (!more) break;
-                g_run_text = more;
-                g_run_cap = cap;
-            }
-            ssize_t n = read(g_run_pipe, g_run_text + g_run_size, 65536);
-            if (n > 0) { g_run_size += (size_t)n; continue; }
-            if (n < 0 && (errno == EAGAIN || errno == EINTR)) return -1;
-            close(g_run_pipe);
-            g_run_pipe = -1;
-            break;
-        }
-        int status = 0;
-        waitpid(g_run_pid, &status, 0);
-        g_run_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
-    }
-    *code = g_run_code;
-    return (int64_t)g_run_size;
-}
-
-uint64_t gles_run_take(uint8_t* out, uint64_t cap) {
-    uint64_t n = g_run_size < cap ? g_run_size : cap;
-    if (n) memcpy(out, g_run_text, n);
-    g_run_pid = 0;
-    g_run_size = 0;
-    return n;
-}
-
-#include <time.h>
-
-int64_t gles_local_clock(void) {
-    time_t now = time(NULL);
-    struct tm here;
-    localtime_r(&now, &here);
-    return (int64_t)now + here.tm_gmtoff;
-}
+uint64_t gles_choose_program(uint8_t* out, uint64_t cap) { return ask_files(0, out, cap); }
+uint64_t gles_choose_files(uint8_t* out, uint64_t cap) { return ask_files(1, out, cap); }
 
 int32_t gles_open_link(const char* link, size_t len) { return gles_open_external(link, len, 0); }
 

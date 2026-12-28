@@ -99,7 +99,7 @@ priv fn Editor.body_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y:
     let third = (u.wide - 8.0) / 3.0
     let now: Option<u64> = match held { .Some(0) => .Some(0), .Some(k) => if k >= MORE { .Some(k - MORE + 1) } else { .None }, .None => .None }
     if u.button(x, y, third, "Добавить", false) && count < 64 {
-        e.scene.entities[i].body_more.push(engine.HitBox { name: "Фигура ${count + 1}", size: engine.vec3(0.5, 0.5, 0.5) })
+        e.scene.entities[i].body_more.push(engine.HitBox { name: e.word("Фигура ${count + 1}"), size: engine.vec3(0.5, 0.5, 0.5) })
         e.box_pick = .Some(MORE + count - 1)
     }
     if u.button(x + third + 4.0, y, third, "Копия", false) && count < 64 {
@@ -170,7 +170,7 @@ pub fn Editor.hitbox_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y
     }
     let third = (u.wide - 8.0) / 3.0
     if u.button(x, y, third, "Добавить", false) && count < 24 {
-        e.scene.entities[i].zones.push(engine.HitBox { name: "Зона ${count + 1}" })
+        e.scene.entities[i].zones.push(engine.HitBox { name: e.word("Зона ${count + 1}") })
         e.box_pick = .Some(count + 1)
     }
     if u.button(x + third + 4.0, y, third, "Копия", false) && count < 24 {

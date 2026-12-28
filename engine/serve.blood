@@ -25,6 +25,8 @@ pub fn load_server() -> ServerConfig needs { std.sys.Fs } {
     c
 }
 
+pub const SERVER_WORDS: str = "server.txt"
+
 /// A server at work.
 pub struct Host {
     pub game: Vec<Game>
@@ -39,6 +41,7 @@ pub struct Host {
     seen: Vec<u32> = []
     /// The longest step of the last second, in milliseconds.
     pub slow: f32 = 0.0
+    lingo: Lingo
 }
 
 /// Opens a scene; players that are here come along.
@@ -164,7 +167,7 @@ priv fn Host.print(mut h: Host) needs { net.Wire, std.sys.Stdio } {
     if h.says.is_empty() { return }
     let t = net.day_clock().to_i64()
     let stamp = "${two(t / 3600)}:${two(t / 60 % 60)}:${two(t % 60)}"
-    for line in std.mem.replace(mut h.says, []) { std.sys.Stdio.write_out(std.bytes.of_str("$stamp  $line\n")) catch { std.sys.IoError { .. } => {} } }
+    for line in std.mem.replace(mut h.says, []) { std.sys.Stdio.write_out(std.bytes.of_str("$stamp  ${h.lingo.say(line)}\n")) catch { std.sys.IoError { .. } => {} } }
 }
 
 /// The whole life of a server; answers the exit code.
@@ -172,8 +175,11 @@ pub fn serve() -> u8 needs { net.Wire, std.sys.Stdio, std.sys.Clock, std.sys.Fs 
     net.console_open()
     let project = load_project()
     let config = load_server()
+    // The editor puts its language here when it is not Russian.
+    let speech = std.sys.Fs.read_text("$LINGO_DIR/$SERVER_WORDS") ?? ""
+    let lingo = if speech.is_empty() { Lingo.russian() } else { Lingo.read("server", speech) }
     if !(std.sys.Fs.exists(SERVER_FILE) ?? true) { std.sys.write_text(SERVER_FILE, std.json.format_pretty(std.json.encode(config)) ?? "{}") catch { _ => {} } }
-    let h = Host { game: [], scripts: Library { scripts: [] }, config, project }
+    let h = Host { game: [], scripts: Library { scripts: [] }, config, project, lingo }
     let first = if h.config.scene.is_empty() { h.project.start.clone() } else { h.config.scene.clone() }
     if first.is_empty() || find_level(level_files(), first) is .None {
         let all = level_files()

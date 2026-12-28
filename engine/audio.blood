@@ -37,6 +37,8 @@ pub struct Audio {
     priv old_now: f32 = 0.0
     pub effect_volume: f32 = 0.7
     pub music_volume: f32 = 0.4
+    /// For sounds that are being made in the editor.
+    pub ear: f32 = 0.8
     /// Files that could not be used.
     pub problems: Vec<str>
 }
@@ -201,7 +203,7 @@ pub fn Audio.look_again(mut a: Audio) -> Vec<str> needs { sound.Mixer, sound.Dec
 pub fn Audio.try_out(mut a: Audio, name: str) -> f32 needs { sound.Mixer } {
     if a.trying >= 0 { sound.Mixer.stop(a.trying) }
     a.trying = -1
-    if a.find(name) is .Some(id) { a.trying = sound.Mixer.play(id, 0.8, 0) }
+    if a.find(name) is .Some(id) { a.trying = sound.Mixer.play(id, a.ear, 0) }
     0.0
 }
 
@@ -211,7 +213,7 @@ pub fn Audio.sound_out(mut a: Audio, c: sound.Clip, again: bool, from: u64) -> b
     a.sound_stop()
     if a.slot < 0 { a.slot = sound.Mixer.load(c.samples, c.channels.to_i32(), c.rate.to_i32()) } else { sound.Mixer.change(a.slot, c.samples, c.channels.to_i32(), c.rate.to_i32()) }
     if a.slot < 0 { return false }
-    a.slot_voice = sound.Mixer.play(a.slot, 0.8, if again { 1 } else { 0 })
+    a.slot_voice = sound.Mixer.play(a.slot, a.ear, if again { 1 } else { 0 })
     if from > 0 { sound.Mixer.seek(a.slot_voice, from.to_f64()) }
     true
 }
@@ -220,6 +222,17 @@ pub fn Audio.sound_stop(mut a: Audio) needs { sound.Mixer } {
     if a.slot_voice >= 0 { sound.Mixer.stop(a.slot_voice) }
     a.slot_voice = -1
 }
+
+/// How loud sounds are heard while they are made.
+pub fn Audio.set_ear(mut a: Audio, v: f32) needs { sound.Mixer } {
+    if a.ear == v { return }
+    a.ear = v
+    if a.slot_voice >= 0 { sound.Mixer.volume(a.slot_voice, v) }
+    if a.trying >= 0 { sound.Mixer.volume(a.trying, v) }
+}
+
+/// Goes on from another place.
+pub fn Audio.sound_seek(a: Audio, from: u64) needs { sound.Mixer } { if a.slot_voice >= 0 { sound.Mixer.seek(a.slot_voice, from.to_f64()) } }
 
 /// Whether the note of a key is ready.
 pub fn Audio.has_tone(a: Audio, key: i32) -> bool {
@@ -246,7 +259,7 @@ pub fn Audio.drop_tones(mut a: Audio) {
 
 /// Strikes a key; answers the voice, or -1.
 pub fn Audio.strike(a: Audio, key: i32, loud: f32) -> i32 needs { sound.Mixer } {
-    for t in a.tones { if t.0 == key && t.1 >= 0 { return sound.Mixer.play(t.1, loud, 0) } }
+    for t in a.tones { if t.0 == key && t.1 >= 0 { return sound.Mixer.play(t.1, loud * a.ear / 0.8, 0) } }
     -1
 }
 

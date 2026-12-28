@@ -34,7 +34,7 @@ typedef struct GlesWindow {
     long moved_x, moved_y;
     int raw;
     // Typed characters not read yet.
-    uint16_t typed[64];
+    uint16_t typed[512];
     int typed_count;
     // Where the window was before it covered the screen.
     int fullscreen;
@@ -123,7 +123,22 @@ static LRESULT CALLBACK gles_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         }
         return 0;
     case WM_CHAR:
-        if (w->typed_count < 64) {
+        if (wp == 22) {
+            // Ctrl+V: the text of the clipboard comes as if it was typed.
+            if (OpenClipboard(hwnd)) {
+                HANDLE h = GetClipboardData(CF_UNICODETEXT);
+                const wchar_t* t = h ? (const wchar_t*)GlobalLock(h) : NULL;
+                if (t) {
+                    for (; *t && w->typed_count < 512; t++) {
+                        w->typed[w->typed_count++] = *t < 32 ? L' ' : (uint16_t)*t;
+                    }
+                    GlobalUnlock(h);
+                }
+                CloseClipboard();
+            }
+            return 0;
+        }
+        if (w->typed_count < 512) {
             w->typed[w->typed_count++] = (uint16_t)wp;
         }
         return 0;
@@ -236,9 +251,12 @@ static int register_window_class(HINSTANCE inst) {
     wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
     wc.lpfnWndProc = gles_wndproc;
     wc.hInstance = inst;
-    wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+    // The icon of the program itself is resource 1; without it Windows gives a plain one.
+    HINSTANCE self = GetModuleHandleW(NULL);
+    wc.hIcon = LoadIconW(self, MAKEINTRESOURCEW(1));
+    if (!wc.hIcon) wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    wc.hIconSm = LoadIconW(NULL, IDI_APPLICATION);
+    wc.hIconSm = (HICON)LoadImageW(self, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
     wc.hbrBackground = NULL;
     wc.lpszClassName = G_WINDOW_CLASS;
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {

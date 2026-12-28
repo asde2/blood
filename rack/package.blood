@@ -9,6 +9,10 @@ Package {
             c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN"]
             libs: ["winmm", "ole32"]
         }
+        macos: Link {
+            c_sources: ["midi.c", "plugins.c"]
+            c_flags: ["-std=gnu11"]
+        }
         linux: Link {
             c_sources: ["midi.c", "plugins.c"]
             c_flags: ["-std=gnu11"]

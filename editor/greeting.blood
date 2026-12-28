@@ -1,0 +1,72 @@
+/// The very first window: the language of the editor.
+namespace editor
+
+pub struct Greeting {
+    files: Vec<engine.LingoFile>
+    at: u64 = 0
+    /// Another language was pointed at; it was taken.
+    pub turned: bool = true
+    pub done: bool = false
+}
+
+/// English is chosen at first and stands first, Russian comes after it.
+pub fn Greeting.new(dir: str) -> Greeting needs { std.sys.Fs } {
+    let g = Greeting { files: [] }
+    let all = engine.lingo_files(dir)
+    for f in all { if f.code == "en" { g.files.push(engine.LingoFile { code: f.code.clone(), name: f.name.clone() }) } }
+    for f in all { if f.code != "en" { g.files.push(engine.LingoFile { code: f.code.clone(), name: f.name.clone() }) } }
+    g
+}
+
+pub fn Greeting.code(g: Greeting) -> str { if g.at < g.files.len() { g.files[g.at].code.clone() } else { "en" } }
+
+pub fn Greeting.frame(mut g: Greeting, mut u: engine.Ui, keys: engine.Keys) {
+    let n = g.files.len()
+    let columns: u64 = if n > 14 { 3 } else { 2 }
+    let rows = (n + columns - 1) / columns
+    let cell: f32 = 230.0
+    let wide = columns.to_f32() * cell + 40.0
+    let high = 150.0 + rows.to_f32() * 40.0 + 96.0
+    let x = (u.width - wide) * 0.5
+    let y = std.f32.max((u.height - high) * 0.5, 0.0)
+    u.rect(0.0, 0.0, u.width, u.height, engine.BACK)
+    u.box(x, y, wide, high, 12.0, engine.RAISED, engine.LINE)
+    let title = "Выбери язык"
+    u.title(x + (wide - u.wide_of(title) * 2.0) * 0.5, y + 26.0, title, 2.0, engine.TEXT)
+    let note = "На нём будут окна, подсказки и справка"
+    u.text(x + (wide - u.wide_of(note)) * 0.5, y + 84.0, note, engine.DIM)
+    let was = g.at
+    if keys.hit(gles.KEY_RIGHT) && g.at + 1 < n { g.at += 1 }
+    if keys.hit(gles.KEY_LEFT) && g.at > 0 { g.at -= 1 }
+    if keys.hit(gles.KEY_DOWN) && g.at + columns < n { g.at += columns }
+    if keys.hit(gles.KEY_UP) && g.at >= columns { g.at -= columns }
+    for k in 0..n {
+        let bx = x + 20.0 + (k % columns).to_f32() * cell
+        let by = y + 130.0 + (k / columns).to_f32() * 40.0
+        let on = k == g.at
+        let hover = u.active == 0 && u.over(bx + 4.0, by, cell - 8.0, 34.0)
+        let (body, edge) = engine.control_colors(on, hover)
+        u.box(bx + 4.0, by, cell - 8.0, 34.0, 6.0, body, edge)
+        // Every language is written in itself.
+        u.plain_text(bx + 4.0 + (cell - 8.0 - u.line_width(g.files[k].name)) * 0.5, by + 7.0, g.files[k].name, engine.TEXT)
+        if hover && u.pressed {
+            u.active = 1
+            g.at = k
+        }
+    }
+    if g.at != was { g.turned = true }
+    let low = y + 142.0 + rows.to_f32() * 40.0
+    if u.main_button(x + 24.0, low, wide - 48.0, "Дальше") || keys.hit(gles.KEY_ENTER) { g.done = true }
+    let later = "Поменять можно потом: справа вверху или в настройках проекта"
+    u.text(x + (wide - u.wide_of(later)) * 0.5, low + 40.0, later, engine.DIM)
+}
+
+test "English is offered first" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("x/languages")?
+        std.sys.write_text("x/languages/de.txt", "# Deutsch\nА\tB\n")?
+        std.sys.write_text("x/languages/en.txt", "# English\nА\tB\n")?
+        let g = Greeting.new("x")
+        assert g.code() == "en" && g.files.len() == 3 && g.files[1].code == "ru" && g.files[2].name == "Deutsch"
+    }
+}

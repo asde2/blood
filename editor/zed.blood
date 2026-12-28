@@ -8,7 +8,7 @@ const ZED_MARK: str = "blood-lsp"
 /// Whether a program wants the folder of the project together with a file.
 pub fn likes_folders(program: str) -> bool {
     let name = engine.recased(program_title(program), false)
-    name.starts_with("zed") || name.starts_with("vs code") || name.starts_with("cursor") || name.starts_with("code.exe")
+    name.starts_with("zed") || name.starts_with("vs code") || name.starts_with("vscodium") || name.starts_with("cursor") || name.starts_with("code.exe")
 }
 
 priv fn zed_settings(server: str) -> str {
