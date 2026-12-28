@@ -27,3 +27,6 @@
 **/deleted_files/
 **/screenshots/
 **/*.autosave
+
+# Pictures for the README
+!/docs/screenshots/
