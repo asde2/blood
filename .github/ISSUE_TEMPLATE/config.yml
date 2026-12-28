@@ -1,8 +1,1 @@
 blank_issues_enabled: true
-contact_links:
-  - name: Idea / Идея
-    url: https://github.com/asde2/blood/discussions/new?category=ideas
-    about: Suggest a feature and collect votes. Предложи функцию и собери голоса.
-  - name: Question / Вопрос
-    url: https://github.com/asde2/blood/discussions/new?category=q-a
-    about: Ask how something works. Спроси, как что-то работает.

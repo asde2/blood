@@ -49,7 +49,7 @@ Ready builds are on the [releases page](https://github.com/asde2/blood/releases/
 
 ## Ideas and bugs
 
-- Have an idea? Write it in [Discussions → Ideas](https://github.com/asde2/blood/discussions/categories/ideas) and vote for the ideas of others.
+- Have an idea? [Suggest it](https://github.com/asde2/blood/issues/new?template=idea.yml). The [list of ideas](https://github.com/asde2/blood/issues?q=is%3Aissue+is%3Aopen+label%3Aidea+sort%3Areactions-%2B1-desc) is open to everybody: vote with 👍, and the most wanted go to the top.
 - Something is broken? Open an [issue](https://github.com/asde2/blood/issues/new/choose).
 
 ## At a glance

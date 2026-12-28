@@ -1,3 +1,6 @@
+name: Idea / Идея
+description: Suggest something for the engine. Предложи, что добавить в движок.
+labels: [idea]
 body:
   - type: textarea
     id: idea
