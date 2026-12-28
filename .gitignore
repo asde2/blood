@@ -30,3 +30,6 @@
 
 # Pictures for the README
 !/docs/screenshots/
+
+# The key that signs Android games is private
+android key.json

@@ -8,7 +8,7 @@ A self-contained 2D/3D game engine and editor written in [Blood](https://github.
 
 ## Download
 
-Ready builds are on the [releases page](https://github.com/asde2/blood/releases/latest). Unpack the archive on the system where you are going to run it; a `Read me.txt` is inside.
+Ready builds are on the [releases page](https://github.com/asde2/blood/releases/latest). Unpack the archive on the system where you are going to run it. Step by step for every device, phones included: [How to run](#how-to-run).
 
 | System | File | Needs |
 |---|---|---|
@@ -287,9 +287,58 @@ The panel opens with **Ctrl+Space** or the "Files" button. On the left you choos
 
 ## How to run
 
-### Ready builds
+### The engine itself
 
-Take the archive for your system from the [releases page](https://github.com/asde2/blood/releases/latest). On Windows start `Blood Engine.exe`, on Linux the file `Blood Engine`, on macOS `Blood Engine.app` (the first time: System Settings → Privacy & Security → Open Anyway).
+Take the archive for your system from the [releases page](https://github.com/asde2/blood/releases/latest). Nothing has to be installed, not even the Blood language. Projects are the same everywhere: a project folder can be moved from one system to another.
+
+**Windows 10 and 11**
+
+1. Unpack `BloodEngine-*-Windows.zip` into a folder where you may write (not `Program Files`).
+2. Start `Blood Engine.exe`. If Windows shows a blue window, press **More info → Run anyway**: the program has no paid signature.
+
+**macOS 13 and newer, Intel and Apple Silicon**
+
+1. Unpack `BloodEngine-*-macOS.zip` on the Mac itself and drag `Blood Engine` to Applications.
+2. Start it. The first time macOS refuses. Open **System Settings → Privacy & Security** and press **Open Anyway** at the bottom.
+3. If it says that the program is damaged, type `xattr -cr ` with a space at the end in Terminal, drag `Blood Engine` there, press Enter and start it again.
+
+Projects are in the folder `Blood Engine` in your home folder. Cmd works as Ctrl.
+
+**Linux: Ubuntu 22.04 and newer, Fedora, Arch**
+
+1. Unpack `BloodEngine-*-Linux.tar.gz` on Linux, not on Windows: Windows drops the mark that a file may be run.
+2. Double-click the file `Blood Engine`, or in a terminal:
+
+```sh
+tar xf BloodEngine-*-Linux.tar.gz
+cd "Blood Engine"
+./"Blood Engine"
+```
+
+3. To have it in the menu of programs, run `./add-to-menu.sh` once.
+
+**Steam Deck**
+
+Switch to the desktop mode and do the same as on Linux. A mouse and a keyboard are handy for the editor. It has not been tested on a real Steam Deck yet.
+
+**Phones and tablets**
+
+The editor does not run on them, but the games made in it do, see below.
+
+### A game made in the engine
+
+In the editor: **Project → Build the game**. Every system can build for all the others. The finished folder has a note on what to do next.
+
+| Where to play | How to start |
+|---|---|
+| Windows | Open the folder `my_game` and start the `.exe` |
+| Linux | Unpack the `.tar.gz` there and start the file with the name of the game |
+| Steam Deck | The same in the desktop mode, then **Add a Non-Steam Game** in Steam, and it appears in the game mode |
+| Browser | Open `my_game_web/index.html`. To let others play, upload the `.zip` to itch.io as an HTML game |
+| Android 7+ | Copy the `.apk` to the phone, open it and allow the installation |
+| macOS | Unpack on the Mac, then **Privacy & Security → Open Anyway**, as with the engine |
+| iPhone, iPad with a Mac | Open `Game.xcodeproj` in Xcode, choose your account and run |
+| iPhone, iPad without a Mac | Put the browser build on a site with https, open it in Safari and press **Share → Add to Home Screen** |
 
 ### From the repository (Windows)
 
@@ -361,4 +410,4 @@ The Git repository excludes only the Blood compiler (`blood-0.0.19-windows-x86_6
 
 ## Licenses
 
-The engine and editor sources in this workspace do not come with a separate license file; if you publish the project, you should choose a license for your own code explicitly. The Blood compiler is MIT-licensed. Third-party components (ANGLE, NVIDIA DLSS, AMD FidelityFX, the Vulkan loader, SMAA, minimp3, stb_vorbis, the VST3/CLAP headers, the Inter font and others) have their own licenses; DLSS/FSR notices are in `engine/build/DLSS и FSR.txt`, the Inter license is next to the fonts, and a summary of SDKs and libraries is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). SDK libraries are included in the repository under their own licenses.
+The engine and the editor are under the [MIT license](LICENSE): use them, change them, make and sell games, only keep the copyright notice in copies of the engine. Games you make are yours. The Blood compiler is MIT-licensed. Third-party components (ANGLE, NVIDIA DLSS, AMD FidelityFX, the Vulkan loader, SMAA, minimp3, stb_vorbis, the VST3/CLAP headers, the Inter font and others) have their own licenses; DLSS/FSR notices are in `engine/build/DLSS и FSR.txt`, the Inter license is next to the fonts, and a summary of SDKs and libraries is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). SDK libraries are included in the repository under their own licenses.
