@@ -176,6 +176,9 @@ pub const SAY_NOTE: u8 = 21
 /// The host puts an object of a player where it says.
 const SAY_PLACE: u8 = 22
 const SAY_RULES: u8 = 23
+/// Changed blocks, and whole columns for those who have just come.
+const SAY_BLOCKS: u8 = 24
+const SAY_COLUMN: u8 = 25
 
 // --- Bytes ---------------------------------------------------------------------
 
@@ -700,6 +703,7 @@ priv fn Game.tell_all(mut g: Game, l: Library, player: u32) {
         for (name, v) in g.shown_fields(l, i, what) { g.say_to(player, g.field_parcel(i, name, v)) }
     }
     g.say_to(player, state)
+    for p in g.vox_columns(SAY_COLUMN) { g.say_to(player, p) }
 }
 
 // --- What scripts do -----------------------------------------------------------------
@@ -1331,7 +1335,20 @@ pub fn Game.hear(mut g: Game, l: Library, input: Input, socket: i32, bytes: Vec<
             return
         }
         if kind != SAY_VAR && kind != SAY_NOTE && kind != SAY_FAST && !g.net.links[link].ready { return }
+        if kind == SAY_BLOCKS {
+            g.take_blocks(mut r)
+            g.pass_on(from, bytes)
+            return
+        }
     } else {
+        if kind == SAY_BLOCKS {
+            g.take_blocks(mut r)
+            return
+        }
+        if kind == SAY_COLUMN {
+            g.take_column(mut r)
+            return
+        }
         if kind == SAY_WELCOME {
             g.net.id = r.u32()
             let scene = r.text()
@@ -1696,6 +1713,14 @@ pub fn Game.net_write(mut g: Game, l: Library, dt: f32) {
     // When the line is full, old places are worth less than waiting.
     if g.net.beat > 0.0 || g.net.waiting > 60_000 || !g.net.begun { return }
     g.net.beat = 1.0 / g.net.rules.rate.to_f32()
-    if g.net.links.is_empty() { return }
+    if g.net.links.is_empty() {
+        g.vox_news.clear()
+        return
+    }
+    if g.vox_fresh {
+        g.vox_fresh = false
+        for p in g.vox_columns(SAY_COLUMN) { g.tell(p) }
+    }
+    if g.vox_parcel(SAY_BLOCKS) is .Some(p) { g.tell(p) }
     g.tell_changes(l)
 }

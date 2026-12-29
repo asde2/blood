@@ -1,0 +1,296 @@
+/// Worlds of blocks in a running game: `Blocks` for scripts, swimming, other computers and saved games.
+namespace engine
+
+/// Something to draw on a block for one frame: a frame around it, or cracks.
+@derive(Copy)
+pub struct VoxMark {
+    pub place: Vec3
+    pub size: f32
+    /// 0 is the frame, above it how broken the block is.
+    pub share: f32
+}
+
+/// The world of blocks of the scene; the first one when there are several.
+pub fn Game.vox_at(g: Game) -> Option<u64> {
+    for i in 0..g.scene.entities.len() { if g.scene.entities[i].shape is .Blocks && !g.gone[i] && !g.world.colliders[i].vox.is_empty() { return .Some(i) } }
+    .None
+}
+
+/// Columns are made around those who play.
+pub fn Game.live_blocks(mut g: Game, dt: f32) {
+    let .Some(w) = g.vox_at() else { return }
+    let origin = g.world.colliders[w].position
+    let eyes: Vec<Vec3> = [g.camera().position.sub(origin)]
+    for k in g.legs { if !g.gone[k.index] && g.scene.entities[k.index].tag == "Player" { eyes.push(k.body.position.sub(origin)) } }
+    g.world.colliders[w].vox[0].listens = g.net.id != 0
+    g.world.colliders[w].vox[0].quiet = g.net.mode is .Client
+    g.world.colliders[w].vox[0].live(eyes, 2, dt)
+    for n in std.mem.replace(mut g.world.colliders[w].vox[0].news, []) { g.vox_news.push(n) }
+    g.wake_changed(w)
+}
+
+/// What lay on a block that has gone must fall.
+priv fn Game.wake_changed(mut g: Game, w: u64) {
+    let spots = std.mem.replace(mut g.world.colliders[w].vox[0].moved, [])
+    let origin = g.world.colliders[w].position
+    for p in spots { g.world.wake_near(p.add(origin), 1.2) }
+}
+
+/// How high the water of blocks stands at a place in the world.
+pub fn Game.vox_water(g: Game, p: Vec3) -> Option<f32> {
+    let .Some(w) = g.vox_at() else { return .None }
+    let o = g.world.colliders[w].position
+    if g.world.colliders[w].vox[0].water_level(p.sub(o)) is .Some(h) { return .Some(h + o.y) }
+    .None
+}
+
+pub fn Game.saved_blocks(g: Game, i: u64) -> Vec<VoxEdit> { if g.world.colliders[i].vox.is_empty() { g.scene.entities[i].vox.edits.clone() } else { g.world.colliders[i].vox[0].edits() } }
+
+/// Frames and cracks on blocks.
+pub fn Game.show_marks(g: Game, assets: Assets, mut items: Vec<Item>) {
+    for m in g.vox_marks {
+        let cracks = m.share > 0.0
+        let stage = std.f32.min(std.f32.floor(m.share * 5.0), 4.0)
+        items.push(Item {
+            mesh: assets.shape(.Cube), model: Mat4.translation(m.place).mul(Mat4.scaling(vec3(m.size, m.size, m.size).scale(if cracks { 1.004 } else { 1.006 })))
+            color: vec3(1.0, 1.0, 1.0), texture: assets.texture(if cracks { "block_crack.png" } else { "block_frame.png" }), knobs: []
+            frame: if cracks { [stage * 0.2, 0.0, 0.2, 1.0] } else { [0.0, 0.0, 1.0, 1.0] }
+            blend: true, unlit: true, casts: false, alpha: if cracks { 0.85 } else { 0.75 }, order: 1
+        })
+    }
+}
+
+const VOX_CALLS: [str; 20] = ["Get", "Set", "Break", "Ray", "Cell", "Top", "Fill", "Explode", "Light", "IsSolid", "InWater", "Info", "All", "Restart", "Outline", "Crack", "Count", "Near", "Seed", "Ready"]
+
+/// `Blocks.Set(place, "stone")` and the others.
+pub fn Game.call_blocks(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    let known = false
+    for n in VOX_CALLS { if n == name { known = true } }
+    if !known { fail wrong(f, "у Blocks нет $name${hinted(name, names_of("Blocks"))}") }
+    let .Some(w) = g.vox_at() else { fail wrong(f, "в сцене нет мира из блоков: «+ Добавить», «Мир из блоков»") }
+    let origin = g.world.colliders[w].position
+    if name == "All" {
+        let out: Vec<Value> = []
+        for k in g.world.colliders[w].vox[0].plan.kinds { if !(k.look is .Air | .Water) && k.hard >= 0.0 { out.push(.Text(k.key.clone())) } }
+        return g.loose_list(move out, false)
+    }
+    if name == "Seed" { return .Number(g.world.colliders[w].vox[0].plan.seed.to_f32()) }
+    if name == "Restart" {
+        need_count(args, 0, 2, f, name)?
+        let plan = g.world.colliders[w].vox[0].plan.clone()
+        plan.seed = if args.is_empty() { 1 + (g.dice() * 99_990.0).to_i32() } else { std.f32.clamp(as_number(args[0], f)?, -1.0e6, 1.0e6).to_i32() }
+        if args.len() > 1 {
+            let word = recased(as_text(args[1], f)?, false)
+            plan.form = match word { "mixed" => .Mixed, "plain" => .Plain, "mountains" => .Mountains, "islands" => .Islands, "sky" => .Sky, "empty" => .Empty, _ => fail wrong(f, "форма мира: mixed, plain, mountains, islands, sky или empty, а не $word") }
+        }
+        plan.edits = []
+        let fresh = Voxels.new(plan, g.world.colliders[w].vox[0].size)
+        g.scene.entities[w].vox = move plan
+        g.world.colliders[w].vox = [move fresh]
+        g.vox_news.clear()
+        g.vox_fresh = g.net.mode is .Host
+        return .Null
+    }
+    if name == "Info" {
+        need_count(args, 1, 1, f, name)?
+        let k = g.world.colliders[w].vox[0].plan.kinds[g.vox_kind(w, args[0], f)?.to_u64()].clone()
+        let solid = k.look is .Full | .Holes | .Clear
+        return g.map_of([("key", .Text(k.key.clone())), ("name", .Text(k.name.clone())), ("picture", .Text(k.side.clone())), ("top", .Text(if k.top.is_empty() { k.side.clone() } else { k.top.clone() })), ("hard", .Number(k.hard)), ("glow", .Number(k.glow.to_f32())), ("gives", .Text(k.what_gives())), ("solid", .Flag(solid)), ("plant", .Flag(k.look is .Plant)), ("color", .Vector(k.color))])
+    }
+    if name == "Ray" {
+        need_count(args, 2, 3, f, name)?
+        let from = finite(as_vector(args[0], f)?, f)?
+        let dir = finite(as_vector(args[1], f)?, f)?.normalized()
+        let far = if args.len() > 2 { std.f32.clamp(as_number(args[2], f)?, 0.1, 500.0) } else { 6.0 }
+        let .Some(h) = g.world.colliders[w].vox[0].ray(from.sub(origin), dir, far, true) else { return .Null }
+        let side = h.side
+        let point = from.add(dir.scale(h.distance))
+        let middle = vec3(h.x.to_f32() + 0.5, h.y.to_f32() + 0.5, h.z.to_f32() + 0.5).scale(g.world.colliders[w].vox[0].size).add(origin)
+        let k = g.world.colliders[w].vox[0].plan.kinds[h.kind.to_u64()].clone()
+        // A new block stands beside the one that was met; grass gives its own place.
+        let place = if k.look is .Plant && k.glow == 0 { middle } else { middle.add(side.scale(g.world.colliders[w].vox[0].size)) }
+        return g.map_of([("block", .Text(k.key.clone())), ("name", .Text(k.name.clone())), ("position", .Vector(middle)), ("place", .Vector(place)), ("point", .Vector(point)), ("normal", .Vector(side)), ("distance", .Number(h.distance)), ("hard", .Number(k.hard))])
+    }
+    if name == "Top" {
+        need_count(args, 1, 2, f, name)?
+        let p = if args.len() == 2 { vec3(as_number(args[0], f)?, 0.0, as_number(args[1], f)?) } else { finite(as_vector(args[0], f)?, f)? }
+        let q = p.sub(origin)
+        return .Number(g.world.colliders[w].vox[0].top(g.world.colliders[w].vox[0].cell(q.x), g.world.colliders[w].vox[0].cell(q.z)).to_f32() * g.world.colliders[w].vox[0].size + origin.y)
+    }
+    if name == "Fill" || name == "Count" {
+        need_count(args, 3, 3, f, name)?
+        let a = finite(as_vector(args[0], f)?, f)?.sub(origin)
+        let b = finite(as_vector(args[1], f)?, f)?.sub(origin)
+        let kind = g.vox_kind(w, args[2], f)?
+        let (x0, x1) = in_order(g.world.colliders[w].vox[0].cell(a.x), g.world.colliders[w].vox[0].cell(b.x))
+        let (y0, y1) = in_order(std.num.clamp(g.world.colliders[w].vox[0].cell(a.y), 0, VOX_TALL - 1), std.num.clamp(g.world.colliders[w].vox[0].cell(b.y), 0, VOX_TALL - 1))
+        let (z0, z1) = in_order(g.world.colliders[w].vox[0].cell(a.z), g.world.colliders[w].vox[0].cell(b.z))
+        if (x1 - x0 + 1).to_f32() * (y1 - y0 + 1).to_f32() * (z1 - z0 + 1).to_f32() > 200_000.0 { fail wrong(f, "$name: слишком большой кусок, можно до 200 тысяч блоков за раз") }
+        let count: u64 = 0
+        for y in y0..=y1 { for z in z0..=z1 { for x in x0..=x1 { if name == "Count" { if g.world.colliders[w].vox[0].get(x, y, z) == kind { count += 1 } } else if g.world.colliders[w].vox[0].set(x, y, z, kind) { count += 1 } } } }
+        return .Number(count.to_f32())
+    }
+    // The rest begins with a place.
+    if args.is_empty() { fail wrong(f, "нужно место: Blocks.$name(transform.position)") }
+    let p = finite(if args[0] is .Object(o) { g.world.colliders[o].position } else { as_vector(args[0], f)? }, f)?
+    let q = p.sub(origin)
+    let x = g.world.colliders[w].vox[0].cell(q.x)
+    let y = std.f32.clamp(std.f32.floor(q.y / g.world.colliders[w].vox[0].size), -10.0, 1000.0).to_i32()
+    let z = g.world.colliders[w].vox[0].cell(q.z)
+    let middle = vec3(x.to_f32() + 0.5, y.to_f32() + 0.5, z.to_f32() + 0.5).scale(g.world.colliders[w].vox[0].size).add(origin)
+    match name {
+        "Get" => .Text(g.world.colliders[w].vox[0].plan.kinds[g.world.colliders[w].vox[0].get(x, y, z).to_u64()].key.clone())
+        "IsSolid" => .Flag(g.world.colliders[w].vox[0].is_solid(g.world.colliders[w].vox[0].get(x, y, z)))
+        "Cell" => .Vector(middle)
+        "InWater" => .Flag(!(g.world.colliders[w].vox[0].water_level(q) is .None))
+        "Ready" => .Flag(!(g.world.colliders[w].vox[0].find(x >> 4, z >> 4) is .None))
+        "Light" => {
+            let (sky, lamp) = g.world.colliders[w].vox[0].light_at(x, y, z)
+            // By night the sky gives little.
+            let day = std.f32.clamp(g.scene.ambient, 0.0, 1.0)
+            .Number(std.f32.max(sky.to_f32() * day, lamp.to_f32()))
+        }
+        "Set" => {
+            need_count(args, 2, 2, f, name)?
+            .Flag(g.world.colliders[w].vox[0].set(x, y, z, g.vox_kind(w, args[1], f)?))
+        }
+        "Break" => {
+            let k = g.world.colliders[w].vox[0].get(x, y, z)
+            let gives = g.world.colliders[w].vox[0].plan.kinds[k.to_u64()].what_gives()
+            if k == V_AIR || g.world.colliders[w].vox[0].plan.kinds[k.to_u64()].hard < 0.0 || !g.world.colliders[w].vox[0].set(x, y, z, V_AIR) { return .Text("") }
+            .Text(gives)
+        }
+        "Explode" => {
+            need_count(args, 2, 2, f, name)?
+            let gone = g.world.colliders[w].vox[0].blast(q, std.f32.max(as_number(args[1], f)?, 0.0))
+            let out: Vec<Value> = []
+            for b in gone {
+                if out.len() >= 200 { break }
+                let at = vec3(b.0.to_f32() + 0.5, b.1.to_f32() + 0.5, b.2.to_f32() + 0.5).scale(g.world.colliders[w].vox[0].size).add(origin)
+                out.push(g.map_of([("block", .Text(g.world.colliders[w].vox[0].plan.kinds[b.3.to_u64()].key.clone())), ("position", .Vector(at))]))
+            }
+            g.loose_list(move out, false)
+        }
+        "Near" => {
+            // The nearest block of a kind, up to a distance.
+            need_count(args, 2, 3, f, name)?
+            let kind = g.vox_kind(w, args[1], f)?
+            let r = if args.len() > 2 { std.f32.clamp(as_number(args[2], f)? / g.world.colliders[w].vox[0].size, 1.0, 24.0).to_i32() } else { 8 }
+            let best: f32 = 1.0e9
+            let found = vec3(0.0, 0.0, 0.0)
+            for dy in -r..=r { for dz in -r..=r { for dx in -r..=r {
+                let d = (dx * dx + dy * dy + dz * dz).to_f32()
+                if d < best && d <= (r * r).to_f32() && g.world.colliders[w].vox[0].get(x + dx, y + dy, z + dz) == kind {
+                    best = d
+                    found = middle.add(vec3(dx.to_f32(), dy.to_f32(), dz.to_f32()).scale(g.world.colliders[w].vox[0].size))
+                }
+            } } }
+            if best < 1.0e8 { .Vector(found) } else { .Null }
+        }
+        "Outline" | "Crack" => {
+            let share = if name == "Crack" { need_count(args, 2, 2, f, name)?; std.f32.clamp(as_number(args[1], f)?, 0.0, 1.0) } else { 0.0 }
+            if name == "Outline" || share > 0.01 { if g.vox_marks.len() < 64 { g.vox_marks.push(VoxMark { place: middle, size: g.world.colliders[w].vox[0].size, share }) } }
+            for file in ["block_crack.png", "block_frame.png"] { if !g.handy.pictures.contains(file) { g.handy.pictures.push(file.clone()) } }
+            .Null
+        }
+        _ => .Null
+    }
+}
+
+priv fn in_order(a: i32, b: i32) -> (i32, i32) { if a <= b { (a, b) } else { (b, a) } }
+
+pub fn VoxKind.what_gives(k: VoxKind) -> str { if k.gives == "-" { "" } else if k.gives.is_empty() { k.key.clone() } else { k.gives.clone() } }
+
+/// A kind by its key, by its name, or `null` for air.
+priv fn Game.vox_kind(g: Game, w: u64, x: Value, f: Frame) -> u8 fails { ScriptError } {
+    if x is .Null { return V_AIR }
+    let word = as_text(x, f)?
+    if g.world.colliders[w].vox[0].plan.kind_named(word) is .Some(k) { return k }
+    let all: Vec<str> = []
+    for k in g.world.colliders[w].vox[0].plan.kinds { all.push(k.key.clone()) }
+    fail wrong(f, "нет блока «$word». Есть: ${some_of(all, 14)}")
+}
+
+// --- Other computers -------------------------------------------------------------
+
+/// Changes of this frame as messages.
+pub fn Game.vox_parcel(mut g: Game, kind: u8) -> Option<Parcel> {
+    if g.vox_news.is_empty() { return .None }
+    let p = parcel(kind)
+    let n = std.num.min(g.vox_news.len(), 1500)
+    p.u32(n.to_u32())
+    for k in 0..n {
+        let (x, y, z, b) = g.vox_news[k]
+        p.u32((x + 1_000_000_000).to_u32())
+        p.u32((z + 1_000_000_000).to_u32())
+        p.bytes.push(y.to_u8())
+        p.bytes.push(b)
+    }
+    g.vox_news = g.vox_news[n..g.vox_news.len()].to_vec()
+    .Some(p)
+}
+
+/// Lays changes from another computer over our world.
+pub fn Game.take_blocks(mut g: Game, mut r: Opener) {
+    let .Some(w) = g.vox_at() else { return }
+    let n = std.num.min(r.u32(), 1500)
+    if n > 0 {
+        g.world.colliders[w].vox[0].listens = false
+        for _k in 0u32..n {
+            let x = r.u32()
+            let z = r.u32()
+            let y = r.u8()
+            let b = r.u8()
+            if r.bad || x > 2_000_000_000 || z > 2_000_000_000 { break }
+            let _ = g.world.colliders[w].vox[0].set(x.to_i32() - 1_000_000_000, y.to_i32(), z.to_i32() - 1_000_000_000, b)
+        }
+        g.world.colliders[w].vox[0].listens = true
+    }
+    g.wake_changed(w)
+}
+
+/// The whole world for somebody new: its plan, then every changed column.
+pub fn Game.vox_columns(g: Game, kind: u8) -> Vec<Parcel> {
+    let out: Vec<Parcel> = []
+    let .Some(w) = g.vox_at() else { return out }
+    if kind > 0 {
+        let first = parcel(kind)
+        first.bytes.push(0)
+        first.u32((g.world.colliders[w].vox[0].plan.seed + 1_000_000_000).to_u32())
+        first.text(form_word(g.world.colliders[w].vox[0].plan.form))
+        out.push(move first)
+        for e in g.world.colliders[w].vox[0].edits() {
+            let p = parcel(kind)
+            p.bytes.push(1)
+            p.u32((e.x + 1_000_000_000).to_u32())
+            p.u32((e.z + 1_000_000_000).to_u32())
+            p.text(e.cells)
+            out.push(move p)
+        }
+    }
+    out
+}
+
+priv fn form_word(f: VoxForm) -> str { match f { .Mixed => "mixed", .Plain => "plain", .Mountains => "mountains", .Islands => "islands", .Sky => "sky", .Empty => "empty" } }
+
+pub fn Game.take_column(mut g: Game, mut r: Opener) {
+    let .Some(w) = g.vox_at() else { return }
+    let first = r.u8() == 0
+    let a = r.u32()
+    if first {
+        let form = r.text()
+        if r.bad || a > 2_000_000_000 { return }
+        if form.len() > 0 {
+            let plan = g.world.colliders[w].vox[0].plan.clone()
+            plan.seed = a.to_i32() - 1_000_000_000
+            plan.form = match form { "plain" => .Plain, "mountains" => .Mountains, "islands" => .Islands, "sky" => .Sky, "empty" => .Empty, _ => .Mixed }
+            let fresh = Voxels.new(plan, g.world.colliders[w].vox[0].size)
+            g.world.colliders[w].vox = [move fresh]
+        }
+        return
+    }
+    let b = r.u32()
+    let cells = r.text()
+    if r.bad || a > 2_000_000_000 || b > 2_000_000_000 { return }
+    g.world.colliders[w].vox[0].lay(VoxEdit { x: a.to_i32() - 1_000_000_000, z: b.to_i32() - 1_000_000_000, cells })
+}

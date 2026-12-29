@@ -1,7 +1,7 @@
 /// `engine`: a small game engine on top of `gles`, and the program that plays its levels.
 Package {
     name: "engine"
-    version: "0.4.0"
+    version: "0.5.0"
     entry: "engine.main"
     deps: [
         Dep { name: "gles", source: .Path { path: "../gles" }, allow_ffi: true }

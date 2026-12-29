@@ -1,0 +1,1310 @@
+/// Worlds of blocks: an endless land made of cubes that can be dug and built.
+///
+/// The world is cut into columns of 16 by 16 blocks, 128 high. Columns are made around those who play
+/// and forgotten far away; what was changed by hand is kept apart and laid over again.
+namespace engine
+
+pub const VOX_SIDE: i32 = 16
+pub const VOX_TALL: i32 = 128
+/// Parts of a column that are drawn apart, each 32 high.
+pub const VOX_PARTS: u64 = 4
+pub const VOX_PART_TALL: i32 = 32
+const VOX_CELLS: u64 = 32768
+/// Columns are found through a table that repeats every 64.
+const VOX_TABLE: i32 = 64
+pub const VOX_MOST_FAR: i32 = 24
+/// In a list of changes: as it was made.
+const VOX_SAME: u8 = 255
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum VoxLook {
+    /// Nothing at all.
+    Air
+    /// A full cube one cannot see through.
+    Full
+    /// A full cube with holes: leaves.
+    Holes
+    /// A full cube one sees through: glass, ice.
+    Clear
+    /// Two crossed pictures: grass, flowers, torches.
+    Plant
+    /// Something to swim in.
+    Water
+}
+
+/// One kind of blocks.
+@derive(Eq, Show, std.Json)
+pub struct VoxKind {
+    /// How scripts call it, the same in every language.
+    pub key: str = ""
+    pub name: str = ""
+    /// Pictures of its sides, top and bottom; an empty top is as the sides, an empty bottom as the top.
+    pub side: str = ""
+    pub top: str = ""
+    pub low: str = ""
+    pub color: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub look: VoxLook = .Full
+    /// Seconds to break it by hand; below zero nobody can.
+    pub hard: f32 = 1.0
+    /// How far it shines, up to 15 blocks.
+    pub glow: i32 = 0
+    /// Sand and the like.
+    pub falls: bool = false
+    /// What one gets for it: a key, `-` for nothing, empty for itself.
+    pub gives: str = ""
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum VoxForm {
+    Mixed
+    Plain
+    Mountains
+    Islands
+    Sky
+    Empty
+}
+
+/// Changes of one column, packed as text.
+@derive(Eq, Show, std.Json)
+pub struct VoxEdit {
+    pub x: i32
+    pub z: i32
+    pub cells: str
+}
+
+/// Everything about a world of blocks that is kept in the scene.
+@derive(Eq, Show, std.Json)
+pub struct Vox {
+    pub form: VoxForm = .Mixed
+    pub seed: i32 = 1
+    pub high: f32 = 1.0
+    pub wide: f32 = 1.0
+    /// The level of water, in blocks from the bottom; 0 for none.
+    pub sea: i32 = 40
+    pub trees: f32 = 1.0
+    pub caves: bool = true
+    pub ores: bool = true
+    /// How many columns one sees around.
+    pub far: i32 = 7
+    /// Columns from the middle to the edge; 0 is endless.
+    pub edge: i32 = 0
+    pub kinds: Vec<VoxKind> = []
+    pub edits: Vec<VoxEdit> = []
+}
+
+// Kinds the generator builds from; they always stand first in the list.
+pub const V_AIR: u8 = 0
+pub const V_STONE: u8 = 1
+pub const V_DIRT: u8 = 2
+pub const V_GRASS: u8 = 3
+pub const V_SAND: u8 = 4
+pub const V_GRAVEL: u8 = 5
+pub const V_WATER: u8 = 6
+pub const V_LOG: u8 = 7
+pub const V_LEAVES: u8 = 8
+pub const V_SNOW: u8 = 9
+pub const V_ICE: u8 = 10
+pub const V_SANDSTONE: u8 = 11
+pub const V_COAL: u8 = 12
+pub const V_IRON: u8 = 13
+pub const V_GOLD: u8 = 14
+pub const V_DIAMOND: u8 = 15
+pub const V_BOTTOM: u8 = 16
+pub const V_LAVA: u8 = 17
+pub const V_CACTUS: u8 = 18
+pub const V_TUFT: u8 = 19
+pub const V_ROSE: u8 = 20
+pub const V_DANDELION: u8 = 21
+pub const V_MUSHROOM: u8 = 22
+pub const V_NEEDLES: u8 = 23
+pub const V_CRYSTAL: u8 = 24
+/// How many of them there are.
+pub const VOX_BUILT_IN: u64 = 25
+
+priv fn kind_of(key: str, name: str, side: str, top: str, low: str, look: VoxLook, hard: f32, glow: i32, gives: str) -> VoxKind {
+    VoxKind { key: key.clone(), name: name.clone(), side: "block_$side.png", top: if top.is_empty() { "" } else { "block_$top.png" }, low: if low.is_empty() { "" } else { "block_$low.png" }, look, hard, glow, gives: gives.clone(), falls: key == "sand" || key == "gravel" }
+}
+
+/// The blocks a new world begins with.
+pub fn vox_kinds() -> Vec<VoxKind> {
+    [
+        VoxKind { key: "air", name: "Воздух", look: .Air, hard: 0.0 }
+        kind_of("stone", "Камень", "stone", "", "", .Full, 1.6, 0, "cobble")
+        kind_of("dirt", "Земля", "dirt", "", "", .Full, 0.6, 0, "")
+        kind_of("grass", "Трава", "grass_side", "grass_top", "dirt", .Full, 0.7, 0, "dirt")
+        kind_of("sand", "Песок", "sand", "", "", .Full, 0.5, 0, "")
+        kind_of("gravel", "Гравий", "gravel", "", "", .Full, 0.6, 0, "")
+        kind_of("water", "Вода", "water", "", "", .Water, -1.0, 0, "-")
+        kind_of("log", "Бревно", "log_side", "log_top", "log_top", .Full, 1.2, 0, "")
+        kind_of("leaves", "Листва", "leaves", "", "", .Holes, 0.25, 0, "")
+        kind_of("snow", "Снег", "snow", "", "", .Full, 0.4, 0, "")
+        kind_of("ice", "Лёд", "ice", "", "", .Clear, 0.6, 0, "")
+        kind_of("sandstone", "Песчаник", "sandstone_side", "sandstone_top", "", .Full, 1.2, 0, "")
+        kind_of("coal", "Уголь", "coal", "", "", .Full, 2.0, 0, "")
+        kind_of("iron", "Железо", "iron", "", "", .Full, 2.6, 0, "")
+        kind_of("gold", "Золото", "gold", "", "", .Full, 3.0, 0, "")
+        kind_of("diamond", "Алмаз", "diamond", "", "", .Full, 3.6, 0, "")
+        kind_of("bottom", "Дно мира", "bottom", "", "", .Full, -1.0, 0, "-")
+        kind_of("lava", "Лава", "lava", "", "", .Water, -1.0, 14, "-")
+        kind_of("cactus", "Кактус", "cactus_side", "cactus_top", "cactus_top", .Full, 0.5, 0, "")
+        kind_of("tuft", "Высокая трава", "tuft", "", "", .Plant, 0.05, 0, "-")
+        kind_of("rose", "Красный цветок", "rose", "", "", .Plant, 0.05, 0, "")
+        kind_of("dandelion", "Жёлтый цветок", "dandelion", "", "", .Plant, 0.05, 0, "")
+        kind_of("mushroom", "Гриб", "mushroom", "", "", .Plant, 0.05, 0, "")
+        kind_of("needles", "Хвоя", "needles", "", "", .Holes, 0.25, 0, "")
+        kind_of("crystal", "Кристалл", "crystal", "", "", .Plant, 0.8, 9, "")
+        kind_of("torch", "Факел", "torch", "", "", .Plant, 0.05, 14, "")
+        kind_of("planks", "Доски", "planks", "", "", .Full, 0.9, 0, "")
+        kind_of("cobble", "Булыжник", "cobble", "", "", .Full, 1.6, 0, "")
+        kind_of("bricks", "Кирпич", "bricks", "", "", .Full, 1.6, 0, "")
+        kind_of("stonebricks", "Каменный кирпич", "stonebricks", "", "", .Full, 1.6, 0, "")
+        kind_of("glass", "Стекло", "glass", "", "", .Clear, 0.3, 0, "")
+        kind_of("lantern", "Фонарь", "lantern", "", "", .Full, 0.5, 15, "")
+        kind_of("bench", "Верстак", "bench_side", "bench_top", "planks", .Full, 0.9, 0, "")
+        kind_of("furnace", "Печь", "furnace", "furnace_top", "furnace_top", .Full, 1.8, 0, "")
+        kind_of("shelf", "Книжная полка", "shelf", "planks", "planks", .Full, 0.9, 0, "")
+        kind_of("tnt", "Взрывчатка", "tnt_side", "tnt_top", "tnt_top", .Full, 0.2, 0, "")
+        kind_of("white", "Белая шерсть", "wool", "", "", .Full, 0.4, 0, "")
+        dyed("red", "Красная шерсть", vec3(0.85, 0.20, 0.17))
+        dyed("orange", "Оранжевая шерсть", vec3(0.95, 0.52, 0.14))
+        dyed("yellow", "Жёлтая шерсть", vec3(0.96, 0.82, 0.22))
+        dyed("green", "Зелёная шерсть", vec3(0.30, 0.62, 0.20))
+        dyed("blue", "Синяя шерсть", vec3(0.20, 0.36, 0.86))
+        dyed("purple", "Фиолетовая шерсть", vec3(0.55, 0.26, 0.78))
+        dyed("black", "Чёрная шерсть", vec3(0.13, 0.13, 0.15))
+        kind_of("ironblock", "Железный блок", "metal", "", "", .Full, 2.4, 0, "")
+        metallic("goldblock", "Золотой блок", "metal", vec3(1.0, 0.80, 0.24))
+        metallic("diamondblock", "Алмазный блок", "metal", vec3(0.45, 0.95, 0.92))
+        kind_of("obsidian", "Обсидиан", "obsidian", "", "", .Full, 8.0, 0, "")
+    ]
+}
+
+priv fn dyed(key: str, name: str, color: Vec3) -> VoxKind {
+    let k = kind_of(key, name, "wool", "", "", .Full, 0.4, 0, "")
+    k.color = color
+    k
+}
+
+priv fn metallic(key: str, name: str, side: str, color: Vec3) -> VoxKind {
+    let k = kind_of(key, name, side, "", "", .Full, 2.4, 0, "")
+    k.color = color
+    k
+}
+
+pub fn Vox.new() -> Vox { Vox { kinds: vox_kinds() } }
+
+/// A file made by hand must not stop the program.
+pub fn Vox.mend(mut v: Vox) {
+    let all = vox_kinds()
+    if v.kinds.is_empty() { v.kinds = all.clone() }
+    for k in v.kinds.len()..VOX_BUILT_IN { v.kinds.push(all[k].clone()) }
+    v.kinds.truncate(250)
+    v.kinds[0].look = .Air
+    v.far = std.num.clamp(v.far, 2, VOX_MOST_FAR)
+    v.sea = std.num.clamp(v.sea, 0, VOX_TALL - 20)
+    v.edge = std.num.clamp(v.edge, 0, 1800)
+    v.high = std.f32.clamp(v.high, 0.0, 3.0)
+    v.wide = std.f32.clamp(v.wide, 0.2, 5.0)
+    v.trees = std.f32.clamp(v.trees, 0.0, 5.0)
+}
+
+pub fn Vox.kind_named(v: Vox, key: str) -> Option<u8> {
+    for k in 0..v.kinds.len() { if v.kinds[k].key == key { return .Some(k.to_u8()) } }
+    // The name on the screen is good too.
+    let small = recased(key, false)
+    for k in 0..v.kinds.len() { if recased(v.kinds[k].name, false) == small { return .Some(k.to_u8()) } }
+    .None
+}
+
+// --- Numbers that only look random -------------------------------------------
+
+priv fn vox_mix(x: i32, y: i32, z: i32, seed: i32) -> u64 {
+    let a = (x.to_i64() + 1_073_741_824).to_u64().wrapping_mul(0x9E3779B97F4A7C15)
+    let b = (y.to_i64() + 1_073_741_824).to_u64().wrapping_mul(0xC2B2AE3D27D4EB4F)
+    let c = (z.to_i64() + 1_073_741_824).to_u64().wrapping_mul(0x165667B19E3779F9)
+    let d = (seed.to_i64() + 1_073_741_824).to_u64().wrapping_mul(0xD6E8FEB86659FD93)
+    let h = a ^ (b << 7 | b >> 57) ^ (c << 19 | c >> 45) ^ (d << 31 | d >> 33)
+    h = (h ^ (h >> 30)).wrapping_mul(0xBF58476D1CE4E5B9)
+    h = (h ^ (h >> 27)).wrapping_mul(0x94D049BB133111EB)
+    h ^ (h >> 31)
+}
+
+/// From 0 to 1.
+pub fn vox_chance(x: i32, y: i32, z: i32, seed: i32) -> f32 { (vox_mix(x, y, z, seed) & 0xFFFFFF).to_f32() / 16_777_216.0 }
+
+priv fn bent(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+priv fn noise2(x: f32, z: f32, seed: i32) -> f32 {
+    let fx = std.f32.floor(x)
+    let fz = std.f32.floor(z)
+    let i = fx.to_i32()
+    let j = fz.to_i32()
+    let u = bent(x - fx)
+    let v = bent(z - fz)
+    let a = vox_chance(i, 0, j, seed)
+    let b = vox_chance(i + 1, 0, j, seed)
+    let c = vox_chance(i, 0, j + 1, seed)
+    let d = vox_chance(i + 1, 0, j + 1, seed)
+    (a + (b - a) * u) * (1.0 - v) + (c + (d - c) * u) * v
+}
+
+priv fn noise3(x: f32, y: f32, z: f32, seed: i32) -> f32 {
+    let fx = std.f32.floor(x)
+    let fy = std.f32.floor(y)
+    let fz = std.f32.floor(z)
+    let i = fx.to_i32()
+    let k = fy.to_i32()
+    let j = fz.to_i32()
+    let u = bent(x - fx)
+    let w = bent(y - fy)
+    let v = bent(z - fz)
+    let low: f32 = 0.0
+    let top: f32 = 0.0
+    for n in 0i32..2 {
+        let a = vox_chance(i, k + n, j, seed)
+        let b = vox_chance(i + 1, k + n, j, seed)
+        let c = vox_chance(i, k + n, j + 1, seed)
+        let d = vox_chance(i + 1, k + n, j + 1, seed)
+        let s = (a + (b - a) * u) * (1.0 - v) + (c + (d - c) * u) * v
+        if n == 0 { low = s } else { top = s }
+    }
+    low + (top - low) * w
+}
+
+/// Several sizes of noise together, from 0 to 1.
+priv fn rough2(x: f32, z: f32, seed: i32, count: u64) -> f32 {
+    let sum: f32 = 0.0
+    let part: f32 = 0.5
+    let all: f32 = 0.0
+    let k: f32 = 1.0
+    for o in 0..count {
+        sum += noise2(x * k + o.to_f32() * 13.7, z * k - o.to_f32() * 9.1, seed + o.to_i32()) * part
+        all += part
+        part *= 0.5
+        k *= 2.03
+    }
+    sum / all
+}
+
+priv fn ramp(x: f32, a: f32, b: f32) -> f32 { bent(std.f32.clamp((x - a) / (b - a), 0.0, 1.0)) }
+
+// --- The form of the land ----------------------------------------------------
+
+/// What grows and lies at a place.
+@derive(Copy)
+priv struct Clime {
+    high: i32
+    snowy: bool
+    desert: bool
+    /// How thick the forest is.
+    wood: f32
+}
+
+priv fn Vox.clime(v: Vox, x: i32, z: i32) -> Clime {
+    let s = v.seed * 101
+    let px = x.to_f32() / v.wide
+    let pz = z.to_f32() / v.wide
+    let sea = v.sea.to_f32()
+    let warm = rough2(px / 340.0, pz / 340.0, s + 50, 3)
+    let wet = rough2(px / 210.0, pz / 210.0, s + 60, 3)
+    let h: f32 = match v.form {
+        .Plain | .Empty | .Sky => sea + 2.0
+        .Islands => {
+            let body = rough2(px / 95.0, pz / 95.0, s, 4)
+            let peak = rough2(px / 30.0, pz / 30.0, s + 9, 3)
+            sea - 16.0 + ramp(body, 0.42, 0.80) * (30.0 + peak * 34.0 * v.high) + peak * 4.0
+        }
+        _ => {
+            let body = rough2(px / 330.0, pz / 330.0, s, 4)
+            let small = rough2(px / 52.0, pz / 52.0, s + 9, 4)
+            let where_high = if v.form is .Mountains { 1.0 } else { ramp(rough2(px / 260.0, pz / 260.0, s + 20, 2), 0.50, 0.72) }
+            let ridge = 1.0 - std.f32.abs(rough2(px / 120.0, pz / 120.0, s + 30, 4) * 2.0 - 1.0)
+            let land = sea + 2.0 + (body - 0.44) * 46.0 + (small - 0.45) * 11.0 * (0.4 + 0.6 * v.high)
+            let up = where_high * ramp(ridge, 0.45, 1.0) * 52.0 * v.high
+            // Rivers cut through the low land.
+            let river = std.f32.abs(rough2(px / 240.0, pz / 240.0, s + 40, 3) - 0.5)
+            let bank = ramp(river, 0.012, 0.055)
+            if up < 14.0 && land > sea - 3.0 && !(v.form is .Mountains) { land = (sea - 4.0) + (land - sea + 4.0) * bank }
+            land + up * bank
+        }
+    }
+    let high = std.num.clamp(h.to_i32(), 3, VOX_TALL - 12)
+    // A flat world is one meadow.
+    if v.form is .Plain { return Clime { high, snowy: false, desert: false, wood: 0.4 } }
+    let cold = warm < 0.33 || high > v.sea + 44
+    Clime { high, snowy: cold, desert: warm > 0.60 && wet < 0.52 && high < v.sea + 26, wood: if warm > 0.60 && wet < 0.52 { 0.0 } else { ramp(wet, 0.36, 0.74) } }
+}
+
+/// How high the land was made at a place, in blocks.
+pub fn Vox.ground(v: Vox, x: i32, z: i32) -> i32 { if v.form is .Empty { 0 } else { v.clime(x, z).high } }
+
+pub struct VoxChunk {
+    pub x: i32
+    pub z: i32
+    /// Kinds, then light: the upper half is of the sky, the lower of lamps.
+    pub cells: Vec<u8>
+    pub light: Vec<u8>
+    /// Parts that must be drawn anew.
+    pub stale: [bool; 4] = [true; 4]
+    /// Where the pictures of its parts lie, by three for each: solid, plants, water. 0 for nothing.
+    pub shelf: [u32; 12] = [0; 12]
+    /// Not used now.
+    pub free: bool = false
+}
+
+/// Changes of one column while the game runs.
+priv struct VoxDiff {
+    x: i32
+    z: i32
+    cells: Vec<u8>
+}
+
+/// A world of blocks that lives.
+pub struct Voxels {
+    /// Different for every world.
+    pub id: u64
+    pub plan: Vox
+    /// The side of a block.
+    pub size: f32
+    pub chunks: Vec<VoxChunk> = []
+    table: Vec<i32>
+    diffs: Vec<VoxDiff> = []
+    /// What the kinds are, for speed.
+    solid: Vec<bool>
+    opaque: Vec<bool>
+    dim: Vec<i32>
+    glow: Vec<i32>
+    pub looks: Vec<VoxLook>
+    queue: Vec<u64> = []
+    gone: Vec<u64> = []
+    /// Cells where water or sand may move.
+    restless: Vec<u64> = []
+    tick: f32 = 0.0
+    /// Pictures of forgotten columns.
+    pub trash: Vec<u32> = []
+    /// Changes since somebody asked: for other computers.
+    pub news: Vec<(i32, i32, i32, u8)> = []
+    pub listens: bool = false
+    /// Another computer decides where sand falls.
+    pub quiet: bool = false
+    /// Places where something was changed: what lies there must wake up.
+    pub moved: Vec<Vec3> = []
+    pub ready: bool = false
+}
+
+priv fn cube_at(x: i32, y: i32, z: i32) -> u64 { ((y << 8) | ((z & 15) << 4) | (x & 15)).to_u64() }
+
+/// A cell as one number, for lists.
+priv fn packed(x: i32, y: i32, z: i32) -> u64 { ((x + 8_388_608).to_u64() << 40) | ((z + 8_388_608).to_u64() << 16) | y.to_u64() }
+priv fn unpacked(v: u64) -> (i32, i32, i32) { ((v >> 40).to_i32() - 8_388_608, (v & 0xFFFF).to_i32(), ((v >> 16) & 0xFFFFFF).to_i32() - 8_388_608) }
+
+pub fn Voxels.new(plan: Vox, size: f32) -> Voxels {
+    let v = plan.clone()
+    v.mend()
+    let h: u64 = 1469598103934665603
+    for n in [v.seed.to_i64(), v.sea.to_i64(), v.edge.to_i64(), (v.high * 100.0).to_i64(), (v.wide * 100.0).to_i64(), v.edits.len().to_i64()] { h = (h ^ (n + 3_000_000_000).to_u64()).wrapping_mul(1099511628211) }
+    let edits = std.mem.replace(mut v.edits, [])
+    let out = Voxels { id: h, plan: move v, size: std.f32.max(size, 0.05), table: [], solid: [], opaque: [], dim: [], glow: [], looks: [] }
+    for _i in 0..(VOX_TABLE * VOX_TABLE).to_u64() { out.table.push(-1) }
+    out.learn()
+    for e in edits { out.take_edit(e) }
+    out
+}
+
+/// Reads the list of kinds again.
+pub fn Voxels.learn(mut w: Voxels) {
+    w.solid.clear()
+    w.opaque.clear()
+    w.dim.clear()
+    w.glow.clear()
+    w.looks.clear()
+    for n in 0..256 {
+        let look = if n < w.plan.kinds.len() { w.plan.kinds[n].look } else { VoxLook.Air }
+        w.looks.push(look)
+        w.solid.push(look is .Full | .Holes | .Clear)
+        w.opaque.push(look is .Full)
+        w.dim.push(match look { .Full => 15, .Holes => 1, .Water => 1, _ => 0 })
+        w.glow.push(if n < w.plan.kinds.len() { std.num.clamp(w.plan.kinds[n].glow, 0, 15) } else { 0 })
+    }
+}
+
+pub fn Voxels.is_solid(w: Voxels, kind: u8) -> bool { w.solid[kind.to_u64()] }
+
+// --- Changes as text ----------------------------------------------------------
+
+const DIGITS: str = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+/// Runs of equal cells: how many, a dot, the kind; an empty kind is as it was made.
+priv fn VoxDiff.pack(d: VoxDiff) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < d.cells.len() {
+        let k = d.cells[i]
+        let n: u64 = 1
+        while i + n < d.cells.len() && d.cells[i + n] == k { n += 1 }
+        i += n
+        // The rest is as it was.
+        if k == VOX_SAME && i >= d.cells.len() { break }
+        out.push_str("$n.${if k == VOX_SAME { "" } else { "$k" }} ")
+    }
+    (out.to_str() ?? "").trim().clone()
+}
+
+priv fn Voxels.take_edit(mut w: Voxels, e: VoxEdit) {
+    let d = VoxDiff { x: e.x, z: e.z, cells: Vec.with_capacity(VOX_CELLS) }
+    for run in e.cells.split(" ") {
+        let parts = run.split(".")
+        let n = std.num.parse_u64(parts[0]) ?? 0
+        let k = if parts.len() < 2 || parts[1].is_empty() { VOX_SAME } else { std.num.min(std.num.parse_u64(parts[1]) ?? 255, 255).to_u8() }
+        for _i in 0..std.num.min(n, VOX_CELLS - d.cells.len()) { d.cells.push(k) }
+    }
+    while d.cells.len() < VOX_CELLS { d.cells.push(VOX_SAME) }
+    w.diffs.push(move d)
+}
+
+/// Changes of a column from another computer, also when it is there already.
+pub fn Voxels.lay(mut w: Voxels, e: VoxEdit) {
+    w.diffs.retain { d => d.x != e.x || d.z != e.z }
+    w.take_edit(e)
+    if w.find(e.x, e.z) is .Some(k) {
+        w.forget(k)
+        let _ = w.make(e.x, e.z)
+        for dz in -1i32..2 { for dx in -1i32..2 { if w.find(e.x + dx, e.z + dz) is .Some(n) { w.chunks[n].stale = [true; 4] } } }
+    }
+}
+
+/// All changes, to keep in a file.
+pub fn Voxels.edits(w: Voxels) -> Vec<VoxEdit> {
+    let out: Vec<VoxEdit> = []
+    for d in w.diffs {
+        let t = d.pack()
+        if !t.is_empty() { out.push(VoxEdit { x: d.x, z: d.z, cells: t }) }
+    }
+    out.sort_by { a, b => if a.z != b.z { std.Ord.cmp(a.z, b.z) } else { std.Ord.cmp(a.x, b.x) } }
+    out
+}
+
+// --- Columns ------------------------------------------------------------------
+
+pub fn Voxels.find(w: Voxels, cx: i32, cz: i32) -> Option<u64> {
+    let i = w.table[((cz & 63) * VOX_TABLE + (cx & 63)).to_u64()]
+    if i < 0 { return .None }
+    let k = i.to_u64()
+    if w.chunks[k].x != cx || w.chunks[k].z != cz { return .None }
+    .Some(k)
+}
+
+/// The kind of block at a cell; where nothing is made yet, only stone and air.
+pub fn Voxels.get(w: Voxels, x: i32, y: i32, z: i32) -> u8 {
+    if y < 0 { return V_BOTTOM }
+    if y >= VOX_TALL { return V_AIR }
+    if w.find(x >> 4, z >> 4) is .Some(k) { return w.chunks[k].cells[cube_at(x, y, z)] }
+    if w.beyond(x >> 4, z >> 4) || w.plan.form is .Sky | .Empty { return V_AIR }
+    if y <= w.plan.ground(x, z) { V_STONE } else { V_AIR }
+}
+
+/// Behind the edge of a world that has one.
+priv fn Voxels.beyond(w: Voxels, cx: i32, cz: i32) -> bool {
+    let e = w.plan.edge
+    e > 0 && (cx < -e || cx >= e || cz < -e || cz >= e)
+}
+
+priv fn Voxels.lit(w: Voxels, x: i32, y: i32, z: i32, shift: u8) -> i32 {
+    if y >= VOX_TALL { return if shift == 4 { 15 } else { 0 } }
+    if y < 0 { return 0 }
+    let .Some(k) = w.find(x >> 4, z >> 4) else { return 0 }
+    ((w.chunks[k].light[cube_at(x, y, z)] >> shift) & 15).to_i32()
+}
+
+/// Light at a cell: of the sky and of lamps, from 0 to 15.
+pub fn Voxels.light_at(w: Voxels, x: i32, y: i32, z: i32) -> (i32, i32) { (w.lit(x, y, z, 4), w.lit(x, y, z, 0)) }
+
+/// Which parts show a cell, also from the neighbours.
+priv fn Voxels.spoil(mut w: Voxels, x: i32, y: i32, z: i32) {
+    for dz in -1i32..2 {
+        for dx in -1i32..2 {
+            // Only cells at a side are seen from the next column.
+            if dx != 0 && ((x + dx) >> 4) == (x >> 4) { continue }
+            if dz != 0 && ((z + dz) >> 4) == (z >> 4) { continue }
+            let .Some(k) = w.find((x + dx) >> 4, (z + dz) >> 4) else { continue }
+            for dy in -1i32..2 {
+                let p = (y + dy) >> 5
+                if p >= 0 && p < 4 { w.chunks[k].stale[p.to_u64()] = true }
+            }
+        }
+    }
+}
+
+priv fn Voxels.set_light(mut w: Voxels, x: i32, y: i32, z: i32, shift: u8, v: i32) {
+    let .Some(k) = w.find(x >> 4, z >> 4) else { return }
+    let i = cube_at(x, y, z)
+    let old = w.chunks[k].light[i]
+    w.chunks[k].light[i] = if shift == 4 { (old & 15) | (v.to_u8() << 4) } else { (old & 240) | v.to_u8() }
+    w.spoil(x, y, z)
+}
+
+const SIX: [(i32, i32, i32); 6] = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+
+/// Light runs from the cells of the queue to where it is darker.
+priv fn Voxels.spread(mut w: Voxels, shift: u8) {
+    let at: u64 = 0
+    while at < w.queue.len() {
+        let (x, y, z) = unpacked(w.queue[at])
+        at += 1
+        let have = w.lit(x, y, z, shift)
+        if have <= 1 { continue }
+        for s in 0..6 {
+            let (dx, dy, dz) = SIX[s]
+            let ny = y + dy
+            if ny < 0 || ny >= VOX_TALL { continue }
+            let .Some(k) = w.find((x + dx) >> 4, (z + dz) >> 4) else { continue }
+            let i = cube_at(x + dx, ny, z + dz)
+            let dim = w.dim[w.chunks[k].cells[i].to_u64()]
+            if dim >= 15 { continue }
+            // The light of the open sky goes down without getting weaker.
+            let next = if shift == 4 && s == 3 && have == 15 && dim == 0 { 15 } else { have - 1 - dim }
+            if next <= ((w.chunks[k].light[i] >> shift) & 15).to_i32() { continue }
+            w.set_light(x + dx, ny, z + dz, shift, next)
+            w.queue.push(packed(x + dx, ny, z + dz))
+        }
+    }
+    w.queue.clear()
+}
+
+/// Takes away the light that came from a cell; what comes from elsewhere fills the hole again.
+priv fn Voxels.darken(mut w: Voxels, x: i32, y: i32, z: i32, shift: u8) {
+    let have = w.lit(x, y, z, shift)
+    w.set_light(x, y, z, shift, 0)
+    w.gone.clear()
+    w.gone.push(packed(x, y, z) )
+    let levels: Vec<i32> = [have]
+    let at: u64 = 0
+    while at < w.gone.len() {
+        let (px, py, pz) = unpacked(w.gone[at])
+        let was = levels[at]
+        at += 1
+        for s in 0..6 {
+            let (dx, dy, dz) = SIX[s]
+            let ny = py + dy
+            if ny < 0 || ny >= VOX_TALL { continue }
+            let n = w.lit(px + dx, ny, pz + dz, shift)
+            if n == 0 { continue }
+            if n < was || (shift == 4 && s == 3 && was == 15 && n == 15) {
+                w.set_light(px + dx, ny, pz + dz, shift, 0)
+                w.gone.push(packed(px + dx, ny, pz + dz))
+                levels.push(n)
+            } else { w.queue.push(packed(px + dx, ny, pz + dz)) }
+        }
+    }
+    w.gone.clear()
+}
+
+/// Puts a block. Answers whether anything has changed.
+pub fn Voxels.set(mut w: Voxels, x: i32, y: i32, z: i32, kind: u8) -> bool {
+    if y < 0 || y >= VOX_TALL || kind.to_u64() >= w.plan.kinds.len() || w.beyond(x >> 4, z >> 4) { return false }
+    if size_of_int(x) > 4_000_000 || size_of_int(z) > 4_000_000 { return false }
+    let k = w.find(x >> 4, z >> 4) ?? w.make(x >> 4, z >> 4)
+    let i = cube_at(x, y, z)
+    let old = w.chunks[k].cells[i]
+    if old == kind { return false }
+    w.chunks[k].cells[i] = kind
+    let d = w.diff_of(x >> 4, z >> 4)
+    w.diffs[d].cells[i] = kind
+    w.spoil(x, y, z)
+    if w.listens { w.news.push((x, y, z, kind)) }
+    if w.moved.len() < 64 { w.moved.push(vec3(x.to_f32() + 0.5, y.to_f32() + 0.5, z.to_f32() + 0.5).scale(w.size)) }
+    // Light: first what has gone, then what comes.
+    let a = old.to_u64()
+    let b = kind.to_u64()
+    if w.glow[a] > 0 || w.dim[a] != w.dim[b] || w.lit(x, y, z, 0) > 0 { w.darken(x, y, z, 0) }
+    if w.glow[b] > 0 {
+        w.set_light(x, y, z, 0, w.glow[b])
+        w.queue.push(packed(x, y, z))
+    }
+    w.spread(0)
+    if w.dim[a] != w.dim[b] {
+        w.darken(x, y, z, 4)
+        if y == VOX_TALL - 1 && w.dim[b] == 0 {
+            w.set_light(x, y, z, 4, 15)
+            w.queue.push(packed(x, y, z))
+        }
+        w.spread(4)
+    }
+    // A plant does not hang in the air, sand and water come to life.
+    if y + 1 < VOX_TALL && !w.solid[b] {
+        let up = w.get(x, y + 1, z)
+        if w.looks[up.to_u64()] is .Plant { let _ = w.set(x, y + 1, z, V_AIR) }
+    }
+    w.stir(x, y, z)
+    true
+}
+
+priv fn Voxels.stir(mut w: Voxels, x: i32, y: i32, z: i32) {
+    if w.restless.len() > 20_000 { return }
+    w.restless.push(packed(x, y, z))
+    for s in 0..6 {
+        let (dx, dy, dz) = SIX[s]
+        if y + dy >= 0 && y + dy < VOX_TALL { w.restless.push(packed(x + dx, y + dy, z + dz)) }
+    }
+}
+
+/// Sand falls and the sea fills what was dug below its level.
+priv fn Voxels.settle_blocks(mut w: Voxels, dt: f32) {
+    if w.quiet {
+        w.restless.clear()
+        return
+    }
+    w.tick += dt
+    if w.tick < 0.12 || w.restless.is_empty() { return }
+    w.tick = 0.0
+    let list = std.mem.replace(mut w.restless, [])
+    let made: u64 = 0
+    for c in list {
+        if made > 400 {
+            w.restless.push(c)
+            continue
+        }
+        let (x, y, z) = unpacked(c)
+        if w.find(x >> 4, z >> 4) is .None { continue }
+        let k = w.get(x, y, z)
+        if w.plan.kinds[k.to_u64()].falls && y > 0 {
+            let below = w.get(x, y - 1, z)
+            if !w.solid[below.to_u64()] {
+                let _ = w.set(x, y, z, if below == V_WATER { V_WATER } else { V_AIR })
+                let _ = w.set(x, y - 1, z, k)
+                made += 1
+            }
+            continue
+        }
+        if k != V_AIR && !(w.looks[k.to_u64()] is .Plant) { continue }
+        // Water comes from above, and from the side up to the level of the sea.
+        let wet = w.get(x, y + 1, z) == V_WATER
+        if !wet && y <= w.plan.sea {
+            for s in [0u64, 1, 4, 5] {
+                let (dx, _, dz) = SIX[s]
+                if w.get(x + dx, y, z + dz) == V_WATER { wet = true }
+            }
+        }
+        if wet {
+            let _ = w.set(x, y, z, V_WATER)
+            made += 1
+        }
+    }
+}
+
+priv fn Voxels.diff_of(mut w: Voxels, cx: i32, cz: i32) -> u64 {
+    for k in 0..w.diffs.len() { if w.diffs[k].x == cx && w.diffs[k].z == cz { return k } }
+    let d = VoxDiff { x: cx, z: cz, cells: Vec.with_capacity(VOX_CELLS) }
+    for _i in 0..VOX_CELLS { d.cells.push(VOX_SAME) }
+    w.diffs.push(move d)
+    w.diffs.len() - 1
+}
+
+// --- Making -------------------------------------------------------------------
+
+/// Makes a column and lets light into it.
+pub fn Voxels.make(mut w: Voxels, cx: i32, cz: i32) -> u64 {
+    if w.find(cx, cz) is .Some(k) { return k }
+    let slot = ((cz & 63) * VOX_TABLE + (cx & 63)).to_u64()
+    if w.table[slot] >= 0 { w.forget(w.table[slot].to_u64()) }
+    let k = w.chunks.len()
+    for n in 0..w.chunks.len() { if w.chunks[n].free { k = n; break } }
+    if k == w.chunks.len() {
+        let c = VoxChunk { x: cx, z: cz, cells: Vec.with_capacity(VOX_CELLS), light: Vec.with_capacity(VOX_CELLS) }
+        for _i in 0..VOX_CELLS {
+            c.cells.push(0)
+            c.light.push(0)
+        }
+        w.chunks.push(move c)
+    } else {
+        w.chunks[k].x = cx
+        w.chunks[k].z = cz
+        w.chunks[k].free = false
+        w.chunks[k].stale = [true; 4]
+        for i in 0..VOX_CELLS {
+            w.chunks[k].cells[i] = 0
+            w.chunks[k].light[i] = 0
+        }
+    }
+    let cells = std.mem.replace(mut w.chunks[k].cells, [])
+    if !w.beyond(cx, cz) { w.plan.fill(cx, cz, mut cells) }
+    for d in w.diffs {
+        if d.x != cx || d.z != cz { continue }
+        for i in 0..VOX_CELLS { if d.cells[i] != VOX_SAME && d.cells[i].to_u64() < w.plan.kinds.len() { cells[i] = d.cells[i] } }
+    }
+    w.chunks[k].cells = move cells
+    w.table[slot] = k.to_i32()
+    w.first_light(k)
+    k
+}
+
+pub fn Voxels.forget(mut w: Voxels, k: u64) {
+    if w.chunks[k].free { return }
+    let slot = ((w.chunks[k].z & 63) * VOX_TABLE + (w.chunks[k].x & 63)).to_u64()
+    if w.table[slot] == k.to_i32() { w.table[slot] = -1 }
+    w.chunks[k].free = true
+    for n in 0..12 {
+        if w.chunks[k].shelf[n] > 0 { w.trash.push(w.chunks[k].shelf[n]) }
+        w.chunks[k].shelf[n] = 0
+    }
+}
+
+priv fn Voxels.first_light(mut w: Voxels, k: u64) {
+    let bx = w.chunks[k].x * 16
+    let bz = w.chunks[k].z * 16
+    // Straight down from the sky.
+    for z in 0i32..16 {
+        for x in 0i32..16 {
+            let level: i32 = 15
+            let y = VOX_TALL - 1
+            while y >= 0 && level > 0 {
+                let i = cube_at(x, y, z)
+                level = std.num.max(level - w.dim[w.chunks[k].cells[i].to_u64()], 0)
+                w.chunks[k].light[i] = level.to_u8() << 4
+                y -= 1
+            }
+        }
+    }
+    // From there to the sides, under roofs and into caves.
+    for y in 0i32..VOX_TALL {
+        for z in 0i32..16 {
+            for x in 0i32..16 {
+                let i = cube_at(x, y, z)
+                let glow = w.glow[w.chunks[k].cells[i].to_u64()]
+                let have = (w.chunks[k].light[i] >> 4).to_i32()
+                if have < 2 { continue }
+                let runs = x == 0 || x == 15 || z == 0 || z == 15
+                if !runs {
+                    for n in [i - 1, i + 1, i - 16, i + 16] {
+                        if (w.chunks[k].light[n] >> 4).to_i32() < have - 1 - w.dim[w.chunks[k].cells[n].to_u64()] { runs = true }
+                    }
+                }
+                if runs { w.queue.push(packed(bx + x, y, bz + z)) }
+                let _ = glow
+            }
+        }
+    }
+    // Light of the neighbours comes in.
+    for n in 0i32..16 {
+        let sides: [(i32, i32); 4] = [(-1, n), (16, n), (n, -1), (n, 16)]
+        for side in sides {
+            if w.find((bx + side.0) >> 4, (bz + side.1) >> 4) is .None { continue }
+            for y in 0i32..VOX_TALL { if w.lit(bx + side.0, y, bz + side.1, 4) > 1 { w.queue.push(packed(bx + side.0, y, bz + side.1)) } }
+        }
+    }
+    w.spread(4)
+    for i in 0..VOX_CELLS {
+        let g = w.glow[w.chunks[k].cells[i].to_u64()]
+        if g == 0 { continue }
+        w.chunks[k].light[i] = w.chunks[k].light[i] | g.to_u8()
+        let n = i.to_i32()
+        w.queue.push(packed(bx + (n & 15), n >> 8, bz + ((n >> 4) & 15)))
+    }
+    for n in 0i32..16 {
+        let sides: [(i32, i32); 4] = [(-1, n), (16, n), (n, -1), (n, 16)]
+        for side in sides {
+            if w.find((bx + side.0) >> 4, (bz + side.1) >> 4) is .None { continue }
+            for y in 0i32..VOX_TALL { if w.lit(bx + side.0, y, bz + side.1, 0) > 1 { w.queue.push(packed(bx + side.0, y, bz + side.1)) } }
+        }
+    }
+    w.spread(0)
+}
+
+/// Fills a column with stone, earth, caves, ores, water and trees.
+pub fn Vox.fill(v: Vox, cx: i32, cz: i32, mut cells: Vec<u8>) {
+    if v.form is .Empty { return }
+    let s = v.seed * 101
+    let bx = cx * 16
+    let bz = cz * 16
+    // Caves are asked at every fourth cell, the rest is in between.
+    let hollow: Vec<f32> = []
+    let caves = v.caves && !(v.form is .Plain | .Sky)
+    let sky = v.form is .Sky
+    if caves || sky {
+        for y in 0i32..33 {
+            for z in 0i32..5 {
+                for x in 0i32..5 {
+                    let px = (bx + x * 4).to_f32()
+                    let py = (y * 4).to_f32()
+                    let pz = (bz + z * 4).to_f32()
+                    if sky {
+                        let a = noise3(px / 34.0, py / 22.0, pz / 34.0, s + 70)
+                        let b = noise3(px / 13.0, py / 10.0, pz / 13.0, s + 71)
+                        let level = std.f32.abs(py - 64.0) / 34.0
+                        hollow.push(a * 0.72 + b * 0.28 - 0.54 - level * level * 0.22)
+                    } else {
+                        let a = std.f32.abs(noise3(px / 25.0, py / 17.0, pz / 25.0, s + 70) - 0.5)
+                        let b = std.f32.abs(noise3(px / 25.0, py / 17.0, pz / 25.0, s + 71) - 0.5)
+                        let c = noise3(px / 40.0, py / 20.0, pz / 40.0, s + 72)
+                        // Below zero is empty: tunnels where two winding sheets meet, and halls deep below.
+                        let tunnel = std.f32.max(a, b) - 0.062
+                        let hall = (0.76 + std.f32.max(py - 26.0, 0.0) * 0.02 - c) * 0.5
+                        hollow.push(std.f32.min(tunnel, hall))
+                    }
+                }
+            }
+        }
+    }
+    for z in 0i32..16 {
+        for x in 0i32..16 {
+            let wx = bx + x
+            let wz = bz + z
+            let c = v.clime(wx, wz)
+            let top = c.high
+            let shore = top <= v.sea + 1
+            let steep = v.sea + 30
+            for y in 0i32..VOX_TALL {
+                let i = cube_at(x, y, z)
+                let open: f32 = 1.0
+                if caves || sky {
+                    let gx = x >> 2
+                    let gy = y >> 2
+                    let gz = z >> 2
+                    let fx = (x & 3).to_f32() * 0.25
+                    let fy = (y & 3).to_f32() * 0.25
+                    let fz = (z & 3).to_f32() * 0.25
+                    let sum: f32 = 0.0
+                    for n in 0i32..8 {
+                        let p = (n & 1, (n >> 1) & 1, (n >> 2) & 1)
+                        let part = (if p.0 == 1 { fx } else { 1.0 - fx }) * (if p.1 == 1 { fy } else { 1.0 - fy }) * (if p.2 == 1 { fz } else { 1.0 - fz })
+                        sum += hollow[((gy + p.1) * 25 + (gz + p.2) * 5 + gx + p.0).to_u64()] * part
+                    }
+                    open = sum
+                }
+                if sky {
+                    if open > 0.0 { cells[i] = V_STONE }
+                    continue
+                }
+                if y > top {
+                    if y <= v.sea { cells[i] = if c.snowy && y == v.sea { V_ICE } else { V_WATER } }
+                    continue
+                }
+                if y == 0 || (y < 3 && vox_chance(wx, y, wz, s + 80) < 0.5) {
+                    cells[i] = V_BOTTOM
+                    continue
+                }
+                // Under the sea there is a roof over the caves.
+                if caves && open < 0.0 && (top > v.sea + 1 || y < top - 6) {
+                    if y <= 9 { cells[i] = V_LAVA }
+                    continue
+                }
+                let deep = top - y
+                cells[i] = if deep > 3 + (vox_chance(wx, 0, wz, s + 81) * 2.0).to_i32() {
+                    if c.desert && deep < 8 { V_SANDSTONE } else { V_STONE }
+                } else if c.desert || (shore && !c.snowy) {
+                    V_SAND
+                } else if top > steep && !c.snowy {
+                    V_STONE
+                } else if deep == 0 {
+                    if c.snowy { V_SNOW } else { V_GRASS }
+                } else { V_DIRT }
+            }
+        }
+    }
+    if sky { v.dress(bx, bz, mut cells) }
+    if v.ores { v.lay_ores(cx, cz, mut cells) }
+    v.plant(cx, cz, mut cells)
+}
+
+/// Earth and grass on the flying islands.
+priv fn Vox.dress(v: Vox, bx: i32, bz: i32, mut cells: Vec<u8>) {
+    let _ = v
+    let _ = bx + bz
+    for z in 0i32..16 {
+        for x in 0i32..16 {
+            let over: i32 = 0
+            for n in 1i32..VOX_TALL + 1 {
+                let i = cube_at(x, VOX_TALL - n, z)
+                if cells[i] != V_STONE {
+                    over = 0
+                    continue
+                }
+                if over == 0 { cells[i] = V_GRASS } else if over < 4 { cells[i] = V_DIRT }
+                over += 1
+            }
+        }
+    }
+}
+
+/// Small lumps of ore; the better the deeper.
+priv fn Vox.lay_ores(v: Vox, cx: i32, cz: i32, mut cells: Vec<u8>) {
+    let s = v.seed * 101 + 90
+    let sorts: [(u8, i32, i32, i32); 5] = [(V_COAL, 14, 90, 9), (V_IRON, 11, 56, 6), (V_GOLD, 4, 30, 5), (V_DIAMOND, 2, 16, 4), (V_GRAVEL, 4, 80, 16)]
+    for n in 0..5 {
+        let (kind, count, below, size) = sorts[n]
+        for k in 0i32..count {
+            let r = vox_mix(cx, k, cz, s + n.to_i32())
+            let x = (r & 15).to_i32()
+            let z = ((r >> 4) & 15).to_i32()
+            let y = 3 + ((r >> 8) % below.to_u64()).to_i32()
+            for m in 0i32..size {
+                let i = cube_at(x, std.num.min(y, VOX_TALL - 1), z)
+                if cells[i] == V_STONE { cells[i] = kind }
+                let way = (vox_mix(cx + m, k, cz, s + 40) % 6)
+                let (dx, dy, dz) = SIX[way]
+                x = std.num.clamp(x + dx, 0, 15)
+                y = std.num.clamp(y + dy, 2, VOX_TALL - 1)
+                z = std.num.clamp(z + dz, 0, 15)
+            }
+        }
+    }
+}
+
+/// Trees, cactuses, grass, flowers, and crystals in the caves.
+priv fn Vox.plant(v: Vox, cx: i32, cz: i32, mut cells: Vec<u8>) {
+    let s = v.seed * 101 + 200
+    let bx = cx * 16
+    let bz = cz * 16
+    let sky = v.form is .Sky
+    // Trees of the neighbours reach over the side.
+    for z in -3i32..19 {
+        for x in -3i32..19 {
+            let wx = bx + x
+            let wz = bz + z
+            let r = vox_chance(wx, 0, wz, s)
+            if r > 0.05 * v.trees { continue }
+            let inside_it = x >= 0 && x < 16 && z >= 0 && z < 16
+            let c = v.clime(wx, wz)
+            let y = c.high
+            if sky {
+                // Here only those that stand well inside the column.
+                if x < 2 || x > 13 || z < 2 || z > 13 { continue }
+                y = VOX_TALL - 1
+                while y > 0 && cells[cube_at(x, y, z)] != V_GRASS { y -= 1 }
+                if y == 0 || y > VOX_TALL - 12 || r > 0.012 * v.trees { continue }
+            } else if y <= v.sea + 1 || y > v.sea + 34 { continue }
+            if c.desert && !sky {
+                if r < 0.004 * v.trees && inside_it && cells[cube_at(x, y, z)] == V_SAND { for h in 1i32..2 + (r * 900.0).to_i32() % 3 + 1 { cells[cube_at(x, y + h, z)] = V_CACTUS } }
+                continue
+            }
+            if !sky && r > (0.0012 + 0.024 * c.wood) * v.trees { continue }
+            // A cave may have taken the ground away.
+            if inside_it && !(cells[cube_at(x, y, z)] == V_GRASS || cells[cube_at(x, y, z)] == V_SNOW) { continue }
+            let tall = 4 + (vox_mix(wx, 1, wz, s) % 3).to_i32()
+            if c.snowy && !sky {
+                tall += 2
+                for h in 2i32..tall + 2 {
+                    let wide: i32 = if h == tall + 1 { 0 } else if (tall - h) % 2 == 0 { 1 } else { 2 }
+                    if h < tall - 3 && wide == 1 { wide = 2 }
+                    for dz in -wide..wide + 1 {
+                        for dx in -wide..wide + 1 {
+                            if wide > 0 && size_of_int(dx) == wide && size_of_int(dz) == wide { continue }
+                            put_leaf(mut cells, x + dx, y + h, z + dz, V_NEEDLES)
+                        }
+                    }
+                }
+            } else {
+                for h in tall - 2..tall + 2 {
+                    let wide: i32 = if h >= tall { 1 } else { 2 }
+                    for dz in -wide..wide + 1 {
+                        for dx in -wide..wide + 1 {
+                            let corner = size_of_int(dx) == wide && size_of_int(dz) == wide
+                            if corner && (h == tall + 1 || vox_chance(wx + dx, h, wz + dz, s) < 0.5) { continue }
+                            put_leaf(mut cells, x + dx, y + h, z + dz, V_LEAVES)
+                        }
+                    }
+                }
+            }
+            if inside_it {
+                for h in 1i32..tall + 1 { cells[cube_at(x, y + h, z)] = V_LOG }
+                if cells[cube_at(x, y, z)] == V_GRASS { cells[cube_at(x, y, z)] = V_DIRT }
+            }
+        }
+    }
+    for z in 0i32..16 {
+        for x in 0i32..16 {
+            let wx = bx + x
+            let wz = bz + z
+            let r = vox_chance(wx, 2, wz, s)
+            if r < 0.16 {
+                let y = VOX_TALL - 2
+                while y > 0 && cells[cube_at(x, y, z)] == V_AIR { y -= 1 }
+                if cells[cube_at(x, y, z)] == V_GRASS {
+                    // Flowers grow in patches.
+                    let patch = noise2(wx.to_f32() / 9.0, wz.to_f32() / 9.0, s + 5)
+                    cells[cube_at(x, y + 1, z)] = if r < 0.03 && patch > 0.62 { if (wx + wz) % 2 == 0 { V_ROSE } else { V_DANDELION } } else if r < 0.004 { V_MUSHROOM } else { V_TUFT }
+                }
+            }
+            // Something shines in the dark.
+            if v.caves && r > 0.985 && !sky {
+                for y in 6i32..v.sea { if cells[cube_at(x, y, z)] == V_AIR && cells[cube_at(x, y - 1, z)] == V_STONE && vox_chance(wx, y, wz, s + 6) < 0.25 { cells[cube_at(x, y, z)] = V_CRYSTAL } }
+            }
+        }
+    }
+}
+
+priv fn put_leaf(mut cells: Vec<u8>, x: i32, y: i32, z: i32, kind: u8) {
+    if x < 0 || x > 15 || z < 0 || z > 15 || y < 0 || y >= VOX_TALL { return }
+    let i = cube_at(x, y, z)
+    if cells[i] == V_AIR { cells[i] = kind }
+}
+
+// --- Living -------------------------------------------------------------------
+
+/// Makes columns around the places where somebody is, `budget` at most, and forgets far ones.
+pub fn Voxels.live(mut w: Voxels, eyes: Vec<Vec3>, budget: u64, dt: f32) {
+    if eyes.is_empty() { return }
+    let far = w.plan.far + 1
+    let spots: Vec<(i32, i32)> = []
+    for e in eyes { spots.push((w.cell(e.x) >> 4, w.cell(e.z) >> 4)) }
+    // A slow computer makes more of them in a frame.
+    let left = if w.ready { budget + (std.f32.clamp(dt, 0.0, 0.1) * 80.0).to_u64() } else { std.num.max(budget, 81) }
+    let whole = true
+    // Rings from the middle outwards: what is near comes first.
+    for ring in 0i32..far + 1 {
+        if left == 0 { whole = false; break }
+        for p in spots {
+            for dz in -ring..ring + 1 {
+                for dx in -ring..ring + 1 {
+                    if size_of_int(dx) != ring && size_of_int(dz) != ring { continue }
+                    if dx * dx + dz * dz > (far + 1) * (far + 1) || left == 0 { continue }
+                    if w.find(p.0 + dx, p.1 + dz) is .None {
+                        let _ = w.make(p.0 + dx, p.1 + dz)
+                        left -= 1
+                    }
+                }
+            }
+        }
+    }
+    let _ = whole
+    w.ready = true
+    for k in 0..w.chunks.len() {
+        if w.chunks[k].free { continue }
+        let near = false
+        for p in spots { if std.num.max(size_of_int(w.chunks[k].x - p.0), size_of_int(w.chunks[k].z - p.1)) <= far + 2 { near = true } }
+        if !near { w.forget(k) }
+    }
+    w.settle_blocks(dt)
+}
+
+/// The number of the block along one axis, seen from the world of blocks.
+pub fn Voxels.cell(w: Voxels, v: f32) -> i32 { std.f32.floor(std.f32.clamp(v / w.size, -4.0e6, 4.0e6)).to_i32() }
+
+/// The first free place over the ground.
+pub fn Voxels.top(mut w: Voxels, x: i32, z: i32) -> i32 {
+    let _ = w.make(x >> 4, z >> 4)
+    let y = VOX_TALL - 1
+    while y > 0 && !w.solid[w.get(x, y, z).to_u64()] && !(w.looks[w.get(x, y, z).to_u64()] is .Water) { y -= 1 }
+    y + 1
+}
+
+// --- Touching -----------------------------------------------------------------
+
+/// How far a point is from the nearest solid block, up to one block, and which way is out.
+pub fn Voxels.surface(w: Voxels, p: Vec3) -> Surface {
+    let q = p.scale(1.0 / w.size)
+    let x = w.cell(p.x)
+    let y = std.f32.floor(std.f32.clamp(q.y, -1000.0, 10_000.0)).to_i32()
+    let z = w.cell(p.z)
+    if y > VOX_TALL + 1 { return Surface { distance: (q.y - VOX_TALL.to_f32()) * w.size, normal: vec3(0.0, 1.0, 0.0) } }
+    let f = vec3(q.x - x.to_f32(), q.y - y.to_f32(), q.z - z.to_f32())
+    if w.solid[w.get(x, y, z).to_u64()] {
+        // Inside: the nearest side with nothing behind it.
+        let best: f32 = 9.0
+        let n = vec3(0.0, 1.0, 0.0)
+        let out: [f32; 6] = [1.0 - f.x, f.x, 1.0 - f.y, f.y, 1.0 - f.z, f.z]
+        for s in 0..6 {
+            if out[s] >= best { continue }
+            let (dx, dy, dz) = SIX[s]
+            if w.solid[w.get(x + dx, y + dy, z + dz).to_u64()] { continue }
+            best = out[s]
+            n = vec3(dx.to_f32(), dy.to_f32(), dz.to_f32())
+        }
+        if best > 1.0 { best = 1.0 }
+        return Surface { distance: -best * w.size, normal: n }
+    }
+    let best: f32 = 1.0
+    let n = vec3(0.0, 1.0, 0.0)
+    for dy in -1i32..2 {
+        for dz in -1i32..2 {
+            for dx in -1i32..2 {
+                let ox = if dx < 0 { f.x } else if dx > 0 { 1.0 - f.x } else { 0.0 }
+                let oy = if dy < 0 { f.y } else if dy > 0 { 1.0 - f.y } else { 0.0 }
+                let oz = if dz < 0 { f.z } else if dz > 0 { 1.0 - f.z } else { 0.0 }
+                let d2 = ox * ox + oy * oy + oz * oz
+                if d2 >= best * best || (dx == 0 && dy == 0 && dz == 0) { continue }
+                if !w.solid[w.get(x + dx, y + dy, z + dz).to_u64()] { continue }
+                best = std.f32.sqrt(d2)
+                let way = vec3(-dx.to_f32() * ox, -dy.to_f32() * oy, -dz.to_f32() * oz)
+                n = if best > 0.00001 { way.scale(1.0 / best) } else { vec3(-dx.to_f32(), -dy.to_f32(), -dz.to_f32()).normalized() }
+            }
+        }
+    }
+    Surface { distance: best * w.size, normal: n }
+}
+
+/// A block a ray has met: its cell, the side it came through, and how far that is.
+@derive(Copy)
+pub struct VoxHit {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub side: Vec3
+    pub distance: f32
+    pub kind: u8
+}
+
+/// Walks a ray from block to block. With `plants` it also stops at grass and torches.
+pub fn Voxels.ray(w: Voxels, from: Vec3, dir: Vec3, far: f32, plants: bool) -> Option<VoxHit> {
+    let p = from.scale(1.0 / w.size)
+    let limit = far / w.size
+    let x = w.cell(from.x)
+    let y = std.f32.floor(std.f32.clamp(p.y, -1000.0, 100_000.0)).to_i32()
+    let z = w.cell(from.z)
+    let step: (i32, i32, i32) = (if dir.x > 0.0 { 1 } else { -1 }, if dir.y > 0.0 { 1 } else { -1 }, if dir.z > 0.0 { 1 } else { -1 })
+    let each = vec3(1.0 / std.f32.max(std.f32.abs(dir.x), 1.0e-9), 1.0 / std.f32.max(std.f32.abs(dir.y), 1.0e-9), 1.0 / std.f32.max(std.f32.abs(dir.z), 1.0e-9))
+    let next = vec3((if dir.x > 0.0 { x.to_f32() + 1.0 - p.x } else { p.x - x.to_f32() }) * each.x, (if dir.y > 0.0 { y.to_f32() + 1.0 - p.y } else { p.y - y.to_f32() }) * each.y, (if dir.z > 0.0 { z.to_f32() + 1.0 - p.z } else { p.z - z.to_f32() }) * each.z)
+    let t: f32 = 0.0
+    let side = vec3(0.0, 1.0, 0.0)
+    for _n in 0..1200 {
+        if y < 0 && dir.y <= 0.0 { return .Some(VoxHit { x, y, z, side, distance: t * w.size, kind: V_BOTTOM }) }
+        if y >= VOX_TALL && dir.y >= 0.0 { return .None }
+        let k = w.get(x, y, z)
+        if w.solid[k.to_u64()] || (plants && w.looks[k.to_u64()] is .Plant) { return .Some(VoxHit { x, y, z, side, distance: t * w.size, kind: k }) }
+        if next.x < next.y && next.x < next.z {
+            t = next.x
+            next.x += each.x
+            x += step.0
+            side = vec3(-step.0.to_f32(), 0.0, 0.0)
+        } else if next.y < next.z {
+            t = next.y
+            next.y += each.y
+            y += step.1
+            side = vec3(0.0, -step.1.to_f32(), 0.0)
+        } else {
+            t = next.z
+            next.z += each.z
+            z += step.2
+            side = vec3(0.0, 0.0, -step.2.to_f32())
+        }
+        if t > limit { return .None }
+    }
+    .None
+}
+
+/// How high water stands over a place inside it, or nothing.
+pub fn Voxels.water_level(w: Voxels, p: Vec3) -> Option<f32> {
+    let x = w.cell(p.x)
+    let y = w.cell(p.y)
+    let z = w.cell(p.z)
+    if !(w.looks[w.get(x, y, z).to_u64()] is .Water) { return .None }
+    while y < VOX_TALL && w.looks[w.get(x, y + 1, z).to_u64()] is .Water { y += 1 }
+    .Some((y.to_f32() + 0.88) * w.size)
+}
+
+/// Blows a hole. Answers what was there, by kinds.
+pub fn Voxels.blast(mut w: Voxels, at: Vec3, radius: f32) -> Vec<(i32, i32, i32, u8)> {
+    let out: Vec<(i32, i32, i32, u8)> = []
+    let q = at.scale(1.0 / w.size)
+    let r = std.f32.clamp(radius / w.size, 0.3, 12.0)
+    let n = std.f32.ceil(r).to_i32()
+    let mx = w.cell(at.x)
+    let my = w.cell(at.y)
+    let mz = w.cell(at.z)
+    for y in my - n..my + n + 1 {
+        for z in mz - n..mz + n + 1 {
+            for x in mx - n..mx + n + 1 {
+                if y < 1 || y >= VOX_TALL { continue }
+                let d = vec3(x.to_f32() + 0.5 - q.x, y.to_f32() + 0.5 - q.y, z.to_f32() + 0.5 - q.z).length()
+                // The edge is torn.
+                if d > r * (0.8 + 0.3 * vox_chance(x, y, z, out.len().to_i32())) { continue }
+                let k = w.get(x, y, z)
+                let kind = w.plan.kinds[k.to_u64()].hard
+                if k == V_AIR || kind < 0.0 || (kind > 6.0 && d > r * 0.3) { continue }
+                if w.set(x, y, z, V_AIR) { out.push((x, y, z, k)) }
+            }
+        }
+    }
+    out
+}
+
+test "a world of blocks is made the same every time and keeps changes" {
+    let v = Vox.new()
+    v.seed = 7
+    let w = Voxels.new(v, 1.0)
+    let k = w.make(0, 0)
+    let again = Voxels.new(v, 1.0)
+    let m = again.make(0, 0)
+    assert w.chunks[k].cells == again.chunks[m].cells
+    assert w.get(5, 0, 5) == V_BOTTOM && w.get(5, 127, 5) == V_AIR && w.get(5, -1, 5) == V_BOTTOM
+    let y = w.top(5, 5)
+    assert y > 5 && y < 120
+    assert w.set(5, y, 5, V_STONE) && !w.set(5, y, 5, V_STONE)
+    assert w.set(-20, 60, -20, V_GOLD) && w.get(-20, 60, -20) == V_GOLD
+    let edits = w.edits()
+    assert edits.len() == 2
+    let next = v.clone()
+    next.edits = move edits
+    let later = Voxels.new(next, 1.0)
+    let _ = later.make(0, 0)
+    let _ = later.make(-2, -2)
+    assert later.get(5, y, 5) == V_STONE && later.get(-20, 60, -20) == V_GOLD && later.edits() == next.edits
+}
+
+test "light comes from the sky and from lamps, and goes away" {
+    let v = Vox.new()
+    v.form = .Plain
+    v.trees = 0.0
+    v.sea = 10
+    let w = Voxels.new(v, 1.0)
+    for z in -1i32..2 { for x in -1i32..2 { let _ = w.make(x, z) } }
+    let top = v.ground(0, 0)
+    assert top == 12 && w.light_at(4, 13, 4) == (15, 0) && w.light_at(4, 11, 4) == (0, 0)
+    // A shaft lets the day in, a roof takes it away.
+    for y in 6i32..13 { let _ = w.set(4, y, 4, V_AIR) }
+    let _ = w.set(5, 6, 4, V_AIR)
+    assert w.light_at(4, 6, 4) == (15, 0) && w.light_at(5, 6, 4) == (14, 0)
+    let _ = w.set(4, 13, 4, V_STONE)
+    assert w.light_at(4, 13, 4).0 == 0 && w.light_at(4, 12, 4).0 == 0 && w.light_at(5, 6, 4).0 == 0
+    let torch = v.kind_named("torch") ?? 0
+    let _ = w.set(4, 6, 4, torch)
+    assert w.light_at(4, 6, 4).1 == 14 && w.light_at(5, 6, 4).1 == 13 && w.light_at(4, 9, 4).1 == 11
+    let _ = w.set(4, 6, 4, V_AIR)
+    assert w.light_at(4, 9, 4).1 == 0 && w.light_at(5, 6, 4).1 == 0
+    let _ = w.set(4, 13, 4, V_AIR)
+    assert w.light_at(5, 6, 4) == (14, 0)
+    // Over the side of a column.
+    let _ = w.set(15, 13, 3, torch)
+    assert w.light_at(17, 13, 3).1 == 12
+}
+
+test "blocks stop a point and a ray" {
+    let v = Vox.new()
+    v.form = .Plain
+    v.trees = 0.0
+    v.sea = 10
+    let w = Voxels.new(v, 1.0)
+    let _ = w.make(0, 0)
+    // Grass and flowers are not in the way.
+    let s = w.surface(vec3(4.5, 13.4, 4.5))
+    assert std.f32.abs(s.distance - 0.4) < 0.001 && s.normal.y > 0.99
+    let _ = w.set(5, 13, 4, V_STONE)
+    let side = w.surface(vec3(4.8, 13.6, 4.5))
+    assert std.f32.abs(side.distance - 0.2) < 0.001 && side.normal.x < -0.99
+    let within = w.surface(vec3(5.1, 13.6, 4.5))
+    assert std.f32.abs(within.distance + 0.1) < 0.001 && within.normal.x < -0.99
+    let hit = w.ray(vec3(4.5, 20.0, 4.5), vec3(0.0, -1.0, 0.0), 50.0, false)
+    assert hit is .Some(_)
+    if hit is .Some(h) { assert h.y == 12 && std.f32.abs(h.distance - 7.0) < 0.001 && h.side.y == 1.0 && h.kind == V_GRASS }
+    assert w.ray(vec3(4.5, 20.0, 4.5), vec3(0.0, 1.0, 0.0), 50.0, false) is .None
+    let gone = w.blast(vec3(4.5, 12.0, 4.5), 3.0)
+    assert gone.len() > 20 && w.get(4, 12, 4) == V_AIR
+}
+
+test "sand falls and the sea comes in" {
+    let v = Vox.new()
+    v.form = .Plain
+    v.trees = 0.0
+    v.sea = 10
+    let w = Voxels.new(v, 1.0)
+    for z in -1i32..2 { for x in -1i32..2 { let _ = w.make(x, z) } }
+    let _ = w.set(4, 18, 4, V_SAND)
+    for _i in 0..10 { w.live([vec3(4.0, 13.0, 4.0)], 1, 0.2) }
+    assert w.get(4, 18, 4) == V_AIR && w.get(4, 13, 4) == V_SAND
+    let _ = w.set(8, 9, 8, V_AIR)
+    let _ = w.set(9, 9, 8, V_WATER)
+    for _i in 0..10 { w.live([vec3(4.0, 13.0, 4.0)], 1, 0.2) }
+    assert w.get(8, 9, 8) == V_WATER
+}
+
+priv fn size_of_int(v: i32) -> i32 { if v < 0 { -v } else { v } }

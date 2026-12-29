@@ -2215,3 +2215,97 @@ Ctrl+E: разрезать по линии	Ctrl+E: cortar na linha
 Погода, трава, наклейки, свет	Clima, grama, decalques, luz
 Блоки, мозги, отладчик	Blocos, cérebros, depurador
 Инвентарь, задания, рекорды	Inventário, missões, recordes
+Мир из блоков	Mundo de blocos
+Горы	Montanhas
+Острова	Ilhas
+Летающие	Flutuantes
+Плоский	Plano
+Добавить игрока с киркой	Adicionar jogador com picareta
+Мир	Mundo
+Номер мира	Número
+Высота гор	Altura montes
+Деревья	Árvores
+Уровень воды	Nível da água
+Видно столбцов	Colunas vistas
+Край мира (0: нет)	Borda (0: não)
+Пещеры есть	Cavernas: sim
+Пещер нет	Cavernas: não
+Руда есть	Minério: sim
+Руды нет	Minério: não
+Изменено столбцов: {1}	Colunas alteradas: {1}
+Стереть всё построенное	Apagar o construído
+Кисть и блоки	Pincel e blocos
+Строить	Pôr
+Копать	Cavar
+Заменять	Trocar
+Кисть: шар	Pincel: bola
+Кисть: куб	Pincel: cubo
+Выбранный блок	Bloco escolhido
++ Свой блок	+ Bloco próprio
+В скриптах	Em scripts
+Сбоку	Lado
+как сбоку	como o lado
+Сплошной	Sólido
+С дырками	Com furos
+Прозрачный	Transparente
+Растение	Planta
+Прочность, с	Dureza, s
+Светит на	Luz até
+Падает, как песок	Cai como areia
+Висит на месте	Fica no lugar
+сам блок	o próprio bloco
+Даёт	Dá
+Игрок	Jogador
+Готово: жми F5. Левая кнопка копает, правая строит, E открывает сумку	Pronto: aperte F5. O botão esquerdo cava, o direito constrói, E abre a bolsa
+Мир из блоков: копать и строить	Mundo de blocos: cavar e construir
+Воздух	Ar
+Земля	Terra
+Песок	Areia
+Гравий	Cascalho
+Бревно	Tronco
+Листва	Folhas
+Песчаник	Arenito
+Уголь	Carvão
+Железо	Ferro
+Алмаз	Diamante
+Дно мира	Fundo do mundo
+Лава	Lava
+Кактус	Cacto
+Высокая трава	Grama alta
+Красный цветок	Flor vermelha
+Жёлтый цветок	Flor amarela
+Гриб	Cogumelo
+Хвоя	Agulhas
+Кристалл	Cristal
+Факел	Tocha
+Доски	Tábuas
+Булыжник	Pedregulho
+Каменный кирпич	Tijolos de pedra
+Стекло	Vidro
+Фонарь	Lanterna
+Верстак	Bancada
+Печь	Fornalha
+Книжная полка	Estante
+Взрывчатка	Explosivo
+Белая шерсть	Lã branca
+Красная шерсть	Lã vermelha
+Оранжевая шерсть	Lã laranja
+Жёлтая шерсть	Lã amarela
+Зелёная шерсть	Lã verde
+Синяя шерсть	Lã azul
+Фиолетовая шерсть	Lã roxa
+Чёрная шерсть	Lã preta
+Железный блок	Bloco de ferro
+Золотой блок	Bloco de ouro
+Алмазный блок	Bloco de diamante
+Обсидиан	Obsidiana
+у Blocks нет {1}{2}	Blocks não tem {1}{2}
+в сцене нет мира из блоков: «+ Добавить», «Мир из блоков»	não há mundo de blocos na cena: “+ Adicionar”, “Mundo de blocos”
+форма мира: mixed, plain, mountains, islands, sky или empty, а не {1}	a forma do mundo: mixed, plain, mountains, islands, sky ou empty, não {1}
+{1}: слишком большой кусок, можно до 200 тысяч блоков за раз	{1}: pedaço grande demais, até 200 mil blocos de uma vez
+нужно место: Blocks.{1}(transform.position)	falta o lugar: Blocks.{1}(transform.position)
+нет блока «{1}». Есть: {2}	não há bloco “{1}”. Há: {2}
+Мир из блоков в сцене уже есть	A cena já tem um mundo de blocos
+Выбери справа вид мира. Блок в списке справа: строить им левой кнопкой, Shift копает, B: закончить	Escolha à direita o tipo de mundo. Pegue um bloco e construa com o botão esquerdo, Shift cava, B: terminar
+Размер блока	Tamanho do bloco
+Левая кнопка: кисть   Shift: копать   Ctrl: взять блок из мира   Правая кнопка + WASD: полёт   B: закончить	Esquerdo: pincel   Shift: cavar   Ctrl: pegar um bloco   Direito + WASD: voar   B: terminar

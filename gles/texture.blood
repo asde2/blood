@@ -81,6 +81,12 @@ pub fn Texture.set_filter(
     Gles.tex_parameteri(target.raw(), GL_TEXTURE_MAG_FILTER, mag_filter.raw().to_i32())
 }
 
+/// The smallest copy that may be used.
+pub fn Texture.most_level(t: Texture, target: TextureTarget, level: i32) needs { Gles } {
+    Texture.bind(t, target)
+    Gles.tex_parameteri(target.raw(), GL_TEXTURE_MAX_LEVEL, level)
+}
+
 pub fn Texture.generate_mipmap(t: Texture, target: TextureTarget) needs { Gles } {
     Texture.bind(t, target)
     Gles.generate_mipmap(target.raw())

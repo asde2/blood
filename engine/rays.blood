@@ -59,6 +59,10 @@ pub fn Collider.meets(c: Collider, from: Vec3, dir: Vec3) -> Option<f32> {
     let o = vec3(p.x / h.x, p.y / h.y, p.z / h.z)
     let d = vec3(q.x / h.x, q.y / h.y, q.z / h.z)
     if c.field is .Some(f) { return f.meets(p, q, h) }
+    if c.shape is .Blocks {
+        if !c.vox.is_empty() { if c.vox[0].ray(p, q, 600.0, false) is .Some(hit) { return .Some(hit.distance) } }
+        return .None
+    }
     let t: Option<f32> = match c.shape {
         .Sphere => if roots(d.dot(d), 2.0 * o.dot(d), o.dot(o) - 1.0) is .Some((a, _)) { .Some(a) } else { .None }
         .Cylinder => {

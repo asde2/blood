@@ -317,6 +317,10 @@ priv fn Editor.brush_work(mut e: Editor, mut u: engine.Ui, p: Projector, ray: en
         e.land_work(mut u, p, ray, i, free, erase)
         return
     }
+    if e.scene.entities[i].shape is .Blocks {
+        e.vox_work(mut u, p, ray, i, free, erase, take)
+        return
+    }
     if e.scene.entities[i].shape is .Tiles {
         e.tile_work(mut u, p, ray, i, free, erase, take)
         return
@@ -428,7 +432,7 @@ pub fn Editor.toggle_brush(mut e: Editor) {
         e.say("Выбери объект, которым рисовать, и снова нажми B")
         return
     }
-    if e.scene.entities[i].shape is .Tiles | .Land {
+    if e.scene.entities[i].shape is .Tiles | .Land | .Blocks {
         e.brush = true
         return
     }
@@ -1053,25 +1057,29 @@ priv fn Editor.object_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut 
     } else {
         e.scene.entities[i].position = vector(mut u, 10, x, y, "Положение", e.scene.entities[i].position, 0.02)
         y += 50.0
-        if !(kind is .Lamp | .Speaker | .Text) {
+        if !(kind is .Lamp | .Speaker | .Text | .Blocks) {
             let r = vector(mut u, 20, x, y, "Поворот, °", e.scene.entities[i].rotation, 0.5)
             e.scene.entities[i].rotation = if u.active >= 20 && u.active < 23 {
                 engine.vec3(wrap_degrees(r.x), wrap_degrees(r.y), wrap_degrees(r.z))
             } else { r }
             y += 50.0
         }
-        if !kind.is_device() || kind is .Group {
+        if kind is .Blocks {
+            let s = row(mut u, 1320, x, mut y, "Размер блока", e.scene.entities[i].scale.x, 0.01, 0.1, 20.0)
+            e.scene.entities[i].scale = engine.vec3(s, s, s)
+            e.scene.entities[i].rotation = engine.vec3(0.0, 0.0, 0.0)
+        } else if !kind.is_device() || kind is .Group {
             e.scene.entities[i].scale = engine.sane_scale(vector(mut u, 30, x, y, "Размер", e.scene.entities[i].scale, 0.02))
             y += 50.0
         }
     }
     // Things with a material get their look from it.
     let worn = false
-    if !flat && !kind.is_device() && !(kind is .Tiles | .Land | .Sprite) {
+    if !flat && !kind.is_device() && !(kind is .Tiles | .Land | .Blocks | .Sprite) {
         worn = e.wear_rows(mut u, i, x, mut y)
         if !(e.panel is .Closed) { return }
     }
-    if !worn && !(kind is .Camera | .Speaker | .Empty | .Group) && e.scene.entities[i].effect.is_empty() { e.color_rows(mut u, i, x, mut y) }
+    if !worn && !(kind is .Camera | .Speaker | .Empty | .Group | .Blocks) && e.scene.entities[i].effect.is_empty() { e.color_rows(mut u, i, x, mut y) }
     y += 4.0
     if kind is .Model {
         u.text(x, y + 3.0, "Модель", engine.DIM)
@@ -1087,12 +1095,12 @@ priv fn Editor.object_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut 
     if kind is .Land {
         e.land_rows(mut u, i, x, mut y)
         if e.selected != .Some(i) { return }
-    } else if kind is .Tiles { e.tile_rows(mut u, i, x, mut y) } else if worn { } else if !kind.is_device() || (kind is .Particles && e.scene.entities[i].effect.is_empty()) { e.picture_rows(mut u, i, x, mut y) }
-    if !worn && !kind.is_device() && !(kind is .Land) { e.material_rows(mut u, i, x, mut y) }
+    } else if kind is .Blocks { e.vox_rows(mut u, i, x, mut y) } else if kind is .Tiles { e.tile_rows(mut u, i, x, mut y) } else if worn { } else if !kind.is_device() || (kind is .Particles && e.scene.entities[i].effect.is_empty()) { e.picture_rows(mut u, i, x, mut y) }
+    if !worn && !kind.is_device() && !(kind is .Land | .Blocks) { e.material_rows(mut u, i, x, mut y) }
     if flat || kind is .Sprite { e.scene.entities[i].order = count_row(mut u, x, mut y, "Слой", e.scene.entities[i].order, -1000, 1000) }
     if kind.is_device() {
         e.device_rows(mut u, i, x, mut y)
-    } else {
+    } else if kind is .Blocks {} else {
         e.physics_rows(mut u, i, x, mut y)
         e.sticker_row(mut u, i, x, mut y)
         e.feel_rows(mut u, i, x, mut y)
@@ -1111,7 +1119,7 @@ priv fn Editor.object_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut 
             e.scene.entities[i].shaded = switch(mut u, x, mut y, if takes { "Чужие тени на нём: видны" } else { "Чужие тени на нём: не видны" }, takes)
         }
     }
-    if !(kind is .Camera | .Speaker | .Sun | .Text | .Tiles | .Land) { e.trail_rows(mut u, i, x, mut y) }
+    if !(kind is .Camera | .Speaker | .Sun | .Text | .Tiles | .Land | .Blocks) { e.trail_rows(mut u, i, x, mut y) }
     y = e.script_rows(mut u, i, x, y)
     y += 6.0
     e.copy_rows(mut u, x, mut y)
@@ -1323,6 +1331,10 @@ priv fn Editor.status(mut e: Editor, mut u: engine.Ui, dt: f32) {
         u.text(10.0, y + 3.0, "Левая кнопка: рисовать   Shift: стирать   Ctrl: взять плитку из сцены   Правая кнопка: двигать вид   Колесо: ближе   B или Esc: закончить", engine.DIM)
         return
     }
+    if e.brush && e.on_blocks() {
+        u.text(10.0, y + 3.0, "Левая кнопка: кисть   Shift: копать   Ctrl: взять блок из мира   Правая кнопка + WASD: полёт   B: закончить", engine.DIM)
+        return
+    }
     if e.brush && e.on_land() {
         u.text(10.0, y + 3.0, "Левая кнопка: кисть   Shift: наоборот   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить", engine.DIM)
         return
@@ -1519,6 +1531,11 @@ pub fn Editor.frame(
         }
     }
     e.land_pad.step = dt
+    e.live_vox(dt)
+    if e.on_blocks() {
+        e.vox_pad.pictures = []
+        if e.selected is .Some(i) { for k in e.scene.entities[i].vox.kinds { e.vox_pad.pictures.push(if k.side.is_empty() { .None } else { assets.texture(k.side) }) } }
+    }
     if e.on_land() {
         e.land_pad.pictures = []
         if e.selected is .Some(i) { for g in e.scene.entities[i].land.grounds { e.land_pad.pictures.push(assets.texture(g)) } }
@@ -1571,6 +1588,7 @@ pub fn Editor.frame(
     }
     e.preview = if e.reel_on() { [e.filmed()] } else if e.desk_on() { [e.posed()] } else { [] }
     if u.released {
+        if e.vox_index() is .Some(k) { e.finish_vox(k) }
         let before = std.mem.replace(mut e.before, .None)
         match move before {
             .Some(old) => e.commit(move old)

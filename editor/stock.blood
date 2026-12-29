@@ -5,9 +5,9 @@ priv const GROUPS: [str; 8] = ["Игроки", "Враги", "Предметы",
 
 /// Which scripts belong to a group, by their names without the ending.
 priv const MEMBERS: [str; 6] = [
-    " Player2D Player3D PlayerTop PlayerRobot PlayerRunner PlayerShooter PlayerGun TileHero CameraEyes CameraBehind PlayerRifle PlayerExplorer Grapple Jetpack GrabThings ThrowGrenade Magnet SlowTime Footprints Health "
-    " Enemy Chaser Guard Follow Shooter PathWalker TargetRobot Turret Mine WaveSpawner RagdollDie RagdollDemo HeadLook "
-    " Coin TweenCoin Key Chest Bullet PickItem Barrel Breakable "
+    " MinerPlayer Player2D Player3D PlayerTop PlayerRobot PlayerRunner PlayerShooter PlayerGun TileHero CameraEyes CameraBehind PlayerRifle PlayerExplorer Grapple Jetpack GrabThings ThrowGrenade Magnet SlowTime Footprints Health "
+    " NightMob NightMobs Enemy Chaser Guard Follow Shooter PathWalker TargetRobot Turret Mine WaveSpawner RagdollDie RagdollDemo HeadLook "
+    " BlockItem LitTnt Coin TweenCoin Key Chest Bullet PickItem Barrel Breakable "
     " Door EventDoor Button EventButton Patrol TweenLift Spring Lava Lever PressurePlate Teleporter Checkpoint "
     " PauseMenu SaveMenu OpenScene Finish Talker CutsceneZone NetworkMenu NetworkScore NetworkByHand ServerRules MiniMap BagWindow QuestGiver RaceTimer "
     " Spin TrailBall CarDrive FloatBoat DayNight WeatherChange LampFlicker "
@@ -250,6 +250,40 @@ pub fn Editor.bring_ground(mut e: Editor) needs { std.sys.Fs } {
     for m in ["tree.obj", "tree.mtl", "rock.obj", "rock.mtl"] { borrow_from(home, engine.MODEL_DIR, m) }
     borrow_from(home, engine.SHADER_DIR, "Water.glsl")
     e.refresh_files()
+}
+
+/// Pictures of all blocks, for a project made before worlds of blocks.
+pub fn Editor.bring_blocks(mut e: Editor) needs { std.sys.Fs } {
+    let home = if e.home.is_empty() { ENGINE_DIR.clone() } else { e.home.clone() }
+    for k in engine.vox_kinds() { for t in [k.side.clone(), k.top.clone(), k.low.clone()] { if !t.is_empty() { borrow_from(home, engine.TEXTURE_DIR, t) } } }
+    for t in ["block_crack.png", "block_frame.png", "item_pick_wood.png", "item_pick_stone.png", "item_pick_iron.png", "item_pick_diamond.png"] { borrow_from(home, engine.TEXTURE_DIR, t) }
+    e.refresh_files()
+}
+
+/// Somebody who digs and builds, with a camera and all he needs.
+pub fn Editor.add_miner(mut e: Editor) needs { std.sys.Fs } {
+    for s in ["MinerPlayer.js", "CameraEyes.js", "BlockItem.js", "LitTnt.js"] { if !e.script_files.contains(s) { e.borrow_script(s) } }
+    let name = e.word("Игрок")
+    let n: u64 = 2
+    while e.scene.has_named(name) {
+        name = "${e.word("Игрок")} $n"
+        n += 1
+    }
+    let x = engine.Entity.new(name, .Cube, engine.vec3(8.5, 30.0, 8.5))
+    x.scale = engine.vec3(0.6, 1.8, 0.6)
+    x.body = .Walker
+    x.tag = "Player"
+    x.visible = false
+    x.script = "MinerPlayer.js"
+    let eye: Option<u64> = .None
+    for k in 0..e.scene.entities.len() { if eye is .None && e.scene.entities[k].shape is .Camera { eye = .Some(k) } }
+    e.scene.entities.push(move x)
+    e.selected = .Some(e.scene.entities.len() - 1)
+    let k = eye ?? e.scene.entities.len()
+    if eye is .None { e.scene.entities.push(engine.Entity.fresh(e.word("Камера"), .Camera, engine.vec3(0.0, 30.0, 0.0), false)) }
+    e.scene.entities[k].script = "CameraEyes.js"
+    e.scene.entities[k].settings = [engine.Setting { name: "target", value: name.clone() }]
+    e.say("Готово: жми F5. Левая кнопка копает, правая строит, E открывает сумку")
 }
 
 /// Copies the ticked ones into the project.

@@ -80,6 +80,7 @@ pub enum Act {
     HelpTalks
     HelpFilms
     HelpPhysics
+    HelpVoxels
     HelpWorld
     HelpBlocks
     HelpGoods
@@ -158,7 +159,7 @@ priv fn gap() -> Line { Line { title: "", act: .Nothing, off: true } }
 const TITLES: [(Menu, str); 6] = [(.File, "Файл"), (.Edit, "Правка"), (.Object, "Объект"), (.Look, "Вид"), (.Project, "Проект"), (.Help, "Справка")]
 
 const FLAT_KINDS: [engine.Shape; 12] = [.Sprite, .Tiles, .Cube, .Sphere, .Model, .Text, .Camera, .Lamp, .Spot, .Particles, .Speaker, .Empty]
-const SOLID_KINDS: [engine.Shape; 16] = [.Land, .Cube, .Sphere, .Cylinder, .Cone, .Model, .Sprite, .Tiles, .Text, .Camera, .Sun, .Lamp, .Spot, .Particles, .Speaker, .Empty]
+const SOLID_KINDS: [engine.Shape; 17] = [.Land, .Blocks, .Cube, .Sphere, .Cylinder, .Cone, .Model, .Sprite, .Tiles, .Text, .Camera, .Sun, .Lamp, .Spot, .Particles, .Speaker, .Empty]
 const MENU_ROW: f32 = 25.0
 
 /// How much of the window the bar and the buttons take.
@@ -183,7 +184,7 @@ pub fn Editor.menu_lines(e: Editor) -> Vec<Line> {
         .Closed => {}
         .Add => {
             if flat { for i in 0..11 { out.push(line(shape_title(FLAT_KINDS[i], true), "", .Shape(FLAT_KINDS[i]))) } } else {
-                for i in 0..15 { out.push(line(shape_title(SOLID_KINDS[i], false), "", .Shape(SOLID_KINDS[i]))) }
+                for i in 0..16 { out.push(line(shape_title(SOLID_KINDS[i], false), "", .Shape(SOLID_KINDS[i]))) }
             }
             out.push(line("Зона (невидимая)", "", .Zone))
             out.push(line("Пустая группа", "", .Shape(.Group)))
@@ -264,7 +265,7 @@ pub fn Editor.menu_lines(e: Editor) -> Vec<Line> {
                 out.push(mark("Двигать", "W", .Move, e.tool is .Move && !e.brush))
                 out.push(mark("Вращать", "E", .Turn, e.tool is .Rotate && !e.brush))
                 out.push(mark("Размер", "R", .Scale, e.tool is .Scale && !e.brush))
-                out.push(Line { title: "Кисть", keys: "B", act: .Brush, on: e.brush, off: !flat && !e.on_land() })
+                out.push(Line { title: "Кисть", keys: "B", act: .Brush, on: e.brush, off: !flat && !e.on_land() && !e.on_blocks() })
             } else {
                 out.push(maybe("Копировать", "Ctrl+C", .Copy, some))
                 out.push(maybe("Вставить", "Ctrl+V", .Paste, !e.pocket.is_empty()))
@@ -338,6 +339,7 @@ pub fn Editor.menu_lines(e: Editor) -> Vec<Line> {
             out.push(line("Катсцены", "", .HelpFilms))
             out.push(line("Переводы", "", .HelpWords))
             out.push(line("Физика: верёвки, вода, машины", "", .HelpPhysics))
+            out.push(line("Мир из блоков: копать и строить", "", .HelpVoxels))
             out.push(line("Погода, трава, наклейки, свет", "", .HelpWorld))
             out.push(line("Блоки, мозги, отладчик", "", .HelpBlocks))
             out.push(line("Инвентарь, задания, рекорды", "", .HelpGoods))
@@ -477,6 +479,7 @@ pub fn Editor.run(mut e: Editor, a: Act) needs { std.sys.Fs } {
         .AddMenu => e.open_menu(.Add)
         .Shape(s) => { if s is .Model && e.models.is_empty() { e.say("Положи файлы .glb или .obj в папку assets/models") } else {
             if s is .Land { e.bring_ground() }
+            if s is .Blocks { e.bring_blocks() }
             e.add(s)
         } }
         .Zone => e.add_zone()
@@ -522,6 +525,7 @@ pub fn Editor.run(mut e: Editor, a: Act) needs { std.sys.Fs } {
         .HelpFilms => e.help("cutscenes")
         .HelpWords => e.help("translate")
         .HelpPhysics => e.help("physics")
+        .HelpVoxels => e.help("voxels")
         .HelpWorld => e.help("world")
         .HelpBlocks => e.help("blocks")
         .HelpGoods => e.help("goods")

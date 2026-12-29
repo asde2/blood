@@ -22,6 +22,14 @@ Ready builds are on the [releases page](https://github.com/asde2/blood/releases/
 
 <table>
 <tr>
+<td width="50%"><img src="docs/screenshots/blocks.jpg" alt="Block world: a house, a bag and torches"><br><sub>Block world: a house, a bag and torches</sub></td>
+<td width="50%"><img src="docs/screenshots/blocks-cave.jpg" alt="A cave with crystals"><br><sub>A cave with crystals</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/blocks-editor.jpg" alt="A block world in the editor: brush and palette"><br><sub>A block world in the editor: brush and palette</sub></td>
+<td width="50%"><img src="docs/screenshots/blocks-snow.jpg" alt="Mountains and snow"><br><sub>Mountains and snow</sub></td>
+</tr>
+<tr>
 <td width="50%"><img src="docs/screenshots/editor.jpg" alt="Scene editor"><br><sub>Scene editor</sub></td>
 <td width="50%"><img src="docs/screenshots/music.jpg" alt="Music studio: time line, clips made by functions"><br><sub>Music studio: time line, clips made by functions</sub></td>
 </tr>
@@ -60,17 +68,17 @@ Ready builds are on the [releases page](https://github.com/asde2/blood/releases/
 
 | Item | Count |
 |---|---|
-| Engine core (`engine`, version 0.4.0) | 142 `.blood` files, about 64,000 lines |
-| Editor (`editor`, version 0.4.0) | 52 `.blood` files, about 21,000 lines |
-| All workspace packages | about 113,000 source lines (Blood, C, JS, Python, Swift, Java) |
-| Automated tests in code | 353 `test` blocks (266 in `engine`, 66 in `editor`, the rest in supporting packages) |
+| Engine core (`engine`, version 0.5.0) | 146 `.blood` files, about 66,000 lines |
+| Editor (`editor`, version 0.5.0) | 53 `.blood` files, about 22,000 lines |
+| All workspace packages | about 116,000 source lines (Blood, C, JS, Python, Swift, Java) |
+| Automated tests in code | 362 `test` blocks (274 in `engine`, 67 in `editor`, the rest in supporting packages) |
 | Game scripting languages | 21 |
 | Languages of the editor | 8, and your own can be added inside the editor |
-| Demo project | 17 scenes, 100 scripts, 35 textures, 15 models, 17 effects, 13 shaders, 10 materials, 5 animations, 3 screens, 2 cutscenes, 1 dialogue |
-| Built-in documentation | 33 HTML pages in `engine/build/docs/` |
+| Demo project | 18 scenes, 105 scripts, 84 textures, 15 models, 17 effects, 13 shaders, 10 materials, 5 animations, 3 screens, 2 cutscenes, 1 dialogue |
+| Built-in documentation | 34 HTML pages in `engine/build/docs/` |
 | Starter scripts and templates | about 100 files, including examples for all 21 languages |
 
-The engine and editor are early versions (0.4), and the API is still changing. The Blood 0.0.25 compiler is pre-alpha; its README has separate warnings about cryptography/TLS and about changes without backward compatibility.
+The engine and editor are early versions (0.5), and the API is still changing. The Blood 0.0.25 compiler is pre-alpha; its README has separate warnings about cryptography/TLS and about changes without backward compatibility.
 
 ## Features
 
@@ -78,7 +86,7 @@ The engine and editor are early versions (0.4), and the API is still changing. T
 
 - A scene is a JSON file in `levels/`. The project (`project.json`) defines the name, starting scene, window size, graphics, language for new scripts, multiplayer and other settings.
 - 2D and 3D in one editor: a 3D view, a side view (2D with gravity) and a top-down view (2D without gravity). 2D has an orthographic camera, sprites, draw order and a crisp-pixel mode.
-- Object types: cube, sphere, cylinder, cone, model, sprite, camera, sun, lamp, spot light, particles/effect, sound, text, empty object, group, tilemap and terrain. Scripts create objects with `GameObject.Create`, `Instantiate` and `Destroy`.
+- Object types: cube, sphere, cylinder, cone, model, sprite, camera, sun, lamp, spot light, particles/effect, sound, text, empty object, group, tilemap, terrain and block world. Scripts create objects with `GameObject.Create`, `Instantiate` and `Destroy`.
 - Group hierarchy: children inherit the parent's position, rotation and scale; scripts can reparent objects (`parent`) and inspect children (`childCount`).
 - Prefabs live in `assets/prefabs/` and are available in every scene. Each prefab instance is independent.
 - An object can have several scripts. There is object pooling (`Pool.Warm/Get/Return`), `OnSpawn`/`OnDestroy` events, and automatic reuse of slots freed by destroyed objects so long sessions do not grow without bound.
@@ -132,6 +140,16 @@ The engine and editor are early versions (0.4), and the API is still changing. T
 - Explosions with a shock wave, breakable objects, thrown projectiles, carrying things by hand.
 - Four-wheel cars with suspension, drifting and a handbrake; side-view 2D cars too.
 - Ragdolls for models with bones: a character falls, can be pushed and gets up again. Hands reach for objects and feet stand on steps (inverse kinematics).
+
+### Block worlds
+
+- A separate object type: a huge world of blocks that makes itself around the camera and never ends. Six kinds: normal, mountains, islands, floating pieces, flat and empty.
+- Meadows, forests, deserts, snow, sea, caves, ore and lava. The same world number always gives the same world.
+- 47 ready blocks and your own ones: side pictures, hardness, light, transparency, plants, falling sand, water.
+- Light of the sun and of torches goes into caves and fades with distance. Sand falls, water runs into pits, explosions tear holes.
+- In the editor the world is built with a brush: place, dig, replace, pick a block from the world, undo.
+- A ready game in one click: a player with a pickaxe, a bag, 16 recipes, four pickaxes, explosives, day and night, enemies in the dark.
+- 20 script commands: `Blocks.Get`, `Set`, `Break`, `Fill`, `Ray`, `Explode`, `Light` and others. Whatever is built goes into saved games and is seen by everybody over the network.
 
 ### Terrain and tiles
 
@@ -220,12 +238,12 @@ The editor UI is available in English, Russian, German, Spanish, French, Portugu
 This is the first window. On the left is the project list (most recent first) with "Open", "Folder", "Name" (rename) and "Delete" buttons (with a "Are you sure?" confirmation; the project is moved to `deleted_projects/` rather than erased). On the right is "New project":
 
 - project name;
-- "Empty 3D", "Empty 2D" or "Sample with ready scenes";
+- "Empty 3D", "Empty 2D", "Block world" or "Sample with ready scenes";
 - selection of starter scripts that will be copied into the project (a grid of checkboxes grouped by role);
 - a "Multiplayer: yes/no" toggle;
 - a "Create" button.
 
-The sample project receives every starter script, 15 demo scenes, animations, effects, models, shaders and materials. A newly created project opens immediately.
+The sample project receives every starter script, 18 demo scenes, animations, effects, models, shaders and materials. A newly created project opens immediately.
 
 ### 2. Main project window
 
@@ -265,7 +283,7 @@ Items in the "Project" menu open separate fullscreen or large editor windows; th
 | **Build game** | Windows, Linux/Steam Deck, browser, Android, Mac, iPhone and server. |
 | **Open project folder** | Opens Windows Explorer at the project folder. |
 
-The "Help" menu opens local HTML pages from `engine/build/docs/` (33 topics: scripts, commands, objects, materials, sound, graphics, networking, builds, shaders and more). F1 opens "How to write scripts".
+The "Help" menu opens local HTML pages from `engine/build/docs/` (34 topics: scripts, commands, objects, materials, sound, graphics, networking, builds, shaders and more). F1 opens "How to write scripts".
 
 ### 4. Working in the scene view
 
@@ -376,7 +394,7 @@ To run a copy downloaded from GitHub:
 
 1. On the repository page, choose **Code → Download ZIP** (or clone the repository) and extract the whole archive.
 2. Open the `engine/build` folder and run `editor.exe`.
-3. In the start window, choose the "My Project" demo project and press "Open". It contains 15 demo scenes; the "Play F5" button runs the current one.
+3. In the start window, choose the "My Project" demo project and press "Open". It contains 18 demo scenes; the "Play F5" button runs the current one.
 
 Do not copy `editor.exe` on its own: the rest of `engine/build` must stay next to it — the DLLs and the `assets`, `projects`, `levels` and `docs` folders. The Blood compiler is not needed to run the prebuilt game or editor.
 
@@ -415,11 +433,11 @@ The Git repository excludes only the Blood compiler (`blood-0.0.25-windows-x86_6
 - **Audio.** `sound/` provides the low-level mixer and decoders; `engine/audio.blood` handles in-game playback; `dsp.blood`/`synth.blood`/`song.blood` handle processing, synthesis and the tracker; `rack/` handles plugins and MIDI.
 - **Networking.** `net/wire.c` provides non-blocking TCP/UDP sockets and LAN discovery; `engine/online.blood` implements ownership, synchronization, RPCs and messages; `net_rules.blood` holds the toggleable automatic rules; `serve.blood` is the dedicated server. Transport and game logic are separate, so two `Game` instances can be tested in one process.
 - **Game builds.** `engine/platforms.blood`, `engine/phone.blood` and `engine/apple.blood` assemble the output folders: they copy `game.exe`/`server.exe`, libraries, assets and projects; for Linux they pack a tar.gz, for the browser a page and zip, for Android a signed APK, for Apple an Xcode project/archive.
-- **Tests.** 353 `test` blocks cover scenes, physics, networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
+- **Tests.** 362 `test` blocks cover scenes, physics, networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
 
 ## Limitations and things to know
 
-- Early stage: version 0.4, and the API and data formats may change. The Blood 0.0.25 compiler is pre-alpha; its cryptography/TLS warnings do not concern the game features, but they show the maturity of the wider ecosystem.
+- Early stage: version 0.5, and the API and data formats may change. The Blood 0.0.25 compiler is pre-alpha; its cryptography/TLS warnings do not concern the game features, but they show the maturity of the wider ecosystem.
 - There is no built-in code editor; "Versions (Git)" needs Git installed, and LSP hints require Zed and a running `blood-lsp.exe`.
 - Physics is simplified: collision tests sample SDF shapes, so two crossing edges may interpenetrate slightly, and very fast bodies can tunnel; a walking character is always a capsule. This is not PhysX/Bullet and not a replacement for an industrial physics engine.
 - Network games are not saved and do not have automatic anti-cheat; checks live on the host side through `Allow*`. There is no online play on the web or iPhone (local two-player is possible). Synchronization rate and delay are configurable.

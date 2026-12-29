@@ -13,6 +13,7 @@ const RECENT_FILE: str = "recent.json"
 pub enum Start {
     Solid
     Flat
+    Blocks
     Sample
 }
 
@@ -151,6 +152,10 @@ pub fn Hub.create(mut h: Hub) -> bool needs { std.sys.Fs } {
             // Screens, dialogues, cutscenes and words of the examples.
             if std.sys.Fs.exists("${root}example")? { engine.copy_folder("${root}example", "$path/assets")? }
             first = "demo1.json"
+        } else if h.start is .Blocks && std.sys.Fs.exists("$root$levels/demo18.json")? {
+            // A ready game: a world, somebody with a pickaxe, day and night. It needs its scripts, ticked or not.
+            std.sys.Fs.write_atomic("$path/$levels/$first", std.sys.Fs.read("$root$levels/demo18.json")?)?
+            for n in ["MinerPlayer.js", "BlockItem.js", "LitTnt.js", "NightMobs.js", "NightMob.js", "CameraEyes.js", "DayNight.js"] { if std.sys.Fs.exists("${root}assets/scripts/$n")? { std.sys.Fs.write_atomic("$path/assets/scripts/$n", std.sys.Fs.read("${root}assets/scripts/$n")?)? } }
         } else {
             let s = if h.start is .Flat { engine.Scene.new_2d() } else { engine.Scene.new_3d() }
             s.speak(h.lingo)
@@ -209,7 +214,7 @@ pub fn Hub.discard(mut h: Hub, name: str) needs { std.sys.Fs } {
 const HUB_ROW: f32 = 40.0
 
 /// The version of the engine, and of the language it is built with.
-pub const ENGINE_VERSION: str = "0.4.0"
+pub const ENGINE_VERSION: str = "0.5.0"
 pub const LANGUAGE_VERSION: str = "0.0.25"
 
 /// One frame of the window.
@@ -310,24 +315,25 @@ priv fn Hub.script_list(mut h: Hub, mut u: engine.Ui, x: f32, top: f32, wide: f3
 }
 
 priv fn Hub.new_project(mut h: Hub, mut u: engine.Ui, x: f32, top: f32, wide: f32) needs { std.sys.Fs } {
-    u.box(x, top, wide, 306.0, 8.0, engine.RAISED, engine.LINE)
+    u.box(x, top, wide, 336.0, 8.0, engine.RAISED, engine.LINE)
     let in_x = x + 14.0
     let w = wide - 28.0
     u.text(in_x, top + 10.0, "Новый проект", engine.TEXT)
     h.title = u.field(950, in_x, top + 40.0, w, h.title)
     if u.button(in_x, top + 76.0, w, "Пустой 3D", h.start is .Solid) { h.start = .Solid }
     if u.button(in_x, top + 106.0, w, "Пустой 2D", h.start is .Flat) { h.start = .Flat }
-    if u.button(in_x, top + 136.0, w, "Пример с готовыми сценами", h.start is .Sample) { h.start = .Sample }
+    if u.button(in_x, top + 136.0, w, "Мир из блоков", h.start is .Blocks) { h.start = .Blocks }
+    if u.button(in_x, top + 166.0, w, "Пример с готовыми сценами", h.start is .Sample) { h.start = .Sample }
     h.stock.network = h.online || h.start is .Sample
     let all = h.stock.size()
     let n = h.stock.count()
     if h.start is .Sample {
         h.choosing = false
-        u.text(in_x, top + 179.0, "Скрипты: все, они нужны примеру", engine.DIM)
-        u.text(in_x, top + 209.0, "Мультиплеер: есть, это часть примера", engine.DIM)
-    } else if u.button(in_x, top + 176.0, w, if n == all { "Скрипты: все. Выбрать..." } else { "Скрипты: $n из $all. Выбрать..." }, h.choosing) { h.choosing = !h.choosing }
-    if !(h.start is .Sample) && u.button(in_x, top + 206.0, w, if h.online { "Мультиплеер: да" } else { "Мультиплеер: нет" }, h.online) { h.online = !h.online }
-    if u.main_button(in_x, top + 256.0, w, "Создать") {
+        u.text(in_x, top + 209.0, "Скрипты: все, они нужны примеру", engine.DIM)
+        u.text(in_x, top + 239.0, "Мультиплеер: есть, это часть примера", engine.DIM)
+    } else if u.button(in_x, top + 206.0, w, if n == all { "Скрипты: все. Выбрать..." } else { "Скрипты: $n из $all. Выбрать..." }, h.choosing) { h.choosing = !h.choosing }
+    if !(h.start is .Sample) && u.button(in_x, top + 236.0, w, if h.online { "Мультиплеер: да" } else { "Мультиплеер: нет" }, h.online) { h.online = !h.online }
+    if u.main_button(in_x, top + 286.0, w, "Создать") {
         let name = h.title.clone()
         if h.create() { h.open = .Some(name) }
     }

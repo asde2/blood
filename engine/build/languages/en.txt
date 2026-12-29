@@ -4176,3 +4176,97 @@ true, если меньше лучше, как время в гонке	true if 
 Лучший результат.	The best result.
 Вся таблица: name, score.	The whole table: name, score.
 Стирает таблицу.	Erases the table.
+Мир из блоков	Block world
+Горы	Mountains
+Острова	Islands
+Летающие	Floating
+Плоский	Flat
+Добавить игрока с киркой	Add a player with a pickaxe
+Мир	World
+Номер мира	World number
+Высота гор	Hill height
+Деревья	Trees
+Уровень воды	Water level
+Видно столбцов	Columns seen
+Край мира (0: нет)	World edge (0: no)
+Пещеры есть	Caves: yes
+Пещер нет	Caves: no
+Руда есть	Ore: yes
+Руды нет	Ore: no
+Изменено столбцов: {1}	Changed columns: {1}
+Стереть всё построенное	Erase all building
+Кисть и блоки	Brush and blocks
+Строить	Build
+Копать	Dig
+Заменять	Replace
+Кисть: шар	Brush: ball
+Кисть: куб	Brush: cube
+Выбранный блок	Chosen block
++ Свой блок	+ Own block
+В скриптах	In scripts
+Сбоку	Side
+как сбоку	like the side
+Сплошной	Solid
+С дырками	With holes
+Прозрачный	Clear
+Растение	Plant
+Прочность, с	Hardness, s
+Светит на	Light reach
+Падает, как песок	Falls like sand
+Висит на месте	Stays in place
+сам блок	the block itself
+Даёт	Gives
+Игрок	Player
+Готово: жми F5. Левая кнопка копает, правая строит, E открывает сумку	Done: press F5. The left button digs, the right one builds, E opens the bag
+Мир из блоков: копать и строить	Block world: dig and build
+Воздух	Air
+Земля	Dirt
+Песок	Sand
+Гравий	Gravel
+Бревно	Log
+Листва	Leaves
+Песчаник	Sandstone
+Уголь	Coal
+Железо	Iron
+Алмаз	Diamond
+Дно мира	World floor
+Лава	Lava
+Кактус	Cactus
+Высокая трава	Tall grass
+Красный цветок	Red flower
+Жёлтый цветок	Yellow flower
+Гриб	Mushroom
+Хвоя	Needles
+Кристалл	Crystal
+Факел	Torch
+Доски	Planks
+Булыжник	Cobblestone
+Каменный кирпич	Stone bricks
+Стекло	Glass
+Фонарь	Lantern
+Верстак	Workbench
+Печь	Furnace
+Книжная полка	Bookshelf
+Взрывчатка	Explosives
+Белая шерсть	White wool
+Красная шерсть	Red wool
+Оранжевая шерсть	Orange wool
+Жёлтая шерсть	Yellow wool
+Зелёная шерсть	Green wool
+Синяя шерсть	Blue wool
+Фиолетовая шерсть	Purple wool
+Чёрная шерсть	Black wool
+Железный блок	Iron block
+Золотой блок	Gold block
+Алмазный блок	Diamond block
+Обсидиан	Obsidian
+у Blocks нет {1}{2}	Blocks has no {1}{2}
+в сцене нет мира из блоков: «+ Добавить», «Мир из блоков»	there is no block world in the scene: “+ Add”, “Block world”
+форма мира: mixed, plain, mountains, islands, sky или empty, а не {1}	the kind of world is mixed, plain, mountains, islands, sky or empty, not {1}
+{1}: слишком большой кусок, можно до 200 тысяч блоков за раз	{1}: the piece is too large, up to 200 thousand blocks at once
+нужно место: Blocks.{1}(transform.position)	a place is needed: Blocks.{1}(transform.position)
+нет блока «{1}». Есть: {2}	there is no block “{1}”. There are: {2}
+Мир из блоков в сцене уже есть	The scene already has a block world
+Выбери справа вид мира. Блок в списке справа: строить им левой кнопкой, Shift копает, B: закончить	Choose the kind of world on the right. Pick a block there and build with the left button, Shift digs, B: finish
+Размер блока	Block size
+Левая кнопка: кисть   Shift: копать   Ctrl: взять блок из мира   Правая кнопка + WASD: полёт   B: закончить	Left button: brush   Shift: dig   Ctrl: take a block from the world   Right button + WASD: fly   B: finish

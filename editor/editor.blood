@@ -136,6 +136,7 @@ pub struct Editor {
     pub palette: Palette = Palette {}
     pub stock: Stock = Stock {}
     pub land_pad: LandPad = LandPad {}
+    pub vox_pad: VoxPad = VoxPad {}
     pub lab: Lab
     /// Prefabs of the project, and the object whose look is given to others.
     pub prefabs: Vec<str> = []
@@ -382,6 +383,20 @@ pub fn Editor.add(mut e: Editor, shape: engine.Shape) {
         x.position = engine.vec3(0.0, 0.0, 0.0)
         e.land_pad.tool = .Raise
         e.say("Выбери справа форму или веди по земле левой кнопкой. Shift: опускать, B: закончить")
+    }
+    if shape is .Blocks {
+        if e.vox_index() is .Some(k) {
+            // Two endless worlds would lie in each other.
+            e.selected = .Some(k)
+            e.say("Мир из блоков в сцене уже есть")
+            return
+        }
+        x.position = engine.vec3(0.0, -42.0, 0.0)
+        for k in mut x.vox.kinds { k.name = e.word(k.name) }
+        // The world has a far edge of fog of its own.
+        if e.scene.fog_power > 0.1 { e.scene.fog_power = 0.1 }
+        // The pictures of its blocks come along into old projects.
+        e.say("Выбери справа вид мира. Блок в списке справа: строить им левой кнопкой, Shift копает, B: закончить")
     }
     if shape is .Tiles {
         // Cells begin at the middle of the scene, where the grid does.

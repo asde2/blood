@@ -27,6 +27,8 @@ pub enum Shape {
     Tiles
     /// A square of heights with grounds painted over it.
     Land
+    /// An endless world made of cubes.
+    Blocks
 }
 
 /// Whether an object is a device and has no body of its own.
@@ -37,6 +39,7 @@ pub fn Shape.is_device(s: Shape) -> bool {
 pub fn Shape.title(s: Shape) -> str {
     match s {
         .Tiles => "Карта плиток"
+        .Blocks => "Мир из блоков"
         .Land => "Ландшафт"
         .Cube => "Куб"
         .Sphere => "Шар"
@@ -200,6 +203,8 @@ pub struct Entity {
     pub tiles: TileMap = TileMap {}
     /// The heights, for `Shape.Land`.
     pub land: Land = Land {}
+    /// The plan and the changes, for `Shape.Blocks`.
+    pub vox: Vox = Vox {}
     /// The name of a file in assets/materials that decides its look; empty for its own.
     pub material: str = ""
     /// 1 is solid, 0 cannot be seen.
@@ -299,6 +304,12 @@ pub fn Entity.fresh(name: str, shape: Shape, position: Vec3, flat: bool) -> Enti
             e.scale = vec3(100.0, 1.0, 100.0)
             e.shine = 0.15
             e.land = Land.new(128)
+        }
+        .Blocks => {
+            // The level of the sea lies on zero.
+            e.color = vec3(1.0, 1.0, 1.0)
+            e.vox = Vox.new()
+            e.position = vec3(0.0, -(e.vox.sea.to_f32() + 2.0), 0.0)
         }
         _ => {}
     }
@@ -412,6 +423,11 @@ pub fn Scene.new_2d() -> Scene {
     s
 }
 
+pub fn Scene.has_named(s: Scene, name: str) -> bool {
+    for e in s.entities { if e.name == name { return true } }
+    false
+}
+
 /// Something to look at when there is no scene file yet.
 pub fn Scene.sample() -> Scene {
     let s = Scene.new()
@@ -437,6 +453,7 @@ pub fn Scene.from_text(text: str) -> Scene fails { std.json.Bad } {
         e.cols = std.num.max(e.cols, 1)
         e.rows = std.num.max(e.rows, 1)
         if e.shape is .Land { e.land.mend() }
+        if e.shape is .Blocks { e.vox.mend() }
     }
     s.mend_family()
     s

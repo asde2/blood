@@ -112,6 +112,7 @@ object|*float spotAngle|Ширина луча прожектора в граду
 object|*float orthographicSize|Половина высоты кадра 2D-камеры.
 object|*string text|Слова объекта «Надпись».
 object|*string sprite|Картинка: имя файла из assets/textures.
+object|*float tile|Сколько раз картинка повторяется на одном метре. 0: одна картинка на всю сторону.
 object|*int sortingOrder|Слой: больше значит ближе к зрителю.
 object|*bool flipX|Отразить картинку.
 object|*int frame|Какой кадр листа показать, с нуля.
@@ -501,6 +502,26 @@ hit|string otherHitbox|Только в OnHitboxEnter: какого хитбок�
 hit|float distance|Сколько метров до него.
 ray|Vector3 origin|Откуда идёт луч.
 ray|Vector3 direction|Куда он идёт: направление длиной 1.
+Blocks|string Get(Vector3 place)|Какой блок в этом месте: "stone", "grass", "air".|place=место в сцене
+Blocks|bool Set(Vector3 place, string block)|Ставит блок или убирает, если написать "air". Отвечает: изменилось ли что-то.|place=место;block=имя блока, как в палитре справа, строка «В скриптах»
+Blocks|string Break(Vector3 place)|Ломает блок и отвечает, что из него выпало. Пусто: ломать нечего или нельзя.|place=место
+Blocks|BlockHit Ray(Vector3 from, Vector3 direction, float distance)|Луч только по блокам. Отвечает null или что встретил: block, name, position, place, point, normal, distance, hard.|from=откуда;direction=куда;distance=как далеко, обычно 6
+Blocks|Vector3 Cell(Vector3 place)|Середина того блока, в котором лежит место. Удобно, чтобы ставить вещи ровно по клеткам.|place=место
+Blocks|float Top(float x, float z)|Высота земли в этом месте мира.|x=вправо;z=назад
+Blocks|int Fill(Vector3 a, Vector3 b, string block)|Заполняет блоками всё между двумя углами. Отвечает, сколько блоков изменилось.|a=первый угол;b=второй угол;block=имя блока
+Blocks|int Count(Vector3 a, Vector3 b, string block)|Сколько таких блоков между двумя углами.|a=первый угол;b=второй угол;block=имя блока
+Blocks|List<BrokenBlock> Explode(Vector3 place, float radius)|Взрывает яму в мире. Отвечает списком: block и position у каждого сломанного блока.|place=середина;radius=радиус в метрах
+Blocks|float Light(Vector3 place)|Насколько светло в этом месте, от 0 до 15: небо днём и факелы.|place=место
+Blocks|bool IsSolid(Vector3 place)|Занято ли место твёрдым блоком.|place=место
+Blocks|bool InWater(object place)|Под водой ли место или объект.|place=место или объект
+Blocks|BlockInfo Info(string block)|Всё о виде блока: key, name, picture, top, hard, glow, gives, solid, plant, color.|block=имя блока
+Blocks|List<string> All()|Имена всех блоков, которые можно ломать и ставить.
+Blocks|Vector3 Near(Vector3 place, string block, float distance)|Ближайший такой блок рядом или null.|place=место;block=имя блока;distance=не дальше скольких метров, до 24
+Blocks|void Outline(Vector3 place)|Рамка вокруг блока на этот кадр.|place=место
+Blocks|void Crack(Vector3 place, float share)|Трещины на блоке на этот кадр.|place=место;share=насколько сломан, от 0 до 1
+Blocks|bool Ready(Vector3 place)|Создан ли уже мир в этом месте.|place=место
+Blocks|int Seed()|Номер мира: одинаковый номер даёт одинаковый мир.
+Blocks|void Restart(int seed, string form)|Создаёт мир заново, всё построенное пропадает.|seed=номер мира, без него случайный;form=вид: "mixed", "plain", "mountains", "islands", "sky" или "empty"
 Physics|Hit Raycast(Vector3 from, Vector3 direction, float distance, string tag)|Пускает луч и отвечает, во что он попал, или null. Свой объект луч не видит, сквозные пролетает. С меткой видит и сквозные с этой меткой, а стены его останавливают.|from=откуда;direction=куда, длина не важна;distance=как далеко, можно не писать;tag=метка, которую ищем, можно не писать, а true вместо неё показывает и сквозные
 Physics|Hit[] RaycastAll(Vector3 from, Vector3 direction, float distance, string tag)|Отвечает: список всего, что на пути, от ближнего к дальнему.|from=откуда;direction=куда;distance=как далеко, можно не писать;tag=метка или true, чтобы видеть и сквозные, можно не писать
 Physics|Hit Linecast(Vector3 from, Vector3 to, string tag)|Отвечает: что стоит между двумя местами, или null. Удобно, чтобы узнать, видит ли враг игрока.|from=первое место;to=второе место;tag=метка, можно не писать

@@ -69,6 +69,8 @@ pub struct Assets {
     pub bones: Vec<f32>
     /// Meshes of tile maps, by what they show; those not used in a frame are forgotten.
     priv maps: Vec<MapMesh>
+    /// Worlds of blocks.
+    pub shelf: VoxShelf = VoxShelf {}
 }
 
 priv struct MapMesh {
@@ -127,7 +129,8 @@ pub fn Assets.create() -> Assets needs { gles.Gles, gles.Shim } {
     out
 }
 
-pub fn Assets.destroy(a: Assets) needs { gles.Gles } {
+pub fn Assets.destroy(mut a: Assets) needs { gles.Gles } {
+    a.shelf.destroy()
     a.blob.destroy()
     for m in a.maps { m.mesh.destroy() }
     a.blank.destroy()
@@ -147,6 +150,7 @@ pub fn Assets.destroy(a: Assets) needs { gles.Gles } {
 /// Loads what the scene uses and is not loaded yet.
 pub fn Assets.prepare(mut a: Assets, scene: Scene) needs { gles.Gles, gles.Shim, std.sys.Fs } {
     a.bones.clear()
+    a.shelf.tidy()
     // Maps nobody asked for since the last frame go away.
     let kept: Vec<MapMesh> = []
     for m in move std.mem.replace(mut a.maps, []) {
@@ -176,6 +180,7 @@ pub fn Assets.prepare(mut a: Assets, scene: Scene) needs { gles.Gles, gles.Shim,
 
 /// Forgets pictures and models, so that changed files are read again.
 pub fn Assets.reload(mut a: Assets) needs { gles.Gles } {
+    a.shelf.drop_art()
     for p in a.pictures { if p.texture is .Some(t) { t.destroy() } }
     a.pictures.clear()
     a.picture_at = std.Map.new()
@@ -469,7 +474,7 @@ pub fn Scene.pick(scene: Scene, assets: Assets, ray: Ray) -> Option<u64> {
     let order: i32 = -2_000_000_000
     for i in 0..scene.entities.len() {
         // A 2D camera is chosen by its sign at the edge of its picture.
-        if scene.entities[i].shape is .Group || (scene.flat() && scene.entities[i].shape is .Camera) || scene.kept_back(i) { continue }
+        if scene.entities[i].shape is .Group | .Blocks || (scene.flat() && scene.entities[i].shape is .Camera) || scene.kept_back(i) { continue }
         if scene.entities[i].shape is .Tiles {
             // Where the ray crosses the plane of the map.
             let pose = scene.entities[i].pose()

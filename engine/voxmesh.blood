@@ -1,0 +1,532 @@
+/// How worlds of blocks are drawn: one picture with all sides of blocks, and a mesh for every part of a column.
+namespace engine
+
+
+pub const VOX_SHADER: str = "blood/vox"
+pub const VOX_WATER_SHADER: str = "blood/voxwater"
+pub const VOX_PLANT_SHADER: str = "blood/voxplant"
+
+/// v_color: light of the sky, light of lamps, how open the corner is, and whether the block itself shines.
+const VOX_LIGHT_TEXT: str = """
+    s.color = tint;
+    // At the edge of a triangle values may go a little below zero, and a power of that is not a number.
+    vec3 lit = clamp(v_color.rgb, 0.0, 1.0);
+    s.open = (0.09 + 1.05 * pow(lit.r, 1.4)) * lit.b;
+    s.sun = smoothstep(0.0, 0.5, lit.r);
+    s.glow = tint * vec3(1.0, 0.74, 0.44) * (pow(lit.g, 1.7) * 1.9) * lit.b;
+    if (v_color.a < 0.5) s.glow = tint * 1.35;
+"""
+
+const VOX_TEXT: str = """
+void surface(inout Surface s)
+{
+    vec4 c = picture(s.uv);
+    // Large pale and dark spots, so that a meadow is not one color.
+    vec3 tint = c.rgb * mix(0.90, 1.06, noise(s.position.xz * 0.06));
+    LIGHT_HERE
+    s.alpha = c.a;
+    s.shine = 0.06;
+}
+"""
+
+const VOX_WATER_TEXT: str = """
+void vertex(inout Vertex v)
+{
+    if (v.normal.y > 0.5) v.position.y += (sin(TIME * 1.4 + v.position.x * 0.9) + sin(TIME * 1.1 + v.position.z * 0.8)) * 0.02;
+}
+void surface(inout Surface s)
+{
+    vec4 c = picture(s.uv);
+    if (v_color.a < 0.5) {
+        // Lava moves slowly and shines.
+        float hot = noise(s.position.xz * 0.9 + TIME * 0.12) * 0.5 + noise(s.position.xz * 2.3 - TIME * 0.2) * 0.5;
+        vec3 tint = mix(vec3(0.55, 0.08, 0.02), vec3(1.0, 0.62, 0.12), smoothstep(0.3, 0.75, hot));
+        LIGHT_HERE
+        s.alpha = 1.0;
+        return;
+    }
+    vec2 p = s.position.xz;
+    if (s.normal.y > 0.5) {
+        float a = noise(p * 1.1 + vec2(TIME * 0.35, TIME * 0.2));
+        float b = noise(p * 2.7 - vec2(TIME * 0.3, TIME * 0.45));
+        s.normal = normalize(vec3((a - 0.5) * 0.22 + (b - 0.5) * 0.12, 1.0, (b - 0.5) * 0.22 - (a - 0.5) * 0.12));
+    }
+    vec3 tint = c.rgb;
+    LIGHT_HERE
+    s.shine = 0.85;
+    s.alpha = 0.72;
+}
+"""
+
+const VOX_PLANT_TEXT: str = """
+void vertex(inout Vertex v)
+{
+    // The feet stand still. Torches do not feel the wind.
+    if (a_color.a > 0.5) {
+        float top = a_normal.x;
+        v.position.xz += vec2(sin(TIME * 1.7 + v.position.x * 1.3 + v.position.z * 0.7), cos(TIME * 1.3 + v.position.z * 1.1)) * 0.05 * top;
+    }
+    v.normal = vec3(0.0, 1.0, 0.0);
+}
+void surface(inout Surface s)
+{
+    vec4 c = picture(s.uv);
+    vec3 tint = c.rgb * mix(0.88, 1.08, noise(s.position.xz * 0.06));
+    LIGHT_HERE
+    s.alpha = c.a;
+    s.shine = 0.05;
+    s.soft = 0.25;
+}
+"""
+
+pub fn vox_text(name: str) -> Option<str> {
+    if name == VOX_SHADER { return .Some(VOX_TEXT.replace("LIGHT_HERE", VOX_LIGHT_TEXT)) }
+    if name == VOX_WATER_SHADER { return .Some(VOX_WATER_TEXT.replace("LIGHT_HERE", VOX_LIGHT_TEXT)) }
+    if name == VOX_PLANT_SHADER { return .Some(VOX_PLANT_TEXT.replace("LIGHT_HERE", VOX_LIGHT_TEXT)) }
+    .None
+}
+
+// --- The picture ---------------------------------------------------------------
+
+/// Pictures in a row of the common picture. Around each there is an eighth of its own edge.
+const ART_ROW: u64 = 16
+
+/// All different pictures with their colors, and which of them the sides, the top and the bottom of every kind have.
+pub fn Vox.art(v: Vox) -> (Vec<(str, Vec3)>, Vec<[u64; 3]>) {
+    let all: Vec<(str, Vec3)> = []
+    let faces: Vec<[u64; 3]> = []
+    for k in v.kinds {
+        let top = if k.top.is_empty() { k.side.clone() } else { k.top.clone() }
+        let low = if k.low.is_empty() { top.clone() } else { k.low.clone() }
+        let three: [u64; 3] = [0; 3]
+        let names: Vec<str> = [k.side.clone(), top, low]
+        for n in 0..3 {
+            let at = all.len()
+            for i in 0..all.len() { if all[i].0 == names[n] && all[i].1 == k.color { at = i } }
+            if at == all.len() { all.push((names[n].clone(), k.color)) }
+            three[n] = at
+        }
+        faces.push(three)
+    }
+    (all, faces)
+}
+
+/// The pictures of all sides of all blocks.
+pub fn Vox.picture_names(v: Vox) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in v.kinds { if !k.side.is_empty() && !out.contains(k.side) { out.push(k.side.clone()) } }
+    out
+}
+
+priv struct VoxArt {
+    stamp: u64
+    texture: gles.Texture
+    used: bool = true
+}
+
+/// Meshes of all worlds of blocks and their pictures.
+pub struct VoxShelf {
+    priv arts: Vec<VoxArt> = []
+    priv meshes: Vec<Option<Mesh>> = []
+    priv owner: Vec<u64> = []
+    priv free: Vec<u64> = []
+    /// Worlds that have meshes here, and whether they were drawn since the last frame.
+    priv owners: Vec<(u64, u64)> = []
+    priv last: u64 = 0
+}
+
+priv fn art_stamp(all: Vec<(str, Vec3)>) -> u64 {
+    let h: u64 = 1469598103934665603
+    for a in all {
+        for i in 0..a.0.len() { h = (h ^ a.0.byte(i).to_u64()).wrapping_mul(1099511628211) }
+        for c in [a.1.x, a.1.y, a.1.z] { h = (h ^ (std.f32.clamp(c, 0.0, 4.0) * 1000.0).to_u64()).wrapping_mul(1099511628211) }
+    }
+    h
+}
+
+/// The common picture of a list of kinds; it is made when it is asked for the first time.
+pub fn VoxShelf.art_of(mut s: VoxShelf, v: Vox) -> gles.Texture needs { gles.Gles, std.sys.Fs } {
+    let (all, _) = v.art()
+    let stamp = art_stamp(all)
+    for a in mut s.arts {
+        if a.stamp == stamp {
+            a.used = true
+            return a.texture
+        }
+    }
+    let pictures: Vec<Option<image.Image>> = []
+    let side: u64 = 16
+    for a in all {
+        let p: Option<image.Image> = if a.0.is_empty() { .None } else {
+            try { .Some(image.decode(std.sys.Fs.read("$TEXTURE_DIR/${a.0}")?, image.Caps {})?) } catch {
+                std.sys.IoError { .. } => .None
+                image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None
+            }
+        }
+        if p is .Some(q) { while side < 128 && side < q.w.to_u64() { side *= 2 } }
+        pictures.push(move p)
+    }
+    let edge = side / 8
+    let cell = side + edge * 2
+    let rows = std.num.max((all.len() + ART_ROW - 1) / ART_ROW, 1)
+    let wide = cell * ART_ROW
+    let tall = cell * rows
+    let pixels: Vec<u8> = Vec.with_capacity(wide * tall * 4)
+    for _i in 0..wide * tall * 4 { pixels.push(0) }
+    for n in 0..all.len() {
+        let ox = (n % ART_ROW) * cell
+        let oy = (n / ART_ROW) * cell
+        let c = all[n].1
+        for y in 0..cell {
+            for x in 0..cell {
+                // The edge repeats the nearest point of the picture.
+                let px = std.num.min(if x < edge { 0 } else { x - edge }, side - 1)
+                let py = std.num.min(if y < edge { 0 } else { y - edge }, side - 1)
+                let to = ((oy + y) * wide + ox + x) * 4
+                if pictures[n] is .Some(q) {
+                    let from = ((py * q.h.to_u64() / side) * q.w.to_u64() + px * q.w.to_u64() / side) * 4
+                    pixels[to] = std.f32.clamp(q.pixels[from].to_f32() * c.x, 0.0, 255.0).to_u8()
+                    pixels[to + 1] = std.f32.clamp(q.pixels[from + 1].to_f32() * c.y, 0.0, 255.0).to_u8()
+                    pixels[to + 2] = std.f32.clamp(q.pixels[from + 2].to_f32() * c.z, 0.0, 255.0).to_u8()
+                    pixels[to + 3] = q.pixels[from + 3]
+                } else {
+                    let light: f32 = if (px * 4 / side + py * 4 / side) % 2 == 0 { 220.0 } else { 185.0 }
+                    pixels[to] = std.f32.clamp(light * c.x, 0.0, 255.0).to_u8()
+                    pixels[to + 1] = std.f32.clamp(light * c.y, 0.0, 255.0).to_u8()
+                    pixels[to + 2] = std.f32.clamp(light * c.z, 0.0, 255.0).to_u8()
+                    pixels[to + 3] = 255
+                }
+            }
+        }
+    }
+    let t = gles.Texture.create()
+    t.bind(.Texture2D)
+    t.upload_2d(0, .Rgba8, wide.to_i32(), tall.to_i32(), .Rgba, .U8, pixels)
+    t.generate_mipmap(.Texture2D)
+    t.set_filter(.Texture2D, .LinearMipmapLinear, .Nearest)
+    t.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+    t.most_level(.Texture2D, 3)
+    s.arts.push(VoxArt { stamp, texture: t })
+    t
+}
+
+priv fn VoxShelf.put(mut s: VoxShelf, who: u64, d: MeshData) -> u32 needs { gles.Gles, gles.Shim } {
+    if d.indices.is_empty() { return 0 }
+    let mesh = Mesh.upload(d)
+    if !s.free.is_empty() {
+        let k = s.free[s.free.len() - 1]
+        s.free.truncate(s.free.len() - 1)
+        s.meshes[k] = .Some(mesh)
+        s.owner[k] = who
+        return k.to_u32() + 1
+    }
+    s.meshes.push(.Some(mesh))
+    s.owner.push(who)
+    s.meshes.len().to_u32()
+}
+
+priv fn VoxShelf.drop_one(mut s: VoxShelf, number: u32) needs { gles.Gles } {
+    if number == 0 { return }
+    let k = number.to_u64() - 1
+    if s.meshes[k] is .Some(m) {
+        m.destroy()
+        s.free.push(k)
+    }
+    s.meshes[k] = .None
+}
+
+pub fn VoxShelf.mesh(s: VoxShelf, number: u32) -> Option<Mesh> { if number == 0 || number.to_u64() > s.meshes.len() { .None } else { s.meshes[number.to_u64() - 1] } }
+
+/// Forgets worlds nobody has drawn for a while.
+pub fn VoxShelf.tidy(mut s: VoxShelf) needs { gles.Gles } {
+    let gone: Vec<u64> = []
+    for o in mut s.owners {
+        o.1 += 1
+        if o.1 > 3 { gone.push(o.0) }
+    }
+    if gone.is_empty() { return }
+    s.owners.retain { o => o.1 <= 3 }
+    for k in 0..s.meshes.len() { if gone.contains(s.owner[k]) && !(s.meshes[k] is .None) { s.drop_one(k.to_u32() + 1) } }
+}
+
+/// Makes up to `budget` meshes that are missing or old, the nearest first. Answers how many are still waiting.
+pub fn VoxShelf.feed(mut s: VoxShelf, mut w: Voxels, eye: Vec3, budget: u64) -> u64 needs { gles.Gles, gles.Shim, std.sys.Fs } {
+    let known = false
+    for o in mut s.owners {
+        if o.0 == w.id && w.id > 0 {
+            o.1 = 0
+            known = true
+        }
+    }
+    if !known {
+        s.last += 1
+        w.id = s.last
+        s.owners.push((w.id, 0))
+        w.redraw()
+        w.trash.clear()
+    }
+    let _ = s.art_of(w.plan)
+    for t in w.trash { s.drop_one(t) }
+    w.trash.clear()
+    let mx = w.cell(eye.x) >> 4
+    let mz = w.cell(eye.z) >> 4
+    let left = budget
+    let waits: u64 = 0
+    let (_, faces) = w.plan.art()
+    let rows = std.num.max((w.plan.art().0.len() + ART_ROW - 1) / ART_ROW, 1)
+    for ring in 0i32..w.plan.far + 1 {
+        for dz in -ring..ring + 1 {
+            for dx in -ring..ring + 1 {
+                if dx != ring && dx != -ring && dz != ring && dz != -ring { continue }
+                if dx * dx + dz * dz > (w.plan.far + 1) * (w.plan.far + 1) { continue }
+                let .Some(k) = w.find(mx + dx, mz + dz) else { continue }
+                if !(w.chunks[k].stale[0] || w.chunks[k].stale[1] || w.chunks[k].stale[2] || w.chunks[k].stale[3]) { continue }
+                // Its sides are not known while a neighbour is missing.
+                let whole = true
+                for nz in -1i32..2 { for nx in -1i32..2 { if w.find(mx + dx + nx, mz + dz + nz) is .None { whole = false } } }
+                if !whole { continue }
+                for part in 0..VOX_PARTS {
+                    if !w.chunks[k].stale[part] { continue }
+                    if left == 0 {
+                        waits += 1
+                        continue
+                    }
+                    let three = w.part_mesh(k, part, faces, rows)
+                    w.chunks[k].stale[part] = false
+                    if !(three[0].indices.is_empty() && three[1].indices.is_empty() && three[2].indices.is_empty()) { left -= 1 }
+                    for n in 0..3 {
+                        s.drop_one(w.chunks[k].shelf[part * 3 + n])
+                        w.chunks[k].shelf[part * 3 + n] = s.put(w.id, three[n])
+                    }
+                }
+            }
+        }
+    }
+    waits
+}
+
+pub fn VoxShelf.destroy(mut s: VoxShelf) needs { gles.Gles } {
+    for m in s.meshes { if m is .Some(x) { x.destroy() } }
+    s.meshes.clear()
+    s.owner.clear()
+    s.free.clear()
+    s.owners.clear()
+    s.drop_art()
+}
+
+/// Pictures are read again, for files that have changed.
+pub fn VoxShelf.drop_art(mut s: VoxShelf) needs { gles.Gles } {
+    for a in s.arts { a.texture.destroy() }
+    s.arts.clear()
+}
+
+/// Everything to draw, with `corner` as the lower corner of the world.
+pub fn VoxShelf.show(s: VoxShelf, w: Voxels, corner: Vec3, mut out: Vec<Item>) {
+    let (all, _) = w.plan.art()
+    let stamp = art_stamp(all)
+    let art: Option<gles.Texture> = .None
+    for a in s.arts { if a.stamp == stamp { art = .Some(a.texture) } }
+    if art is .None { return }
+    let wide = 16.0 * w.size
+    let tall = 32.0 * w.size
+    for c in w.chunks {
+        if c.free { continue }
+        for part in 0..VOX_PARTS {
+            let model = Mat4.translation(corner.add(vec3((c.x.to_f32() + 0.5) * wide, (part.to_f32() + 0.5) * tall, (c.z.to_f32() + 0.5) * wide))).mul(Mat4.scaling(vec3(wide, tall, wide)))
+            if s.mesh(c.shelf[part * 3]) is .Some(m) { out.push(Item { mesh: m, model, color: vec3(1.0, 1.0, 1.0), texture: art, shader: VOX_SHADER, knobs: [], alone: true }) }
+            if s.mesh(c.shelf[part * 3 + 1]) is .Some(m) { out.push(Item { mesh: m, model, color: vec3(1.0, 1.0, 1.0), texture: art, shader: VOX_PLANT_SHADER, knobs: [], alone: true, both_sides: true, casts: false }) }
+            if s.mesh(c.shelf[part * 3 + 2]) is .Some(m) { out.push(Item { mesh: m, model, color: vec3(1.0, 1.0, 1.0), texture: art, shader: VOX_WATER_SHADER, knobs: [], alone: true, both_sides: true, blend: true, casts: false }) }
+        }
+    }
+}
+
+// --- Meshes ---------------------------------------------------------------------
+
+/// For every side: its way out, to the right and up along it.
+const FACE_AXES: [[i32; 9]; 6] = [
+    [1, 0, 0, 0, 0, -1, 0, 1, 0]
+    [-1, 0, 0, 0, 0, 1, 0, 1, 0]
+    [0, 1, 0, 1, 0, 0, 0, 0, -1]
+    [0, -1, 0, 1, 0, 0, 0, 0, 1]
+    [0, 0, 1, 1, 0, 0, 0, 1, 0]
+    [0, 0, -1, -1, 0, 0, 0, 1, 0]
+]
+
+priv fn pad_at(x: i32, y: i32, z: i32) -> u64 { ((y + 1) * 324 + (z + 1) * 18 + x + 1).to_u64() }
+
+pub fn Voxels.redraw(mut w: Voxels) {
+    for c in mut w.chunks {
+        c.stale = [true; 4]
+        c.shelf = [0; 12]
+    }
+}
+
+/// Solid blocks, plants and water of one part. Places are from -0.5 to 0.5.
+pub fn Voxels.part_mesh(w: Voxels, k: u64, part: u64, faces: Vec<[u64; 3]>, rows: u64) -> [MeshData; 3] {
+    let out: [MeshData; 3] = [MeshData { vertices: [], indices: [] }, MeshData { vertices: [], indices: [] }, MeshData { vertices: [], indices: [] }]
+    let bx = w.chunks[k].x * 16
+    let bz = w.chunks[k].z * 16
+    let by = part.to_i32() * VOX_PART_TALL
+    // An empty part is common in the sky.
+    let first = (by * 256).to_u64()
+    let any = false
+    for i in first..first + 8192 { if w.chunks[k].cells[i] != V_AIR { any = true; break } }
+    if !any { return out }
+    // A copy with one more cell on every side, so that neighbours are near.
+    let kinds: Vec<u8> = Vec.with_capacity(11016)
+    let light: Vec<u8> = Vec.with_capacity(11016)
+    for y in -1i32..VOX_PART_TALL + 1 {
+        for z in -1i32..17 {
+            for x in -1i32..17 {
+                let wy = by + y
+                if wy < 0 {
+                    kinds.push(V_BOTTOM)
+                    light.push(0)
+                } else if wy >= VOX_TALL {
+                    kinds.push(V_AIR)
+                    light.push(240)
+                } else {
+                    let c = if x >= 0 && x < 16 && z >= 0 && z < 16 { k } else { w.find((bx + x) >> 4, (bz + z) >> 4) ?? k }
+                    let i = ((wy << 8) | (((bz + z) & 15) << 4) | ((bx + x) & 15)).to_u64()
+                    kinds.push(w.chunks[c].cells[i])
+                    light.push(w.chunks[c].light[i])
+                }
+            }
+        }
+    }
+    let wide = 1.0 / (ART_ROW.to_f32() * 1.25)
+    let tall = 1.0 / (rows.to_f32() * 1.25)
+    for y in 0i32..VOX_PART_TALL {
+        for z in 0i32..16 {
+            for x in 0i32..16 {
+                let at = pad_at(x, y, z)
+                let kind = kinds[at].to_u64()
+                if kind == 0 { continue }
+                let look = w.looks[kind]
+                if look is .Air { continue }
+                let shines: f32 = if w.glow_of(kind) > 0 { 0.25 } else { 1.0 }
+                if look is .Plant {
+                    w.push_plant(mut out[1], x, y, z, by, bx, bz, light[at], shines, faces[kind][0], wide, tall)
+                    continue
+                }
+                let wet = look is .Water
+                // The surface of water is a little lower than the block.
+                let low: f32 = if wet && !(w.looks[kinds[pad_at(x, y + 1, z)].to_u64()] is .Water) { 0.12 } else { 0.0 }
+                for f in 0..6 {
+                    let a = FACE_AXES[f]
+                    let next = kinds[pad_at(x + a[0], y + a[1], z + a[2])].to_u64()
+                    let its = w.looks[next]
+                    let hidden = its is .Full || next == kind || (wet && its is .Water)
+                    if hidden && !(wet && f == 2 && low > 0.0 && !(its is .Water)) { continue }
+                    let tile = faces[kind][if f == 2 { 1 } else if f == 3 { 2 } else { 0 }]
+                    let u0 = ((tile % ART_ROW).to_f32() * 1.25 + 0.125) * wide
+                    let v0 = ((tile / ART_ROW).to_f32() * 1.25 + 0.125) * tall
+                    // Tops lie in different ways, so that repeats are not seen.
+                    let turn = if (f == 2 || f == 3) && look is .Full { (vox_chance(bx + x, by + y, bz + z, 3) * 3.99).to_u64() } else { 0 }
+                    let m = if wet { 2 } else { 0 }
+                    let base = (out[m].vertices.len() / VERTEX_FLOATS).to_u32()
+                    let dark: [f32; 4] = [0.0; 4]
+                    for c in 0..4 {
+                        let sa: i32 = if c == 1 || c == 2 { 1 } else { -1 }
+                        let sb: i32 = if c > 1 { 1 } else { -1 }
+                        // The four cells in front of this corner.
+                        let ox = x + a[0]
+                        let oy = y + a[1]
+                        let oz = z + a[2]
+                        let p1 = pad_at(ox + a[3] * sa, oy + a[4] * sa, oz + a[5] * sa)
+                        let p2 = pad_at(ox + a[6] * sb, oy + a[7] * sb, oz + a[8] * sb)
+                        let p3 = pad_at(ox + a[3] * sa + a[6] * sb, oy + a[4] * sa + a[7] * sb, oz + a[5] * sa + a[8] * sb)
+                        let b1 = w.shades(kinds[p1])
+                        let b2 = w.shades(kinds[p2])
+                        let b3 = w.shades(kinds[p3])
+                        let closed: f32 = if b1 && b2 { 3.0 } else { (if b1 { 1.0f32 } else { 0.0 }) + (if b2 { 1.0f32 } else { 0.0 }) + (if b3 { 1.0f32 } else { 0.0 }) }
+                        let open = 1.0 - closed * 0.19
+                        let sky: f32 = 0.0
+                        let lamp: f32 = 0.0
+                        let count: f32 = 0.0
+                        let here: [u64; 4] = [pad_at(ox, oy, oz), p1, p2, p3]
+                        for n in 0..4 {
+                            if n > 0 && w.looks[kinds[here[n]].to_u64()] is .Full { continue }
+                            if n == 3 && b1 && b2 { continue }
+                            sky += (light[here[n]] >> 4).to_f32()
+                            lamp += (light[here[n]] & 15).to_f32()
+                            count += 15.0
+                        }
+                        dark[c] = open + (sky + lamp) / count * 0.2
+                        let py = y.to_f32() + 0.5 + a[1].to_f32() * 0.5 + (a[4] * sa + a[7] * sb).to_f32() * 0.5
+                        let px = x.to_f32() + 0.5 + a[0].to_f32() * 0.5 + (a[3] * sa + a[6] * sb).to_f32() * 0.5
+                        let pz = z.to_f32() + 0.5 + a[2].to_f32() * 0.5 + (a[5] * sa + a[8] * sb).to_f32() * 0.5
+                        if py > y.to_f32() + 0.5 { py -= low }
+                        let q = (c + turn) % 4
+                        let u = u0 + (if q == 1 || q == 2 { wide } else { 0.0 })
+                        let v = v0 + (if q > 1 { 0.0 } else { tall })
+                        let all: [f32; 12] = [px / 16.0 - 0.5, py / 32.0 - 0.5, pz / 16.0 - 0.5, a[0].to_f32(), a[1].to_f32(), a[2].to_f32(), u, 1.0 - v, sky / count, lamp / count, if wet { 1.0 } else { open }, shines]
+                        for n in 0..12 { out[m].vertices.push(all[n]) }
+                    }
+                    // The seam goes between the brighter corners, or shadows in corners get ugly.
+                    let order: [u32; 6] = if dark[0] + dark[2] >= dark[1] + dark[3] { [0, 1, 2, 0, 2, 3] } else { [1, 2, 3, 1, 3, 0] }
+                    for n in 0..6 { out[m].indices.push(base + order[n]) }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn Voxels.glow_of(w: Voxels, kind: u64) -> i32 { std.num.clamp(w.plan.kinds[kind].glow, 0, 15) }
+
+/// Whether a block makes the corners beside it darker.
+priv fn Voxels.shades(w: Voxels, kind: u8) -> bool { w.looks[kind.to_u64()] is .Full | .Holes }
+
+priv fn Voxels.push_plant(w: Voxels, mut d: MeshData, x: i32, y: i32, z: i32, by: i32, bx: i32, bz: i32, light: u8, shines: f32, tile: u64, wide: f32, tall: f32) {
+    let _ = w
+    let u0 = ((tile % ART_ROW).to_f32() * 1.25 + 0.125) * wide
+    let v0 = ((tile / ART_ROW).to_f32() * 1.25 + 0.125) * tall
+    // Torches stand in the middle, plants where they like.
+    let free = shines > 0.5
+    let dx = if free { (vox_chance(bx + x, 1, bz + z, 9) - 0.5) * 0.35 } else { 0.0 }
+    let dz = if free { (vox_chance(bx + x, 2, bz + z, 9) - 0.5) * 0.35 } else { 0.0 }
+    let high: f32 = if free { 0.8 + vox_chance(bx + x, 3, bz + z, 9) * 0.3 } else { 1.0 }
+    let _ = by
+    let sky = (light >> 4).to_f32() / 15.0
+    let lamp = (light & 15).to_f32() / 15.0
+    for n in 0..2 {
+        let base = (d.vertices.len() / VERTEX_FLOATS).to_u32()
+        for c in 0..4 {
+            let side: f32 = if c == 1 || c == 2 { 0.46 } else { -0.46 }
+            let up: f32 = if c > 1 { 1.0 } else { 0.0 }
+            let px = x.to_f32() + 0.5 + dx + side * 0.72
+            let pz = z.to_f32() + 0.5 + dz + (if n == 0 { side } else { -side }) * 0.72
+            let py = y.to_f32() + up * high
+            // The normal is not needed, so it says how high the point is on the plant.
+            let all: [f32; 12] = [px / 16.0 - 0.5, py / 32.0 - 0.5, pz / 16.0 - 0.5, up, 1.0, 0.0, u0 + (if side > 0.0 { wide } else { 0.0 }), 1.0 - (v0 + (if up > 0.5 { 0.0 } else { tall })), sky, lamp, 0.75 + up * 0.25, shines]
+            for m in 0..12 { d.vertices.push(all[m]) }
+        }
+        let order: [u32; 6] = [0, 1, 2, 0, 2, 3]
+        for m in 0..6 { d.indices.push(base + order[m]) }
+    }
+}
+
+test "only sides that can be seen are drawn" {
+    let v = Vox.new()
+    v.form = .Empty
+    let w = Voxels.new(v, 1.0)
+    for z in -1i32..2 { for x in -1i32..2 { let _ = w.make(x, z) } }
+    let _ = w.set(4, 40, 4, V_STONE)
+    let k = w.find(0, 0) ?? 0
+    let (all, faces) = w.plan.art()
+    assert all.len() > 40 && faces.len() == w.plan.kinds.len()
+    let one = w.part_mesh(k, 1, faces, 4)
+    assert one[0].indices.len() == 36 && one[1].indices.is_empty() && one[2].indices.is_empty()
+    let _ = w.set(5, 40, 4, V_STONE)
+    assert w.part_mesh(k, 1, faces, 4)[0].indices.len() == 60
+    let _ = w.set(4, 41, 4, V_ROSE)
+    let _ = w.set(10, 40, 4, V_WATER)
+    let three = w.part_mesh(k, 1, faces, 4)
+    assert three[1].indices.len() == 12 && three[2].indices.len() == 36
+    // Two different blocks one sees through show the side between them.
+    let glass = w.plan.kind_named("glass") ?? 0
+    let _ = w.set(6, 45, 6, glass)
+    let _ = w.set(7, 45, 6, glass)
+    assert w.part_mesh(k, 1, faces, 4)[0].indices.len() == 120
+}

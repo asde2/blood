@@ -268,7 +268,7 @@ pub fn Game.share_keys(mut g: Game, k: Keys, all: Input, c: Controls, sensitivit
 }
 
 /// Draws a running level: the whole window, or a part for each camera.
-pub fn Game.draw(mut g: Game, mut r: Renderer, mut assets: Assets, mut clouds: Clouds, mut ribbons: Ribbons, mut lawn: Lawn, width: i32, height: i32) needs { gles.Gles, gles.Shim } {
+pub fn Game.draw(mut g: Game, mut r: Renderer, mut assets: Assets, mut clouds: Clouds, mut ribbons: Ribbons, mut lawn: Lawn, width: i32, height: i32) needs { gles.Gles, gles.Shim, std.sys.Fs } {
     let all = g.views()
     let count = std.num.max(all.len(), 1)
     let stats = Stats {}
@@ -277,7 +277,12 @@ pub fn Game.draw(mut g: Game, mut r: Renderer, mut assets: Assets, mut clouds: C
         let a = if all.is_empty() { Pane.Whole.area() } else { g.scene.entities[all[n]].part.area() }
         let area: [i32; 4] = [(a[0] * width.to_f32()).to_i32(), (a[1] * height.to_f32()).to_i32(), (a[2] * width.to_f32()).to_i32(), (a[3] * height.to_f32()).to_i32()]
         let camera = g.camera()
+        if g.vox_at() is .Some(w) {
+            let origin = g.world.colliders[w].position
+            let _ = assets.shelf.feed(mut g.world.colliders[w].vox[0], camera.position.sub(origin), if g.time < 0.5 { 120 } else { 6 + (std.f32.clamp(g.last_step, 0.0, 0.1) * 200.0).to_u64() })
+        }
         let items = g.items(mut assets)
+        g.show_marks(assets, mut items)
         clouds.show(g.dust, assets, camera, mut items)
         ribbons.show(g, camera, mut items)
         g.show_stickers(assets, camera, mut ribbons.stuck, mut items)

@@ -294,3 +294,35 @@ test "a pool works over the network" {
     if !live.is_empty() { assert std.f32.abs(live[0] - mine[0]) < 0.01 }
     for g in p.games { for l in g.log { assert !l.bad } }
 }
+
+test "a world of blocks is the same for all players" {
+    let scene = party_scene()
+    let w = Entity.fresh("Мир", .Blocks, vec3(0.0, -42.0, 0.0), false)
+    w.vox.form = .Plain
+    w.vox.far = 2
+    w.script = "world.js"
+    scene.entities.push(move w)
+    let lib = Library { scripts: [parse_script("me.js", "function Update() {}"), parse_script("coin.js", "function Update() {}"), parse_script("world.js", """
+        let t = 0;
+        function Start() { if (Network.isHost) Blocks.Set(new Vector3(2, 20, 2), "bricks"); }
+        function Update() {
+            t++;
+            if (t == 150 && !Network.isHost) Blocks.Set(new Vector3(-7, 20, 5), "glass");
+            if (t == 150 && Network.isHost) Blocks.Fill(new Vector3(8, 20, 8), new Vector3(10, 22, 10), "stone");
+        }
+        """)] }
+    let p = Party { games: [start_game(scene.clone(), "a.json", [], lib), start_game(scene.clone(), "a.json", [], lib)], lib }
+    p.games[0].net_open()
+    p.run(3)
+    // Built before the friend came.
+    let .Some(k) = p.games[0].vox_at() else { return }
+    let _ = p.games[0].world.colliders[k].vox[0].set(4, 70, 4, 1)
+    p.join(1)
+    p.run(260)
+    for g in p.games {
+        for l in g.log { assert !l.bad }
+        assert g.world.colliders[k].vox[0].get(4, 70, 4) == 1
+        assert g.world.colliders[k].vox[0].is_solid(g.world.colliders[k].vox[0].get(-7, 62, 5))
+        assert g.world.colliders[k].vox[0].get(9, 63, 9) == 1
+    }
+}

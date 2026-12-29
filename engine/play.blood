@@ -154,6 +154,10 @@ pub struct Game {
     pub wishes: Vec<Wish> = []
     pub dolls: Vec<Doll> = []
     pub rises: Vec<Rise> = []
+    /// Changes of blocks for other computers, a new world for them, and what is drawn on blocks in this frame.
+    pub vox_news: Vec<(i32, i32, i32, u8)> = []
+    pub vox_fresh: bool = false
+    pub vox_marks: Vec<VoxMark> = []
     pub sure_feet: Vec<u64> = []
     /// How far an animation moves the picture of a walking object.
     pub sway: Vec<Vec3>
@@ -241,6 +245,7 @@ pub fn Game.new(move scene: Scene) -> Game {
         }
     }
     let count = scene.entities.len()
+    for i in 0..count { if scene.entities[i].shape is .Blocks && !gone[i] { world.colliders[i].vox.push(Voxels.new(scene.entities[i].vox, scene.entities[i].scale.x)) } }
     let g = Game { scene, world, legs, leg_of, shouts, gone, drift, off, sizes, kids, past, carried, sway, first_count: count, minds: [], labels: [], log: [], sounds: [], dust: Dust.new(), saved: [] }
     for _i in 0..count { g.fates.push(Fate {}) }
     for i in 0..count {
@@ -295,6 +300,7 @@ pub fn Game.update(mut g: Game, c: Controls, dt: f32) {
         g.pitch = std.f32.clamp(g.pitch + c.look_y, -1.4, 1.4)
     }
     g.turn_views(dt)
+    g.live_blocks(dt)
     g.world.refresh()
     g.world.step(dt)
     g.walk(dt)
@@ -567,6 +573,20 @@ pub fn Game.mood(g: Game) -> Mood {
     }
     g.dust.lights(mut m.lights)
     g.skies(mut m)
+    if g.vox_at() is .Some(w) {
+        let eye = g.camera().position
+        if g.vox_water(eye) is .Some(_) {
+            // Eyes under water see blue, and not far. In lava they see nothing.
+            let q = eye.sub(g.world.colliders[w].position)
+            let s = g.world.colliders[w].vox[0].size
+            let kind = g.world.colliders[w].vox[0].get(g.world.colliders[w].vox[0].cell(q.x), g.world.colliders[w].vox[0].cell(q.y), g.world.colliders[w].vox[0].cell(q.z)).to_u64()
+            let hot = g.world.colliders[w].vox[0].plan.kinds[kind].glow > 0
+            m.fog = true
+            m.fog_power = (if hot { 900.0 } else { 5.0 }) / (s * s)
+            m.fog_color = if hot { vec3(0.95, 0.26, 0.04) } else { vec3(0.05, 0.20, 0.36).scale(0.2 + 0.8 * std.f32.clamp(m.sky.y, 0.0, 1.0)) }
+            m.sky = m.fog_color.scale(1.3)
+        }
+    }
     m
 }
 
@@ -650,6 +670,10 @@ pub fn Game.items(g: Game, mut assets: Assets) -> Vec<Item> {
     let eyes = g.eyes()
     for i in 0..g.scene.entities.len() {
         if g.gone[i] || g.scene.entities[i].block || g.scene.entities[i].sticker || g.blinks_out(i) || g.scene.entities[i].shape.is_device() || !g.scene.shown(i) { continue }
+        if g.scene.entities[i].shape is .Blocks {
+            if !g.world.colliders[i].vox.is_empty() { assets.shelf.show(g.world.colliders[i].vox[0], g.world.colliders[i].position, mut out) }
+            continue
+        }
         let first = out.len()
         let model = g.world.model(i)
         let s = g.sway[i]

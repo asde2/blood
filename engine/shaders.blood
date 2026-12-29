@@ -399,6 +399,7 @@ in vec3 v_now;
 in vec3 v_was;
 uniform float u_ambient;
 uniform float u_fog;
+uniform float u_fog_end;
 uniform float u_blend;
 uniform float u_bias;
 uniform vec4 u_lamp_place[16];
@@ -439,6 +440,8 @@ struct Surface {
     vec3 view;
     // How open a place is to light from everywhere: 1 is fully.
     float open;
+    // The same for the sun alone, besides its shadows.
+    float sun;
     // A clear layer of lacquer, light that goes through, and a velvet edge.
     float coat;
     float soft;
@@ -711,6 +714,7 @@ void main() {
     s.local = v_local;
     s.view = normalize(to_eye);
     s.open = 1.0;
+    s.sun = 1.0;
     s.coat = 0.0;
     s.soft = 0.0;
     s.sheen = vec3(0.0);
@@ -733,7 +737,7 @@ void main() {
         vec3 body = base * (1.0 - 0.8 * metal);
         float diffuse = max(dot(n, SUN), 0.0);
         float spark = diffuse > 0.0 ? pow(max(dot(n, normalize(SUN + eye)), 0.0), sharp) : 0.0;
-        float lit = diffuse > 0.0 ? sunlit(normalize(v_normal), diffuse) : 0.0;
+        float lit = diffuse > 0.0 ? sunlit(normalize(v_normal), diffuse) * s.sun : 0.0;
         vec3 ambient = mix(vec3(0.27, 0.27, 0.30), vec3(0.40, 0.44, 0.50), n.y * 0.5 + 0.5) * u_ambient * s.open;
         vec4 baked = baked_light(s.position, n);
         float open_sky = baked.a > 0.0 ? mix(1.0, clamp(dot(baked.rgb, vec3(0.4)) / max(dot(ambient, vec3(0.33)), 0.001), 0.0, 1.0), baked.a) : 1.0;
@@ -780,6 +784,7 @@ void main() {
     }
     color += s.glow;
     float fog = 1.0 - exp(-0.0006 * u_fog * dot(to_eye, to_eye));
+    if (u_fog_end > 0.0) fog = max(fog, smoothstep(0.45, 0.94, length(to_eye.xz) / u_fog_end));
     o_color = vec4(mix(color, u_fog_color, fog), u_blend > 0.5 ? s.alpha : 1.0);
     o_move = v_was.z > 0.001 ? (v_was.xy / v_was.z - v_now.xy / max(v_now.z, 0.001)) * 0.5 : vec2(0.0);
 }
@@ -808,6 +813,7 @@ uniform mat4 u_was;
 uniform vec2 u_shift;
 uniform vec3 u_fog_color;
 uniform float u_fog;
+uniform float u_fog_end;
 uniform vec3 u_right;
 uniform vec3 u_up;
 """
@@ -818,7 +824,7 @@ void main() {
     vec3 dir = normalize(u_ahead + u_right * p.x + u_up * p.y);
     vec3 high = sky_base(dir, 0.0);
     // Far mist lies on the horizon.
-    high = mix(high, u_fog_color, u_fog * exp(-max(dir.y, 0.0) * 9.0));
+    high = mix(high, u_fog_color, clamp(max(u_fog, u_fog_end > 0.0 ? 1.0 : 0.0) * exp(-max(dir.y, 0.0) * 9.0), 0.0, 1.0));
     float near_sun = max(dot(dir, SUN), 0.0);
     // A picture has a sun of its own.
     float disc = u_sky_kind > 0 ? 0.0 : 1.0;
@@ -1223,6 +1229,7 @@ priv fn user_part(text: str) -> str { "#line 1\n$text\n#line $USER_END" }
 pub fn load_shader(name: str) -> Option<str> needs { std.sys.Fs } {
     if name.starts_with("$LAND_SHADER/") { return .Some(land_text(name)) }
     if name == BLADES_SHADER { return .Some(BLADES_TEXT.clone()) }
+    if vox_text(name) is .Some(t) { return .Some(t) }
     let text: Option<str> = try { .Some(std.sys.Fs.read_text("$SHADER_DIR/$name")?) } catch {
         std.sys.IoError { .. } => .None
         std.Malformed { .. } => .None

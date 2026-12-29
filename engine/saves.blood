@@ -157,6 +157,7 @@ priv fn Game.thing_now(g: Game, i: u64) -> Entity {
     e.position = g.world.colliders[i].position
     e.rotation = angles(g.world.colliders[i].axes)
     e.scale = g.sizes[i]
+    if e.shape is .Blocks { e.vox.edits = g.saved_blocks(i) }
     e
 }
 
@@ -180,13 +181,14 @@ pub fn Game.capture(g: Game, fresh: Game) -> SavedGame {
         let maps = false
         if old && i < fresh.first_count {
             let was = fresh.thing_now(i)
-            maps = e.tiles != was.tiles || e.land != was.land
+            maps = e.tiles != was.tiles || e.land != was.land || e.vox != was.vox
             let still = e == was && g.gone[i] == fresh.gone[i] && g.off[i] == fresh.off[i] && speed.length() < 0.001
             if still && g.act_of(i) is .None { continue }
         } else { maps = true }
         if !maps {
             e.tiles = TileMap {}
             e.land = Land {}
+            e.vox = Vox {}
         }
         let t = SavedThing { i, entity: move e, gone: g.gone[i], off: g.off[i], speed, from: g.fates[i].from, maps }
         if g.act_of(i) is .Some(k) {
@@ -370,6 +372,7 @@ priv fn Game.put_thing(mut g: Game, i: u64, t: SavedThing) {
     if !t.maps {
         e.tiles = g.scene.entities[i].tiles.clone()
         e.land = g.scene.entities[i].land.clone()
+        e.vox = g.scene.entities[i].vox.clone()
     }
     g.drop_legs(i)
     g.sizes[i] = e.scale
@@ -382,6 +385,7 @@ priv fn Game.put_thing(mut g: Game, i: u64, t: SavedThing) {
         g.legs.push(Legs { index: i, body: w, lift: e.position.y - w.position.y })
     }
     g.world.renew(i, e.collider(), e.body is .Dynamic && !t.gone)
+    if e.shape is .Blocks && !t.gone { g.world.colliders[i].vox = [Voxels.new(e.vox, e.scale.x)] }
     let tiles = e.shape is .Tiles
     g.scene.entities[i] = move e
     g.gone[i] = false

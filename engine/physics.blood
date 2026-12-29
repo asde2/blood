@@ -42,6 +42,8 @@ pub struct Collider {
     pub look: Option<Vec3> = .None
     /// The heights of a land.
     pub field: Option<Heights> = .None
+    /// A living world of blocks.
+    pub vox: Vec<Voxels> = []
     /// All figures of a body made of several; `half` and `shift` are then the box around them.
     pub parts: Vec<Figure> = []
     /// Its weight, grip and bounce, and what its place does with others.
@@ -108,6 +110,11 @@ pub fn Entity.collider(e: Entity) -> Collider {
     if !(field is .None) {
         look = .Some(half)
         half.y = std.f32.max(e.land.reach() * e.scale.y, 0.0) + CRUST + 1.0
+    }
+    if e.shape is .Blocks {
+        // It has no end, and its cubes never turn.
+        look = .Some(vec3(half.x, half.x, half.x))
+        return Collider { shape: .Blocks, half: vec3(100_000.0, 100_000.0, 100_000.0), look, position: e.position, axes: [vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0)], solid: !(e.body is .Ghost), feel: e.feel }
     }
     Collider {
         shape: if !parts.is_empty() { .Cube } else if e.own_body { e.body_box.kind } else if e.shape is .Sprite && e.round { .Sphere } else { e.shape }
@@ -186,6 +193,7 @@ pub fn Collider.surface(c: Collider, point: Vec3) -> Surface {
         .Cylinder => cylinder_surface(p, c.half)
         .Cone => cone_surface(p, c.half)
         .Land => if c.field is .Some(f) { f.surface(p, c.half) } else { box_surface(p, c.half) }
+        .Blocks => if !c.vox.is_empty() { c.vox[0].surface(p) } else { Surface { distance: 1.0e6, normal: vec3(0.0, 1.0, 0.0) } }
         _ => box_surface(p, c.half)
     }
     Surface { distance: s.distance, normal: c.to_world(s.normal) }
@@ -328,7 +336,7 @@ priv fn Collider.samples(c: Collider, mut out: Vec<Vec3>) -> f32 {
             if c.shape is .Cone { out.push(middle.add(c.to_world(vec3(0.0, h.y, 0.0)))) }
         }
         // Others feel the land, it does not feel them.
-        .Land => {}
+        .Land | .Blocks => {}
         _ => {
             // Four points per face, pulled in from its edges: on an edge the way out is ambiguous
             // and equal boxes in a stack would push each other sideways.

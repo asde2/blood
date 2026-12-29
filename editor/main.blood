@@ -558,6 +558,7 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
             }
             assets.prepare(e.scene)
             assets.want(e.dust)
+            if e.on_blocks() { if e.selected is .Some(k) { assets.want_named(e.scene.entities[k].vox.picture_names()) } }
             if e.on_land() && is_model(e.land_pad.what) { assets.want_model(e.land_pad.what) }
             t.renderer.prepare(e.scene, true, dt)
             assets.clear_shaders = t.renderer.clear_names()
@@ -632,6 +633,7 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
                     if e.baker.is_empty() || std.sys.Clock.now() - from > 40_000_000 { break }
                 }
             }
+            if e.preview.is_empty() { e.show_vox(mut assets, mut items) }
             if e.preview.is_empty() && e.panel is .Closed { lawn.show(e.scene, [], camera, .None, 1.0, mut items) }
             e.dust.live(e.scene, nothing, dt)
             clouds.show(e.dust, assets, camera, mut items)

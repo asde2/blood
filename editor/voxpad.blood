@@ -1,0 +1,348 @@
+/// Building a world of blocks: how it is made, the list of blocks, and a brush that builds and digs.
+namespace editor
+
+/// What the brush does with blocks.
+@derive(Copy, Eq)
+pub enum VoxTool {
+    Build
+    Dig
+    Swap
+}
+
+pub struct VoxPad {
+    pub kind: u8 = 1
+    pub tool: VoxTool = .Build
+    pub size: i32 = 1
+    pub round: bool = false
+    /// The world as it is seen while one works on it, and the plan it was made from.
+    pub live: Vec<engine.Voxels> = []
+    pub known: Vec<engine.Vox> = []
+    pub wide: f32 = 1.0
+    pub pictures: Vec<Option<gles.Texture>> = []
+    /// Something was built since the mouse went down.
+    pub worked: bool = false
+    pub last: engine.Vec3 = engine.Vec3 { x: 0.0, y: -1000.0, z: 0.0 }
+    /// The height a stroke keeps to, so that a floor stays flat.
+    pub side: engine.Vec3 = engine.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub level: engine.Vec3 = engine.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    dice: Copies = Copies {}
+}
+
+const VOX_FORMS: [(engine.VoxForm, str); 6] = [(.Mixed, "Обычный"), (.Mountains, "Горы"), (.Islands, "Острова"), (.Sky, "Летающие"), (.Plain, "Плоский"), (.Empty, "Пустой")]
+
+/// The object that is the world of blocks of the scene.
+pub fn Editor.vox_index(e: Editor) -> Option<u64> {
+    for i in 0..e.scene.entities.len() { if e.scene.entities[i].shape is .Blocks { return .Some(i) } }
+    .None
+}
+
+/// Whether a world of blocks is chosen.
+pub fn Editor.on_blocks(e: Editor) -> bool { if e.selected is .Some(i) { e.scene.entities[i].shape is .Blocks } else { false } }
+
+/// Keeps the world that is seen like the one in the scene, and makes it around the camera.
+pub fn Editor.live_vox(mut e: Editor, dt: f32) {
+    let .Some(i) = e.vox_index() else {
+        e.vox_pad.live.clear()
+        e.vox_pad.known.clear()
+        return
+    }
+    if !e.vox_pad.worked {
+        let same = !e.vox_pad.known.is_empty() && !e.vox_pad.live.is_empty() && e.vox_pad.wide == e.scene.entities[i].scale.x
+        if same && e.vox_pad.known[0] != e.scene.entities[i].vox {
+            let was = e.vox_pad.known[0].clone()
+            let now = e.scene.entities[i].vox.clone()
+            let far = now.far
+            let old = std.mem.replace(mut was.edits, [])
+            let next = std.mem.replace(mut now.edits, [])
+            was.far = far
+            // Only blocks were changed, by undo for example: a few columns are enough.
+            if was == now {
+                e.vox_pad.live[0].plan.far = far
+                for x in old {
+                    let stays = false
+                    for y in next { if y.x == x.x && y.z == x.z { stays = true } }
+                    if !stays { e.vox_pad.live[0].lay(engine.VoxEdit { x: x.x, z: x.z, cells: "" }) }
+                }
+                for y in next { if !old.contains(y) { e.vox_pad.live[0].lay(y) } }
+                e.vox_pad.known = [e.scene.entities[i].vox.clone()]
+            } else { same = false }
+        }
+        if !same {
+            e.vox_pad.wide = e.scene.entities[i].scale.x
+            e.vox_pad.known = [e.scene.entities[i].vox.clone()]
+            e.vox_pad.live = [engine.Voxels.new(e.scene.entities[i].vox, e.scene.entities[i].scale.x)]
+            // Nobody wants to begin inside a hill.
+            let at = e.camera.position.sub(e.scene.entities[i].position)
+            let (cx, cz) = (e.vox_pad.live[0].cell(at.x), e.vox_pad.live[0].cell(at.z))
+            let top = (e.vox_pad.live[0].top(cx, cz) + 9).to_f32() * e.vox_pad.wide
+            if at.y < top && !e.scene.flat() { e.camera.position.y = top + e.scene.entities[i].position.y }
+        }
+    }
+    let eye = e.camera.position.sub(e.scene.entities[i].position)
+    // While one looks for a good land, sand and water stand still.
+    e.vox_pad.live[0].quiet = true
+    e.vox_pad.live[0].live([eye], 4, dt)
+    e.vox_pad.live[0].news.clear()
+    e.vox_pad.live[0].moved.clear()
+}
+
+/// Gives the meshes of the world to the picture.
+pub fn Editor.show_vox(mut e: Editor, mut assets: engine.Assets, mut items: Vec<engine.Item>) needs { gles.Gles, gles.Shim, std.sys.Fs } {
+    let .Some(i) = e.vox_index() else { return }
+    if e.vox_pad.live.is_empty() || !e.scene.shown(i) || e.scene.unseen(i) { return }
+    let place = e.scene.entities[i].position
+    let _ = assets.shelf.feed(mut e.vox_pad.live[0], e.camera.position.sub(place), 16)
+    assets.shelf.show(e.vox_pad.live[0], place, mut items)
+}
+
+/// The panel of a world of blocks.
+pub fn Editor.vox_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    if u.button(x, y, u.wide, "Добавить игрока с киркой", false) {
+        e.add_miner()
+        return
+    }
+    y += 36.0
+    if part(mut u, x, mut y, "Мир", mut e.closed, 23) {
+        for k in 0..6 {
+            let (form, title) = VOX_FORMS[k]
+            if u.button(x + (k % 2).to_f32() * (u.half() + 4.0), y + (k / 2).to_f32() * 30.0, u.half(), title, e.scene.entities[i].vox.form == form) { e.scene.entities[i].vox.form = form }
+        }
+        y += 96.0
+        if u.button(x, y, u.wide, "Другой вариант", false) { e.scene.entities[i].vox.seed = 1 + (e.vox_pad.dice.dice() * 99_990.0).to_i32() }
+        y += 32.0
+        let v = e.scene.entities[i].vox.clone()
+        v.seed = std.f32.round(row(mut u, 1300, x, mut y, "Номер мира", v.seed.to_f32(), 1.0, 0.0, 999_999.0)).to_i32()
+        v.high = row(mut u, 1301, x, mut y, "Высота гор", v.high, 0.01, 0.0, 3.0)
+        v.wide = row(mut u, 1302, x, mut y, "Крупность", v.wide, 0.01, 0.2, 5.0)
+        v.trees = row(mut u, 1303, x, mut y, "Деревья", v.trees, 0.02, 0.0, 5.0)
+        v.sea = std.f32.round(row(mut u, 1304, x, mut y, "Уровень воды", v.sea.to_f32(), 0.2, 0.0, 100.0)).to_i32()
+        v.far = std.f32.round(row(mut u, 1305, x, mut y, "Видно столбцов", v.far.to_f32(), 0.05, 2.0, engine.VOX_MOST_FAR.to_f32())).to_i32()
+        v.edge = std.f32.round(row(mut u, 1306, x, mut y, "Край мира (0: нет)", v.edge.to_f32(), 0.1, 0.0, 1800.0)).to_i32()
+        v.caves = switch(mut u, x, mut y, if v.caves { "Пещеры есть" } else { "Пещер нет" }, v.caves)
+        v.ores = switch(mut u, x, mut y, if v.ores { "Руда есть" } else { "Руды нет" }, v.ores)
+        if !v.edits.is_empty() {
+            u.text(x, y, "Изменено столбцов: ${v.edits.len()}", engine.gray(0.40))
+            y += 24.0
+            if u.button(x, y, u.wide, "Стереть всё построенное", false) { v.edits.clear() }
+            y += 32.0
+        }
+        e.scene.entities[i].vox = move v
+    }
+    if part(mut u, x, mut y, "Кисть и блоки", mut e.closed, 24) {
+        let tools: [(VoxTool, str); 3] = [(.Build, "Строить"), (.Dig, "Копать"), (.Swap, "Заменять")]
+        let w = (u.wide - 8.0) / 3.0
+        for k in 0..3 {
+            if u.button(x + k.to_f32() * (w + 4.0), y, w, tools[k].1, e.brush && e.vox_pad.tool == tools[k].0) {
+                e.brush = !(e.brush && e.vox_pad.tool == tools[k].0)
+                e.vox_pad.tool = tools[k].0
+            }
+        }
+        y += 34.0
+        e.vox_pad.size = std.f32.round(row(mut u, 1307, x, mut y, "Размер кисти", e.vox_pad.size.to_f32(), 0.05, 1.0, 15.0)).to_i32()
+        e.vox_pad.round = switch(mut u, x, mut y, if e.vox_pad.round { "Кисть: шар" } else { "Кисть: куб" }, e.vox_pad.round)
+        y += 4.0
+        e.palette(mut u, i, x, mut y)
+    }
+    if part(mut u, x, mut y, "Выбранный блок", mut e.closed, 25) { e.kind_rows(mut u, i, x, mut y) }
+}
+
+/// The list of blocks as pictures.
+priv fn Editor.palette(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    let count = e.scene.entities[i].vox.kinds.len()
+    if e.vox_pad.kind.to_u64() >= count { e.vox_pad.kind = 1 }
+    let row_of: u64 = std.num.max((u.wide / 38.0).to_u64(), 1)
+    let n: u64 = 0
+    for k in 1..count {
+        let px = x + (n % row_of).to_f32() * 38.0
+        let py = y + (n / row_of).to_f32() * 38.0
+        n += 1
+        let on = e.vox_pad.kind.to_u64() == k
+        u.box(px, py, 35.0, 35.0, 4.0, engine.gray(0.05), if on { engine.gray(0.95) } else { engine.EDGE })
+        let c = e.scene.entities[i].vox.kinds[k].color
+        if k < e.vox_pad.pictures.len() { if e.vox_pad.pictures[k] is .Some(t) { u.picture(t, px + 3.0, py + 3.0, 29.0, 29.0, [0.0, 0.0, 1.0, 1.0], engine.Rgba { r: c.x, g: c.y, b: c.z }) } }
+        if u.pressed && u.active == 0 && u.over(px, py, 35.0, 35.0) {
+            u.active = 1
+            e.vox_pad.kind = k.to_u8()
+            if e.vox_pad.tool is .Dig { e.vox_pad.tool = .Build }
+            e.brush = true
+        }
+    }
+    y += ((n + row_of - 1) / row_of).to_f32() * 38.0 + 6.0
+    if count < 250 && u.button(x, y, u.wide, "+ Свой блок", false) {
+        let fresh = engine.VoxKind { key: "block${count}", name: "${e.word("Блок")} $count", side: if e.textures.contains("crate.png") { "crate.png" } else { "block_planks.png" } }
+        e.scene.entities[i].vox.kinds.push(move fresh)
+        e.vox_pad.kind = count.to_u8()
+    }
+    y += 36.0
+}
+
+/// The settings of the chosen block.
+priv fn Editor.kind_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    let count = e.scene.entities[i].vox.kinds.len()
+    let at = e.vox_pad.kind.to_u64()
+    let k = e.scene.entities[i].vox.kinds[at].clone()
+    u.text(x, y + 3.0, "Имя", engine.DIM)
+    k.name = u.field(1310, x + 76.0, y, u.wide - 76.0, k.name)
+    y += 30.0
+    u.text(x, y + 3.0, "В скриптах", engine.DIM)
+    if at < engine.VOX_BUILT_IN { u.text(x + 92.0, y + 3.0, engine.own(k.key), engine.TEXT) } else {
+        let word = u.field(1311, x + 92.0, y, u.wide - 92.0, k.key)
+        let taken = false
+        for m in 0..count { if m != at && e.scene.entities[i].vox.kinds[m].key == word { taken = true } }
+        if !word.is_empty() && !taken { k.key = word }
+    }
+    y += 30.0
+    let sides: [str; 3] = ["Сбоку", "Сверху", "Снизу"]
+    for n in 0..3 {
+        u.text(x, y + 3.0, sides[n], engine.DIM)
+        let now = if n == 0 { k.side.clone() } else if n == 1 { k.top.clone() } else { k.low.clone() }
+        if e.take_from(mut u, x + 76.0, y, u.wide - 76.0, .Pictures, now, if n == 0 { "нет" } else { "как сбоку" }) is .Some(name) { if n == 0 { k.side = name } else if n == 1 { k.top = name } else { k.low = name } }
+        y += 30.0
+    }
+    k.color = clamp_color(vector(mut u, 1312, x, y, "Оттенок", k.color, 0.005))
+    y += 54.0
+    let looks: [engine.VoxLook; 5] = [.Full, .Holes, .Clear, .Plant, .Water]
+    let now: u64 = 0
+    for n in 0..5 { if looks[n] == k.look { now = n } }
+    u.text(x, y + 3.0, "Вид", engine.DIM)
+    let turn = u.pick(x + 76.0, y, u.wide - 76.0, ["Сплошной", "С дырками", "Прозрачный", "Растение", "Вода"], now)
+    y += 32.0
+    if turn != 0 { k.look = looks[((now.to_i32() + turn + 5) % 5).to_u64()] }
+    k.hard = row(mut u, 1316, x, mut y, "Прочность, с", k.hard, 0.02, -1.0, 600.0)
+    k.glow = std.f32.round(row(mut u, 1317, x, mut y, "Светит на", k.glow.to_f32(), 0.05, 0.0, 15.0)).to_i32()
+    k.falls = switch(mut u, x, mut y, if k.falls { "Падает, как песок" } else { "Висит на месте" }, k.falls)
+    // What is left in the hand when it is dug out: itself or another block.
+    let gifts: Vec<str> = [e.word("сам блок")]
+    let gift: u64 = 0
+    for n in 1..count {
+        gifts.push(e.scene.entities[i].vox.kinds[n].name.clone())
+        if e.scene.entities[i].vox.kinds[n].key == k.gives { gift = n }
+    }
+    u.text(x, y + 3.0, "Даёт", engine.DIM)
+    let move_on = u.pick(x + 76.0, y, u.wide - 76.0, gifts, gift)
+    y += 32.0
+    if move_on != 0 {
+        let to = ((gift.to_i32() + move_on + count.to_i32()) % count.to_i32()).to_u64()
+        k.gives = if to == 0 { "" } else { e.scene.entities[i].vox.kinds[to].key.clone() }
+    }
+    e.scene.entities[i].vox.kinds[at] = move k
+    y += 6.0
+}
+
+/// Works with the brush on blocks. `other` is Shift, `take` is Ctrl.
+pub fn Editor.vox_work(mut e: Editor, mut u: engine.Ui, p: Projector, ray: engine.Ray, i: u64, free: bool, other: bool, take: bool) {
+    if !u.down { e.finish_vox(i) }
+    if !free || e.vox_pad.live.is_empty() { return }
+    let place = e.scene.entities[i].position
+    let from = ray.origin.sub(place)
+    let s = e.vox_pad.live[0].size
+    let tool = if other { VoxTool.Dig } else { e.vox_pad.tool }
+    let hit = e.vox_pad.live[0].ray(from, ray.dir, 400.0, tool is .Dig || take)
+    let cell: (i32, i32, i32) = (0, -1000, 0)
+    if hit is .Some(h) {
+        cell = (h.x, h.y, h.z)
+        if tool is .Build && !take { cell = (h.x + h.side.x.to_i32(), h.y + h.side.y.to_i32(), h.z + h.side.z.to_i32()) }
+        if u.pressed {
+            e.vox_pad.side = h.side
+            e.vox_pad.level = engine.vec3(cell.0.to_f32(), cell.1.to_f32(), cell.2.to_f32())
+        }
+    }
+    if u.down && u.active == 0 && !u.pressed && tool is .Build && !take {
+        // The stroke goes on in the plane where it began.
+        let n = e.vox_pad.side
+        let q = e.vox_pad.level.add(engine.vec3(0.5, 0.5, 0.5)).scale(s)
+        let down = ray.dir.dot(n)
+        if std.f32.abs(down) > 0.02 {
+            let t = q.sub(from).dot(n) / down
+            if t > 0.0 && t < 400.0 {
+                let c = from.add(ray.dir.scale(t))
+                cell = (e.vox_pad.live[0].cell(c.x), e.vox_pad.live[0].cell(c.y), e.vox_pad.live[0].cell(c.z))
+            }
+        }
+    }
+    if cell.1 < -500 { return }
+    let n = e.vox_pad.size
+    let low = (cell.0 - (n - 1) / 2, cell.1 - (n - 1) / 2, cell.2 - (n - 1) / 2)
+    // A large brush that builds stands on what it was pointed at.
+    if tool is .Build && !take && e.vox_pad.side.y > 0.5 { low.1 = cell.1 }
+    let wide = n.to_f32() * s
+    let frame = engine.Entity.new("", .Cube, engine.vec3(low.0.to_f32(), low.1.to_f32(), low.2.to_f32()).scale(s).add(engine.vec3(wide, wide, wide).scale(0.5)).add(place))
+    frame.scale = engine.vec3(wide, wide, wide).scale(1.01)
+    outline(mut u, p, frame, match tool { .Build => engine.Rgba { r: 0.55, g: 1.0, b: 0.55, a: 0.95 }, .Dig => engine.Rgba { r: 1.0, g: 0.45, b: 0.35, a: 0.95 }, .Swap => engine.Rgba { r: 0.55, g: 0.80, b: 1.0, a: 0.95 } })
+    if !u.down || u.active != 0 { return }
+    if take {
+        if hit is .Some(h) { if u.pressed && h.kind > 0 { e.vox_pad.kind = h.kind } }
+        return
+    }
+    let was = e.vox_pad.last
+    let spot = engine.vec3(cell.0.to_f32(), cell.1.to_f32(), cell.2.to_f32())
+    if !u.pressed && e.vox_pad.last == spot { return }
+    // Digging goes one layer at a time, not through the whole hill.
+    if tool is .Dig && !u.pressed && n == 1 && std.f32.abs(cell.1.to_f32() - e.vox_pad.level.y) > 0.5 && e.vox_pad.side.y > 0.5 { return }
+    e.vox_pad.last = spot
+    // A fast hand leaves no gaps.
+    if !u.pressed && was.y > -900.0 {
+        let step = spot.sub(was)
+        let many = std.f32.max(std.f32.max(std.f32.abs(step.x), std.f32.abs(step.y)), std.f32.abs(step.z)).to_i32()
+        if many > 1 && many < 64 {
+            for k in 1..many {
+                let q = was.add(step.scale(k.to_f32() / many.to_f32())).sub(spot)
+                e.stamp_vox(tool, (low.0 + std.f32.round(q.x).to_i32(), low.1 + std.f32.round(q.y).to_i32(), low.2 + std.f32.round(q.z).to_i32()))
+            }
+        }
+    }
+    e.stamp_vox(tool, low)
+}
+
+/// The stroke is over: it goes into the scene, so that it can be undone.
+pub fn Editor.finish_vox(mut e: Editor, i: u64) {
+    if !e.vox_pad.worked || e.vox_pad.live.is_empty() { return }
+    e.scene.entities[i].vox.edits = e.vox_pad.live[0].edits()
+    e.vox_pad.known = [e.scene.entities[i].vox.clone()]
+    e.vox_pad.worked = false
+}
+
+/// Lays the brush with its lower corner at a cell.
+pub fn Editor.stamp_vox(mut e: Editor, tool: VoxTool, low: (i32, i32, i32)) {
+    let n = e.vox_pad.size
+    e.vox_pad.worked = true
+    let r = n.to_f32() * 0.5
+    for dy in 0i32..n {
+        for dz in 0i32..n {
+            for dx in 0i32..n {
+                let q = engine.vec3(dx.to_f32() + 0.5 - r, dy.to_f32() + 0.5 - r, dz.to_f32() + 0.5 - r)
+                if e.vox_pad.round && n > 2 && q.length() > r + 0.05 { continue }
+                let (cx, cy, cz) = (low.0 + dx, low.1 + dy, low.2 + dz)
+                let there = e.vox_pad.live[0].get(cx, cy, cz)
+                let solid = e.vox_pad.live[0].is_solid(there)
+                match tool {
+                    .Build => { if !solid { let _ = e.vox_pad.live[0].set(cx, cy, cz, e.vox_pad.kind) } }
+                    .Dig => { let _ = e.vox_pad.live[0].set(cx, cy, cz, engine.V_AIR) }
+                    .Swap => { if solid { let _ = e.vox_pad.live[0].set(cx, cy, cz, e.vox_pad.kind) } }
+                }
+            }
+        }
+    }
+}
+
+test "the brush builds, digs and is undone" {
+    let e = Editor.new(engine.Scene.new_3d())
+    e.add(.Blocks)
+    let .Some(i) = e.vox_index() else { return }
+    e.scene.entities[i].vox.form = .Plain
+    e.live_vox(0.1)
+    assert e.vox_pad.live.len() == 1 && e.vox_pad.live[0].ready
+    let before = e.scene.clone()
+    e.vox_pad.size = 3
+    e.stamp_vox(.Build, (3, 60, 3))
+    assert e.vox_pad.live[0].get(5, 62, 5) == 1 && e.vox_pad.live[0].get(6, 62, 5) == 0
+    e.vox_pad.round = true
+    e.stamp_vox(.Dig, (3, 60, 3))
+    assert e.vox_pad.live[0].get(4, 61, 4) == 0 && e.vox_pad.live[0].get(5, 62, 5) == 1
+    e.finish_vox(i)
+    assert e.scene.entities[i].vox.edits.len() == 1
+    e.commit(move before)
+    e.undo()
+    e.live_vox(0.1)
+    assert e.scene.entities[i].vox.edits.is_empty() && e.vox_pad.live[0].get(5, 62, 5) == 0
+}

@@ -125,13 +125,20 @@ pub fn Game.walk_in_spells(mut g: Game, k: u64, mut wish: Vec3, jump: bool, dt: 
     g.legs[k].swims = false
     let climbed = g.legs[k].climbs
     g.legs[k].climbs = false
-    if g.world.spells.is_empty() { return false }
-    let i = g.legs[k].index
     let tall = g.legs[k].body.height
+    let pool: Option<f32> = if g.world.flat { .None } else { g.vox_water(g.legs[k].body.position.add(vec3(0.0, 0.1, 0.0))) }
+    if g.world.spells.is_empty() && pool is .None { return false }
+    let i = g.legs[k].index
     let feet = g.legs[k].body.position
     let middle = feet.add(vec3(0.0, tall * 0.5, 0.0))
     let real = g.world.gravity
     let changed = false
+    if pool is .Some(level) {
+        if g.swim(k, level, mut wish, jump, dt) {
+            g.world.gravity = 0.0
+            changed = true
+        }
+    }
     for n in 0..g.world.spells.len() {
         let s = g.world.spells[n]
         if g.gone[s] || s == i || g.belongs(s, i) { continue }
@@ -177,21 +184,10 @@ pub fn Game.walk_in_spells(mut g: Game, k: u64, mut wish: Vec3, jump: bool, dt: 
             }
             .Water => {
                 let level = g.world.colliders[s].top() + if g.world.flat { 0.0 } else { wave_at(middle.x, middle.z, g.world.clock) }
-                let deep = level - feet.y
-                if deep < tall * 0.62 {
-                    // To the waist one wades.
-                    wish = wish.scale(1.0 - 0.45 * std.f32.clamp(deep / tall, 0.0, 1.0))
-                    continue
+                if g.swim(k, level, mut wish, jump, dt) {
+                    g.world.gravity = 0.0
+                    changed = true
                 }
-                g.legs[k].swims = true
-                let goal = std.f32.clamp((level - tall * 0.72 - feet.y) * 2.5, -1.2, 1.2)
-                if wish.y < -0.1 { goal = wish.y * 0.7 }
-                if jump { goal = if deep > tall * 0.85 { 3.0 } else { 6.0 } }
-                let v = g.legs[k].body.velocity
-                g.legs[k].body.velocity.y = v.y + (goal - v.y) * std.f32.min(dt * (if jump { 9.0 } else { 4.0 }), 1.0)
-                wish = vec3(wish.x * 0.6, 0.0, wish.z * 0.6)
-                g.world.gravity = 0.0
-                changed = true
             }
             _ => {}
         }
@@ -205,6 +201,26 @@ pub fn Game.walk_in_spells(mut g: Game, k: u64, mut wish: Vec3, jump: bool, dt: 
     if g.legs[k].body.walk(mut g.world, vec3(wish.x, 0.0, if g.world.flat { 0.0 } else { wish.z }), jump && !own && speed > 0.0, speed, dt) { g.legs[k].jump_age = 1.0 }
     if own && jump { g.legs[k].jump_age = 1.0 }
     g.world.gravity = real
+    true
+}
+
+/// Somebody in water up to `level`. Answers whether it carries.
+priv fn Game.swim(mut g: Game, k: u64, level: f32, mut wish: Vec3, jump: bool, dt: f32) -> bool {
+    let tall = g.legs[k].body.height
+    let feet = g.legs[k].body.position
+    let deep = level - feet.y
+    if deep < tall * 0.62 {
+        // To the waist one wades.
+        wish = wish.scale(1.0 - 0.45 * std.f32.clamp(deep / tall, 0.0, 1.0))
+        return false
+    }
+    g.legs[k].swims = true
+    let goal = std.f32.clamp((level - tall * 0.72 - feet.y) * 2.5, -1.2, 1.2)
+    if wish.y < -0.1 { goal = wish.y * 0.7 }
+    if jump { goal = if deep > tall * 0.85 { 3.0 } else { 6.0 } }
+    let v = g.legs[k].body.velocity
+    g.legs[k].body.velocity.y = v.y + (goal - v.y) * std.f32.min(dt * (if jump { 9.0 } else { 4.0 }), 1.0)
+    wish = vec3(wish.x * 0.6, 0.0, wish.z * 0.6)
     true
 }
 

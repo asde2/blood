@@ -46,6 +46,8 @@ pub struct Item {
     /// A user's shader and its settings; empty for the usual look.
     pub shader: str = ""
     pub knobs: Vec<Setting>
+    /// No other thing has this mesh, so nobody looks for one.
+    pub alone: bool = false
 }
 
 /// How much work the video card gets.
@@ -92,6 +94,7 @@ priv struct Paint {
     sun: Option<gles.Uniform>
     sky: Option<gles.Uniform>
     fog: Option<gles.Uniform>
+    fog_end: Option<gles.Uniform>
     ambient: Option<gles.Uniform>
     blend: Option<gles.Uniform>
     shadows: Option<gles.Uniform>
@@ -156,6 +159,7 @@ pub fn Paint.create(sources: (str, str)) -> Paint needs { gles.Gles, gles.Shim }
         sun: program.uniform("u_sun")
         sky: program.uniform("u_sky")
         fog: program.uniform("u_fog")
+        fog_end: program.uniform("u_fog_end")
         ambient: program.uniform("u_ambient")
         blend: program.uniform("u_blend")
         shadows: program.uniform("u_shadows")
@@ -556,6 +560,7 @@ pub fn Renderer.prepare(mut r: Renderer, scene: Scene, watch: bool, dt: f32) nee
     for e in scene.entities {
         if !e.shader.is_empty() && r.custom(e.shader) is .None { r.customs.push(r.compile(e.shader)) }
         if e.grass.on && r.custom(BLADES_SHADER) is .None { r.customs.push(r.compile(BLADES_SHADER)) }
+        if e.shape is .Blocks { for name in [VOX_SHADER, VOX_WATER_SHADER, VOX_PLANT_SHADER] { if r.custom(name) is .None { r.customs.push(r.compile(name)) } } }
         if e.shape is .Land && e.shader.is_empty() {
             let name = e.land.shader()
             if r.custom(name) is .None { r.customs.push(r.compile(name)) }
@@ -776,6 +781,7 @@ priv struct Air {
     sunlight: Vec3
     time: f32
     fog: f32
+    fog_end: f32
     shadows: f32
     lamps: Lamps
     /// The areas in the sun, for the picture; `light` is the one being drawn.
@@ -822,6 +828,7 @@ priv fn Paint.begin(p: Paint, a: Air, mood: Mood) needs { gles.Gles } {
     set_f32(p.cloudy, mood.clouds)
     set_f32(p.stars, mood.stars)
     set_f32(p.fog, a.fog)
+    set_f32(p.fog_end, a.fog_end)
     set_f32(p.ambient, std.f32.max(mood.ambient, 0.0))
     set_f32(p.shadows, a.shadows)
     if p.lamps is .Some(slot) { slot.set_i32(a.lamps.count) }
@@ -913,7 +920,7 @@ priv fn alike(a: Item, b: Item) -> bool { a.shader == b.shader && a.knobs == b.k
 priv fn add_to(mut batches: Vec<Batch>, items: Vec<Item>, i: u64, shadow: bool) {
     let key = items[i].key(shadow)
     // Neighbours are often alike, so look from the end.
-    let b = batches.len()
+    let b = if items[i].alone { 0 } else { batches.len() }
     while b > 0 {
         b -= 1
         if batches[b].key == key && (items[i].shader.is_empty() || alike(items[batches[b].first], items[i])) {
@@ -1037,6 +1044,7 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
         sun, sunlight
         time: shot.time
         fog: if mood.fog && camera.flat == 0.0 { mood.fog_power } else { 0.0 }
+        fog_end: if mood.fog && camera.flat == 0.0 { mood.fog_end } else { 0.0 }
         shadows: if sunny { 1.0 } else { 0.0 }
         lamps, cascades, reaches, sky_kind
         areas: areas.to_f32()
@@ -1493,6 +1501,8 @@ priv fn Assets.put_plain(mut a: Assets, e: Entity, model: Mat4, time: f32, moves
         out.push(move i)
         return
     }
+    // Its parts are put by their shelf.
+    if e.shape is .Blocks { return }
     if e.shape is .Land {
         let i = a.item(e, model, time)
         let .Some(mesh) = a.land_mesh(e) else { return }

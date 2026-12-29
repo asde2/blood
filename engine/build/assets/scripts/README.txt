@@ -25,6 +25,11 @@
 ПЛИТКИ
   map.GetTile(x, y)   map.SetTile(x, y, 3)   map.WorldToCell(place)
 
+МИР ИЗ БЛОКОВ
+  Blocks.Get(place)   Blocks.Set(place, "stone")   Blocks.Break(place)   Blocks.Fill(a, b, "air")
+  const hit = Blocks.Ray(from, direction, 6)       hit.block, hit.position, hit.place
+  Игрок с киркой: MinerPlayer.js. Враги ночью: NightMobs.js и NightMob.js. Справка: «Мир из блоков».
+
 ЭФФЕКТЫ
   Effects.Play("Взрыв", transform.position)     PlayEffect("Огонь")   на самом объекте
 

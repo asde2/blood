@@ -2410,3 +2410,89 @@ on_trigger_enter, onTriggerEnter, _on_body_entered в GDScript	on_trigger_enter,
 машина, лодка, гонка на время	a car, a boat, a race against time
 карта, инвентарь, задания	a map, an inventory, quests
 день и ночь, погода, мигающая лампа, следы	day and night, weather, a flickering lamp, footprints
+Мир из блоков	Block world
+Сколько раз картинка повторяется на одном метре. 0: одна картинка на всю сторону.	How many times the picture repeats in one metre. 0: one picture for the whole side.
+Какой блок в этом месте: "stone", "grass", "air".	Which block is at this place: "stone", "grass", "air".
+Ставит блок или убирает, если написать "air". Отвечает: изменилось ли что-то.	Puts a block, or removes it if you write "air". Answers whether anything has changed.
+`block`: имя блока, как в палитре справа, строка «В скриптах»	`block`: the name of the block, as in the palette on the right, the line “In scripts”
+Ломает блок и отвечает, что из него выпало. Пусто: ломать нечего или нельзя.	Breaks a block and answers what it gave. Empty: nothing to break, or it can't be broken.
+Луч только по блокам. Отвечает null или что встретил: block, name, position, place, point, normal, distance, hard.	A ray that meets only blocks. Answers null or what it met: block, name, position, place, point, normal, distance, hard.
+`distance`: как далеко, обычно 6	`distance`: how far, usually 6
+Середина того блока, в котором лежит место. Удобно, чтобы ставить вещи ровно по клеткам.	The middle of the block that holds the place. Handy for putting things exactly on the grid.
+Высота земли в этом месте мира.	The height of the ground at this spot of the world.
+`z`: назад	`z`: back
+Заполняет блоками всё между двумя углами. Отвечает, сколько блоков изменилось.	Fills everything between two corners with blocks. Answers how many blocks have changed.
+`a`: первый угол	`a`: the first corner
+`b`: второй угол	`b`: the second corner
+`block`: имя блока	`block`: the name of the block
+Сколько таких блоков между двумя углами.	How many such blocks there are between two corners.
+Взрывает яму в мире. Отвечает списком: block и position у каждого сломанного блока.	Blows a pit in the world. Answers with a list: block and position of every broken block.
+Насколько светло в этом месте, от 0 до 15: небо днём и факелы.	How light it is at this place, from 0 to 15: the sky by day, and torches.
+Занято ли место твёрдым блоком.	Whether a solid block takes this place.
+Под водой ли место или объект.	Whether a place or an object is under water.
+`place`: место или объект	`place`: a place or an object
+Всё о виде блока: key, name, picture, top, hard, glow, gives, solid, plant, color.	Everything about a kind of block: key, name, picture, top, hard, glow, gives, solid, plant, color.
+Имена всех блоков, которые можно ломать и ставить.	The names of all blocks that can be broken and placed.
+Ближайший такой блок рядом или null.	The nearest such block, or null.
+`distance`: не дальше скольких метров, до 24	`distance`: no farther than this many metres, up to 24
+Рамка вокруг блока на этот кадр.	A frame around a block for this frame of the game.
+Трещины на блоке на этот кадр.	Cracks on a block for this frame of the game.
+`share`: насколько сломан, от 0 до 1	`share`: how broken it is, from 0 to 1
+Создан ли уже мир в этом месте.	Whether the world has already been made at this place.
+Номер мира: одинаковый номер даёт одинаковый мир.	The number of the world: the same number gives the same world.
+Создаёт мир заново, всё построенное пропадает.	Makes the world anew, everything that was built is lost.
+`seed`: номер мира, без него случайный	`seed`: the number of the world, a random one without it
+`form`: вид: "mixed", "plain", "mountains", "islands", "sky" или "empty"	`form`: the kind: "mixed", "plain", "mountains", "islands", "sky" or "empty"
+Огромный мир, который можно копать и строить	A huge world where you can dig and build
+Виды мира	Kinds of world
+Как строить	How to build
+Свои блоки	Your own blocks
+Игрок с киркой	A player with a pickaxe
+Блоки в скриптах	Blocks in scripts
+Сохранения и сеть	Saves and the network
+Нажми «+ Добавить» и выбери «Мир из блоков».	Press “+ Add” and choose “Block world”.
+Справа выбери вид мира. Не понравился: жми «Другой вариант».	Choose the kind of world on the right. If you don't like it, press “Another variant”.
+Нажми «Добавить игрока с киркой» и **F5**.	Press “Add a player with a pickaxe” and **F5**.
+Мир создаётся сам вокруг камеры и не кончается. В файл сцены пишется только то, что ты построил, поэтому она остаётся маленькой.	The world makes itself around the camera and never ends. The scene file holds only what you have built, so it stays small.
+**Обычный**: луга, леса, пустыни, снег и море.	**Normal**: meadows, forests, deserts, snow and sea.
+**Горы**: высокие скалы со снегом наверху.	**Mountains**: high rocks with snow on top.
+**Острова**: море и много маленьких островов.	**Islands**: a sea with many small islands.
+**Летающие**: куски земли висят в небе.	**Floating**: pieces of land hang in the sky.
+**Плоский**: ровная земля, удобно строить.	**Flat**: even ground, easy to build on.
+**Пустой**: ничего нет, только твои блоки.	**Empty**: nothing at all, only your blocks.
+Ниже настраиваются высота гор, крупность, деревья, уровень воды, пещеры и руда. «Номер мира» всегда даёт один и тот же мир: его можно послать другу.	Below you set the hill height, the scale, trees, water level, caves and ore. “World number” always gives the same world: you can send it to a friend.
+«Видно столбцов» решает, как далеко виден мир. Столбец это 16 блоков. Чем больше, тем тяжелее видеокарте. «Край мира» ставит границу: дальше мира нет.	“Columns seen” decides how far the world is visible. A column is 16 blocks. The more, the harder for the graphics card. “World edge” sets a border: there is no world beyond it.
+Выбери блок в палитре и веди левой кнопкой мыши.	Choose a block in the palette and draw with the left mouse button.
+**Shift** копает, **Ctrl** берёт блок из мира.	**Shift** digs, **Ctrl** takes a block from the world.
+«Заменять» меняет одни блоки на другие и не трогает пустоту.	“Replace” swaps some blocks for others and leaves empty space alone.
+Кисть бывает размером до 15 блоков, кубом или шаром.	The brush can be up to 15 blocks wide, a cube or a ball.
+**Ctrl+Z** отменяет мазок, **B** заканчивает.	**Ctrl+Z** undoes a stroke, **B** finishes.
+«+ Свой блок» добавляет новый вид. Ему можно дать картинки сбоку, сверху и снизу, оттенок, прочность, свет и то, что из него выпадает.	“+ Own block” adds a new kind. You can give it pictures for the side, top and bottom, a tint, hardness, light and what it drops.
+**Сплошной**: обычный блок.	**Solid**: an ordinary block.
+**С дырками**: сквозь дырки в картинке видно, как у листвы.	**With holes**: you can see through the holes in the picture, like leaves.
+**Прозрачный**: стекло.	**Clear**: glass.
+**Растение**: две картинки крест-накрест, сквозь них проходят.	**Plant**: two crossed pictures that one can walk through.
+**Вода**: в ней плавают.	**Water**: one swims in it.
+Прочность меньше нуля: блок нельзя сломать. «Светит на» от 1 до 15 делает из него лампу.	Hardness below zero: the block can't be broken. “Light reach” from 1 to 15 turns it into a lamp.
+Левая кнопка копает, правая строит.	The left button digs, the right one builds.
+Колесо мыши или цифры выбирают блок.	The mouse wheel or digits choose a block.
+**E** открывает сумку, там же мастерят вещи.	**E** opens the bag, and you craft things there too.
+Из бревна выходят доски, из досок верстак, на верстаке кирки.	A log gives planks, planks give a workbench, and the workbench makes pickaxes.
+Правая кнопка по взрывчатке поджигает её.	The right button on explosives lights them.
+В скрипте `MinerPlayer.js` есть поле `creative`: все блоки сразу и без урона. Рецепты лежат в начале файла, их легко поменять.	The script `MinerPlayer.js` has a field `creative`: all blocks at once and no damage. The recipes are at the beginning of the file and easy to change.
+`NightMobs.js` ночью и в пещерах создаёт врагов рядом с игроком. На свету они исчезают, поэтому ставь факелы.	`NightMobs.js` makes enemies near the player at night and in caves. They vanish in the light, so place torches.
+Всё делается через `Blocks`. Место это обычный Vector3 в сцене, номера клеток считать не нужно.	Everything is done through `Blocks`. A place is an ordinary Vector3 in the scene, no need to count cells.
+"Выпало: "	"Got: "
+Дом можно построить одной функцией:	A house can be built with one function:
+имя блока, "air" если пусто	the name of the block, "air" if empty
+поставить блок	place a block
+сломать, ответит что выпало	break it, answers what it dropped
+заполнить всё между углами	fill everything between two corners
+вырвать яму	tear out a pit
+высота земли	the height of the ground
+насколько светло, до 15	how light it is, up to 15
+в воде ли объект	whether the object is in water
+ближайший такой блок	the nearest such block
+имена всех блоков	the names of all blocks
+создать мир заново	make the world anew
+Построенное попадает в `Save.Game` вместе со всей игрой. По сети мир у всех одинаковый: кто поставил блок, у того он появится, и у остальных тоже. Кто вошёл позже, получит всё построенное.	What was built goes into `Save.Game` with the whole game. Over the network the world is the same for everybody: when someone places a block, all the others get it too. Those who join later receive everything that was built.

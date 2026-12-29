@@ -453,6 +453,7 @@ pub fn Game.think(mut g: Game, l: Library, input: Input, dt: f32) {
     input = g.film_step(l, move input, dt)
     let dt = dt * g.speed
     g.labels.clear()
+    g.vox_marks.clear()
     if g.speed <= 0.0 {
         // Time stands still, but menus work.
         let m: u64 = 0
@@ -1435,6 +1436,7 @@ priv fn Entity.read_part(e: Entity, name: str) -> Option<Value> {
     if name == "orthographicSize" { return .Some(.Number(e.zoom * 0.5)) }
     if name == "text" { return .Some(.Text(e.text.clone())) }
     if name == "sprite" { return .Some(.Text(e.texture.clone())) }
+    if name == "tile" { return .Some(.Number(e.tile)) }
     if name == "sortingOrder" { return .Some(.Number(e.order.to_f32())) }
     if name == "flipX" { return .Some(.Flag(e.flip)) }
     if name == "frame" { return .Some(.Number(e.frame.to_f32())) }
@@ -1477,6 +1479,8 @@ pub fn Entity.write_part(mut e: Entity, name: str, v: Value, f: Frame) -> bool f
         e.text = as_text(v, f)?
     } else if name == "sprite" {
         e.texture = as_text(v, f)?
+    } else if name == "tile" {
+        e.tile = std.f32.clamp(as_number(v, f)?, 0.0, 100.0)
     } else if name == "sortingOrder" {
         e.order = std.f32.clamp(as_number(v, f)?, -10_000.0, 10_000.0).to_i32()
     } else if name == "flipX" {

@@ -1,0 +1,68 @@
+/// Worlds of blocks together with scripts and saved games.
+namespace engine
+
+priv fn block_scene() -> Scene {
+    let s = floor()
+    let w = Entity.fresh("Мир", .Blocks, vec3(0.0, -42.0, 0.0), false)
+    w.vox.form = .Plain
+    w.vox.far = 2
+    s.entities.push(move w)
+    let e = thing(.Cube, vec3(0.0, 30.0, 0.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    e.name = "Главный"
+    e.script = "main.js"
+    s.entities.push(move e)
+    s.entities.push(Entity.fresh("Камера", .Camera, vec3(0.0, 30.0, 9.0), false))
+    s
+}
+
+test "scripts read and change a world of blocks" {
+    let l = Library { scripts: [parse_script("main.js", """
+        function Ok(yes, what) { if (!yes) console.log("не так: " + what); }
+        function Start() {
+            const p = new Vector3(3.2, 20.7, 4.9);
+            Ok(Blocks.Get(p) == "air", "Get");
+            Ok(Blocks.Set(p, "lantern") && !Blocks.Set(p, "lantern"), "Set");
+            Ok(Blocks.Get(p) == "lantern" && Blocks.IsSolid(p), "IsSolid");
+            Ok(Vector3.Distance(Blocks.Cell(p), new Vector3(3.5, 20.5, 4.5)) < 0.01, "Cell");
+            Ok(Blocks.Light(p + Vector3.up) > 12, "Light");
+            const hit = Blocks.Ray(p + Vector3.up * 5, Vector3.down, 20);
+            Ok(hit && hit.block == "lantern" && hit.normal.y == 1 && hit.place.y == 21.5 && hit.distance > 4, "Ray");
+            Ok(Blocks.Break(p) == "lantern" && Blocks.Break(p) == "", "Break");
+            const a = new Vector3(0, 30, 0);
+            Ok(Blocks.Fill(a, a + new Vector3(2, 2, 2), "tnt") == 27 && Blocks.Count(a, a + new Vector3(5, 2, 2), "tnt") == 27, "Fill");
+            Ok(Blocks.Explode(a + Vector3.one, 2.5).length > 10, "Explode");
+            const top = Blocks.Top(8, 8);
+            Ok(Blocks.IsSolid(new Vector3(8, top - 0.5, 8)) && !Blocks.IsSolid(new Vector3(8, top + 0.5, 8)), "Top");
+            Ok(Blocks.All().includes("planks") && !Blocks.All().includes("air"), "All");
+            Ok(Blocks.Info("stone").gives == "cobble" && Blocks.Info("torch").glow > 10, "Info");
+            Blocks.Set(new Vector3(6, 25, 6), "bench");
+            Ok(Blocks.Near(new Vector3(4, 24, 5), "bench", 5) != null && Blocks.Near(new Vector3(4, 24, 5), "furnace", 5) == null, "Near");
+            Ok(!Blocks.InWater(gameObject) && Blocks.Ready(p), "Ready");
+            Blocks.Outline(p);
+            Blocks.Crack(p, 0.5);
+        }
+        function Again() { Blocks.Restart(12, "islands"); Ok(Blocks.Seed() == 12 && Blocks.Get(new Vector3(6, 25, 6)) != "bench", "Restart"); }
+        """)] }
+    let g = start_game(block_scene(), "a.json", [], l)
+    for _k in 0..3 {
+        g.update(STAY, 0.02)
+        g.think(l, Input.none(), 0.02)
+    }
+    g.call_event(l, 0, Input.none(), "Again", .None)
+    assert (if g.log.is_empty() { "" } else { g.log[0].text.clone() }) == ""
+}
+
+test "what was built is in the saved game" {
+    let l = Library { scripts: [parse_script("main.js", "function Update() {}")] }
+    let g = start_game(block_scene(), "a.json", [], l)
+    for _k in 0..3 { g.update(STAY, 0.02) }
+    let .Some(k) = g.vox_at() else { return }
+    let _ = g.world.colliders[k].vox[0].set(5, 77, -9, 3)
+    let kept = g.capture(Game.new(block_scene()))
+    let back = std.json.decode<SavedGame>(std.json.encode(kept)) catch { _ => { assert false; return } }
+    let h = start_game(block_scene(), "a.json", [], l)
+    h.restore(l, back)
+    for _k in 0..3 { h.update(STAY, 0.02) }
+    let .Some(m) = h.vox_at() else { return }
+    assert h.world.colliders[m].vox[0].get(5, 77, -9) == 3 && h.world.colliders[m].vox[0].get(5, 78, -9) == 0
+}

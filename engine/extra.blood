@@ -327,10 +327,10 @@ priv fn Game.keep_for_ever(mut g: Game, name: str, text: str) {
     g.saved_changed = true
 }
 
-pub const EXTRA_OWNERS: [str; 5] = ["Decal", "Inventory", "Quest", "Achievement", "Records"]
+pub const EXTRA_OWNERS: [str; 6] = ["Decal", "Inventory", "Quest", "Achievement", "Records", "Blocks"]
 
 pub fn is_extra(name: str) -> bool {
-    for k in 0..5 { if EXTRA_OWNERS[k] == name { return true } }
+    for k in 0..6 { if EXTRA_OWNERS[k] == name { return true } }
     false
 }
 
@@ -344,6 +344,7 @@ pub fn Game.taken(g: Game, l: Library, m: u64, f: Frame, name: str) -> bool {
 
 pub fn Game.call_extra(mut g: Game, owner: str, name: str, args: Vec<Value>, input: Input, f: Frame) -> Value fails { ScriptError } {
     if owner == "Decal" { return g.call_decal(name, args, f)? }
+    if owner == "Blocks" { return g.call_blocks(name, args, f)? }
     if owner == "Inventory" { return g.call_bag(name, args, input, f)? }
     if owner == "Quest" { return g.call_quest(name, args, f)? }
     if owner == "Achievement" { return g.call_medal(name, args, f)? }
