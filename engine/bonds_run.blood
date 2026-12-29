@@ -1,0 +1,416 @@
+/// Joints, cars, water and breaking things in a running level.
+namespace engine
+
+/// The top of the family of an object.
+priv fn Game.root_of(g: Game, i: u64) -> u64 {
+    let at = i
+    for _k in 0..64 {
+        let .Some(p) = g.scene.entities[at].parent_index() else { return at }
+        at = p
+    }
+    at
+}
+
+/// Whom a joint means: first in the own family, so that every copy of a thing holds to its own parts.
+priv fn Game.tied_to(g: Game, i: u64, name: str) -> Option<u64> {
+    for k in g.family_of(g.root_of(i)) { if k != i && !g.gone[k] && g.scene.entities[k].name == name { return .Some(k) } }
+    for k in 0..g.scene.entities.len() { if k != i && !g.gone[k] && g.scene.entities[k].name == name { return .Some(k) } }
+    .None
+}
+
+/// Makes the joints and wheels that the editor gave to an object.
+pub fn Game.tie(mut g: Game, i: u64) {
+    if g.gone[i] { return }
+    if g.scene.entities[i].car.on { g.put_wheels(i) }
+    for n in 0..g.scene.entities[i].ties.len() {
+        let t = g.scene.entities[i].ties[n].clone()
+        let other: Option<u64> = if t.target.is_empty() { .None } else { g.tied_to(i, t.target) }
+        if other is .None && !t.target.is_empty() { continue }
+        let pose = g.pose(i)
+        let from = pose.outward(t.at)
+        let loose = t.kind is .Rope | .Spring
+        let to = if !loose { from } else if other is .Some(k) { g.pose(k).outward(t.there) } else { from.add(t.there) }
+        let axis = pose.axes[0].scale(t.axis.x).add(pose.axes[1].scale(t.axis.y)).add(pose.axes[2].scale(t.axis.z))
+        if g.world.flat && t.kind is .Hinge { axis = vec3(0.0, 0.0, 1.0) }
+        let id = g.world.join(t.kind, i, other ?? NO_BODY, from, to, axis)
+        let .Some(k) = g.world.link_at(id) else { continue }
+        g.world.links[k].limited = t.limited
+        let turn: f32 = if t.kind is .Hinge { std.f32.PI / 180.0 } else { 1.0 }
+        g.world.links[k].low = std.f32.min(t.low, t.high) * turn
+        g.world.links[k].high = std.f32.max(t.low, t.high) * turn
+        g.world.links[k].motor = t.motor * turn
+        g.world.links[k].force = t.force
+        if t.length > 0.0 { g.world.links[k].length = t.length }
+        g.world.links[k].stiff = t.stiff
+        g.world.links[k].damp = t.damp
+        g.world.links[k].breaks = t.breaks
+        g.world.links[k].bumps = t.bumps
+        g.world.links[k].seen = t.seen
+        g.world.links[k].width = t.width
+        g.world.links[k].color = t.color
+    }
+}
+
+/// Joints of a group of new objects, once all of them are there.
+pub fn Game.tie_all(mut g: Game, made: Vec<u64>) { for i in made { if !g.scene.entities[i].ties.is_empty() || g.scene.entities[i].car.on { g.tie(i) } } }
+
+pub fn is_wheel(name: str) -> bool {
+    let n = recased(name, false)
+    n.contains("колес") || n.contains("wheel") || n.contains("rueda") || n.contains("roue") || n.contains("rad ") || n == "rad"
+}
+
+/// Children called «Колесо» or Wheel become wheels; without them the car has four that cannot be seen.
+pub fn Game.put_wheels(mut g: Game, i: u64) {
+    if g.world.body_of(i) is .None { return }
+    let wheels: Vec<Wheel> = []
+    let base = g.pose(i)
+    for k in g.kids[i] {
+        if g.gone[k] || !is_wheel(g.scene.entities[k].name) || !(g.world.body_of(k) is .None) { continue }
+        let p = g.world.colliders[k].position.sub(base.position)
+        let at = vec3(p.dot(base.axes[0]), p.dot(base.axes[1]), p.dot(base.axes[2]))
+        let s = g.sizes[k]
+        let rest: [Vec3; 3] = g.world.colliders[k].axes
+        for n in 0..3 { rest[n] = g.world.colliders[i].to_local(rest[n]) }
+        g.world.colliders[k].solid = false
+        wheels.push(Wheel { at, radius: std.f32.max(std.f32.max(s.x, s.y), if g.world.flat { 0.0 } else { s.z }) * 0.5, steers: false, pulls: false, child: .Some(k), rest })
+    }
+    if wheels.is_empty() {
+        let h = g.world.colliders[i].half
+        let r = std.f32.clamp(h.y * 0.8, 0.1, 0.6)
+        if g.world.flat {
+            for x in [-1.0f32, 1.0] { wheels.push(Wheel { at: vec3(x * (h.x - r), -h.y, 0.0), radius: r, steers: false, pulls: false }) }
+        } else {
+            for n in 0..4 { wheels.push(Wheel { at: vec3(if n % 2 == 0 { -h.x } else { h.x }, -h.y, if n < 2 { -(h.z - r) } else { h.z - r }), radius: r, steers: false, pulls: false }) }
+        }
+    }
+    // Those before the middle of all turn.
+    let middle: f32 = 0.0
+    for w in wheels { middle += (if g.world.flat { -w.at.x } else { w.at.z }) / wheels.len().to_f32() }
+    let drive = g.scene.entities[i].car.drive
+    for w in mut wheels {
+        w.steers = (if g.world.flat { -w.at.x } else { w.at.z }) < middle - 0.01
+        w.pulls = drive == 0 || (drive == 1) == w.steers
+    }
+    g.world.add_car(i, move wheels)
+}
+
+/// The pictures of wheels go where the springs have put them.
+pub fn Game.show_wheels(mut g: Game) {
+    for c in 0..g.world.cars.len() {
+        let i = g.world.cars[c].body
+        if g.gone[i] { continue }
+        let travel = g.world.colliders[i].car.travel
+        for n in 0..g.world.cars[c].wheels.len() {
+            let .Some(k) = g.world.cars[c].wheels[n].child else { continue }
+            if g.gone[k] { continue }
+            let at = g.world.cars[c].wheels[n].at
+            let drop = g.world.cars[c].wheels[n].drop
+            let axes = g.world.colliders[i].axes
+            g.world.colliders[k].position = g.world.colliders[i].position.add(g.world.colliders[i].to_world(vec3(at.x, at.y + travel * 0.5 - drop, at.z)))
+            // It rolls around the axle, which turns with the steering.
+            let turn = if g.world.flat { Mat4.rotation_z(-g.world.cars[c].wheels[n].spin) } else { Mat4.rotation_y(-g.world.cars[c].wheels[n].turn).mul(Mat4.rotation_x(-g.world.cars[c].wheels[n].spin)) }
+            for a in 0..3 {
+                let r = g.world.cars[c].wheels[n].rest[a]
+                let v = turn.axis(0).scale(r.x).add(turn.axis(1).scale(r.y)).add(turn.axis(2).scale(r.z))
+                g.world.colliders[k].axes[a] = axes[0].scale(v.x).add(axes[1].scale(v.y)).add(axes[2].scale(v.z))
+            }
+        }
+    }
+}
+
+// --- Those who walk ----------------------------------------------------------
+
+/// What places do with somebody who walks. Answers whether the step has been made here.
+pub fn Game.walk_in_spells(mut g: Game, k: u64, mut wish: Vec3, jump: bool, dt: f32) -> bool {
+    g.legs[k].swims = false
+    let climbed = g.legs[k].climbs
+    g.legs[k].climbs = false
+    if g.world.spells.is_empty() { return false }
+    let i = g.legs[k].index
+    let tall = g.legs[k].body.height
+    let feet = g.legs[k].body.position
+    let middle = feet.add(vec3(0.0, tall * 0.5, 0.0))
+    let real = g.world.gravity
+    let changed = false
+    for n in 0..g.world.spells.len() {
+        let s = g.world.spells[n]
+        if g.gone[s] || s == i || g.belongs(s, i) { continue }
+        let kind = g.world.colliders[s].spell
+        let power = g.world.colliders[s].power
+        if !kind.open() { continue }
+        if middle.sub(g.world.colliders[s].position).length() > g.world.colliders[s].radius() + tall { continue }
+        let within = g.world.inside(s, middle) || (kind is .Water | .Ladder && g.world.inside(s, feet.add(vec3(0.0, 0.1, 0.0))))
+        if !within { continue }
+        match kind {
+            .Mud => { wish = wish.scale(1.0 / (1.0 + std.f32.max(power, 0.0) * 0.35)) }
+            .Wind | .Pull => {
+                let dir = if kind is .Wind { g.world.colliders[s].axes[2].scale(-1.0) } else { g.world.colliders[s].middle().sub(middle).normalized() }
+                wish = wish.add(vec3(dir.x, 0.0, dir.z).scale(power * 0.25))
+                g.legs[k].body.velocity = g.legs[k].body.velocity.add(dir.scale(power * dt))
+                if dir.y * power > real { g.legs[k].body.grounded = false }
+            }
+            .Weight => {
+                g.world.gravity = power
+                changed = true
+            }
+            .Ladder => {
+                if g.world.flat || jump { if !(g.world.flat && !jump) { continue } }
+                g.legs[k].climbs = true
+                if !climbed {
+                    let to = g.world.colliders[s].middle().sub(middle)
+                    to.y = 0.0
+                    if to.length() < 0.15 { to = g.world.colliders[s].axes[2].scale(-1.0) }
+                    g.legs[k].ladder = to.normalized()
+                }
+                let to = g.legs[k].ladder
+                let ahead = if g.world.flat { wish.y } else { vec3(wish.x, 0.0, wish.z).dot(to) }
+                let up = if ahead > 0.2 { power } else if ahead < -0.2 { -power } else { 0.0 }
+                g.legs[k].body.velocity.y = up
+                g.world.gravity = 0.0
+                // Down on the floor one simply walks away.
+                if up < 0.0 && g.legs[k].body.grounded { g.world.gravity = real } else if feet.y + 0.2 < g.world.colliders[s].top() {
+                    // He keeps to the ladder until its top, and only goes along it.
+                    wish = wish.sub(to.scale(wish.dot(to))).scale(0.35)
+                    g.legs[k].body.velocity = vec3(0.0, up, 0.0)
+                }
+                changed = true
+            }
+            .Water => {
+                let level = g.world.colliders[s].top() + if g.world.flat { 0.0 } else { wave_at(middle.x, middle.z, g.world.clock) }
+                let deep = level - feet.y
+                if deep < tall * 0.62 {
+                    // To the waist one wades.
+                    wish = wish.scale(1.0 - 0.45 * std.f32.clamp(deep / tall, 0.0, 1.0))
+                    continue
+                }
+                g.legs[k].swims = true
+                let goal = std.f32.clamp((level - tall * 0.72 - feet.y) * 2.5, -1.2, 1.2)
+                if wish.y < -0.1 { goal = wish.y * 0.7 }
+                if jump { goal = if deep > tall * 0.85 { 3.0 } else { 6.0 } }
+                let v = g.legs[k].body.velocity
+                g.legs[k].body.velocity.y = v.y + (goal - v.y) * std.f32.min(dt * (if jump { 9.0 } else { 4.0 }), 1.0)
+                wish = vec3(wish.x * 0.6, 0.0, wish.z * 0.6)
+                g.world.gravity = 0.0
+                changed = true
+            }
+            _ => {}
+        }
+    }
+    if !changed {
+        g.legs[k].wish = wish
+        return false
+    }
+    let own = g.legs[k].swims || g.legs[k].climbs
+    let speed = std.f32.sqrt(2.0 * std.f32.max(g.world.gravity * g.legs[k].jump, 0.0))
+    if g.legs[k].body.walk(mut g.world, vec3(wish.x, 0.0, if g.world.flat { 0.0 } else { wish.z }), jump && !own && speed > 0.0, speed, dt) { g.legs[k].jump_age = 1.0 }
+    if own && jump { g.legs[k].jump_age = 1.0 }
+    g.world.gravity = real
+    true
+}
+
+/// A trampoline under the feet.
+pub fn Game.bounce_up(mut g: Game, k: u64) {
+    let .Some(s) = g.legs[k].body.ground else { return }
+    if !g.legs[k].body.grounded || s >= g.world.colliders.len() || !(g.world.colliders[s].spell is .Spring) { return }
+    let up = g.world.colliders[s].axes[1].scale(std.f32.sqrt(2.0 * std.f32.max(g.world.gravity, 1.0) * std.f32.max(g.world.colliders[s].power, 0.0)))
+    g.legs[k].body.velocity = vec3(g.legs[k].body.velocity.x + up.x, up.y, g.legs[k].body.velocity.z + up.z)
+    g.legs[k].body.grounded = false
+    g.legs[k].body.ground = .None
+}
+
+/// How much of an object is under water.
+pub fn Game.wetness(g: Game, i: u64) -> f32 {
+    if g.legs_of(i) is .Some(k) { return if g.legs[k].swims { 1.0 } else { 0.0 } }
+    if g.world.body_of(i) is .Some(b) { return g.world.bodies[b].wet }
+    for s in g.world.spells { if g.world.colliders[s].spell is .Water && !g.gone[s] && g.world.inside(s, g.world.colliders[i].position) { return 1.0 } }
+    0.0
+}
+
+/// The hardest knock an object got in this frame.
+pub fn Game.impact(g: Game, i: u64) -> f32 {
+    let best: f32 = 0.0
+    for k in g.world.knocks { if k.0 == i || k.1 == i { best = std.f32.max(best, k.2) } }
+    best
+}
+
+// --- Breaking ----------------------------------------------------------------
+
+/// Pieces a thing falls into; they go away after some seconds. The thing itself stays for the caller.
+pub fn Game.make_pieces(mut g: Game, i: u64, count: u64, power: f32, from: Vec3) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let size = g.sizes[i]
+    let flat = g.world.flat || g.scene.entities[i].shape is .Sprite
+    let n: [u64; 3] = [1, 1, 1]
+    let long: [f32; 3] = [size.x, size.y, if flat { 0.0 } else { size.z }]
+    let most = std.num.max(std.num.min(count, 200), 2)
+    // The longest side of a cell is cut until there are enough.
+    for _round in 0..200 {
+        let best: u64 = 0
+        for k in 1..3 { if long[k] / n[k].to_f32() > long[best] / n[best].to_f32() { best = k } }
+        if n[0] * n[1] * n[2] / n[best] * (n[best] + 1) > most { break }
+        n[best] += 1
+    }
+    let e = g.scene.entities[i].clone()
+    let speed = g.speed_now(i)
+    let c = g.world.colliders[i].axes
+    let middle = g.world.colliders[i].middle()
+    let old = g.scene.entities[i].shape
+    let one = vec3(size.x / n[0].to_f32(), size.y / n[1].to_f32(), if flat { size.z } else { size.z / n[2].to_f32() })
+    e.name = "Осколок"
+    e.tag = "Piece"
+    e.script = ""
+    e.settings = []
+    e.more = []
+    e.ties = []
+    e.zones = []
+    e.car = Car {}
+    e.spell = .None
+    e.own_body = false
+    e.body_more = []
+    e.trail = 0.0
+    e.clip = ""
+    e.parent = -1
+    e.body = .Dynamic
+    e.online = .Local
+    e.feel.fragile = 0.0
+    e.feel.mass = if e.feel.mass > 0.0 { e.feel.mass / (n[0] * n[1] * n[2]).to_f32() } else { 0.0 }
+    if !(old is .Sprite) { e.shape = .Cube }
+    e.model = if old is .Model { "" } else { e.model.clone() }
+    e.scale = sane_scale(one.scale(0.94))
+    let sheet = old is .Sprite && e.cols == 1 && e.rows == 1
+    if sheet {
+        e.cols = n[0].to_i32()
+        e.rows = n[1].to_i32()
+        e.fps = 0.0
+    }
+    let whole = Collider { shape: old, half: size.scale(0.5), position: vec3(0.0, 0.0, 0.0), axes: [vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0)] }
+    for z in 0..n[2] {
+        for y in 0..n[1] {
+            for x in 0..n[0] {
+                let p = vec3((x.to_f32() + 0.5) * one.x - size.x * 0.5, (y.to_f32() + 0.5) * one.y - size.y * 0.5, if flat { 0.0 } else { (z.to_f32() + 0.5) * one.z - size.z * 0.5 })
+                if old is .Sphere | .Cylinder | .Cone { if whole.surface(p).distance > 0.02 { continue } }
+                if g.scene.entities.len() - g.vacant.len() > 15_000 { return out }
+                if sheet { e.frame = ((n[1] - 1 - y) * n[0] + x).to_i32() }
+                let at = middle.add(c[0].scale(p.x)).add(c[1].scale(p.y)).add(c[2].scale(p.z))
+                let k = g.spawn_copy(e, at)
+                g.world.colliders[k].axes = c
+                g.fates[k].from = -1
+                let way = at.sub(from)
+                let kick = if way.length() < 0.01 { vec3(0.0, 1.0, 0.0) } else { way.normalized() }
+                let wild = g.any_way(g.world.flat).scale(0.35)
+                let _ = g.world.set_speed(k, speed.add(kick.add(wild).scale(power * (0.5 + g.dice() * 0.5))))
+                if g.world.body_of(k) is .Some(b) { g.world.bodies[b].spin = if g.world.flat { vec3(0.0, 0.0, (g.dice() - 0.5) * power * 3.0) } else { g.any_way(false).scale(power * 1.5) } }
+                g.doomed.push((k, 4.0 + g.dice() * 3.0, false))
+                out.push(k)
+            }
+        }
+    }
+    out
+}
+
+/// Breaks an object: pieces fly from `from`, scripts hear OnBreak, and the object is no more.
+pub fn Game.shatter(mut g: Game, l: Library, input: Input, i: u64, count: u64, power: f32, from: Vec3) {
+    if g.gone[i] || g.fates[i].dead { return }
+    let _ = g.make_pieces(i, count, power, from)
+    g.report(l, input, i, "OnBreak", [])
+    g.destroy(l, input, i)
+}
+
+/// Calls a function in all scripts of an object.
+pub fn Game.report(mut g: Game, l: Library, input: Input, i: u64, name: str, args: Vec<Value>) {
+    let caller = g.thinking
+    for m in 0..g.minds.len() {
+        if m >= g.minds.len() || g.minds[m].object != i || g.minds[m].broken || g.minds[m].over || g.gone[i] || g.silent(i) { continue }
+        let .Some(method) = l.scripts[g.minds[m].script].method(name) else { continue }
+        let need = l.scripts[g.minds[m].script].methods[method].params.len()
+        let own: Vec<Value> = []
+        for k in 0..std.num.min(args.len(), need) { own.push(args[k].clone()) }
+        g.call_found(l, m, input, method, move own)
+    }
+    g.thinking = caller
+}
+
+/// What physics has to tell the scripts: knocks, torn joints, things that broke.
+pub fn Game.hear_physics(mut g: Game, l: Library, input: Input) {
+    let torn = std.mem.replace(mut g.world.torn, [])
+    for t in torn {
+        for i in [t.0, t.1] {
+            let other = if i == t.0 { t.1 } else { t.0 }
+            if i != NO_BODY { g.report(l, input, i, "OnJointBreak", [if other == NO_BODY { .Null } else { .Object(other) }]) }
+        }
+    }
+    let knocks = std.mem.replace(mut g.world.knocks, [])
+    for k in knocks {
+        for side in 0..2 {
+            let i = if side == 0 { k.0 } else { k.1 }
+            let other = if side == 0 { k.1 } else { k.0 }
+            if g.gone[i] || g.foreign(i) { continue }
+            if k.2 > 1.5 { g.report(l, input, g.real(i), "OnImpact", [.Object(g.real(other)), .Number(k.2)]) }
+            let weak = g.scene.entities[i].feel.fragile
+            if weak > 0.0 && k.2 >= weak && !g.gone[i] {
+                let from = g.world.colliders[other].position
+                let mine = g.world.colliders[i].middle()
+                // From where it was hit, not from the middle of a large floor.
+                if g.world.colliders[other].half.length() > g.world.colliders[i].half.length() * 2.0 { from = mine.sub(vec3(0.0, 0.3, 0.0)) }
+                g.shatter(l, input, i, std.num.max(g.scene.entities[i].feel.pieces, 2).to_u64(), std.f32.min(k.2 * 0.35, 6.0), from)
+            }
+        }
+    }
+}
+
+// --- Pictures of ropes -------------------------------------------------------
+
+/// The line of a rope or a spring: loose ropes hang down in the middle.
+pub fn Game.rope_line(g: Game, k: u64) -> Vec<Vec3> {
+    let (a, b) = g.world.ends(k)
+    let out: Vec<Vec3> = []
+    let far = a.sub(b).length()
+    let long = g.world.links[k].length
+    if g.world.links[k].kind is .Spring {
+        // A coil between the ends.
+        let n: u64 = 60
+        let dir = if far > 0.001 { b.sub(a).scale(1.0 / far) } else { vec3(0.0, 1.0, 0.0) }
+        let s = across(dir)
+        let t = dir.cross(s)
+        let r = g.world.links[k].width * 2.2
+        for i in 0..n + 1 {
+            let u = i.to_f32() / n.to_f32()
+            let (y, x) = std.f32.sin_cos(u * std.f32.TAU * 8.0)
+            let w = std.f32.min(std.f32.min(u, 1.0 - u) * 12.0, 1.0) * r
+            out.push(a.add(dir.scale(far * u)).add(s.scale(x * w)).add(t.scale(y * w)))
+        }
+        return out
+    }
+    // The way of a parabola is a third of the square of its depth longer.
+    let sag = if long > far { std.f32.sqrt(3.0 / 8.0 * (long * long - far * far)) * 0.9 } else { 0.0 }
+    let n: u64 = if sag > 0.02 { 20 } else { 1 }
+    for i in 0..n + 1 {
+        let u = i.to_f32() / n.to_f32()
+        let p = a.add(b.sub(a).scale(u))
+        p.y -= 4.0 * sag * u * (1.0 - u)
+        out.push(p)
+    }
+    out
+}
+
+/// A flat strip along a line that always looks at the camera.
+pub fn strip(line: Vec<Vec3>, width: f32, color: Vec3, camera: Camera) -> MeshData {
+    let out = MeshData { vertices: [], indices: [] }
+    if line.len() < 2 { return out }
+    let origin = line[0]
+    for k in 0..line.len() {
+        let a = line[if k == 0 { 0 } else { k - 1 }]
+        let b = line[if k + 1 == line.len() { k } else { k + 1 }]
+        let look = if camera.flat > 0.0 { vec3(0.0, 0.0, 1.0) } else { line[k].sub(camera.position) }
+        let side = b.sub(a).cross(look).normalized().scale(width * 0.5)
+        for (s, u) in [(-1.0f32, 0.0f32), (1.0, 1.0)] {
+            push_full_vertex(mut out, line[k].sub(origin).add(side.scale(s)), look.scale(-1.0).normalized(), u, 1.0, color)
+        }
+        if k > 0 {
+            let base = ((k - 1) * 2).to_u32()
+            let order: [u32; 6] = [0, 1, 3, 0, 3, 2]
+            for q in 0..6 { out.indices.push(base + order[q]) }
+        }
+    }
+    out
+}

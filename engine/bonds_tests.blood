@@ -1,0 +1,298 @@
+namespace engine
+
+priv fn yard(move list: Vec<Entity>) -> World {
+    let s = Scene.new()
+    let floor = Entity.new("Пол", .Cube, vec3(0.0, -0.5, 0.0))
+    floor.scale = vec3(60.0, 1.0, 60.0)
+    s.entities.push(move floor)
+    for e in list { s.entities.push(e.clone()) }
+    World.new(s)
+}
+
+priv fn falling(shape: Shape, p: Vec3, size: Vec3) -> Entity {
+    let e = Entity.new("Тело", shape, p)
+    e.scale = size
+    e.body = .Dynamic
+    e
+}
+
+priv fn World.spin_on(mut w: World, seconds: f32) {
+    let n = (seconds * 60.0).to_u64()
+    for _k in 0..n {
+        w.refresh()
+        w.step(1.0 / 60.0)
+    }
+}
+
+test "a pendulum keeps its length and swings to the other side" {
+    let w = yard([falling(.Sphere, vec3(2.0, 5.0, 0.0), vec3(0.5, 0.5, 0.5))])
+    let _ = w.join(.Ball, 1, NO_BODY, vec3(0.0, 5.0, 0.0), vec3(0.0, 5.0, 0.0), vec3(0.0, 1.0, 0.0))
+    let least: f32 = 9.0
+    for _k in 0..240 {
+        w.spin_on(0.017)
+        let d = w.colliders[1].position.sub(vec3(0.0, 5.0, 0.0)).length()
+        assert std.f32.abs(d - 2.0) < 0.05
+        least = std.f32.min(least, w.colliders[1].position.x)
+    }
+    assert least < -1.6
+}
+
+test "a chain of ten hangs together" {
+    let list: Vec<Entity> = []
+    for k in 0..10 { list.push(falling(.Cube, vec3(0.0, 9.0 - k.to_f32() * 0.5, 0.0), vec3(0.1, 0.45, 0.1))) }
+    let w = yard(move list)
+    for k in 0..10 {
+        let p = vec3(0.0, 9.25 - k.to_f32() * 0.5, 0.0)
+        let _ = w.join(.Ball, k + 1, if k == 0 { NO_BODY } else { k }, p, p, vec3(0.0, 1.0, 0.0))
+    }
+    let _ = w.set_speed(10, vec3(6.0, 0.0, 0.0))
+    w.spin_on(3.0)
+    for k in 0..w.links.len() {
+        let (p, q) = w.ends(k)
+        assert p.sub(q).length() < 0.06
+    }
+    assert w.colliders[10].position.y > 4.0 && w.colliders[10].position.y < 7.5
+}
+
+test "a door turns between its borders and a motor turns a wheel" {
+    let door = falling(.Cube, vec3(0.5, 2.0, 0.0), vec3(1.0, 2.0, 0.1))
+    let wheel = falling(.Cylinder, vec3(10.0, 5.0, 0.0), vec3(1.0, 0.2, 1.0))
+    let w = yard([move door, move wheel])
+    let id = w.join(.Hinge, 1, NO_BODY, vec3(0.0, 2.0, 0.0), vec3(0.0, 2.0, 0.0), vec3(0.0, 1.0, 0.0))
+    let k = w.link_at(id) ?? 9
+    w.links[k].limited = true
+    w.links[k].low = -0.5
+    w.links[k].high = 1.0
+    let _ = w.join(.Hinge, 2, NO_BODY, vec3(10.0, 5.0, 0.0), vec3(10.0, 5.0, 0.0), vec3(0.0, 1.0, 0.0))
+    w.links[1].motor = 3.0
+    let _ = w.push_at(1, vec3(0.0, 0.0, 1.5), vec3(1.0, 2.0, 0.0))
+    w.spin_on(1.0)
+    let at = w.link_place(0)
+    assert at > -0.56 && at < 1.06 && std.f32.abs(w.colliders[1].position.y - 2.0) < 0.05
+    assert std.f32.abs(std.f32.abs(w.bodies[1].spin.y) - 3.0) < 0.1 && w.bodies[1].spin.y > 0.0
+}
+
+test "a rope lets fall only so far, a spring carries, and a weak joint tears" {
+    let w = yard([falling(.Cube, vec3(0.0, 8.0, 0.0), vec3(0.5, 0.5, 0.5)), falling(.Cube, vec3(5.0, 8.0, 0.0), vec3(1.0, 1.0, 1.0)), falling(.Cube, vec3(10.0, 8.0, 0.0), vec3(1.0, 1.0, 1.0))])
+    let _ = w.join(.Rope, 1, NO_BODY, vec3(0.0, 8.0, 0.0), vec3(0.0, 10.0, 0.0), vec3(0.0, 1.0, 0.0))
+    w.links[0].length = 5.0
+    let _ = w.join(.Spring, 2, NO_BODY, vec3(5.0, 8.0, 0.0), vec3(5.0, 10.0, 0.0), vec3(0.0, 1.0, 0.0))
+    w.links[1].stiff = 20.0
+    w.links[1].damp = 3.0
+    let _ = w.join(.Fixed, 3, NO_BODY, vec3(10.0, 8.0, 0.0), vec3(10.0, 8.0, 0.0), vec3(0.0, 1.0, 0.0))
+    w.links[2].breaks = 5.0
+    w.spin_on(4.0)
+    assert std.f32.abs(w.colliders[1].position.y - 5.0) < 0.1
+    // 20 of weight on 20 of stiffness is one meter more.
+    assert std.f32.abs(w.colliders[2].position.y - 7.0) < 0.15
+    assert w.links.len() == 2 && w.torn.len() == 1 && w.colliders[3].position.y < 1.0
+}
+
+test "glued things fall as one" {
+    let w = yard([falling(.Cube, vec3(0.0, 3.0, 0.0), vec3(1.0, 0.5, 0.5)), falling(.Cube, vec3(1.0, 3.0, 0.0), vec3(1.0, 0.5, 0.5))])
+    let _ = w.join(.Fixed, 1, 2, vec3(0.5, 3.0, 0.0), vec3(0.5, 3.0, 0.0), vec3(0.0, 1.0, 0.0))
+    let _ = w.push_at(1, vec3(0.0, 0.0, 1.0), vec3(-0.5, 3.2, 0.0))
+    w.spin_on(3.0)
+    let d = w.colliders[2].position.sub(w.colliders[1].position)
+    assert std.f32.abs(d.length() - 1.0) < 0.03 && w.colliders[1].axes[0].dot(d.normalized()) > 0.995
+    assert w.bodies[0].asleep() && w.bodies[1].asleep()
+}
+
+test "wood floats, iron sinks, a ball jumps, ice slides" {
+    let sea = Entity.new("Вода", .Cube, vec3(20.0, 2.0, 0.0))
+    sea.scale = vec3(10.0, 4.0, 10.0)
+    sea.body = .Ghost
+    sea.spell = .Water
+    sea.spell_power = 1.6
+    let wood = falling(.Cube, vec3(18.0, 6.0, 0.0), vec3(1.0, 1.0, 1.0))
+    let iron = falling(.Cube, vec3(22.0, 6.0, 0.0), vec3(1.0, 1.0, 1.0))
+    iron.feel.mass = 8.0
+    let ball = falling(.Sphere, vec3(0.0, 4.0, 0.0), vec3(1.0, 1.0, 1.0))
+    ball.feel.bounce = 0.8
+    let ice = falling(.Cube, vec3(-10.0, 0.3, 0.0), vec3(0.6, 0.6, 0.6))
+    ice.feel.grip = 0.0
+    let rubber = falling(.Cube, vec3(-10.0, 0.3, 5.0), vec3(0.6, 0.6, 0.6))
+    let w = yard([move sea, move wood, move iron, move ball, move ice, move rubber])
+    let _ = w.set_speed(5, vec3(4.0, 0.0, 0.0))
+    let _ = w.set_speed(6, vec3(4.0, 0.0, 0.0))
+    let high: f32 = 0.0
+    for k in 0..60 {
+        w.spin_on(0.017)
+        if k > 38 { high = std.f32.max(high, w.colliders[4].position.y) }
+    }
+    assert high > 1.9 && high < 3.4
+    assert w.colliders[5].position.x > -6.6 && w.colliders[6].position.x < -8.8
+    w.spin_on(5.0)
+    // 1 of 1.6 of it is under water.
+    assert std.f32.abs(w.colliders[2].position.y - 3.88) < 0.25 && w.bodies[0].wet > 0.4
+    assert w.colliders[3].position.y < 0.7
+}
+
+test "a very fast ball does not go through a thin wall" {
+    let wall = Entity.new("Стена", .Cube, vec3(10.0, 2.0, 0.0))
+    wall.scale = vec3(0.1, 4.0, 4.0)
+    let ball = falling(.Sphere, vec3(0.0, 2.0, 0.0), vec3(0.2, 0.2, 0.2))
+    ball.feel.fall = 0.0
+    let w = yard([move wall, move ball])
+    let _ = w.set_speed(2, vec3(100.0, 0.0, 0.0))
+    w.spin_on(1.0)
+    // It has jumped back.
+    assert w.colliders[2].position.x < 9.0 && w.bodies[0].velocity.x < -10.0
+}
+
+test "a car stands on its springs, drives, turns and brakes" {
+    let body = falling(.Cube, vec3(0.0, 1.0, 20.0), vec3(1.8, 0.6, 4.0))
+    body.car.on = true
+    let w = yard([move body])
+    let wheels: Vec<Wheel> = []
+    for k in 0..4 { wheels.push(Wheel { at: vec3(if k % 2 == 0 { -0.9 } else { 0.9 }, -0.3, if k < 2 { -1.4 } else { 1.4 }), radius: 0.35, steers: k < 2, pulls: true }) }
+    w.add_car(1, move wheels)
+    w.spin_on(2.0)
+    let rest = w.colliders[1].position
+    assert rest.y > 0.5 && rest.y < 0.85 && std.f32.abs(rest.x) < 0.05 && std.f32.abs(rest.z - 20.0) < 0.05
+    assert w.colliders[1].axes[1].y > 0.999
+    // It does not creep away while nobody drives.
+    w.spin_on(5.0)
+    assert w.colliders[1].position.sub(rest).length() < 0.02
+    w.cars[0].gas = 1.0
+    w.spin_on(2.0)
+    let v = w.bodies[0].velocity
+    assert v.z < -8.0 && std.f32.abs(v.x) < 0.2
+    w.cars[0].gas = 0.3
+    w.cars[0].steer = 1.0
+    w.spin_on(1.2)
+    // To the right: its front looks to +x.
+    assert w.colliders[1].axes[2].x < -0.3 && w.colliders[1].axes[1].y > 0.95
+    w.cars[0].gas = 0.0
+    w.cars[0].steer = 0.0
+    w.cars[0].brake = 1.0
+    w.spin_on(2.0)
+    assert w.bodies[0].velocity.length() < 0.2
+}
+
+/// A level with a floor, a thing with a script and others; runs for some seconds.
+priv fn show(move list: Vec<Entity>, script: str, seconds: f32) -> (Game, Library) {
+    let s = Scene.new()
+    let floor = Entity.new("Пол", .Cube, vec3(0.0, -0.5, 0.0))
+    floor.scale = vec3(60.0, 1.0, 60.0)
+    s.entities.push(move floor)
+    let boss = Entity.new("Ведущий", .Empty, vec3(0.0, 0.0, 0.0))
+    boss.script = "boss.js"
+    s.entities.push(move boss)
+    for e in list { s.entities.push(e.clone()) }
+    let l = Library { scripts: [parse_script("boss.js", script)] }
+    let g = start_game(move s, "a.json", [], l)
+    g.go_on(l, seconds)
+    (move g, move l)
+}
+
+priv fn Game.go_on(mut g: Game, l: Library, seconds: f32) {
+    for _k in 0..(seconds * 60.0).to_u64() {
+        g.think(l, Input.none(), 1.0 / 60.0)
+        g.update(Controls {}, 1.0 / 60.0)
+    }
+}
+
+priv fn Game.wrongs(g: Game) -> str {
+    for x in g.log { if x.bad && !x.text.starts_with("В сцене нет камеры") { return x.text.clone() } }
+    ""
+}
+
+priv fn Game.has_said(g: Game, text: str) -> bool {
+    for x in g.log { if x.text == text { return true } }
+    false
+}
+
+priv fn person(p: Vec3) -> Entity {
+    let e = Entity.new("Герой", .Cylinder, p)
+    e.scale = vec3(0.7, 1.8, 0.7)
+    e.body = .Walker
+    e
+}
+
+priv fn magic_place(s: Spell, p: Vec3, size: Vec3, power: f32) -> Entity {
+    let e = Entity.new("Место", .Cube, p)
+    e.scale = size
+    e.spell = s
+    e.spell_power = power
+    e
+}
+
+test "somebody who walks swims, dives, climbs and is thrown up" {
+    let (g, l) = show([person(vec3(0.0, 3.0, 0.0)), magic_place(.Water, vec3(0.0, 2.0, 0.0), vec3(10.0, 4.0, 10.0), 1.6)], "let h; function Start() { h = GameObject.Find('Герой'); } function Update() { if (Time.time > 3) h.Move(new Vector3(0, -3, 0)); print(h.inWater ? 'мокро' : 'сухо'); }", 2.5)
+    assert g.wrongs() == ""
+    // The head is above the water.
+    let y = g.world.colliders[2].position.y
+    assert y > 3.0 && y < 4.0 && g.has_said("мокро")
+    g.go_on(l, 2.5)
+    assert g.world.colliders[2].position.y < 2.0
+    let (a, _) = show([person(vec3(0.0, 0.9, 3.0)), magic_place(.Ladder, vec3(0.0, 3.0, 1.5), vec3(1.0, 6.0, 1.0), 3.0), magic_place(.Spring, vec3(20.0, 0.1, 0.0), vec3(3.0, 0.2, 3.0), 5.0)], "let h; function Start() { h = GameObject.Find('Герой'); } function Update() { h.Move(new Vector3(0, 0, -2)); if (h.isClimbing) print('лезет'); }", 2.0)
+    assert a.has_said("лезет") && a.world.colliders[2].position.y > 2.5
+    let (b, lb) = show([person(vec3(20.0, 2.5, 0.0)), magic_place(.Spring, vec3(20.0, 0.1, 0.0), vec3(3.0, 0.2, 3.0), 5.0)], "function Update() {}", 0.1)
+    let top: f32 = 0.0
+    for _k in 0..90 {
+        b.go_on(lb, 0.017)
+        top = std.f32.max(top, b.world.colliders[2].position.y)
+    }
+    assert top > 5.0 && top < 7.0
+}
+
+test "scripts make joints, explosions and pieces" {
+    let door = falling(.Cube, vec3(5.0, 1.1, 0.0), vec3(1.0, 2.0, 0.1))
+    door.name = "Дверь"
+    let vase = falling(.Cube, vec3(-5.0, 6.0, 0.0), vec3(1.0, 1.0, 1.0))
+    vase.name = "Ваза"
+    vase.feel.fragile = 5.0
+    vase.feel.pieces = 8
+    let crate = falling(.Cube, vec3(0.0, 0.5, 8.0), vec3(1.0, 1.0, 1.0))
+    crate.name = "Ящик"
+    let code = """
+let id = 0;
+function Start() {
+    const d = GameObject.Find("Дверь");
+    id = Joint.Hinge(d, new Vector3(4.5, 1.1, 0), { low: 0, high: 80, motor: 90, force: 100 });
+    d.mass = 3;
+    print("вес " + d.mass);
+    const v = Physics.LaunchVelocity(new Vector3(0, 0, 0), new Vector3(10, 0, 0), 2);
+    print("бросок " + Mathf.Round(v.x * 10) / 10);
+}
+function Update() {
+    if (Time.frameCount == 100) {
+        print("угол " + Mathf.Round(Joint.Angle(id)));
+        const got = Physics.Explode(new Vector3(0, 0, 9), 4, 10);
+        print("задело " + got.length + " " + got[0].name);
+        print("кусков " + GameObject.FindGameObjectsWithTag("Piece").length);
+    }
+}
+"""
+    let (g, _) = show([move door, move vase, move crate], code, 2.5)
+    assert g.wrongs() == ""
+    assert g.has_said("вес 3") && g.has_said("угол 80") && g.has_said("задело 1 Ящик") && g.has_said("бросок 11.2")
+    assert g.has_said("кусков 8")
+    // It has flown away from the blast.
+    assert g.world.colliders[4].position.z < 6.5
+}
+
+test "a car of the scene is driven by a script and its wheels turn" {
+    let car = falling(.Cube, vec3(0.0, 1.0, 20.0), vec3(1.8, 0.6, 4.0))
+    car.name = "Машина"
+    car.car.on = true
+    let list: Vec<Entity> = [move car]
+    for k in 0..4 {
+        let w = Entity.new("Колесо $k", .Cylinder, vec3(if k % 2 == 0 { -1.0 } else { 1.0 }, 0.6, if k < 2 { 18.6 } else { 21.4 }))
+        w.scale = vec3(0.7, 0.25, 0.7)
+        w.rotation = vec3(0.0, 0.0, 90.0)
+        w.parent = 2
+        list.push(move w)
+    }
+    let (g, l) = show(move list, "function Update() { GameObject.Find('Машина').Drive(1, 0.5); }", 1.5)
+    assert g.wrongs() == ""
+    assert g.world.cars.len() == 1 && g.world.cars[0].wheels.len() == 4 && g.world.cars[0].wheels[0].steers && !g.world.cars[0].wheels[2].steers
+    assert g.world.colliders[2].position.z < 14.0
+    // The wheels are where the car is, and stand on the ground.
+    let gap = g.world.colliders[3].position.sub(g.world.colliders[2].position).length()
+    assert gap > 1.0 && gap < 2.2 && std.f32.abs(g.world.colliders[3].position.y - 0.35) < 0.08
+    assert std.f32.abs(g.world.cars[0].wheels[0].spin) > 3.0
+    g.go_on(l, 1.0)
+    assert g.world.colliders[2].axes[1].y > 0.9
+}

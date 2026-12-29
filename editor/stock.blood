@@ -5,12 +5,12 @@ priv const GROUPS: [str; 8] = ["Игроки", "Враги", "Предметы",
 
 /// Which scripts belong to a group, by their names without the ending.
 priv const MEMBERS: [str; 6] = [
-    " Player2D Player3D PlayerTop PlayerRobot PlayerRunner PlayerShooter PlayerGun TileHero CameraEyes CameraBehind "
-    " Enemy Chaser Guard Follow Shooter PathWalker TargetRobot "
-    " Coin TweenCoin Key Chest Bullet "
-    " Door EventDoor Button EventButton Patrol TweenLift Spring Lava "
-    " PauseMenu SaveMenu OpenScene Finish Talker CutsceneZone NetworkMenu NetworkScore NetworkByHand ServerRules "
-    " Spin TrailBall "
+    " Player2D Player3D PlayerTop PlayerRobot PlayerRunner PlayerShooter PlayerGun TileHero CameraEyes CameraBehind PlayerRifle PlayerExplorer Grapple Jetpack GrabThings ThrowGrenade Magnet SlowTime Footprints Health "
+    " Enemy Chaser Guard Follow Shooter PathWalker TargetRobot Turret Mine WaveSpawner RagdollDie RagdollDemo HeadLook "
+    " Coin TweenCoin Key Chest Bullet PickItem Barrel Breakable "
+    " Door EventDoor Button EventButton Patrol TweenLift Spring Lava Lever PressurePlate Teleporter Checkpoint "
+    " PauseMenu SaveMenu OpenScene Finish Talker CutsceneZone NetworkMenu NetworkScore NetworkByHand ServerRules MiniMap BagWindow QuestGiver RaceTimer "
+    " Spin TrailBall CarDrive FloatBoat DayNight WeatherChange LampFlicker "
 ]
 
 pub struct StockItem {
@@ -207,6 +207,7 @@ pub fn unpack_english() needs { std.sys.Fs } {
 }
 
 priv fn Editor.stock_root(e: Editor) -> str needs { std.sys.Fs } {
+    if !e.home.is_empty() { return e.home.clone() }
     if !e.lingo.code.is_empty() && (std.sys.Fs.exists("$ENGINE_DIR/$ENGLISH_DIR/${engine.SCRIPT_DIR}") ?? false) { "$ENGINE_DIR/$ENGLISH_DIR" } else { ENGINE_DIR.clone() }
 }
 
@@ -231,20 +232,23 @@ pub fn Editor.open_stock(mut e: Editor) needs { std.sys.Fs } {
 }
 
 /// Copies one file of the engine into the project, if it is not there yet.
-pub fn borrow_file(dir: str, name: str) needs { std.sys.Fs } {
+pub fn borrow_file(dir: str, name: str) needs { std.sys.Fs } { borrow_from(ENGINE_DIR, dir, name) }
+
+priv fn borrow_from(home: str, dir: str, name: str) needs { std.sys.Fs } {
     try {
-        if !std.sys.Fs.exists("$dir/$name")? && std.sys.Fs.exists("$ENGINE_DIR/$dir/$name")? {
+        if !std.sys.Fs.exists("$dir/$name")? && std.sys.Fs.exists("$home/$dir/$name")? {
             std.sys.Fs.make_dir_all(dir)?
-            std.sys.Fs.write_atomic("$dir/$name", std.sys.Fs.read("$ENGINE_DIR/$dir/$name")?)?
+            std.sys.Fs.write_atomic("$dir/$name", std.sys.Fs.read("$home/$dir/$name")?)?
         }
     } catch { std.sys.IoError { .. } => {} }
 }
 
 /// What a land needs: a project made before lands has none of it.
 pub fn Editor.bring_ground(mut e: Editor) needs { std.sys.Fs } {
-    for t in ["meadow.png", "dirt.png", "rock.png", "snow.png", "gravel.png", "sand.png"] { borrow_file(engine.TEXTURE_DIR, t) }
-    for m in ["tree.obj", "tree.mtl", "rock.obj", "rock.mtl"] { borrow_file(engine.MODEL_DIR, m) }
-    borrow_file(engine.SHADER_DIR, "Water.glsl")
+    let home = if e.home.is_empty() { ENGINE_DIR.clone() } else { e.home.clone() }
+    for t in ["meadow.png", "dirt.png", "rock.png", "snow.png", "gravel.png", "sand.png"] { borrow_from(home, engine.TEXTURE_DIR, t) }
+    for m in ["tree.obj", "tree.mtl", "rock.obj", "rock.mtl"] { borrow_from(home, engine.MODEL_DIR, m) }
+    borrow_from(home, engine.SHADER_DIR, "Water.glsl")
     e.refresh_files()
 }
 
@@ -295,11 +299,12 @@ test "scripts say what they do and know their group" {
 
 test "scripts of the engine are taken later" {
     provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("$ENGINE_DIR/assets/scripts")?
+        std.sys.Fs.make_dir_all("kit/assets/scripts")?
         std.sys.Fs.make_dir_all("assets/scripts")?
-        for n in ["Coin.js", "Door.js", "Spin.js"] { std.sys.write_text("$ENGINE_DIR/assets/scripts/$n", "// $n")? }
+        for n in ["Coin.js", "Door.js", "Spin.js"] { std.sys.write_text("kit/assets/scripts/$n", "// $n")? }
         std.sys.write_text("assets/scripts/Coin.js", "своё")?
         let e = Editor.new(engine.Scene.sample())
+        e.home = "kit"
         e.open_stock()
         assert e.stock.items.len() == 2 && e.stock.count() == 0 && e.panel is .Stock
         e.stock.set("Spin.js", true)
@@ -311,12 +316,13 @@ test "scripts of the engine are taken later" {
 
 test "an old project gets the ground and the materials" {
     provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("$ENGINE_DIR/${engine.TEXTURE_DIR}")?
-        std.sys.write_text("$ENGINE_DIR/${engine.TEXTURE_DIR}/meadow.png", "new")?
-        std.sys.write_text("$ENGINE_DIR/${engine.TEXTURE_DIR}/rock.png", "new")?
+        std.sys.Fs.make_dir_all("kit/${engine.TEXTURE_DIR}")?
+        std.sys.write_text("kit/${engine.TEXTURE_DIR}/meadow.png", "new")?
+        std.sys.write_text("kit/${engine.TEXTURE_DIR}/rock.png", "new")?
         std.sys.Fs.make_dir_all(engine.TEXTURE_DIR)?
         std.sys.write_text("${engine.TEXTURE_DIR}/rock.png", "mine")?
         let e = Editor.new(engine.Scene.new_3d())
+        e.home = "kit"
         e.bring_ground()
         assert std.sys.Fs.read_text("${engine.TEXTURE_DIR}/meadow.png")? == "new"
         assert std.sys.Fs.read_text("${engine.TEXTURE_DIR}/rock.png")? == "mine"

@@ -537,6 +537,11 @@ pub fn Parser.new_list(mut p: Parser, line: u64) -> Option<u64> fails { ScriptEr
 pub fn parse_script(name: str, text: str) -> Script {
     let empty = Script { name: name.clone(), nodes: [], fields: [], methods: [] }
     let t = tongue_of(name)
+    let text = code_of_file(name, text)
+    if is_board(name) && text.is_empty() {
+        empty.error = .Some(ScriptError { line: 0, text: "файл с блоками повреждён" })
+        return empty
+    }
     try {
         match t {
             .Python | .GDScript => read_snake(name, text, t)?

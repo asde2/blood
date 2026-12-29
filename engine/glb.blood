@@ -224,6 +224,9 @@ pub struct Glb {
     binds: Vec<Mat4>
     /// From the file's space into the unit cube.
     fit: Mat4
+    /// Names of all nodes, and what each bone carries.
+    pub names: Vec<str> = []
+    boxes: Vec<(Vec3, Vec3)> = []
 }
 
 /// Everything the format keeps in one place: the description and the numbers.
@@ -446,6 +449,7 @@ pub fn load_glb(path: str, dir: str) -> Glb needs { std.sys.Fs } fails { BadGlb 
     for i in 0..nodes {
         g.parents.push(-1)
         g.rest.push(r.gl.nodes[i].joint())
+        g.names.push(r.gl.nodes[i].name.clone())
     }
     for i in 0..nodes { for c in r.gl.nodes[i].children { if c < nodes && c != i { g.parents[c] = i.to_i64() } } }
     for i in 0..nodes { if g.parents[i] < 0 { g.order.push(i) } }
@@ -619,11 +623,12 @@ pub fn load_glb(path: str, dir: str) -> Glb needs { std.sys.Fs } fails { BadGlb 
         }
         g.clips.push(move clip)
     }
+    g.measure()
     g
 }
 
 /// Where all nodes are when each has the given place against its parent.
-priv fn Glb.world_places(g: Glb, pose: Vec<Joint>) -> Vec<Mat4> {
+fn Glb.world_places(g: Glb, pose: Vec<Joint>) -> Vec<Mat4> {
     let out: Vec<Mat4> = []
     for _j in pose { out.push(Mat4.identity()) }
     for i in g.order {
@@ -634,7 +639,7 @@ priv fn Glb.world_places(g: Glb, pose: Vec<Joint>) -> Vec<Mat4> {
 }
 
 /// Puts a clip on a pose, `share` of it.
-priv fn BoneClip.put_on(c: BoneClip, mut pose: Vec<Joint>, time: f32, share: f32) {
+fn BoneClip.put_on(c: BoneClip, mut pose: Vec<Joint>, time: f32, share: f32) {
     let t = std.f32.rem_euclid(time, std.f32.max(c.length, 0.001))
     // The end of a clip that has stopped is its last picture, not the first.
     if time >= c.length && time < c.length + 0.0001 { t = c.length }
@@ -672,14 +677,10 @@ pub fn Glb.clip(g: Glb, name: str) -> Option<u64> {
 pub fn Glb.has_bones(g: Glb) -> bool { !g.joints.is_empty() }
 
 /// Three rows of a matrix for every bone, 12 numbers each, as the video card wants them.
-/// `before` is mixed in while `share` is under 1.
-pub fn Glb.bones(g: Glb, clip: str, time: f32, before: str, before_time: f32, share: f32, mut out: Vec<f32>) {
-    let pose = g.rest.clone()
-    if share < 1.0 { if g.clip(before) is .Some(i) { g.clips[i].put_on(mut pose, before_time, 1.0) } }
-    if g.clip(clip) is .Some(i) { g.clips[i].put_on(mut pose, time, std.f32.clamp(share, 0.0, 1.0)) }
-    let places = g.world_places(pose)
+pub fn Glb.bones(g: Glb, moves: Moves, mut out: Vec<f32>) {
+    let places = g.settle(moves)
     for k in 0..g.joints.len() {
-        let m = g.fit.mul(places[g.joints[k]]).mul(g.binds[k]).m
+        let m = places[g.joints[k]].mul(g.binds[k]).m
         for row in 0..3 { for col in 0..4 { out.push(m[col * 4 + row]) } }
     }
 }

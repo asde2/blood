@@ -1965,3 +1965,253 @@ Ctrl+E: разрезать по линии	Ctrl+E: cortar na linha
 скорость {1}	desempenho {1}
 баланс {1}	equilíbrio {1}
 качество {1}	qualidade {1}
++ Из блоков	+ De blocos
++ Мозг врага	+ Cérebro inimigo
++ Соединение	+ Junta
+// пусто	// vazio
+1С	1C
+Батут	Trampolim
+Без колёс	Sem rodas
+Без ограничения	Sem limites
+Блоки	Blocos
+Бочка со взрывом	Barril explosivo
+Быстро	Rápido
+В комнатах станет темнее, стены	Os quartos escurecem,
+отдадут свой цвет соседям	as paredes passam a cor
+В конец	Para o fim
+Везёт туда, куда смотрит объект	Leva para onde o objeto olha
+Верёвка сама держит груз, толкни его в игре	A corda segura o peso, empurre-o no jogo
+Верёвка	Corda
+Вес (0: по размеру)	Massa (0: pelo tamanho)
+Вес и трение	Massa e atrito
+Ветер	Vento
+Взорвётся от сильного удара	Explode com um golpe forte
+Видно до, метров	Visível até, metros
+Включить	Ativar
+Вложи объекты с именем «Колесо»	Coloque objetos chamados "Roda"
+Внутри всё движется медленнее	Dentro tudo se move mais devagar
+Внутри другая сила тяжести	Outra gravidade dentro
+Внутри функции	Entrar
+Вперёд: вверх, назад: вниз	Frente: sobe, trás: desce
+Все колёса	Todas as rodas
+Встань на край, и доска наклонится	Fique na borda e a tábua inclina
+Выкл.	Não
+Высокая	Alta
+Высота прыжка	Altura do salto
+Вязкое место	Lama
+Вязкость	Viscosidade
+Газон	Gramado
+Герой	Herói
+Готово: дай машине скрипт CarDrive.js	Pronto: dê ao carro o script CarDrive.js
+Груз на верёвке	Peso na corda
+Груз	Peso
+Дальше без остановок	Continuar
+Дверь на петлях	Porta com dobradiça
+Длина (0: как сейчас)	Comprimento (0: atual)
+До, °	Até, °
+До, м	Até, m
+Домино	Dominó
+Друг друга не чувствуют	Não se tocam
+Другой конец, метры отсюда	Outra ponta, metros daqui
+Дует туда, куда смотрит объект	Sopra para onde o objeto olha
+Ездит на стрелках и WASD, пробел: тормоз	Dirija com setas e WASD, espaço: freio
+Есть колёса	Tem rodas
+Жёсткость	Rigidez
+Задние	Traseiras
+Запечь заново	Assar de novo
+Запечь свет	Assar a luz
+Запечённый свет	Luz assada
+Затухание	Amortecimento
+Играть дальше F8	Continuar F8
+К началу	Ao início
+К списку	À lista
+К чему: {1}	A: {1}
+К чему: к миру	A: o mundo
+Качели	Gangorra
+Когда	Quando
+Колесо	Roda
+Колёс: {1}	Rodas: {1}
+Конвейер	Esteira
+Кусков	Pedaços
+Лестница	Escada
+Луг	Campina
+Лёд	Gelo
+Машина	Carro
+Место (0.5: край объекта)	Lugar (0.5: borda)
+Место на другом объекте	Lugar no outro objeto
+Мозг	Cérebro
+Мотор, ° в секунду	Motor, ° por segundo
+Мотор, м/с	Motor, m/s
+Мяч	Bola
+Наклейка: ляжет на то, что сзади	Decalque: cola no que está atrás
+Наклейка: нет	Decalque: não
+Не вращать	Não girar
+Не двигать	Não mover
+Не разбивается	Não quebra
+Не удалось записать {1}	Não foi possível gravar {1}
+Обычно	Normal
+Опора	Apoio
+Ось	Eixo
+От, °	De, °
+От, м	De, m
+Отладка	Depurador
+Передвинул стены: запеки снова	Moveu paredes? Asse de novo
+Передние	Dianteiras
+Переменные скрипта	Variáveis do script
+Перетащи сюда блок слева	Arraste um bloco da esquerda para cá
+Петля	Dobradiça
+Плотность	Densidade
+Поворот колёс, °	Direção, °
+Подбрасывает всех, кто коснётся	Lança quem tocar
+Подбрасывает того, кто коснулся	Lança quem toca
+Подойди и иди вперёд: полезешь вверх	Chegue perto e avance para subir
+Показать блоки	Ver blocos
+Показать код	Ver código
+Порядок	Ordem
+Поставить колёса	Colocar rodas
+Поток воздуха	Corrente de ar
+Предметы всплывают, люди плывут	Coisas flutuam, pessoas nadam
+При скорости удара	Na velocidade do golpe
+Привет!	Olá!
+Привод	Tração
+Притяжение	Atração
+Проверка	Verificação
+Пружина	Mola
+Прыгучесть	Elasticidade
+Разбивается от удара	Quebra com o golpe
+Разгон	Aceleração
+Разобьётся от сильного удара	Quebra com um golpe forte
+Растёт на	Cresce em
+Растёт трава: да	Cresce grama: sim
+Растёт трава: нет	Cresce grama: não
+Рвётся от силы (0: нет)	Rompe com força (0: não)
+Резина	Borracha
+Рельс	Trilho
+С ограничением	Com limites
+Свет в темноте	Luz no escuro
+Свет запечён	A luz foi assada
+Своя тяжесть	Gravidade própria
+Сила ветра	Força do vento
+Сила мотора	Força do motor
+Сила притяжения	Força de atração
+Сила пружины	Força da mola
+Сила тяжести	Gravidade
+Склейка	Cola
+Скорость, м/с	Velocidade, m/s
+Соединение держит то, что падает: включи физику «Падает»	A junta segura o que cai: ative a física "Cai"
+Соединения	Juntas
+Стеклянная стена	Parede de vidro
+Стукаются друг о друга	Batem entre si
+Сухая	Seca
+Сцепление	Aderência
+Сюда можно падать: предметы всплывут, игрок поплывёт	Caia aqui: coisas flutuam, o jogador nada
+Тащи блоки мышкой. Повесь файл на объект, как обычный скрипт	Arraste blocos com o mouse. Ponha o arquivo num objeto como um script
+Толкни дверь, она откроется	Empurre a porta e ela abre
+Толкни первую	Empurre a primeira
+Толщина травинки	Largura da folha
+Толщина	Espessura
+Тормозит воздух	Arrasto do ar
+Тормозит вращение	Arrasto do giro
+Точно	Preciso
+Трава	Grama
+Трение	Atrito
+Тяжесть (1: как у всех)	Gravidade (1: normal)
+Тянет к середине, меньше 0: толкает	Puxa para o centro, abaixo de 0: empurra
+Убрать все точки	Remover todos os pontos
+Файл с блоками повреждён	O arquivo de blocos está danificado
+файл с блоками повреждён	o arquivo de blocos está danificado
+Ход подвески	Curso da suspensão
+Цвет кончиков	Cor das pontas
+Цвет у земли	Cor junto ao chão
+Цветок на каждый куст №	Flor a cada tufo nº
+Часть куклы	Parte do boneco
+Что делает это место	O que este lugar faz
+Шаг {1} из {2}, строка {3}	Passo {1} de {2}, linha {3}
+Шарнир	Junta esférica
+Щёлкни по строке, и игра остановится на ней. Дальше можно идти по шагам вперёд и назад и смотреть переменные	Clique numa linha e o jogo para ali. Depois avance ou volte passo a passo e veja as variáveis
+Осколок	Estilhaço
+Когда игра началась	Quando o jogo começa
+Каждый кадр	A cada quadro
+Нажали клавишу {k=e}	Tecla {k=e} pressionada
+Держат клавишу {k=w}	Tecla {k=w} mantida
+Каждые {n=1} сек.	A cada {n=1} s
+Коснулся объект с меткой {g}	Objeto com etiqueta {g} tocou
+Перестал касаться с меткой {g}	Etiqueta {g} parou de tocar
+По мне щёлкнули	Clicaram em mim
+Пришёл сигнал {t=привет}	Chegou o sinal {t=привет}
+Ударился сильнее {n=3}	Batida mais forte que {n=3}
+Ходить клавишами, скорость {n=5}	Andar com teclas, velocidade {n=5}
+Ехать на {n=1}, {n=0}, {n=0} в секунду	Mover {n=1}, {n=0}, {n=0} por segundo
+Ехать вперёд со скоростью {n=3}	Avançar à velocidade {n=3}
+Встать в {n=0}, {n=0}, {n=0}	Ir para {n=0}, {n=0}, {n=0}
+Встать туда, где {o}	Ir para onde está {o}
+Идти к {o} со скоростью {n=3}	Ir até {o} à velocidade {n=3}
+Плавно доехать до {n=0}, {n=0}, {n=0} за {n=1} сек.	Deslizar até {n=0}, {n=0}, {n=0} em {n=1} s
+Крутиться {n=90} градусов в секунду	Girar {n=90} graus por segundo
+Крутиться в 2D {n=90} градусов в секунду	Girar em 2D {n=90} graus por segundo
+Смотреть на {o}	Olhar para {o}
+Прыгнуть на высоту {n=1.5}	Pular à altura {n=1.5}
+Толкнуть на {n=0}, {n=5}, {n=0}	Empurrar {n=0}, {n=5}, {n=0}
+Стать размером {n=1}	Ficar do tamanho {n=1}
+Цвет {n=1}, {n=0.3}, {n=0.2}	Cor {n=1}, {n=0.3}, {n=0.2}
+Показаться	Aparecer
+Спрятаться	Esconder-se
+Анимация {a}	Animação {a}
+Эффект {f=Искры} размером {n=1}	Efeito {f=Искры} de tamanho {n=1}
+Написать {t=Привет!} на {n=2} сек.	Escrever {t=Привет!} por {n=2} s
+Показать {v} в точке {n=20}, {n=20}	Mostrar {v} em {n=20}, {n=20}
+Тряхнуть камеру, сила {n=0.3}	Tremer a câmera, força {n=0.3}
+Звук {s}	Som {s}
+Музыка {s}	Música {s}
+Выключить музыку	Parar a música
+Подождать {n=1} сек.	Esperar {n=1} s
+Повторить {n=10} раз	Repetir {n=10} vezes
+Если {v} {c==} {n=0}	Se {v} {c==} {n=0}
+Если держат {k=space}	Se {k=space} está mantida
+Если {o} ближе {n=3}	Se {o} está a menos de {n=3}
+Если стою на земле	Se estou no chão
+С вероятностью {n=50} %	Com chance de {n=50} %
+Иначе	Senão
+{v=очки} = {n=0}	{v=очки} = {n=0}
+{v=очки} прибавить {n=1}	{v=очки} somar {n=1}
+{v=число} = случайное от {n=1} до {n=6}	{v=число} = aleatório de {n=1} a {n=6}
+Запомнить {v=рекорд} навсегда	Lembrar {v=рекорд} para sempre
+Вспомнить {v=рекорд}	Recuperar {v=рекорд}
+Создать копию {p} здесь	Criar uma cópia de {p} aqui
+Создать копию {p} в {n=0}, {n=0}, {n=0}	Criar uma cópia de {p} em {n=0}, {n=0}, {n=0}
+Исчезнуть	Desaparecer
+Убрать того, кого коснулся	Remover o que toquei
+Разлететься на {n=12} кусков	Quebrar em {n=12} pedaços
+Взрыв радиусом {n=4}, сила {n=10}	Explosão de raio {n=4}, força {n=10}
+Включить {o}	Ligar {o}
+Выключить {o}	Desligar {o}
+Послать сигнал {t=привет}	Enviar sinal {t=привет}
+Открыть сцену {l}	Abrir cena {l}
+Открыть экран {t=Пауза}	Abrir tela {t=Пауза}
+Закрыть игру	Fechar o jogo
+Строчка на JavaScript: {t=print("ку");}	Linha de JavaScript: {t=print("ку");}
+Что-то одно: первое, что получится	Um só: o primeiro que der certo
+Всё по порядку	Tudo em ordem
+Всё одновременно	Tudo ao mesmo tempo
+Не чаще раза в {n=2} сек.	No máximo a cada {n=2} s
+Видит {g=Player} не дальше {n=12}, угол {n=120}	Vê {g=Player} até {n=12}, ângulo {n=120}
+{g=Player} ближе {n=3}	{g=Player} a menos de {n=3}
+Здоровья меньше {n=30}	Vida abaixo de {n=30}
+Слышал сигнал {t=шум} за {n=3} сек.	Ouviu o sinal {t=шум} em {n=3} s
+Впереди стена ближе {n=1.5}	Parede à frente a menos de {n=1.5}
+Гнаться за целью, скорость {n=4}, подойти на {n=1.5}	Perseguir, velocidade {n=4}, até {n=1.5}
+Идти туда, где видел в последний раз, скорость {n=3}	Ir aonde foi visto por último, velocidade {n=3}
+Убегать от цели, скорость {n=4}, до {n=10} м	Fugir, velocidade {n=4}, até {n=10} m
+Гулять вокруг дома {n=6} м, скорость {n=2}	Passear perto de casa {n=6} m, velocidade {n=2}
+Вернуться домой, скорость {n=3}	Voltar para casa, velocidade {n=3}
+Повернуться к цели	Virar para o alvo
+Ударить цель, урон {n=10}, достаёт на {n=2}	Golpear, dano {n=10}, alcance {n=2}
+Выстрелить копией {p}, скорость {n=15}	Atirar uma cópia de {p}, velocidade {n=15}
+Сказать {t=Стой!}	Dizer {t=Стой!}
+Послать сигнал {t=шум}	Enviar sinal {t=шум}
+Забыть цель	Esquecer o alvo
+Строчка на JavaScript: {t=return 1;}	Linha de JavaScript: {t=return 1;}
+Физика: верёвки, вода, машины	Física: cordas, água, carros
+Погода, трава, наклейки, свет	Clima, grama, decalques, luz
+Блоки, мозги, отладчик	Blocos, cérebros, depurador
+Инвентарь, задания, рекорды	Inventário, missões, recordes

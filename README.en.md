@@ -4,7 +4,7 @@
 
 A self-contained 2D/3D game engine and editor written in [Blood](https://github.com/anomalyco/blood). Rendering, physics, animation, audio, networking, the scripting runtime and the editor are its own code; the external pieces are the Blood compiler, ANGLE/OpenGL ES, and third-party libraries/SDKs (DLSS, FidelityFX, Vulkan loader, etc.).
 
-> This is **not** the Blood language. Blood is a separate MIT-licensed project, and this engine is a large program written in it. A full local distribution ships the `blood-0.0.19-windows-x86_64/` compiler next to the engine; it is needed only for building, not for running the prebuilt `.exe` files.
+> This is **not** the Blood language. Blood is a separate MIT-licensed project, and this engine is a large program written in it. A full local distribution ships the `blood-0.0.25-windows-x86_64/` compiler next to the engine; it is needed only for building, not for running the prebuilt `.exe` files.
 
 ## Download
 
@@ -24,6 +24,10 @@ Ready builds are on the [releases page](https://github.com/asde2/blood/releases/
 <tr>
 <td width="50%"><img src="docs/screenshots/editor.jpg" alt="Scene editor"><br><sub>Scene editor</sub></td>
 <td width="50%"><img src="docs/screenshots/music.jpg" alt="Music studio: time line, clips made by functions"><br><sub>Music studio: time line, clips made by functions</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/physics.jpg" alt="Physics: an explosion, bricks and glass"><br><sub>Physics: an explosion, bricks and glass</sub></td>
+<td width="50%"><img src="docs/screenshots/race.jpg" alt="A race: a car with suspension, day and night"><br><sub>A race: a car with suspension, day and night</sub></td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/terrain.jpg" alt="Terrain and materials in the game"><br><sub>Terrain and materials in the game</sub></td>
@@ -56,17 +60,17 @@ Ready builds are on the [releases page](https://github.com/asde2/blood/releases/
 
 | Item | Count |
 |---|---|
-| Engine core (`engine`, version 0.3.0) | 127 `.blood` files, about 58,000 lines |
-| Editor (`editor`, version 0.3.0) | 48 `.blood` files, about 20,000 lines |
-| All workspace packages | about 100,000 source lines (Blood, C, JS, Python, Swift, Java) |
-| Automated tests in code | 324 `test` blocks (240 in `engine`, 63 in `editor`, the rest in supporting packages) |
+| Engine core (`engine`, version 0.4.0) | 142 `.blood` files, about 64,000 lines |
+| Editor (`editor`, version 0.4.0) | 52 `.blood` files, about 21,000 lines |
+| All workspace packages | about 113,000 source lines (Blood, C, JS, Python, Swift, Java) |
+| Automated tests in code | 352 `test` blocks (265 in `engine`, 66 in `editor`, the rest in supporting packages) |
 | Game scripting languages | 21 |
 | Languages of the editor | 8, and your own can be added inside the editor |
-| Demo project | 15 scenes, 68 scripts, 27 textures, 15 models, 17 effects, 13 shaders, 10 materials, 5 animations, 3 screens, 2 cutscenes, 1 dialogue |
-| Built-in documentation | 29 HTML pages in `engine/build/docs/` |
-| Starter scripts and templates | about 90 files, including examples for all 21 languages |
+| Demo project | 17 scenes, 100 scripts, 34 textures, 15 models, 17 effects, 13 shaders, 10 materials, 5 animations, 3 screens, 2 cutscenes, 1 dialogue |
+| Built-in documentation | 33 HTML pages in `engine/build/docs/` |
+| Starter scripts and templates | about 100 files, including examples for all 21 languages |
 
-The engine and editor are early versions (0.3), and the API is still changing. The Blood 0.0.19 compiler is pre-alpha; its README has separate warnings about cryptography/TLS and about changes without backward compatibility.
+The engine and editor are early versions (0.4), and the API is still changing. The Blood 0.0.25 compiler is pre-alpha; its README has separate warnings about cryptography/TLS and about changes without backward compatibility.
 
 ## Features
 
@@ -90,6 +94,11 @@ The engine and editor are early versions (0.3), and the API is still changing. T
 - Anti-aliasing: MSAA 2x/4x/8x, FXAA, SMAA 1x and TAA.
 - Upscaling: plain stretch, FSR 1, temporal upscaler (TAAU), NVIDIA DLSS (RTX 20–50) and AMD FSR 4 with FSR 3 fallback. Internal render scale is 67/58/50/33 %, plus a sharpening amount. DLSS/FSR require Direct3D 11; there is no frame generation.
 - Quality presets Low/Medium/High/Ultra, with individual controls for shadows, samples, render scale, bloom and corners. FPS and draw-call statistics (F3), screenshot (F12).
+- Grass that moves in the wind and bends under feet. It does not grow on roads, floors or under water.
+- Decals: bullet marks, cracks, puddles, road marking. They lie on any surface.
+- Baked light: lamps and the sun bounce off the walls; the baking runs inside the editor.
+- Weather (rain, snow, storm, fog) and a day and night cycle.
+- Whatever is hidden behind walls is not drawn.
 
 ### Materials, shaders and effects
 
@@ -118,6 +127,11 @@ The engine and editor are early versions (0.3), and the API is still changing. T
 - Hitboxes: a custom body that may differ from the visual, plus named zones ("Head", "Sword", etc.). Zones do not push, but rays and scripts can detect them. `Physics.Raycast` returns the object, point, normal, distance and zone; there are `OnHitboxEnter`, `SetHitbox`, `HitboxTouches`, `HitboxPosition` and a debug wireframe display (F4).
 - Navigation without baking: grid pathfinding against the current colliders; doors and obstacles are accounted for automatically. `MoveTo` leads to a target, `FindPath` returns a path, `Debug.ShowPaths` displays it. Step up 0.4 m, drop 2.5 m; top-down 2D works the same way, and in side-view 2D an object walks toward its target and jumps when blocked.
 - A spatial grid for fast nearby-object queries.
+- Joints: hinges, ropes, springs, sliders, motors and welds. They break under a heavy load if you give them a strength.
+- Water with swimming, ladders, trampolines, conveyors, air streams, sticky and slippery surfaces.
+- Explosions with a shock wave, breakable objects, thrown projectiles, carrying things by hand.
+- Four-wheel cars with suspension, drifting and a handbrake; side-view 2D cars too.
+- Ragdolls for models with bones: a character falls, can be pushed and gets up again. Hands reach for objects and feet stand on steps (inverse kinematics).
 
 ### Terrain and tiles
 
@@ -138,6 +152,10 @@ The same game code can be written in JavaScript, TypeScript, Python, Lua, GDScri
 - The JavaScript-compatible runtime supports closures, objects, arrays, strings, `Math`, `console`, `setTimeout/setInterval`, classes, `try/catch` and more. The engine's own language also has features such as classes and value destructuring.
 - The editor has a command catalogue (`engine/commands.blood`) that drives error hints, documentation and the LSP. For Zed there is `blood-lsp.exe`: command and variable completions, object/asset names inside string literals, diagnostics and go-to-definition.
 - Starter scripts are grouped by role: players (2D/3D/top-down, robot, runner, shooter, weapon, first-person and third-person cameras), enemies (Chaser, Guard, Follow, Shooter, PathWalker, etc.), items (coin, key, chest, bullet), doors/buttons/platforms (Door, Button, Patrol, Lift, Spring, Lava), menus and scenes (PauseMenu, SaveMenu, OpenScene, Finish, Talker, CutsceneZone, NetworkMenu, NetworkScore, NetworkByHand, ServerRules), movement and trails.
+- Block scripts: put the logic together with the mouse, without code.
+- Debugger: breakpoints, stepping line by line, values of variables.
+- Behaviour trees for enemies: built with the mouse, and the running branch is highlighted.
+- Ready commands for inventory, quests, achievements, high scores, minimap, timers and damage numbers.
 
 ### Game UI, dialogue and localization
 
@@ -247,7 +265,7 @@ Items in the "Project" menu open separate fullscreen or large editor windows; th
 | **Build game** | Windows, Linux/Steam Deck, browser, Android, Mac, iPhone and server. |
 | **Open project folder** | Opens Windows Explorer at the project folder. |
 
-The "Help" menu opens local HTML pages from `engine/build/docs/` (29 topics: scripts, commands, objects, materials, sound, graphics, networking, builds, shaders and more). F1 opens "How to write scripts".
+The "Help" menu opens local HTML pages from `engine/build/docs/` (33 topics: scripts, commands, objects, materials, sound, graphics, networking, builds, shaders and more). F1 opens "How to write scripts".
 
 ### 4. Working in the scene view
 
@@ -362,11 +380,11 @@ To run a copy downloaded from GitHub:
 
 Do not copy `editor.exe` on its own: the rest of `engine/build` must stay next to it — the DLLs and the `assets`, `projects`, `levels` and `docs` folders. The Blood compiler is not needed to run the prebuilt game or editor.
 
-The Blood 0.0.19 compiler is not in the repository. A full local distribution keeps it at `blood-0.0.19-windows-x86_64/bin/blood.exe`; it is only needed for rebuilding.
+The Blood 0.0.25 compiler is not in the repository. A full local distribution keeps it at `blood-0.0.25-windows-x86_64/bin/blood.exe`; it is only needed for rebuilding.
 
-To rebuild the engine from source you need the Blood 0.0.19 toolchain and the usual Blood Windows requirements: Clang 16+, `lld-link`, MSVC C++ Build Tools and the Windows SDK. The prebuilt binaries in `engine/build/` are compiled for Windows x64. Packages are declared in `workspace.blood`; entry points are `engine.main`, `editor.main`, `server.main` and `web.main`. Tests are run with `blood test` from the workspace root (324 test blocks are declared in the code; some replace the filesystem, time and network through `provide`).
+To rebuild the engine from source you need the Blood 0.0.25 toolchain and the usual Blood Windows requirements: Clang 16+, `lld-link`, MSVC C++ Build Tools and the Windows SDK. The prebuilt binaries in `engine/build/` are compiled for Windows x64. Packages are declared in `workspace.blood`; entry points are `engine.main`, `editor.main`, `server.main` and `web.main`. Tests are run with `blood test` from the workspace root (324 test blocks are declared in the code; some replace the filesystem, time and network through `provide`).
 
-The Git repository excludes only the Blood compiler (`blood-0.0.19-windows-x86_64/`) and `.pack` files. Prebuilt Windows executables, the Linux player/server builds and third-party SDKs are included: ANGLE lives in `gles/angle/` (DLLs, import libraries, `.def` files), Linux libraries in `gles/linux/`, and DLSS, FidelityFX, the Vulkan loader, `libEGL.dll`, `libGLESv2.dll` and `blood_upscale.dll` in `engine/build/`.
+The Git repository excludes only the Blood compiler (`blood-0.0.25-windows-x86_64/`) and `.pack` files. Prebuilt Windows executables, the Linux player/server builds and third-party SDKs are included: ANGLE lives in `gles/angle/` (DLLs, import libraries, `.def` files), Linux libraries in `gles/linux/`, and DLSS, FidelityFX, the Vulkan loader, `libEGL.dll`, `libGLESv2.dll` and `blood_upscale.dll` in `engine/build/`.
 
 ## Workspace layout
 
@@ -385,7 +403,7 @@ The Git repository excludes only the Blood compiler (`blood-0.0.19-windows-x86_6
 | `engine/build/` | Runtime working folder: prebuilt executables (Windows, Linux and the macOS player), SDK libraries for DLSS/FSR/ANGLE/Vulkan, assets, demo scenes, projects and documentation. |
 | `engine/build/docs/` | 29 pages of built-in documentation in Russian; the editor translates them to English (`languages/en.help.txt`). |
 | `engine/build/projects/Мой проект/` | Demo project: 15 scenes, 68 scripts, animations, cutscenes, dialogues, screens, effects, shaders, materials and models. |
-| `blood-0.0.19-windows-x86_64/` | Blood 0.0.19 compiler and standard library; third-party toolchain, not part of the engine and not in the repository. |
+| `blood-0.0.25-windows-x86_64/` | Blood 0.0.25 compiler and standard library; third-party toolchain, not part of the engine and not in the repository. |
 | `workspace.blood`, `package.lock` | Workspace definition and pinned Blood dependencies. |
 
 ### How it fits together
@@ -397,11 +415,11 @@ The Git repository excludes only the Blood compiler (`blood-0.0.19-windows-x86_6
 - **Audio.** `sound/` provides the low-level mixer and decoders; `engine/audio.blood` handles in-game playback; `dsp.blood`/`synth.blood`/`song.blood` handle processing, synthesis and the tracker; `rack/` handles plugins and MIDI.
 - **Networking.** `net/wire.c` provides non-blocking TCP/UDP sockets and LAN discovery; `engine/online.blood` implements ownership, synchronization, RPCs and messages; `net_rules.blood` holds the toggleable automatic rules; `serve.blood` is the dedicated server. Transport and game logic are separate, so two `Game` instances can be tested in one process.
 - **Game builds.** `engine/platforms.blood`, `engine/phone.blood` and `engine/apple.blood` assemble the output folders: they copy `game.exe`/`server.exe`, libraries, assets and projects; for Linux they pack a tar.gz, for the browser a page and zip, for Android a signed APK, for Apple an Xcode project/archive.
-- **Tests.** 324 `test` blocks cover scenes, physics (12 tests), networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
+- **Tests.** 352 `test` blocks cover scenes, physics, networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
 
 ## Limitations and things to know
 
-- Early stage: version 0.3, and the API and data formats may change. The Blood 0.0.19 compiler is pre-alpha; its cryptography/TLS warnings do not concern the game features, but they show the maturity of the wider ecosystem.
+- Early stage: version 0.4, and the API and data formats may change. The Blood 0.0.25 compiler is pre-alpha; its cryptography/TLS warnings do not concern the game features, but they show the maturity of the wider ecosystem.
 - There is no built-in code editor; "Versions (Git)" needs Git installed, and LSP hints require Zed and a running `blood-lsp.exe`.
 - Physics is simplified: collision tests sample SDF shapes, so two crossing edges may interpenetrate slightly, and very fast bodies can tunnel; a walking character is always a capsule. This is not PhysX/Bullet and not a replacement for an industrial physics engine.
 - Network games are not saved and do not have automatic anti-cheat; checks live on the host side through `Allow*`. There is no online play on the web or iPhone (local two-player is possible). Synchronization rate and delay are configurable.

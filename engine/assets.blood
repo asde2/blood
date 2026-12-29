@@ -30,6 +30,9 @@ pub struct Moves {
     pub before: str = ""
     pub before_time: f32 = 0.0
     pub share: f32 = 1.0
+    /// Bones that scripts lead, and places of the bones of a limp body.
+    pub goals: Vec<Goal> = []
+    pub doll: Vec<(u64, Mat4)> = []
 }
 
 priv struct Picture {
@@ -39,6 +42,8 @@ priv struct Picture {
     height: f32 = 1.0
     /// Parts of it cannot be seen.
     holes: bool = false
+    /// The middle color of it.
+    tone: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
 }
 
 pub struct Assets {
@@ -291,6 +296,7 @@ priv fn Assets.load_picture(mut a: Assets, name: str) needs { gles.Gles, std.sys
     let wide: f32 = 1.0
     let high: f32 = 1.0
     let holes = false
+    let tone = vec3(1.0, 1.0, 1.0)
     if name.starts_with("save:") {
         // `save:name#number`: the picture inside a saved game.
         let words = name[5..name.len()].clone().split("#")
@@ -306,6 +312,7 @@ priv fn Assets.load_picture(mut a: Assets, name: str) needs { gles.Gles, std.sys
         wide = picture.w.to_f32()
         high = picture.h.to_f32()
         for k in 0..picture.pixels.len() / 4 { if picture.pixels[k * 4 + 3] < 100u8 { holes = true } }
+        tone = tone_of(picture.pixels)
         .Some(texture_of(picture, !a.sharp))
     } catch {
         std.sys.IoError { .. } => .None
@@ -313,7 +320,26 @@ priv fn Assets.load_picture(mut a: Assets, name: str) needs { gles.Gles, std.sys
     }
     if loaded is .None { a.problems.push("Не открывается картинка $name") }
     a.picture_at.insert(name.clone(), a.pictures.len())
-    a.pictures.push(Picture { name: name.clone(), texture: loaded, width: wide, height: high, holes })
+    a.pictures.push(Picture { name: name.clone(), texture: loaded, width: wide, height: high, holes, tone })
+}
+
+priv fn tone_of(pixels: [u8]) -> Vec3 {
+    let sum = vec3(0.0, 0.0, 0.0)
+    let n: f32 = 0.0
+    let step = std.num.max(pixels.len() / 4 / 4096, 1)
+    let k: u64 = 0
+    while k * 4 + 3 < pixels.len() {
+        sum = sum.add(vec3(pixels[k * 4].to_f32(), pixels[k * 4 + 1].to_f32(), pixels[k * 4 + 2].to_f32()))
+        n += 255.0
+        k += step
+    }
+    if n > 0.0 { sum.scale(1.0 / n) } else { vec3(1.0, 1.0, 1.0) }
+}
+
+/// The middle color of a picture; white when there is none.
+pub fn Assets.tone(a: Assets, name: str) -> Vec3 {
+    if name.is_empty() { return vec3(1.0, 1.0, 1.0) }
+    if a.picture_index(name) is .Some(i) { a.pictures[i].tone } else { vec3(1.0, 1.0, 1.0) }
 }
 
 priv fn texture_of(picture: image.Image, soft: bool) -> gles.Texture needs { gles.Gles } {
@@ -354,7 +380,7 @@ priv fn Assets.load_glb_model(mut a: Assets, name: str) needs { gles.Gles, gles.
         pictures.push(t)
     }
     let still: Vec<f32> = []
-    g.bones("", 0.0, "", 0.0, 1.0, mut still)
+    g.bones(Moves {}, mut still)
     // One shape of all parts as they stand, to click on.
     let all = MeshData { vertices: [], indices: [] }
     let parts: Vec<Piece> = []

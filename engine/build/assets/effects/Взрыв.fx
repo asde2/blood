@@ -26,7 +26,7 @@
    "glow": true,
    "bright": 2.5,
    "rise": 0,
-   "lamp": 14,
+   "lamp": 5,
    "lamp_range": 14
   },
   {

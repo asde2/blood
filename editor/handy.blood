@@ -252,6 +252,10 @@ priv fn give_changes(was: engine.Entity, now: engine.Entity, mut x: engine.Entit
     if now.trail_color != was.trail_color { x.trail_color = now.trail_color }
     if now.trail_glow != was.trail_glow { x.trail_glow = now.trail_glow }
     if now.shine != was.shine { x.shine = now.shine }
+    if now.feel != was.feel { x.feel = now.feel }
+    if now.spell != was.spell { x.spell = now.spell }
+    if now.spell_power != was.spell_power { x.spell_power = now.spell_power }
+    if now.car != was.car { x.car = now.car }
     if now.metal != was.metal { x.metal = now.metal }
     if now.bump != was.bump { x.bump = now.bump }
     if now.light != was.light { x.light = now.light }

@@ -118,6 +118,7 @@ priv fn run() needs {
     let assets = Assets.create()
     let clouds = Clouds.new()
     let ribbons = Ribbons.new()
+    let lawn = Lawn.new()
     let audio = Audio.create()
 
     let s = Shell { levels: level_files(), game: [], scripts: Library { scripts: [] }, project: project.clone(), options: load_options(project), on_deck, seed: std.sys.Clock.now(), own_language: gles.user_language() }
@@ -228,10 +229,11 @@ priv fn run() needs {
             store_saved(s.game[0].saved)
             s.game[0].saved_changed = false
         }
+        s.game[0].handy.clock = gles.local_clock()
         s.game[0].know_font(mut ui)
         s.game[0].view_texts(mut ui)
         s.game[0].script_labels(assets, mut ui)
-        s.game[0].draw(mut renderer, mut assets, mut clouds, mut ribbons, window.width(), window.height())
+        s.game[0].draw(mut renderer, mut assets, mut clouds, mut ribbons, mut lawn, window.width(), window.height())
         if s.game[0].has_saves_to_tend() { s.game[0].tend_saves(s.scripts, small_shot(window.width(), window.height())) }
         if s.game[0].saves.load.clone() is .Some(slot) {
             s.game[0].saves.load = .None
@@ -278,6 +280,7 @@ priv fn run() needs {
     renderer.destroy()
     clouds.destroy()
     ribbons.destroy()
+    lawn.destroy()
     assets.destroy()
     audio.destroy()
 }

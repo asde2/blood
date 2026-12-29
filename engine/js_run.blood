@@ -315,8 +315,10 @@ pub fn Game.call_js(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input,
             if !point && least == std.f32.floor(least) && most == std.f32.floor(most) { return .Some(.Number(least + std.f32.floor(std.f32.max(most - least, 0.0) * g.dice()))) }
             return .None
         }
+        if from == "Time" && !g.taken(l, m, f, from) { return .Some(g.call_time(name, args, f)?) }
+        if is_extra(from) && !g.taken(l, m, f, from) { return .Some(g.call_extra(from, name, args, input, f)?) }
         if is_name_of_nothing(from) { return .Some(g.static_js(l, m, mut f, input, from, name, args)?) }
-        if from == "Dialog" || from == "Cutscene" || from == "Menu" || from == "Lang" || from == "Pool" || from == "Save" || from == "PrimitiveType" || from == "Input" || from == "Debug" || from == "Random" || from == "GameObject" || from == "Vector3" || from == "Vector2" || from == "Mathf" || from == "Sound" || from == "UI" || from == "SceneManager" || from == "Application" || from == "PlayerPrefs" || from == "Settings" || from == "Effects" || from == "Tween" || from == "Network" || from == "Events" || from == "Game" || from == "World" || from == "Color" || from == "JSON" || from == "Screen" || from == "string" || from == "int" || from == "float" { 
+        if from == "Joint" || from == "Dialog" || from == "Cutscene" || from == "Menu" || from == "Lang" || from == "Pool" || from == "Save" || from == "PrimitiveType" || from == "Input" || from == "Debug" || from == "Random" || from == "GameObject" || from == "Vector3" || from == "Vector2" || from == "Mathf" || from == "Sound" || from == "UI" || from == "SceneManager" || from == "Application" || from == "PlayerPrefs" || from == "Settings" || from == "Effects" || from == "Tween" || from == "Network" || from == "Events" || from == "Game" || from == "World" || from == "Color" || from == "JSON" || from == "Screen" || from == "string" || from == "int" || from == "float" { 
             if !(from == "Debug" && (name.starts_with("Draw") || name == "ShowHitboxes" || name == "ShowPaths")) { return .None }
             g.draw_debug(name, args, f)?
             return .Some(.Null)
@@ -437,7 +439,10 @@ pub fn Game.static_js(mut g: Game, l: Library, m: u64, mut f: Frame, input: Inpu
         g.write_log(b.to_str() ?? "", name == "error")
         return .Null
     }
-    if from == "Physics" || from == "Physics2D" { return g.call_physics(m, name, args, f)? }
+    if from == "Physics" || from == "Physics2D" {
+        if g.call_more_physics(l, input, m, name, args, f)? is .Some(v) { return v }
+        return g.call_physics(m, name, args, f)?
+    }
     if from == "Math" {
         if name == "random" { return .Number(g.dice()) }
         if name == "min" || name == "max" || name == "hypot" {

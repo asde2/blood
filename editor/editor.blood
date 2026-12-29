@@ -3,6 +3,8 @@ namespace editor
 
 
 pub struct Editor {
+    /// Where the engine keeps its files; empty is two folders above the project.
+    pub home: str = ""
     pub scene: engine.Scene
     pub camera: engine.Camera
     pub tool: Tool = .Move
@@ -102,6 +104,14 @@ pub struct Editor {
     pub second_game: bool = false
     /// Folded parts of the panel on the right.
     pub closed: Vec<bool> = []
+    pub probe: ProbePad = ProbePad {}
+    pub bricks: BlockPad = BlockPad {}
+    /// Light being baked, the wish to begin, and how fine.
+    pub baker: Vec<engine.Baker> = []
+    pub bake: bool = false
+    pub fine: u64 = 1
+    /// The same for parts of physics, which begin folded.
+    pub shut: Vec<bool> = [true, true, true, true]
     /// The chosen layer of an effect, whether its file must be written, and its name while it is typed.
     pub layer: u64 = 0
     pub effect_dirty: bool = false
@@ -451,6 +461,11 @@ pub fn Editor.choose(mut e: Editor, hit: Option<u64>) {
     e.picking = .None
     let field = e.picking_field.clone()
     e.picking_field = ""
+    if field.starts_with("tie#") {
+        let n = (std.num.parse_f64(field[4..field.len()]) ?? 0.0).to_u64()
+        if c < e.scene.entities.len() && c != i { if n < e.scene.entities[c].ties.len() { e.scene.entities[c].ties[n].target = e.only_name(i) } }
+        return
+    }
     if !field.is_empty() && c < e.scene.entities.len() {
         e.point_field(c, field, i)
         return
@@ -532,6 +547,7 @@ pub fn Editor.follow_name(mut e: Editor, i: u64, old: str) needs { std.sys.Fs } 
     for x in e.scene.entities { if x.name == old { return } }
     for k in 0..e.scene.entities.len() {
         if e.scene.entities[k].target == old { e.scene.entities[k].target = now.clone() }
+        for t in mut e.scene.entities[k].ties { if t.target == old { t.target = now.clone() } }
         for n in 0..e.scene.entities[k].more.len() + 1 {
             e.scene.entities[k].swap_script(n)
             e.follow_in_script(k, old, now)
@@ -641,8 +657,16 @@ pub fn Editor.play(mut e: Editor) needs { std.sys.Fs } {
     e.game[0].saves.all = engine.saved_games()
     e.game[0].options = e.project.options()
     e.game[0].first_options = e.game[0].options
+    e.put_halts()
     e.paused = false
     e.watch_running(10.0)
+}
+
+/// Gives the marks of the debugger to the game.
+pub fn Editor.put_halts(mut e: Editor) {
+    if e.game.is_empty() { return }
+    e.game[0].probe.halts = []
+    for h in e.probe.halts { e.game[0].probe.halts.push(engine.Halt { file: h.file.clone(), line: h.line }) }
 }
 
 /// Notices scripts that were changed while the level is tried.

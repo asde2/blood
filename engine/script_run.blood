@@ -96,7 +96,9 @@ pub fn Library.load(scene: Scene) -> Library needs { std.sys.Fs } {
             for m in l.models { if m.model == e.model { known = true } }
             if !known {
                 let (names, lengths) = glb_clip_names("$MODEL_DIR/${e.model}", folder_of_file("$MODEL_DIR/${e.model}"))
-                l.models.push(ModelClips { model: e.model.clone(), names, lengths })
+                let rig: Vec<Glb> = []
+                if load_rig("$MODEL_DIR/${e.model}", folder_of_file("$MODEL_DIR/${e.model}")) is .Some(bones) { rig.push(move bones) }
+                l.models.push(ModelClips { model: e.model.clone(), names, lengths, rig: move rig })
             }
         }
     }
@@ -129,7 +131,7 @@ pub fn load_script(name: str) -> Script needs { std.sys.Fs } {
         }
     }
     let s = parse_script(name, text)
-    for line in text.lines() { s.lines.push(line.trim().clone()) }
+    for line in code_of_file(name, text).lines() { s.lines.push(line.trim().clone()) }
     s
 }
 
@@ -473,6 +475,8 @@ pub fn Game.think(mut g: Game, l: Library, input: Input, dt: f32) {
         g.doomed.retain { d => d.1 > 0.0 }
         for (i, keep) in due { if keep { g.put_back(l, input, i) } else { g.destroy(l, input, i) } }
     }
+    g.hear_physics(l, input)
+    g.settle_bones(l, dt)
     for x in mut g.lines { x.left -= dt }
     g.lines.retain { x => x.left > 0.0 }
     // Speeds from scripts.
@@ -712,6 +716,7 @@ pub fn Game.call_found(mut g: Game, l: Library, m: u64, input: Input, method: u6
     try { let _ = g.call_method(l, m, mut f, input, method, move args)? } catch {
         ScriptError { line, text } => g.break_mind(l, m, line, text)
     }
+    g.probe_end()
 }
 
 pub fn Game.call_method(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, method: u64, move args: Vec<Value>) -> Value fails { ScriptError } {
@@ -761,6 +766,7 @@ pub fn Game.execute(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input,
     f.steps += 1
     f.line = l.scripts[s].nodes[at].line
     if f.steps > MOST_STEPS { fail wrong(f, "цикл не заканчивается") }
+    if !g.probe.halts.is_empty() && !(l.scripts[s].nodes[at].op is .Block | .Many | .Empty) { g.probe_line(l, m, f) }
     let a = l.scripts[s].nodes[at].a
     let b = l.scripts[s].nodes[at].b
     let c = l.scripts[s].nodes[at].c
@@ -1307,6 +1313,7 @@ pub fn Game.read_static(mut g: Game, owner: str, name: str, input: Input, f: Fra
         if g.read_network(name) is .Some(v) { return .Some(v) }
     } else if owner == "World" {
         if name == "gravity" { return .Some(.Number(g.world.gravity)) }
+        if g.read_sky(name) is .Some(v) { return .Some(v) }
         if g.scene.read_world(name) is .Some(v) { return .Some(v) }
     } else if owner == "Dialog" {
         if g.read_dialog(name) is .Some(v) { return .Some(v) }
@@ -1399,6 +1406,7 @@ pub fn Game.read_member(g: Game, of: Value, name: str, f: Frame) -> Value fails 
             if name == "animationTime" { return .Number(if g.act_of(i) is .Some(k) { g.acts[k].time } else { 0.0 }) }
             if name == "animationSpeed" { return .Number(if g.act_of(i) is .Some(k) { g.acts[k].speed } else { 1.0 }) }
             if g.scene.entities[i].read_part(name) is .Some(v) { return v }
+            if g.read_feel(i, name) is .Some(v) { return v }
             let all = g.field_names(i)
             for n in names_of("object") { all.push(n.clone()) }
             fail wrong(f, "у объекта «${g.object_name(i)}» нет $name${hinted(name, all)}")
@@ -1732,6 +1740,9 @@ pub fn Game.call(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, at
         return .Null
     }
     if g.call_clip(l, i, name, args, f)? { return .Null }
+    if g.call_feel(l, input, i, name, args, f)? is .Some(v) { return v }
+    if g.call_bones(l, i, name, args, f)? is .Some(v) { return v }
+    if g.call_thing(i, name, args, f)? is .Some(v) { return v }
     g.call_on(input, i, name, args, f)?
 }
 
@@ -1836,6 +1847,9 @@ pub fn Game.call_free(mut g: Game, l: Library, m: u64, mut f: Frame, input: Inpu
         return g.loose_list(move items, true)
     }
     if g.call_clip(l, i, name, args, f)? { return .Null }
+    if g.call_feel(l, input, i, name, args, f)? is .Some(v) { return v }
+    if g.call_bones(l, i, name, args, f)? is .Some(v) { return v }
+    if g.call_thing(i, name, args, f)? is .Some(v) { return v }
     if name == "CompareTag" || name == "Move" || name == "Jump" || name == "PlayFrames" || name == "Play" || name == "Stop" || name == "MoveTo" || name == "FindPath" || name == "PlayEffect" || name == "StopEffects" || name == "Shake" || name == "SetHitbox" || name == "HitboxTouches" || name == "HitboxPosition" || name == "SetFloat" || name == "SetColor" || name == "SetTexture" || name == "SetMaterial" || name == "AddForce" { return g.call_on(input, i, name, args, f)? }
     fail wrong(f, "неизвестная функция $name${g.lost_function(l, m, name)}")
 }
@@ -1886,6 +1900,7 @@ pub fn Game.call_static(mut g: Game, l: Library, m: u64, input: Input, owner: st
         if name == "GetKeyUp" || name == "GetMouseButtonUp" { return .Some(.Flag(input.freed.contains(key))) }
         fail wrong(f, "у Input нет $name${hinted(name, names_of("Input"))}")
     }
+    if g.call_more(m, owner, name, args, input, f)? is .Some(v) { return .Some(v) }
     if owner == "Debug" {
         need_count(args, 1, 1, f, name)?
         g.write_log(g.text_of(args[0]), name == "LogError")
@@ -1979,7 +1994,11 @@ pub fn Game.call_static(mut g: Game, l: Library, m: u64, input: Input, owner: st
         g.quit = true
         return .Some(.Null)
     }
-    if owner == "Physics" || owner == "Physics2D" { return .Some(g.call_physics(m, name, args, f)?) }
+    if owner == "Joint" { return .Some(g.call_joint(name, args, f)?) }
+    if owner == "Physics" || owner == "Physics2D" {
+        if g.call_more_physics(l, input, m, name, args, f)? is .Some(v) { return .Some(v) }
+        return .Some(g.call_physics(m, name, args, f)?)
+    }
     if owner == "World" {
         if name != "SetFloat" && name != "SetColor" && name != "SetTexture" { fail wrong(f, "у World нет $name${hinted(name, names_of("World"))}") }
         need_count(args, 2, 2, f, name)?
@@ -2132,6 +2151,7 @@ priv fn Scene.read_world(s: Scene, name: str) -> Option<Value> {
 }
 
 pub fn Game.write_world(mut g: Game, name: str, v: Value, f: Frame) fails { ScriptError } {
+    if g.write_sky(name, v, f)? { return }
     if name == "sky" { g.scene.sky = finite(as_vector(v, f)?, f)? } else if name == "screen" { g.scene.screen = as_text(v, f)? } else if name == "skybox" { g.scene.sky_picture = as_text(v, f)? } else if name == "tint" { g.scene.tint = finite(as_vector(v, f)?, f)? } else if name == "fogColor" {
         g.scene.fog_color = finite(as_vector(v, f)?, f)?
         g.scene.fog_own = true

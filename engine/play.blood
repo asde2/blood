@@ -32,6 +32,11 @@ pub struct Legs {
     /// Height of the jump it was asked for, and since when.
     pub jump: f32 = 0.0
     pub jump_age: f32 = 1.0
+    /// Water or a ladder carries it now.
+    pub swims: bool = false
+    pub climbs: bool = false
+    /// The side of the ladder it came from.
+    pub ladder: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
 }
 
 pub struct Game {
@@ -73,6 +78,13 @@ pub struct Game {
     /// Signals nobody has heard yet.
     pub news: Vec<(str, Value)> = []
     pub tails: Vec<Tail> = []
+    /// Decals on things.
+    pub stickers: Vec<Sticker> = []
+    pub sticker_id: u64 = 0
+    /// Weather, the time of day, speech, floating numbers and more.
+    pub more: Sundries = Sundries {}
+    /// Object, until when, and how fast it blinks.
+    pub blinks: Vec<(u64, f32, f32)> = []
     /// Trembling of the gamepad: how strong and how long.
     pub buzz: f32 = 0.0
     /// Buttons and sliders of scripts in this frame, and the one the gamepad has chosen.
@@ -136,6 +148,12 @@ pub struct Game {
     pub carried: Vec<bool>
     /// Playing animations.
     pub acts: Vec<Act> = []
+    /// Marks of the debugger and what it has written down.
+    pub probe: Probe = Probe {}
+    /// Bones that scripts lead, limp bodies, and those whose feet feel the ground.
+    pub wishes: Vec<Wish> = []
+    pub dolls: Vec<Doll> = []
+    pub sure_feet: Vec<u64> = []
     /// How far an animation moves the picture of a walking object.
     pub sway: Vec<Vec3>
     /// Running scripts.
@@ -231,6 +249,8 @@ pub fn Game.new(move scene: Scene) -> Game {
             if !g.gone[i] { g.world.colliders[i].solid = g.is_solid(i) }
         }
     }
+    for i in 0..count { if !g.scene.entities[i].ties.is_empty() || g.scene.entities[i].car.on { g.tie(i) } }
+    g.stick_all()
     // The view starts where the target is turned.
     if g.camera_index() is .Some(c) {
         if g.target_of(c) is .Some(t) { g.yaw = -radians(g.scene.entities[t].rotation.y) }
@@ -278,6 +298,7 @@ pub fn Game.update(mut g: Game, c: Controls, dt: f32) {
     g.world.step(dt)
     g.walk(dt)
     g.follow()
+    g.show_wheels()
     g.move_cameras(dt)
     g.blow(dt)
     g.draw_tails()
@@ -289,15 +310,17 @@ priv fn Game.walk(mut g: Game, dt: f32) {
         let i = g.legs[k].index
         if g.gone[i] || g.foreign(i) { continue }
         let wish = g.legs[k].wish
+        g.legs[k].jump_age += dt
+        let done = !g.world.from_above() && g.walk_in_spells(k, mut wish, g.legs[k].jump_age < 0.12, dt)
         g.legs[k].wish = vec3(0.0, 0.0, 0.0)
-        if g.world.from_above() {
+        if done {} else if g.world.from_above() {
             g.legs[k].body.slide(mut g.world, vec3(wish.x, wish.y, 0.0), dt)
         } else {
-            g.legs[k].jump_age += dt
             if g.world.flat { wish.z = 0.0 }
             let speed = std.f32.sqrt(2.0 * std.f32.max(g.world.gravity * g.legs[k].jump, 0.0))
             // A little early is still a jump.
             if g.legs[k].body.walk(mut g.world, wish, g.legs[k].jump_age < 0.12 && speed > 0.0, speed, dt) { g.legs[k].jump_age = 1.0 }
+            g.bounce_up(k)
         }
         // Loose things in the way are carried along, not stopped.
         let v = g.legs[k].body.velocity
@@ -313,6 +336,8 @@ pub fn Game.erase(mut g: Game, i: u64) {
     g.world.colliders[i].solid = false
     g.drift[i] = vec3(0.0, 0.0, 0.0)
     g.world.drop_body(i)
+    g.world.free(i)
+    g.world.cars.retain { v => v.body != i }
     g.world.wake_near(g.world.colliders[i].position, g.world.colliders[i].radius() + 0.5)
 }
 
@@ -540,6 +565,7 @@ pub fn Game.mood(g: Game) -> Mood {
         if light_of(g.scene.entities[i], g.world.colliders[i].position, axes) is .Some(l) { m.lights.push(l) }
     }
     g.dust.lights(mut m.lights)
+    g.skies(mut m)
     m
 }
 
@@ -622,19 +648,14 @@ pub fn Game.items(g: Game, mut assets: Assets) -> Vec<Item> {
     let out: Vec<Item> = []
     let eyes = g.eyes()
     for i in 0..g.scene.entities.len() {
-        if g.gone[i] || g.scene.entities[i].block || g.scene.entities[i].shape.is_device() || !g.scene.shown(i) { continue }
+        if g.gone[i] || g.scene.entities[i].block || g.scene.entities[i].sticker || g.blinks_out(i) || g.scene.entities[i].shape.is_device() || !g.scene.shown(i) { continue }
         let first = out.len()
         let model = g.world.model(i)
         let s = g.sway[i]
         model.m[12] += s.x
         model.m[13] += s.y
         model.m[14] += s.z
-        let moves = Moves {}
-        if g.scene.entities[i].shape is .Model {
-            if g.act_of(i) is .Some(k) {
-                if g.acts[k].bones { moves = Moves { clip: g.acts[k].clip.clone(), time: g.acts[k].time, before: g.acts[k].before.clone(), before_time: g.acts[k].before_time, share: g.acts[k].share } }
-            }
-        }
+        let moves = if g.scene.entities[i].shape is .Model { g.moves_of(i) } else { Moves {} }
         assets.put(g.scene.entities[i], model, g.time, moves, mut out)
         // Those whose eyes we use see only their shadow.
         if eyes == .Some(i) { for k in first..out.len() { out[k].hidden = true } }

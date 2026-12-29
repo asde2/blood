@@ -1,0 +1,380 @@
+/// Light that is worked out beforehand: how much of the sky every place sees, and what walls and floors throw back.
+/// It is kept as a grid of points; every point knows the light from six sides.
+namespace engine
+
+@derive(Eq, Show, std.Json)
+pub struct Baked {
+    /// Points along x, y and z; 0 when nothing is baked.
+    pub nx: i32 = 0
+    pub ny: i32 = 0
+    pub nz: i32 = 0
+    pub low: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub step: f32 = 1.0
+    /// How strong it is shown.
+    pub power: f32 = 1.0
+    /// How much of the usual light stays where nothing shines.
+    pub dark: f32 = 0.25
+    /// Red, green, blue and the way to the next wall of the points as base64: six sides next to each other, floors one under another.
+    pub data: str = ""
+    /// Tells one baking from another without reading all of it.
+    pub mark: u32 = 0
+}
+
+pub fn Baked.on(b: Baked) -> bool { b.nx > 1 && b.ny > 1 && b.nz > 1 && b.nx <= 128 && b.ny <= 64 && b.nz <= 128 && !b.data.is_empty() }
+
+const SIDES: [Vec3; 6] = [Vec3 { x: 1.0, y: 0.0, z: 0.0 }, Vec3 { x: -1.0, y: 0.0, z: 0.0 }, Vec3 { x: 0.0, y: 1.0, z: 0.0 }, Vec3 { x: 0.0, y: -1.0, z: 0.0 }, Vec3 { x: 0.0, y: 0.0, z: 1.0 }, Vec3 { x: 0.0, y: 0.0, z: -1.0 }]
+
+priv struct Wall {
+    body: Collider
+    radius: f32
+    tone: Vec3
+    glow: Vec3
+}
+
+/// The work goes on a little every frame, so the window stays alive.
+pub struct Baker {
+    pub out: Baked
+    walls: Vec<Wall>
+    lights: Vec<Light>
+    sky: f32
+    rays: Vec<Vec3>
+    /// For every ray of every point: what comes along it at once, the color of what it meets, and where.
+    straight: Vec<Vec3>
+    tone: Vec<Vec3>
+    place: Vec<Vec3>
+    normal: Vec<Vec3>
+    /// Light from six sides of every point, now and one jump before.
+    light: Vec<Vec3>
+    good: Vec<bool>
+    /// How far a wall is on each of six sides, in cells, not more than one.
+    clear: Vec<f32>
+    at: u64 = 0
+    jump: u64 = 0
+    pub done: bool = false
+}
+
+pub const JUMPS: u64 = 5
+
+priv fn Baker.count(b: Baker) -> u64 { (b.out.nx * b.out.ny * b.out.nz).to_u64() }
+
+pub fn Baker.part(b: Baker) -> f32 { if b.done { 1.0 } else { (if b.jump == 0 { b.at.to_f32() / std.num.max(b.count(), 1).to_f32() * 0.9 } else { 0.9 + b.jump.to_f32() / (JUMPS + 1).to_f32() * 0.1 }) } }
+
+/// `tones` is the middle color of the picture of every object; `fine` is how many points there may be.
+pub fn Baker.new(s: Scene, tones: Vec<Vec3>, fine: u64) -> Baker {
+    let walls: Vec<Wall> = []
+    let low = vec3(1.0e9, 1.0e9, 1.0e9)
+    let high = vec3(-1.0e9, -1.0e9, -1.0e9)
+    let wide: Option<(Vec3, Vec3)> = .None
+    for i in 0..s.entities.len() {
+        if !(s.entities[i].body is .Static) || s.entities[i].shape.is_device() || s.entities[i].shape is .Tiles | .Sprite || s.is_template(i) || !s.shown(i) || s.entities[i].alpha < 0.5 || !(s.entities[i].spell is .None) { continue }
+        let c = s.entities[i].collider()
+        let half = vec3(0.0, 0.0, 0.0)
+        for a in 0..3 {
+            let q = c.axes[a].scale(c.half.at(a))
+            half.x += std.f32.abs(q.x)
+            half.y += std.f32.abs(q.y)
+            half.z += std.f32.abs(q.z)
+        }
+        if c.shape is .Land { half.y = s.entities[i].land.reach() * s.entities[i].scale.y }
+        let from = c.position.sub(half)
+        let to = c.position.add(half)
+        // A field far wider than the houses on it does not stretch the grid.
+        if std.f32.max(half.x, half.z) > 25.0 { wide = .Some((from, to)) } else {
+            low = vec3(std.f32.min(low.x, from.x), std.f32.min(low.y, from.y), std.f32.min(low.z, from.z))
+            high = vec3(std.f32.max(high.x, to.x), std.f32.max(high.y, to.y), std.f32.max(high.z, to.z))
+        }
+        let tone = s.entities[i].color.times(if i < tones.len() { tones[i] } else { vec3(1.0, 1.0, 1.0) }).scale(1.0 - 0.6 * s.entities[i].metal)
+        // Real walls are paler than their paint on the screen.
+        let gray = tone.dot(vec3(0.33, 0.45, 0.22))
+        tone = mix(tone, vec3(gray, gray, gray), 0.3).scale(0.62)
+        walls.push(Wall { body: c, radius: s.entities[i].collider().radius(), tone: vec3(std.f32.clamp(tone.x, 0.0, 0.70), std.f32.clamp(tone.y, 0.0, 0.70), std.f32.clamp(tone.z, 0.0, 0.70)), glow: s.entities[i].color.scale(s.entities[i].light) })
+    }
+    if low.x > high.x {
+        let (a, b) = wide ?? (vec3(-10.0, 0.0, -10.0), vec3(10.0, 6.0, 10.0))
+        low = vec3(std.f32.max(a.x, -30.0), a.y, std.f32.max(a.z, -30.0))
+        high = vec3(std.f32.min(b.x, 30.0), b.y + 6.0, std.f32.min(b.z, 30.0))
+    } else if wide is .Some(w) { low.y = std.f32.max(low.y, std.f32.min(w.1.y, high.y) - 1.0) }
+    low = low.sub(vec3(1.5, 0.2, 1.5))
+    high = high.add(vec3(1.5, 1.5, 1.5))
+    let size = high.sub(low)
+    let step = std.f32.max(std.f32.pow(size.x * size.y * size.z / std.num.max(fine, 100).to_f32(), 0.3334), 0.35)
+    step = std.f32.max(step, std.f32.max(std.f32.max(size.x, size.z) / 95.0, size.y / 47.0))
+    let out = Baked { low, step, nx: std.f32.ceil(size.x / step).to_i32() + 1, ny: std.num.max(std.f32.ceil(size.y / step).to_i32() + 1, 2), nz: std.f32.ceil(size.z / step).to_i32() + 1 }
+    let rays: Vec<Vec3> = []
+    let count: u64 = 96
+    for k in 0..count {
+        // Evenly over a ball.
+        let y = 1.0 - (k.to_f32() + 0.5) * 2.0 / count.to_f32()
+        let r = std.f32.sqrt(1.0 - y * y)
+        let (sn, cs) = std.f32.sin_cos(k.to_f32() * 2.399963)
+        rays.push(vec3(cs * r, y, sn * r))
+    }
+    let b = Baker { out, walls, lights: s.still_mood().lights, sky: s.ambient, rays, straight: [], tone: [], place: [], normal: [], light: [], good: [], clear: [] }
+    for _k in 0..b.count() * 6 { b.light.push(vec3(0.0, 0.0, 0.0)) }
+    b
+}
+
+priv fn Baker.meets(b: Baker, from: Vec3, dir: Vec3, far: f32) -> Option<(f32, u64)> {
+    let best: Option<(f32, u64)> = .None
+    let near = far
+    for k in 0..b.walls.len() {
+        let c = b.walls[k].body.position.sub(from)
+        let along = c.dot(dir)
+        let r = b.walls[k].radius
+        if along < -r || along - r > near { continue }
+        let off = c.dot(c) - along * along
+        if off > r * r { continue }
+        let .Some(t) = b.walls[k].body.meets(from, dir) else { continue }
+        if t < near && t > 0.0001 {
+            near = t
+            best = .Some((t, k))
+        }
+    }
+    best
+}
+
+/// Light that comes to a place straight from the sun and the lamps.
+priv fn Baker.lit(b: Baker, p: Vec3, n: Vec3) -> Vec3 {
+    let sum = vec3(0.0, 0.0, 0.0)
+    for l in b.lights {
+        if l.sun {
+            let d = -n.dot(l.dir)
+            if d <= 0.0 || !(b.meets(p, l.dir.scale(-1.0), 500.0) is .None) { continue }
+            sum = sum.add(l.color.scale(0.82 * d))
+            continue
+        }
+        let way = l.position.sub(p)
+        let far = way.length()
+        if far >= l.range || far < 0.001 { continue }
+        let u = way.scale(1.0 / far)
+        let d = n.dot(u)
+        if d <= 0.0 { continue }
+        if l.cone > -1.5 && -u.dot(l.dir) < l.cone { continue }
+        if b.meets(p, u, far - 0.05) is .Some((t, k)) { if t < far - b.walls[k].radius * 0.1 - 0.05 { continue } }
+        let fall = 1.0 - far * far / (l.range * l.range)
+        sum = sum.add(l.color.scale(fall * fall * d))
+    }
+    sum
+}
+
+priv fn sky_from(dir: Vec3, power: f32) -> Vec3 { mix(vec3(0.27, 0.27, 0.30), vec3(0.40, 0.44, 0.50), std.f32.clamp(dir.y * 0.5 + 0.5, 0.0, 1.0)).scale(power) }
+
+/// The light at a place on a surface, out of the points around it.
+priv fn Baker.around(b: Baker, light: Vec<Vec3>, p: Vec3, n: Vec3) -> Vec3 {
+    let o = b.out
+    let q = p.add(n.scale(o.step * 0.6)).sub(o.low).scale(1.0 / o.step)
+    let top: [i32; 3] = [o.nx, o.ny, o.nz]
+    let cell: [i32; 3] = [0, 0, 0]
+    let part: [f32; 3] = [0.0, 0.0, 0.0]
+    let at: [f32; 3] = [0.0, 0.0, 0.0]
+    for a in 0..3 { at[a] = std.f32.clamp(q.at(a), 0.0, (top[a] - 1).to_f32() - 0.001) }
+    // The nearest point tells on which side of the walls the place is; points behind a wall are not asked.
+    let near: [i32; 3] = [std.f32.round(at[0]).to_i32(), std.f32.round(at[1]).to_i32(), std.f32.round(at[2]).to_i32()]
+    let first_at: [f32; 3] = [at[0], at[1], at[2]]
+    for turn in 0..6 {
+        let a = turn % 3
+        let first = ((near[1] * o.nz + near[2]) * o.nx + near[0]).to_u64() * 6
+        let d = first_at[a] - near[a].to_f32()
+        let wall = b.clear[first + a * 2 + if d > 0.0 { 0u64 } else { 1 }]
+        at[a] = if wall >= 0.999 { first_at[a] } else { std.f32.clamp(near[a].to_f32() + if std.f32.abs(d) <= wall { 0.0 } else if d > 0.0 { 1.0 } else { -1.0 }, 0.0, (top[a] - 1).to_f32() - 0.001) }
+        near[a] = std.f32.round(at[a]).to_i32()
+    }
+    for a in 0..3 {
+        let v = at[a]
+        cell[a] = std.f32.floor(v).to_i32()
+        part[a] = v - cell[a].to_f32()
+    }
+    let sum = vec3(0.0, 0.0, 0.0)
+    for k in 0i32..8 {
+        let dx = k % 2
+        let dy = k / 2 % 2
+        let dz = k / 4
+        let w = (if dx == 1 { part[0] } else { 1.0 - part[0] }) * (if dy == 1 { part[1] } else { 1.0 - part[1] }) * (if dz == 1 { part[2] } else { 1.0 - part[2] })
+        if w <= 0.0 { continue }
+        let i = (((cell[1] + dy) * o.nz + cell[2] + dz) * o.nx + cell[0] + dx).to_u64() * 6
+        sum = sum.add(light[i + if n.x > 0.0 { 0u64 } else { 1 }].scale(w * n.x * n.x)).add(light[i + if n.y > 0.0 { 2u64 } else { 3 }].scale(w * n.y * n.y)).add(light[i + if n.z > 0.0 { 4u64 } else { 5 }].scale(w * n.z * n.z))
+    }
+    sum
+}
+
+/// Does a part of the work: some points, or one whole jump of the light. True when all is done.
+pub fn Baker.go(mut b: Baker, points: u64) -> bool {
+    if b.done { return true }
+    let count = b.count()
+    let n = b.rays.len()
+    if b.jump == 0 {
+        for _k in 0..points {
+            if b.at >= count { break }
+            let i = b.at.to_i32()
+            b.at += 1
+            let o = b.out
+            let p = o.low.add(vec3((i % o.nx).to_f32(), (i / (o.nx * o.nz)).to_f32(), (i / o.nx % o.nz).to_f32()).scale(o.step))
+            let good = true
+            for w in b.walls { if w.body.position.sub(p).length() < w.radius && w.body.surface(p).distance < 0.01 { good = false; break } }
+            b.good.push(good)
+            for s in 0..6 { b.clear.push(if !good { 0.0 } else if b.meets(p, SIDES[s], o.step) is .Some((t, _w)) { t / o.step } else { 1.0 }) }
+            for k in 0..n {
+                let d = b.rays[k]
+                let hit: Option<(f32, u64)> = if good { b.meets(p, d, 400.0) } else { .None }
+                if hit is .Some((t, w)) {
+                    let q = p.add(d.scale(t))
+                    let nm = b.walls[w].body.surface(q.sub(d.scale(0.0005))).normal
+                    if nm.dot(d) > 0.0 { nm = nm.scale(-1.0) }
+                    q = q.add(nm.scale(0.004))
+                    b.straight.push(b.lit(q, nm).times(b.walls[w].tone).add(b.walls[w].glow))
+                    b.tone.push(b.walls[w].tone)
+                    b.place.push(q)
+                    b.normal.push(nm)
+                } else {
+                    b.straight.push(sky_from(d, b.sky))
+                    b.tone.push(vec3(0.0, 0.0, 0.0))
+                    b.place.push(p)
+                    b.normal.push(d)
+                }
+            }
+        }
+        if b.at >= count { b.jump = 1 }
+        return false
+    }
+    // Every jump the light goes once more from wall to wall.
+    let old = std.mem.replace(mut b.light, [])
+    let fresh: Vec<Vec3> = Vec.with_capacity(old.len())
+    for i in 0..count {
+        let sums: [Vec3; 6] = [vec3(0.0, 0.0, 0.0); 6]
+        if b.good[i] {
+            for k in 0..n {
+                let at = i * n + k
+                let l = b.straight[at]
+                if b.jump > 1 && b.tone[at].x + b.tone[at].y + b.tone[at].z > 0.0 { l = l.add(b.around(old, b.place[at], b.normal[at]).times(b.tone[at])) }
+                let d = b.rays[k]
+                let sx: u64 = if d.x > 0.0 { 0 } else { 1 }
+                sums[sx] = sums[sx].add(l.scale(std.f32.abs(d.x)))
+                let sy: u64 = if d.y > 0.0 { 2 } else { 3 }
+                sums[sy] = sums[sy].add(l.scale(std.f32.abs(d.y)))
+                let sz: u64 = if d.z > 0.0 { 4 } else { 5 }
+                sums[sz] = sums[sz].add(l.scale(std.f32.abs(d.z)))
+            }
+        }
+        for s in 0..6 { fresh.push(sums[s].scale(4.0 / n.to_f32())) }
+    }
+    b.fill(mut fresh)
+    b.light = move fresh
+    b.jump += 1
+    if b.jump > JUMPS {
+        b.finish()
+        return true
+    }
+    false
+}
+
+/// Points inside walls take the light of their neighbours, or dark spots would show.
+priv fn Baker.fill(b: Baker, mut light: Vec<Vec3>) {
+    let o = b.out
+    let good = b.good.clone()
+    for _round in 0..4 {
+        let next = good.clone()
+        for i in 0..good.len() {
+            if good[i] { continue }
+            let k = i.to_i32()
+            let x = k % o.nx
+            let z = k / o.nx % o.nz
+            let y = k / (o.nx * o.nz)
+            let found: f32 = 0.0
+            let sums: [Vec3; 6] = [vec3(0.0, 0.0, 0.0); 6]
+            for (dx, dy, dz) in [(1i32, 0i32, 0i32), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                let ax = x + dx
+                let ay = y + dy
+                let az = z + dz
+                if ax < 0 || ay < 0 || az < 0 || ax >= o.nx || ay >= o.ny || az >= o.nz { continue }
+                let q = ((ay * o.nz + az) * o.nx + ax).to_u64()
+                if !good[q] { continue }
+                found += 1.0
+                for s in 0..6 { sums[s] = sums[s].add(light[q * 6 + s]) }
+            }
+            if found == 0.0 { continue }
+            next[i] = true
+            for s in 0..6 { light[i * 6 + s] = sums[s].scale(1.0 / found) }
+        }
+        good = move next
+    }
+}
+
+priv fn packed_light(v: f32) -> u8 { (std.f32.sqrt(std.f32.clamp(v * 0.25, 0.0, 1.0)) * 255.0 + 0.5).to_u8() }
+
+priv fn Baker.finish(mut b: Baker) {
+    let o = b.out
+    let bytes: Vec<u8> = []
+    for y in 0i32..o.ny { for z in 0i32..o.nz { for s in 0..6 { for x in 0i32..o.nx {
+        let v = b.light[((y * o.nz + z) * o.nx + x).to_u64() * 6 + s]
+        bytes.push(packed_light(v.x))
+        bytes.push(packed_light(v.y))
+        bytes.push(packed_light(v.z))
+        bytes.push((b.clear[((y * o.nz + z) * o.nx + x).to_u64() * 6 + s] * 255.0).to_u8())
+    } } } }
+    b.out.data = to_base64(bytes)
+    let mark: u64 = 1469598103934665603
+    for v in bytes { mark = (mark ^ v.to_u64()).wrapping_mul(1099511628211) }
+    b.out.mark = ((mark >> 20) & 0x7fff_ffff).to_u32()
+    // Shown relative to the light of the sky that the scene has now.
+    b.out.power = 1.0 / std.f32.max(b.sky, 0.05)
+    b.done = true
+    b.straight.clear()
+    b.tone.clear()
+    b.place.clear()
+    b.normal.clear()
+}
+
+/// The points of a grid as a picture for the video card: width, height and the bytes.
+pub fn Baked.picture(b: Baked) -> Option<(i32, i32, Vec<u8>)> {
+    if !b.on() { return .None }
+    let raw = from_base64(b.data)
+    let w = b.nx * 6
+    let h = b.ny * b.nz
+    if raw.len() != (w * h * 4).to_u64() { return .None }
+    .Some((w, h, raw))
+}
+
+pub fn to_base64(bytes: [u8]) -> str {
+    let packed: Vec<u8> = []
+    for _k in 0..std.enc.base64_encoded_len(bytes.len(), .Standard) { packed.push(0u8) }
+    let _ = std.enc.base64_encode_into(bytes, .Standard, mut packed)
+    std.text.from_utf8(packed) ?? ""
+}
+
+priv fn slab_of(name: str, p: Vec3, size: Vec3, color: Vec3) -> Entity {
+    let e = Entity.new(name, .Cube, p)
+    e.scale = size
+    e.color = color
+    e
+}
+
+test "a closed room is dark, an open field is not, and a red wall colors its neighbour" {
+    let s = Scene.new()
+    s.entities.clear()
+    s.ambient = 1.0
+    let white = vec3(0.8, 0.8, 0.8)
+    s.entities.push(slab_of("пол", vec3(0.0, -0.5, 0.0), vec3(12.0, 1.0, 12.0), white))
+    // A box without any window.
+    s.entities.push(slab_of("крыша", vec3(0.0, 4.25, 0.0), vec3(5.0, 0.5, 5.0), white))
+    for (x, z, sx, sz) in [(2.5f32, 0.0f32, 0.5f32, 5.5f32), (-2.5, 0.0, 0.5, 5.5), (0.0, 2.5, 5.5, 0.5), (0.0, -2.5, 5.5, 0.5)] { s.entities.push(slab_of("стена", vec3(x, 2.0, z), vec3(sx, 4.4, sz), if x < 0.0 { vec3(0.9, 0.05, 0.05) } else { white })) }
+    let b = Baker.new(s, [], 4000)
+    let guard: u64 = 0
+    while !b.go(300) && guard < 1000 { guard += 1 }
+    assert b.done && b.out.on()
+    let up = vec3(0.0, 1.0, 0.0)
+    let inside = b.around(b.light, vec3(0.0, 0.0, 0.0), up)
+    let outside = b.around(b.light, vec3(5.0, 0.0, 5.0), up)
+    assert inside.y < 0.02 && outside.y > 0.25
+    // With a lamp inside, the floor by the red wall gets red light.
+    let lamp = Entity.new("лампа", .Lamp, vec3(0.0, 3.0, 0.0))
+    lamp.color = vec3(1.0, 1.0, 1.0)
+    lamp.range = 10.0
+    s.entities.push(move lamp)
+    let c = Baker.new(s, [], 4000)
+    while !c.go(300) { }
+    let red = c.around(c.light, vec3(-1.6, 0.0, 0.0), up)
+    let plain = c.around(c.light, vec3(1.6, 0.0, 0.0), up)
+    assert red.x > red.y * 1.15 && plain.y > red.y && plain.y > 0.05
+    let (w, h, bytes) = c.out.picture() ?? (0, 0, [])
+    assert w == c.out.nx * 6 && bytes.len() == (w * h * 4).to_u64()
+}

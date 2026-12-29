@@ -208,6 +208,10 @@ pub fn Hub.discard(mut h: Hub, name: str) needs { std.sys.Fs } {
 
 const HUB_ROW: f32 = 40.0
 
+/// The version of the engine, and of the language it is built with.
+pub const ENGINE_VERSION: str = "0.4.0"
+pub const LANGUAGE_VERSION: str = "0.0.25"
+
 /// One frame of the window.
 pub fn Hub.frame(mut h: Hub, mut u: engine.Ui, wheel: i32, dt: f32, shift: bool = false, escape: bool = false) needs { std.sys.Fs } {
     let spoken = if h.lingo.code.is_empty() { "ru" } else { h.lingo.code.clone() }
@@ -233,6 +237,8 @@ pub fn Hub.frame(mut h: Hub, mut u: engine.Ui, wheel: i32, dt: f32, shift: bool 
     if h.choosing { h.script_list(mut u, left, 84.0, wide, wheel) } else { h.project_list(mut u, left, 90.0, wide, wheel) }
     h.new_project(mut u, u.width - side - 30.0, 90.0, side)
     u.text(left, u.height - 34.0, h.message, engine.TEXT)
+    let made = "Blood Engine $ENGINE_VERSION  /  Blood $LANGUAGE_VERSION"
+    u.plain_text(u.width - 30.0 - u.line_width(made), u.height - 34.0, made, engine.DIM)
     // Languages are written in themselves, so everybody finds the own one.
     let names: Vec<str> = []
     let now: u64 = 0

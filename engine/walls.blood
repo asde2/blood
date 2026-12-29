@@ -1,0 +1,79 @@
+/// Things behind walls are not drawn: a few large boxes in front of the camera hide what lies wholly in their shade.
+namespace engine
+
+/// What a wall hides: every plane has the hidden side on its positive half.
+pub struct Shade3 { planes: Vec<(Vec3, f32)> }
+
+/// The shade of a box; `None` from inside it or when it is too small to matter.
+pub fn shade_of(m: Mat4, eye: Vec3) -> Option<Shade3> {
+    let c = m.axis(3)
+    let half: [Vec3; 3] = [m.axis(0).scale(0.5), m.axis(1).scale(0.5), m.axis(2).scale(0.5)]
+    let front: [f32; 6] = [0.0; 6]
+    let out = Shade3 { planes: [] }
+    let v = eye.sub(c)
+    let seen: u64 = 0
+    for k in 0..3 {
+        let n = half[k].normalized()
+        let h = half[k].length()
+        let d = v.dot(n)
+        for s in 0..2 {
+            let side: f32 = if s == 0 { 1.0 } else { -1.0 }
+            if d * side > h {
+                front[k * 2 + s] = 1.0
+                seen += 1
+                // Hidden things are behind the face.
+                let p = c.add(half[k].scale(side))
+                let inner = n.scale(-side)
+                out.planes.push((inner, -inner.dot(p)))
+            }
+        }
+    }
+    if seen == 0 { return .None }
+    // Edges between a face that is seen and one that is not make the outline.
+    for k in 0..3 {
+        let a = (k + 1) % 3
+        let b = (k + 2) % 3
+        for sa in 0..2 {
+            for sb in 0..2 {
+                if front[a * 2 + sa] == front[b * 2 + sb] { continue }
+                let p = c.add(half[a].scale(if sa == 0 { 1.0 } else { -1.0 })).add(half[b].scale(if sb == 0 { 1.0 } else { -1.0 }))
+                let n = p.sub(eye).cross(half[k]).normalized()
+                if n.length() < 0.5 { continue }
+                if n.dot(c.sub(eye)) < 0.0 { n = n.scale(-1.0) }
+                out.planes.push((n, -n.dot(eye)))
+            }
+        }
+    }
+    .Some(out)
+}
+
+pub fn Shade3.hides(s: Shade3, middle: Vec3, radius: f32) -> bool {
+    for (n, d) in s.planes { if n.dot(middle) + d < radius { return false } }
+    true
+}
+
+test "a wall hides what is behind it and nothing else" {
+    let wall = Mat4.translation(vec3(0.0, 2.0, 0.0)).mul(Mat4.rotation_y(0.3)).mul(Mat4.scaling(vec3(10.0, 6.0, 0.5)))
+    let eye = vec3(0.0, 2.0, 8.0)
+    let s = shade_of(wall, eye) ?? Shade3 { planes: [] }
+    assert s.planes.len() >= 5
+    assert s.hides(vec3(0.0, 2.0, -5.0), 0.8)
+    assert !s.hides(vec3(0.0, 2.0, 4.0), 0.5) && !s.hides(vec3(14.0, 2.0, -5.0), 0.8) && !s.hides(vec3(0.0, 9.0, -5.0), 0.8)
+    // Whatever is called hidden cannot be seen by a ray.
+    let c = Entity.new("", .Cube, vec3(0.0, 2.0, 0.0))
+    c.scale = vec3(10.0, 6.0, 0.5)
+    c.rotation = vec3(0.0, 0.3 * 180.0 / std.f32.PI, 0.0)
+    let box = c.collider()
+    let hidden: u64 = 0
+    for k in 0..3000 {
+        let a = k.to_f32()
+        let p = vec3(std.f32.sin(a * 1.3) * 15.0, 2.0 + std.f32.sin(a * 0.7) * 8.0, std.f32.cos(a * 2.1) * 14.0)
+        if !s.hides(p, 0.0) { continue }
+        hidden += 1
+        let way = p.sub(eye)
+        let t = box.meets(eye, way.normalized()) ?? 1.0e9
+        assert t < way.length() + 0.6
+    }
+    assert hidden > 200
+    assert shade_of(wall, vec3(0.0, 2.0, 0.0)) is .None
+}

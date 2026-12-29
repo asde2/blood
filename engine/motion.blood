@@ -38,6 +38,8 @@ pub struct ModelClips {
     pub model: str
     pub names: Vec<str>
     pub lengths: Vec<f32>
+    /// Its bones, when it has some.
+    pub rig: Vec<Glb> = []
 }
 
 pub fn Library.clip(l: Library, name: str) -> Option<u64> {

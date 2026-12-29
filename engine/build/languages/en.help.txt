@@ -1,5 +1,8 @@
 # English
 #= Скрипты
+Погода, трава	Weather, grass
+Блоки, отладка	Blocks, debugger
+Инвентарь, задания	Inventory, quests
 Найти раздел или команду	Find a section or a command
 Язык скриптов	The language of scripts
 Как заставить объекты что-то делать	How to make objects do something
@@ -1778,6 +1781,141 @@ on_trigger_enter, onTriggerEnter, _on_body_entered в GDScript	on_trigger_enter,
 Описания команд и ошибки работают для JavaScript, TypeScript, Python, C, C++, Go и Rust: эти языки в Zed встроены. Для остальных в Zed нужно поставить расширение, и подсказки тогда будут от него, без команд движка.	Descriptions of commands and errors work for JavaScript, TypeScript, Python, C, C++, Go and Rust: these languages are built into Zed. For the others you have to install an extension in Zed, and then the hints come from it, without the commands of the engine.
 Посмотреть всё вместе: сцена «Демо 9». Там двадцать один кубик, каждый на своём языке.	See it all together: the scene “Demo 9”. There are twenty-one cubes there, each in its own language.
 #= Команды
+`force`: ось и сила вместе	`force`: axis and strength together
+`point`: место в мире	`point`: place in the world
+`value`: что передать	`value`: what to pass
+`pieces`: сколько	`pieces`: count
+`power`: как сильно разлетятся	`power`: how strongly they fly apart
+`from`: откуда ударили	`from`: where the hit came from
+`gas`: от -1 до 1	`gas`: from -1 to 1
+`steer`: руль, от -1 до 1	`steer`: steering, from -1 to 1
+`brake`: тормоз, от 0 до 1	`brake`: brake, from 0 to 1
+`handbrake`: ручник, от 0 до 1	`handbrake`: hand brake, from 0 to 1
+`power`: с какой скоростью толкнуть, можно Vector3	`power`: the speed to push with, may be a Vector3
+`bone`: имя последней кости, например foreR	`bone`: name of the last bone, for example foreR
+`point`: куда	`point`: where to
+`part`: от 0 до 1, насколько	`part`: from 0 to 1, how much
+`bone`: имя кости	`bone`: name of the bone
+`point`: куда смотреть	`point`: where to look
+`point`: вокруг чего, можно объект	`point`: around what, may be an object
+`axis`: ось, например Vector3.up	`axis`: axis, for example Vector3.up
+`angle`: на сколько градусов	`angle`: by how many degrees
+`target`: объект или Vector3	`target`: object or Vector3
+`speed`: градусов в секунду, без него 360	`speed`: degrees a second, 360 without it
+`target`: кого	`target`: whom
+`angle`: какой ширины взгляд в градусах, без него 120	`angle`: how wide it looks in degrees, 120 without it
+`distance`: как далеко, без него 50	`distance`: how far, 50 without it
+`seconds`: сколько видно	`seconds`: how long it is seen
+`color`: цвет букв	`color`: color of the letters
+`angle`: угол, обычный 60	`angle`: angle, 60 is usual
+`seconds`: за сколько	`seconds`: in how much time
+`from`: откуда толкнули	`from`: where the push came from
+`power`: скорость	`power`: speed
+`up`: насколько вверх, без него 0.35	`up`: how much upwards, 0.35 without it
+`seconds`: сколько	`seconds`: count
+`every`: как часто, без него 0.1	`every`: how often, 0.1 without it
+`other`: обо что	`other`: what it hit
+`speed`: с какой скоростью	`speed`: how fast
+`other`: с кем, null если с миром	`other`: with whom, null if with the world
+`speed`: 1 обычно, 0.2 в пять раз медленнее	`speed`: 1 is usual, 0.2 is five times slower
+`seconds`: сколько настоящих секунд	`seconds`: how many real seconds
+`seconds`: сколько, например 0.06	`seconds`: how long, for example 0.06
+`name`: имя, например "выстрел"	`name`: name, for example "shot"
+`seconds`: пауза	`seconds`: pause
+`name`: то же имя	`name`: the same name
+`speed`: как быстро, например 8	`speed`: how fast, for example 8
+`speed`: как быстро	`speed`: how fast
+`step`: не больше этого за раз	`step`: not more than this at once
+`a`: было от	`a`: was from
+`b`: было до	`b`: was to
+`c`: станет от	`c`: becomes from
+`d`: станет до	`d`: becomes to
+`step`: шаг, например 0.5	`step`: step, for example 0.5
+`list`: из чего	`list`: out of what
+`weights`: веса, например [1, 9]	`weights`: weights, for example [1, 9]
+`size`: размер	`size`: size
+`sides`: граней, без него 6	`sides`: sides, 6 without it
+`times`: сколько раз	`times`: how many times
+`value`: точка	`value`: point
+`step`: шаг сетки	`step`: step of the grid
+`a`: от	`a`: from
+`b`: до	`b`: to
+`degrees`: сколько за раз	`degrees`: how much at once
+`middle`: вокруг чего	`middle`: around what
+`axis`: ось	`axis`: axis
+`angle`: градусы	`angle`: degrees
+`tag`: метка	`tag`: tag
+`from`: от чего искать: объект или точка	`from`: where to search from: an object or a point
+`distance`: не дальше	`distance`: not farther than
+`from`: от чего	`from`: from what
+`power`: сила, 1 заметно	`power`: strength, 1 is well seen
+`pitch`: высота, 1 обычная	`pitch`: pitch, 1 is usual
+`x`: середина, слева	`x`: middle, from the left
+`y`: середина, сверху	`y`: middle, from the top
+`thickness`: толщина	`thickness`: thickness
+`alpha`: прозрачность	`alpha`: opacity
+`x1`: начало	`x1`: the beginning
+`y1`: начало	`y1`: the beginning
+`x2`: конец	`x2`: the end
+`y2`: конец	`y2`: the end
+`size`: длина чёрточек	`size`: length of the strokes
+`gap`: дырка в середине, растёт от разброса	`gap`: hole in the middle, grows with the spread
+`place`: объект или Vector3	`place`: object or Vector3
+`size`: высота букв	`size`: height of the letters
+`text`: подпись	`text`: caption
+`edge`: отступ от края	`edge`: distance from the edge
+`size`: сторона	`size`: side
+`range`: сколько метров видно	`range`: how many meters are seen
+`who`: кто в середине	`who`: who is in the middle
+`colors`: метки и цвета: { Enemy: Color.red }	`colors`: tags and colors: { Enemy: Color.red }
+`link`: ссылка, начинается с https://	`link`: link, begins with https://
+`kind`: "clear", "clouds", "rain", "storm", "snow" или "fog"	`kind`: "clear", "clouds", "rain", "storm", "snow" or "fog"
+`power`: от 0 до 1, насколько сильно	`power`: from 0 to 1, how strong
+`point`: где	`point`: where
+`radius`: докуда достаёт	`radius`: how far it reaches
+`power`: скорость в середине	`power`: speed in the middle
+`radius`: радиус шара	`radius`: radius of the ball
+`distance`: как далеко	`distance`: how far
+`tag`: только с этой меткой	`tag`: only with this tag
+`on`: false вернёт как было	`on`: false brings it back
+`point`: место	`point`: place
+`height`: насколько выше выгнется путь	`height`: how much higher the path bends
+`velocity`: скорость	`velocity`: speed
+`seconds`: на сколько вперёд	`seconds`: how far ahead in time
+`points`: сколько точек	`points`: how many points
+`a`: что держать	`a`: what to hold
+`b`: за что: объект, место или null	`b`: by what: an object, a place or null
+`a`: что	`a`: what
+`b`: за что	`b`: by what
+`b`: с чем	`b`: with what
+`kind`: "Hinge", "Ball", "Fixed", "Spring", "Rope" или "Slider"	`kind`: "Hinge", "Ball", "Fixed", "Spring", "Rope" or "Slider"
+`settings`: настройки	`settings`: settings
+`id`: номер	`id`: the number
+`name`: имя настройки, например "motor"	`name`: name of the setting, for example "motor"
+`picture`: картинка, есть decal_hole, decal_crack, decal_burn, decal_splat, decal_foot, decal_dirt, decal_arrow	`picture`: picture, there are decal_hole, decal_crack, decal_burn, decal_splat, decal_foot, decal_dirt, decal_arrow
+`point`: куда, например hit.point	`point`: where, for example hit.point
+`seconds`: когда исчезнет, 0 никогда	`seconds`: when it disappears, 0 is never
+`angle`: поворот, без него любой	`angle`: turn, any without it
+`id`: номер из Decal.Put	`id`: number from Decal.Put
+`target`: объект, можно без него	`target`: object, may be left out
+`item`: имя	`item`: name
+`count`: сколько, без него 1	`count`: how many, 1 without it
+`picture`: картинка	`picture`: picture
+`slots`: ячеек, 0 сколько угодно	`slots`: slots, 0 for any number
+`columns`: сколько в ряду	`columns`: how many in a row
+`size`: размер ячейки	`size`: size of a slot
+`chosen`: какая выделена	`chosen`: which one is marked
+`name`: имя для скриптов	`name`: name for scripts
+`title`: слова для игрока	`title`: words for the player
+`need`: сколько шагов	`need`: how many steps
+`count`: сколько шагов, без него 1	`count`: how many steps, 1 without it
+`text`: за что	`text`: by what
+`need`: сколько нужно	`need`: how many are needed
+`step`: сколько прибавить, без него 1	`step`: how much to add, 1 without it
+`table`: имя таблицы	`table`: name of the table
+`score`: сколько	`score`: count
+`small`: true, если меньше лучше, как время в гонке	`small`: true if less is better, as time in a race
+`color`: цвет	`color`: color
 Что делают, что принимают, что отвечают	What they do, what they take, what they answer
 У любого объекта	Of any object
 Команды без имени впереди	Commands without a name in front
@@ -2148,3 +2286,127 @@ on_trigger_enter, onTriggerEnter, _on_body_entered в GDScript	on_trigger_enter,
 `length`: сколько букв должно стать	`length`: how many letters there should be
 `by`: чем дополнить, можно не писать: тогда пробелами	`by`: what to fill with, optional: then with spaces
 `by`: чем дополнить, можно не писать	`by`: what to fill with, optional
+#= Физика
+Верёвки, вода, машины, взрывы и тряпичные куклы	Ropes, water, cars, explosions and rag dolls
+Вес, трение, прыгучесть	Mass, friction, bounciness
+Вода, ветер, батут	Water, wind, trampoline
+Машины	Cars
+Тряпичная кукла	Rag doll
+Руки, голова, ноги	Hands, head, feet
+Взрывы и броски	Explosions and throws
+Нажми «+ Добавить»: внизу списка лежат готовые вещи. Вода, батут, лестница, поток воздуха, конвейер, груз на верёвке, качели, дверь на петлях, машина, бочка со взрывом, стеклянная стена и домино. Всё это можно крутить в настройках справа.	Press "+ Add": ready things are at the bottom of the list. Water, trampoline, ladder, air stream, conveyor, weight on a rope, seesaw, hinged door, car, explosive barrel, glass wall and dominoes. All of them can be tuned in the settings on the right.
+Посмотреть всё сразу можно в примерах: **Demo 16** это полигон со стрельбой, **Demo 17** это гонка.	You can see everything at once in the examples: **Demo 16** is a shooting playground, **Demo 17** is a race.
+Выбери объект и открой справа «Вес и трение». Готовые наборы: лёд, резина, мяч. Вес 0 значит «по размеру»: большой ящик тяжелее маленького.	Choose an object and open "Mass and friction" on the right. Ready sets: ice, rubber, ball. Mass 0 means "by size": a large box is heavier than a small one.
+«Разбивается от удара» делает объект хрупким: он разлетится на куски, когда удар будет быстрее этого числа.	"Breaks when hit" makes an object fragile: it flies into pieces when a hit is faster than this number.
+Открой «Соединения» и нажми «+ Соединение». Чтобы связать два объекта, перетащи второй в поле «К чему». Пустое поле значит, что объект привязан к миру.	Open "Joints" and press "+ Joint". To tie two objects together, drag the second one into the field "To". An empty field means that the object is tied to the world.
+петля: дверь, качели, колесо	a hinge: a door, a seesaw, a wheel
+шарнир: крутится во все стороны	a ball joint: turns to all sides
+верёвка: не пускает дальше длины	a rope: does not let go farther than its length
+пружина	a spring
+рельс: лифт, поршень	a slider: a lift, a piston
+склейка	glue
+Соединение может порваться: поставь «Рвётся от силы». То же самое из скрипта:	A joint can break: set "Breaks at force". The same from a script:
+"Верёвка порвалась"	"The rope broke"
+Любой объект может менять тех, кто в него попал. Выбери «Что делает это место»: вода, ветер, притяжение, лестница, вязкое место, своя тяжесть, батут или конвейер.	Any object can change those who are inside it. Choose "What this place does": water, wind, attraction, ladder, mud, own gravity, trampoline or conveyor.
+В воде предметы всплывают, если они легче воды, а тот, кто ходит, начинает плыть: пробел поднимает вверх. Ветер и конвейер работают туда, куда смотрит объект.	In water things float up if they are lighter than water, and the one who walks begins to swim: space goes up. Wind and conveyor work where the object looks.
+"Плывём"	"Swimming"
+"Лезем"	"Climbing"
+Проще всего: «+ Добавить», «Машина». Она сразу ездит на WASD.	The easiest way: "+ Add", "Car". It drives with WASD at once.
+Свою машину собери так: возьми кузов с физикой «Падает».	Your own car is made like this: take a body with the physics "Dynamic".
+Вложи в него объекты, у которых в имени есть слово «Колесо».	Put objects inside it that have the word "Wheel" in their names.
+В настройках кузова включи «Машина» и выбери привод.	Turn on "Car" in the settings of the body and choose the drive.
+Дай ей скрипт `CarDrive.js`.	Give it the script `CarDrive.js`.
+// газ, руль, тормоз, ручник	// gas, steering, brake, hand brake
+Модель с костями может упасть, как тряпичная кукла, а потом встать. Смотри `RagdollDemo.js`.	A model with bones can fall like a rag doll and then get up. Look at `RagdollDemo.js`.
+`Reach` тянет руку к точке, и она сама сгибается в локте. `LookBone` поворачивает голову. `FeetOnGround` ставит ноги на ступени и склоны. Имена костей скажет `BoneNames()`. Готовый скрипт: `HeadLook.js`.	`Reach` pulls a hand to a point, and it bends at the elbow by itself. `LookBone` turns the head. `FeetOnGround` puts the feet on steps and slopes. `BoneNames()` tells the names of the bones. A ready script: `HeadLook.js`.
+`Physics.LaunchVelocity` посчитает, с какой скоростью бросить, чтобы попасть в цель. `Physics.Trajectory` даст точки пути, чтобы нарисовать линию прицела.	`Physics.LaunchVelocity` works out how fast to throw in order to hit the goal. `Physics.Trajectory` gives the points of the path to draw an aiming line.
+Быстрые предметы не пролетают сквозь стены. Самая большая скорость тела 120 метров в секунду.	Fast things do not fly through walls. The greatest speed of a body is 120 meters a second.
+#= Погода, трава
+Погода, трава, свет	Weather, grass, light
+Живой мир вокруг игрока	A living world around the player
+Погода	Weather
+День и ночь	Day and night
+Наклейки	Decals
+Не рисовать лишнее	Not drawing what is not needed
+Выбери ландшафт или большой куб, открой «Трава» и включи «Растёт трава». Она качается на ветру и гнётся под ногами. Под дорогами, полом и водой трава не растёт.	Choose a land or a large cube, open "Grass" and turn on "Grass grows". It sways in the wind and bends under the feet. No grass grows under roads, floors and water.
+На ландшафте трава растёт только на одной земле, её выбирают в поле «Растёт на». Закрасил место другой землёй, и трава там пропала.	On a land grass grows only on one ground, it is chosen in the field "Grows on". Paint a place with another ground and the grass there is gone.
+Если игра тормозит, уменьши «Видно до» и «Густоту».	If the game is slow, make "Seen up to" and "Density" less.
+Одна команда меняет небо, туман, солнце и пускает дождь или снег. Под крышей дождь не идёт.	One command changes the sky, the fog and the sun and lets it rain or snow. It does not rain under a roof.
+Бывает: `clear`, `clouds`, `rain`, `storm`, `snow`, `fog`. Чтобы погода менялась сама, повесь `WeatherChange.js` на любой объект.	There are: `clear`, `clouds`, `rain`, `storm`, `snow`, `fog`. For weather that changes by itself put `WeatherChange.js` on any object.
+Повесь `DayNight.js` на любой объект. Лампы с меткой `Lamp` ночью включатся сами.	Put `DayNight.js` on any object. Lamps with the tag `Lamp` turn on at night by themselves.
+"Ночь"	"Night"
+Следы пуль, трещины, кровь, грязь, следы ног. Наклейка ложится на поверхность, держится на объекте и сама исчезает.	Bullet holes, cracks, blood, dirt, footprints. A decal lies on the surface, stays on the object and disappears by itself.
+В редакторе тоже можно: поставь спрайт перед стеной и включи у него «Наклейка».	It works in the editor too: put a sprite in front of a wall and turn on "Decal" for it.
+В обычной игре в тени везде одинаково светло. Запечённый свет считает заранее, сколько неба видно из каждого места и какой цвет отдают стены соседям. В комнатах становится темнее, а рядом с красной стеной всё чуть красное.	In a usual game shade is equally light everywhere. Baked light works out beforehand how much sky is seen from every place and what color the walls give to their neighbours. Rooms get darker, and near a red wall everything is a little red.
+Щёлкни по пустому месту: справа откроются настройки сцены.	Click an empty place: the settings of the scene open on the right.
+Открой «Запечённый свет» и нажми «Запечь свет».	Open "Baked light" and press "Bake light".
+Подожди, полоска покажет, сколько осталось. Потом сохрани сцену.	Wait, the bar shows how much is left. Then save the scene.
+Передвинул стены или лампы: запеки снова. Если в комнатах слишком темно, прибавь «Свет в темноте».	If you moved walls or lamps, bake again. If the rooms are too dark, add "Light in the dark".
+Считаются только неподвижные объекты. Те, что ходят и падают, тоже освещаются этим светом, но сами его не меняют.	Only objects that stand still are counted. Those that walk and fall are lit by this light too, but do not change it.
+То, что целиком спрятано за большими стенами, движок не рисует. Включать ничего не нужно.	What is wholly hidden behind large walls is not drawn. Nothing has to be turned on.
+#= Блоки, отладка
+Блоки, мозги, отладчик	Blocks, brains, debugger
+Скрипты без кода и поиск ошибок	Scripts without code and the search for mistakes
+Скрипты из блоков	Scripts from blocks
+Мозг врага	Enemy brain
+Отладчик	Debugger
+Быстрый способ	The quick way
+Открой «Скрипты» и нажми «+ Из блоков». Слева лежат блоки, тащи их мышкой направо. Блок «Когда» начинает новую стопку, остальные цепляются к нему снизу.	Open "Scripts" and press "+ From blocks". The blocks are on the left, drag them to the right with the mouse. A block "When" begins a new stack, the others stick to it from below.
+Поля внутри блоков меняются щелчком. «Показать код» покажет, как то же самое выглядит на JavaScript: так удобно учиться.	The fields inside the blocks are changed with a click. "Show code" shows how the same looks in JavaScript: a handy way to learn.
+Файл с блоками вешают на объект как обычный скрипт. Его функции видны другим скриптам.	A file with blocks is put on an object like a usual script. Other scripts can call its functions.
+Кнопка «+ Мозг врага» делает дерево поведения. Движок проходит его сверху вниз несколько раз в секунду.	The button "+ Enemy brain" makes a behaviour tree. The engine goes through it from top to bottom several times a second.
+«Что-то одно» пробует ветки по порядку и берёт первую, которая получилась.	"One of" tries the branches in turn and takes the first that works.
+«Всё по порядку» делает шаги один за другим и бросает, если шаг не вышел.	"All in order" does the steps one after another and gives up if a step fails.
+Проверки: видит игрока, слышал шум, мало здоровья.	Checks: sees the player, heard a noise, little health.
+Дела: гнаться, убегать, гулять, вернуться домой, ударить, выстрелить.	Deeds: chase, run away, walk around, return home, hit, shoot.
+В новом мозге уже есть пример: враг гуляет, видит игрока, гонится и бьёт.	A new brain already has an example: the enemy walks around, sees the player, chases and hits.
+Открой «Скрипты», «Отладка» и щёлкни по строке: появится точка. Нажми F5, и игра остановится на этой строке.	Open "Scripts", "Debugger" and click a line: a mark appears. Press F5, and the game stops at this line.
+Видно все переменные и что в них сейчас лежит.	All variables are seen, and what is in them now.
+Можно идти по шагам вперёд **и назад**: игра помнит, как она пришла к этой строке.	You can go step by step forward **and back**: the game remembers how it came to this line.
+**F8** играет дальше.	**F8** plays on.
+Иногда хватает одной строки: `console.log(speed)` напишет число в журнал внизу.	Sometimes one line is enough: `console.log(speed)` writes the number into the log below.
+#= Инвентарь, задания
+Инвентарь, задания, рекорды	Inventory, quests, records
+И всякое полезное на экране	And other useful things on the screen
+Задания	Quests
+Достижения и рекорды	Achievements and records
+На экране	On the screen
+Время и удары	Time and hits
+Готовые скрипты	Ready scripts
+Вещи остаются между сценами и попадают в сохранения. Готовые скрипты: `PickItem.js` для вещи на земле и `BagWindow.js` для окна на Tab.	Things stay between scenes and get into saved games. Ready scripts: `PickItem.js` for a thing on the ground and `BagWindow.js` for a window on Tab.
+"Монета"	"Coin"
+"Щёлкнули: "	"Clicked: "
+"Купили"	"Bought"
+"монеты"	"coins"
+"Собери монеты"	"Collect coins"
+Человека, который даёт задание, делает скрипт `QuestGiver.js`.	Somebody who gives a quest is made by the script `QuestGiver.js`.
+Достижения и рекорды хранятся на компьютере игрока и не пропадают, если начать игру заново.	Achievements and records are kept on the player's computer and do not disappear when the game is started anew.
+"Первый запуск"	"First start"
+"Ты открыл игру"	"You opened the game"
+"Прыгун"	"Jumper"
+"Прыгни 100 раз"	"Jump 100 times"
+"очки"	"score"
+"Ты"	"You"
+"Место: "	"Place: "
+Что рисует	What it draws
+прицел в середине	a crosshair in the middle
+полоску по кругу	a bar around a circle
+карту сверху	a map from above
+`UI.Marker(target, "Дом")`	`UI.Marker(target, "Home")`
+знак над целью или стрелку у края экрана	a sign over the goal or an arrow at the edge of the screen
+вылетающие числа урона	flying numbers of damage
+`gameObject.Say("Привет!", 3)`	`gameObject.Say("Hello!", 3)`
+слова над головой	words over the head
+"выстрел"	"shot"
+`Time.Ready` отвечает «да» не чаще, чем раз в столько секунд. Удобно для стрельбы и ударов.	`Time.Ready` says "yes" not more often than once in so many seconds. Handy for shooting and hits.
+игрок с винтовкой, прицелом и перезарядкой	a player with a rifle, a crosshair and reloading
+игрок, который плавает, лазает и делает рывок	a player who swims, climbs and dashes
+крюк, ранец, замедление времени; вешают вторым скриптом	a hook, a jetpack, slow time; put as the second script
+брать предметы, бросать гранаты, притягивать монеты	to take things, to throw grenades, to attract coins
+пушка, мина, волны врагов	a turret, a mine, waves of enemies
+здоровье и падение куклой	health and falling like a rag doll
+рычаг, плита, портал, точка сохранения	a lever, a pressure plate, a portal, a checkpoint
+бочка со взрывом и хрупкие вещи	an explosive barrel and fragile things
+машина, лодка, гонка на время	a car, a boat, a race against time
+карта, инвентарь, задания	a map, an inventory, quests
+день и ночь, погода, мигающая лампа, следы	day and night, weather, a flickering lamp, footprints

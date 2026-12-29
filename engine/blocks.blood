@@ -1,0 +1,577 @@
+/// Scripts put together from blocks, and brains of enemies put together from the same blocks of another kind.
+/// A file keeps the blocks in one list where a deeper block belongs to the one above. It becomes an ordinary
+/// script in JavaScript, so everything else in the engine works with it as with any other.
+namespace engine
+
+pub const BLOCKS_END: str = ".blocks"
+pub const BRAIN_END: str = ".brain"
+
+@derive(Eq, Show, std.Json)
+pub struct CodeBlock {
+    pub kind: str
+    pub slots: Vec<str> = []
+    pub depth: u64 = 0
+    /// Skipped, but kept.
+    pub off: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Board {
+    pub blocks: Vec<CodeBlock> = []
+}
+
+/// What a place in a block takes.
+@derive(Copy, Eq, Show)
+pub enum SlotKind {
+    Number
+    Text
+    /// A key of the keyboard.
+    Key
+    /// The name of an object of the scene.
+    Object
+    Tag
+    Sound
+    Variable
+    Clip
+    Effect
+    Prefab
+    Scene
+    Compare
+}
+
+pub struct CodeBlockKind {
+    pub id: str
+    pub group: str
+    /// `Идти к {o} со скоростью {n=3}`
+    pub title: str
+    pub code: str
+    /// Blocks can be put into it.
+    pub holds: bool
+    /// It begins a stack.
+    pub hat: bool
+}
+
+/// name | group | words with places | code. In the code #1 is the first place, @ what is inside. `^` begins a stack.
+const BLOCK_TABLE: str = """
+start|Когда|Когда игра началась|^start@
+update|Когда|Каждый кадр|^update@
+key|Когда|Нажали клавишу {k=e}|^update:if (Input.GetKeyDown(#1)) {@}
+hold|Когда|Держат клавишу {k=w}|^update:if (Input.GetKey(#1)) {@}
+every|Когда|Каждые {n=1} сек.|^every:#1@
+touch|Когда|Коснулся объект с меткой {g}|^touch:#1@
+leave|Когда|Перестал касаться с меткой {g}|^leave:#1@
+click|Когда|По мне щёлкнули|^click@
+signal|Когда|Пришёл сигнал {t=привет}|^signal:#1@
+hit|Когда|Ударился сильнее {n=3}|^hit:#1@
+walk|Движение|Ходить клавишами, скорость {n=5}|{ const h = Input.GetAxis("Horizontal"), v = Input.GetAxis("Vertical"); const c = Camera.main; let d = new Vector3(h, 0, -v); if (c) { const f = c.forward, r = c.right; f.y = 0; r.y = 0; if (f.magnitude > 0.01) d = f.normalized * v + r.normalized * h; else d = new Vector3(h, v, 0); } gameObject.Move(d * #1); if (d.magnitude > 0.1 && gameObject.freezeRotation === false) transform.LookAt(transform.position + d); }
+move|Движение|Ехать на {n=1}, {n=0}, {n=0} в секунду|transform.position += new Vector3(#1, #2, #3) * Time.deltaTime;
+ahead|Движение|Ехать вперёд со скоростью {n=3}|transform.position += transform.forward * (#1 * Time.deltaTime);
+place|Движение|Встать в {n=0}, {n=0}, {n=0}|transform.position = new Vector3(#1, #2, #3);
+to|Движение|Встать туда, где {o}|{ const t = GameObject.Find(#1); if (t) transform.position = t.transform.position; }
+follow|Движение|Идти к {o} со скоростью {n=3}|{ const t = GameObject.Find(#1); if (t) transform.position = Vector3.MoveTowards(transform.position, t.transform.position, #2 * Time.deltaTime); }
+glide|Движение|Плавно доехать до {n=0}, {n=0}, {n=0} за {n=1} сек.|Tween.Move(gameObject, new Vector3(#1, #2, #3), #4, "inOut");
+turn|Движение|Крутиться {n=90} градусов в секунду|transform.Rotate(0, #1 * Time.deltaTime, 0);
+turn2|Движение|Крутиться в 2D {n=90} градусов в секунду|transform.Rotate(0, 0, #1 * Time.deltaTime);
+look|Движение|Смотреть на {o}|{ const t = GameObject.Find(#1); if (t) transform.LookAt(t.transform.position); }
+jump|Движение|Прыгнуть на высоту {n=1.5}|gameObject.Jump(#1);
+push|Движение|Толкнуть на {n=0}, {n=5}, {n=0}|gameObject.AddForce(new Vector3(#1, #2, #3));
+size|Вид|Стать размером {n=1}|transform.localScale = new Vector3(#1, #1, #1);
+color|Вид|Цвет {n=1}, {n=0.3}, {n=0.2}|gameObject.color = new Color(#1, #2, #3);
+show|Вид|Показаться|gameObject.visible = true;
+hide|Вид|Спрятаться|gameObject.visible = false;
+clip|Вид|Анимация {a}|gameObject.Play(#1);
+effect|Вид|Эффект {f=Искры} размером {n=1}|Effects.Play(#1, transform.position, #2);
+say|Вид|Написать {t=Привет!} на {n=2} сек.|UI.Message(#1, #2);
+label|Вид|Показать {v} в точке {n=20}, {n=20}|UI.Text(#2, #3, "" + #1, 24);
+shake|Вид|Тряхнуть камеру, сила {n=0.3}|if (Camera.main) Camera.main.Shake(#1, 0.4);
+sound|Звук|Звук {s}|Sound.Play(#1);
+music|Звук|Музыка {s}|Sound.Music(#1);
+quiet|Звук|Выключить музыку|Sound.StopMusic();
+wait|Порядок|Подождать {n=1} сек.|wait
+repeat|Порядок|Повторить {n=10} раз|repeat@
+if|Порядок|Если {v} {c==} {n=0}|if (#1 #2 #3) {@}
+ifkey|Порядок|Если держат {k=space}|if (Input.GetKey(#1)) {@}
+ifnear|Порядок|Если {o} ближе {n=3}|if ((() => { const t = GameObject.Find(#1); return t && Vector3.Distance(t.transform.position, transform.position) < #2; })()) {@}
+ifground|Порядок|Если стою на земле|if (gameObject.isGrounded) {@}
+chance|Порядок|С вероятностью {n=50} %|if (Random.value * 100 < #1) {@}
+else|Порядок|Иначе|else
+set|Переменные|{v=очки} = {n=0}|#1 = #2;
+add|Переменные|{v=очки} прибавить {n=1}|#1 += #2;
+random|Переменные|{v=число} = случайное от {n=1} до {n=6}|#1 = Mathf.Round(Random.Range(#2, #3));
+keep|Переменные|Запомнить {v=рекорд} навсегда|PlayerPrefs.SetFloat(#Q1, #1);
+recall|Переменные|Вспомнить {v=рекорд}|#1 = PlayerPrefs.GetFloat(#Q1, 0);
+copy|Объекты|Создать копию {p} здесь|Instantiate(#1, transform.position);
+copyat|Объекты|Создать копию {p} в {n=0}, {n=0}, {n=0}|Instantiate(#1, new Vector3(#2, #3, #4));
+destroy|Объекты|Исчезнуть|Destroy(gameObject);
+destroyother|Объекты|Убрать того, кого коснулся|if (other) Destroy(other.gameObject);
+shatter|Объекты|Разлететься на {n=12} кусков|gameObject.Shatter(#1, 4);
+explode|Объекты|Взрыв радиусом {n=4}, сила {n=10}|Physics.Explode(transform.position, #1, #2);
+turnon|Объекты|Включить {o}|{ const t = GameObject.Find(#1); if (t) t.SetActive(true); }
+turnoff|Объекты|Выключить {o}|{ const t = GameObject.Find(#1); if (t) t.SetActive(false); }
+emit|Объекты|Послать сигнал {t=привет}|Events.Emit(#1);
+scene|Игра|Открыть сцену {l}|SceneManager.LoadScene(#1, 0.6);
+restart|Игра|Начать сцену заново|Game.Restart();
+menu|Игра|Открыть экран {t=Пауза}|Menu.Open(#1);
+quit|Игра|Закрыть игру|Application.Quit();
+code|Игра|Строчка на JavaScript: {t=print("ку");}|#R1
+"""
+
+/// The same for brains. A block answers 1 when it is done, 0 when it cannot, 2 while it goes on.
+const BRAIN_TABLE: str = """
+first|Порядок|Что-то одно: первое, что получится|first@
+all|Порядок|Всё по порядку|all@
+both|Порядок|Всё одновременно|both@
+not|Порядок|Наоборот|not@
+rest|Порядок|Не чаще раза в {n=2} сек.|rest:#1@
+chance|Порядок|С вероятностью {n=50} %|chance:#1@
+sees|Проверка|Видит {g=Player} не дальше {n=12}, угол {n=120}|return sees(#1, #2, #3) ? 1 : 0;
+near|Проверка|{g=Player} ближе {n=3}|{ const t = nearest(#1, #2); if (t) goal = t; return t ? 1 : 0; }
+weak|Проверка|Здоровья меньше {n=30}|return health < #1 ? 1 : 0;
+heard|Проверка|Слышал сигнал {t=шум} за {n=3} сек.|return heard[#1] !== undefined && Time.time - heard[#1] < #2 ? 1 : 0;
+wall|Проверка|Впереди стена ближе {n=1.5}|return Physics.Raycast(transform.position, transform.forward, #1) ? 1 : 0;
+chase|Действие|Гнаться за целью, скорость {n=4}, подойти на {n=1.5}|{ if (!goal || !goal.activeSelf) return 0; return gameObject.MoveTo(goal.transform.position, #1, #2) ? 1 : 2; }
+last|Действие|Идти туда, где видел в последний раз, скорость {n=3}|{ if (!seenAt) return 0; if (gameObject.MoveTo(seenAt, #1, 0.7)) { seenAt = null; return 1; } return 2; }
+flee|Действие|Убегать от цели, скорость {n=4}, до {n=10} м|{ if (!goal || !goal.activeSelf) return 0; const d = transform.position - goal.transform.position; if (d.magnitude > #2) return 1; d.y = 0; const w = d.normalized; gameObject.Move(w * #1); transform.LookAt(transform.position + w); return 2; }
+patrol|Действие|Гулять вокруг дома {n=6} м, скорость {n=2}|{ if (!m.to) { const a = Random.Range(0, 6.28), r = Random.Range(0.3, 1) * #1; m.to = home + new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r); m.t = Time.time; } if (gameObject.MoveTo(m.to, #2, 0.6) || Time.time - m.t > 8) { m.to = null; return 1; } return 2; }
+home|Действие|Вернуться домой, скорость {n=3}|return gameObject.MoveTo(home, #1, 0.6) ? 1 : 2;
+face|Действие|Повернуться к цели|{ if (!goal || !goal.activeSelf) return 0; const p = goal.transform.position; p.y = transform.position.y; transform.LookAt(p); return 1; }
+strike|Действие|Ударить цель, урон {n=10}, достаёт на {n=2}|{ if (!goal || !goal.activeSelf || Vector3.Distance(goal.transform.position, transform.position) > #2) return 0; hurt(goal, #1); return 1; }
+shoot|Действие|Выстрелить копией {p}, скорость {n=15}|{ if (!goal) return 0; const w = (goal.transform.position - transform.position).normalized; const b = Instantiate(#1, transform.position + w * 1.2 + new Vector3(0, 0.3, 0)); b.velocity = w * #2; Destroy(b, 5); return 1; }
+wait|Действие|Подождать {n=1} сек.|{ if (!m.t || Time.time - m.last > 0.5) m.t = Time.time; m.last = Time.time; if (Time.time - m.t < #1) return 2; m.t = 0; return 1; }
+clip|Действие|Анимация {a}|gameObject.Play(#1, 0.15); return 1;
+sound|Действие|Звук {s}|Sound.PlayAt(#1, transform.position, 25); return 1;
+say|Действие|Сказать {t=Стой!}|UI.Message(#1, 1.5); return 1;
+emit|Действие|Послать сигнал {t=шум}|Events.Emit(#1); return 1;
+forget|Действие|Забыть цель|goal = null; seenAt = null; return 1;
+code|Действие|Строчка на JavaScript: {t=return 1;}|#R1
+"""
+
+const BRAIN_HEAD: str = """
+export let health = 100;
+export let eyes = 0.6;
+let goal = null, seenAt = null, home = null, heard = {};
+function Start() { home = transform.position; EARS }
+function Hurt(n) { health -= n; if (health <= 0) { if (gameObject.fragile > 0) gameObject.Shatter(); else Destroy(gameObject); } }
+function hurt(who, n) { const g = who.gameObject; if (g.SendMessage("Hurt", n)) return; if (g.HasField("health")) g.health -= n; else if (g.HasField("hp")) g.hp -= n; }
+function nearest(tag, far) { let best = null, d = far; for (const t of GameObject.FindGameObjectsWithTag(tag)) { if (t === gameObject) continue; const k = Vector3.Distance(t.transform.position, transform.position); if (k < d) { d = k; best = t; } } return best; }
+function sees(tag, far, angle) { const t = nearest(tag, far); if (!t) return false; const from = transform.position + new Vector3(0, eyes, 0); const way = t.transform.position - from; if (Vector3.Angle(transform.forward, way) > angle / 2) return false; const h = Physics.Raycast(from, way, way.magnitude + 0.5); if (h && h.gameObject !== t) return false; goal = t; seenAt = t.transform.position; return true; }
+"""
+
+pub fn is_board(name: str) -> bool { name.ends_with(BLOCKS_END) || name.ends_with(BRAIN_END) }
+
+pub fn block_kinds(brain: bool) -> Vec<CodeBlockKind> {
+    let out: Vec<CodeBlockKind> = []
+    for line in (if brain { BRAIN_TABLE } else { BLOCK_TABLE }).lines() {
+        let parts = line.split("|")
+        if parts.len() < 4 { continue }
+        // The code may have bars of its own.
+        let code = parts[3].clone()
+        for k in 4..parts.len() { code = "$code|${parts[k]}" }
+        out.push(CodeBlockKind { id: parts[0].clone(), group: parts[1].clone(), title: parts[2].clone(), holds: code.contains("@") || parts[0] == "else", hat: code.starts_with("^"), code })
+    }
+    out
+}
+
+/// The words of a block and its places, one after another: a place has a kind and what it begins with.
+pub fn title_parts(title: str) -> Vec<(str, Option<(SlotKind, str)>)> {
+    let out: Vec<(str, Option<(SlotKind, str)>)> = []
+    let first = true
+    for piece in title.split("{") {
+        if first {
+            if !piece.is_empty() { out.push((piece.clone(), .None)) }
+            first = false
+            continue
+        }
+        let end: u64 = 0
+        while end < piece.len() && piece.byte(end) != '}' { end += 1 }
+        let inner = piece[0..std.num.min(end, piece.len())].clone()
+        let kind: SlotKind = match inner.byte(0) {
+            'n' => .Number
+            'k' => .Key
+            'o' => .Object
+            'g' => .Tag
+            's' => .Sound
+            'v' => .Variable
+            'a' => .Clip
+            'f' => .Effect
+            'p' => .Prefab
+            'l' => .Scene
+            'c' => .Compare
+            _ => .Text
+        }
+        out.push(("", .Some((kind, if inner.len() > 2 { inner[2..inner.len()].clone() } else { "" }))))
+        if end + 1 < piece.len() { out.push((piece[end + 1..piece.len()].clone(), .None)) }
+    }
+    out
+}
+
+pub fn slot_kinds(title: str) -> Vec<(SlotKind, str)> {
+    let out: Vec<(SlotKind, str)> = []
+    for p in title_parts(title) { if p.1 is .Some(s) { out.push((s.0, s.1.clone())) } }
+    out
+}
+
+pub fn new_block(k: CodeBlockKind, depth: u64) -> CodeBlock {
+    let b = CodeBlock { kind: k.id.clone(), depth }
+    for s in slot_kinds(k.title) { b.slots.push(s.1.clone()) }
+    b
+}
+
+pub fn find_kind(all: Vec<CodeBlockKind>, id: str) -> Option<u64> {
+    for i in 0..all.len() { if all[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The first block after `at` and everything inside it.
+pub fn Board.end_of(b: Board, at: u64) -> u64 {
+    let k = at + 1
+    while k < b.blocks.len() && b.blocks[k].depth > b.blocks[at].depth { k += 1 }
+    k
+}
+
+pub fn read_board(text: str) -> Option<Board> {
+    let b = std.json.decode<Board>(text) catch { _ => return .None }
+    // Nobody hangs in the air: a block is at most one step deeper than the one before.
+    let before: i64 = -1
+    for x in mut b.blocks {
+        x.depth = std.num.min(x.depth, (before + 1).to_u64())
+        before = x.depth.to_i64()
+    }
+    .Some(b)
+}
+
+/// A name that a script can have as a variable.
+pub fn variable_name(s: str) -> str {
+    let out = ""
+    for c in s.trim().chars() {
+        let v = c + 0
+        let ok = (v >= 'a' && v <= 'z') || (v >= 'A' && v <= 'Z') || (v >= '0' && v <= '9') || v == '_' || v > 127
+        out = typed_into(out, if ok { v } else { '_' + 0 }, 60)
+    }
+    if out.is_empty() { return "x" }
+    if out.byte(0) >= '0' && out.byte(0) <= '9' { "_$out" } else { out }
+}
+
+priv fn quoted_text(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    push_quoted(mut b, s)
+    b.to_str() ?? "\"\""
+}
+
+/// A number, or a variable, or something longer such as `очки * 2`.
+priv fn number_code(s: str) -> str {
+    let t = s.trim().clone()
+    if t.is_empty() { return "0" }
+    let comma = t.replace(",", ".")
+    if (try std.num.parse_f64(comma)) is .Ok(_) { return comma }
+    t
+}
+
+priv struct BlockWeaver {
+    kinds: Vec<CodeBlockKind>
+    board: Board
+    next: u64 = 0
+    names: Vec<str> = []
+    functions: str = ""
+    start: str = ""
+    update: str = ""
+    touch: str = ""
+    leave: str = ""
+    click: str = ""
+    hit: str = ""
+    ears: Vec<str> = []
+}
+
+priv fn BlockWeaver.fill(mut w: BlockWeaver, at: u64, code: str) -> str {
+    let k = find_kind(w.kinds, w.board.blocks[at].kind) ?? 0
+    let kinds = slot_kinds(w.kinds[k].title)
+    let out = code.clone()
+    let n = kinds.len()
+    while n > 0 {
+        n -= 1
+        let raw = if n < w.board.blocks[at].slots.len() { w.board.blocks[at].slots[n].clone() } else { kinds[n].1.clone() }
+        let value = match kinds[n].0 {
+            .Number => number_code(raw)
+            .Variable => {
+                let v = variable_name(raw)
+                if !w.names.contains(v) { w.names.push(v.clone()) }
+                v
+            }
+            .Compare => if raw == "=" || raw.is_empty() { "==" } else if raw == "≠" { "!=" } else { raw.clone() }
+            _ => quoted_text(raw)
+        }
+        out = out.replace("#R${n + 1}", raw).replace("#Q${n + 1}", quoted_text(raw)).replace("#${n + 1}", value)
+    }
+    out
+}
+
+/// Whether something in these blocks waits.
+priv fn BlockWeaver.waits(w: BlockWeaver, from: u64, to: u64) -> bool {
+    for k in from..to { if w.board.blocks[k].kind == "wait" && !w.board.blocks[k].off { return true } }
+    false
+}
+
+/// The code of blocks of one depth, and then `after`.
+priv fn BlockWeaver.body(mut w: BlockWeaver, from: u64, to: u64, after: str, pad: str) -> str {
+    if from >= to { return after.clone() }
+    let end = std.num.min(w.board.end_of(from), to)
+    if w.board.blocks[from].off { return w.body(end, to, after, pad) }
+    let id = w.board.blocks[from].kind.clone()
+    let .Some(k) = find_kind(w.kinds, id) else { return w.body(end, to, after, pad) }
+    let code = w.kinds[k].code.clone()
+    let deeper = "$pad    "
+    if id == "wait" {
+        let rest = w.body(end, to, after, deeper)
+        let s = w.fill(from, "#1")
+        return "${pad}setTimeout(() => {\n$rest$pad}, ($s) * 1000);\n"
+    }
+    if id == "else" { return w.body(end, to, after, pad) }
+    if !w.kinds[k].holds {
+        let line = w.fill(from, code)
+        return "$pad$line\n${w.body(end, to, after, pad)}"
+    }
+    if id == "repeat" {
+        w.next += 1
+        let i = "i${w.next}"
+        let count = w.fill(from, "#1")
+        if !w.waits(from + 1, end) {
+            let inner = w.body(from + 1, end, "", deeper)
+            return "${pad}for (let $i = 0; $i < $count; $i++) {\n$inner$pad}\n${w.body(end, to, after, pad)}"
+        }
+        let go = "go${w.next}"
+        let rest = w.body(end, to, after, "$deeper    ")
+        let inner = w.body(from + 1, end, "$deeper$go($i + 1);\n", deeper)
+        return "${pad}const $go = ($i) => {\n${deeper}if ($i >= $count) {\n$rest$deeper    return;\n$deeper}\n$inner$pad};\n$pad$go(0);\n"
+    }
+    // Conditions, with an «else» right after them.
+    let head = w.fill(from, code[0..code.len() - 3].clone())
+    let other: Option<(u64, u64)> = .None
+    let next = end
+    if end < to && w.board.blocks[end].kind == "else" && w.board.blocks[end].depth == w.board.blocks[from].depth && !w.board.blocks[end].off {
+        next = std.num.min(w.board.end_of(end), to)
+        other = .Some((end + 1, next))
+    }
+    if !w.waits(from + 1, next) {
+        let yes = w.body(from + 1, end, "", deeper)
+        let no = if other is .Some((a, b)) { " else {\n${w.body(a, b, "", deeper)}$pad}" } else { "" }
+        return "$pad$head {\n$yes$pad}$no\n${w.body(next, to, after, pad)}"
+    }
+    w.next += 1
+    let then = "then${w.next}"
+    let rest = w.body(next, to, after, deeper)
+    let yes = w.body(from + 1, end, "$deeper$then();\n", deeper)
+    let no = if other is .Some((a, b)) { w.body(a, b, "$deeper$then();\n", deeper) } else { "$deeper$then();\n" }
+    "${pad}const $then = () => {\n$rest$pad};\n$pad$head {\n$yes$pad} else {\n$no$pad}\n"
+}
+
+priv fn BlockWeaver.hat(mut w: BlockWeaver, at: u64, end: u64) {
+    let .Some(k) = find_kind(w.kinds, w.board.blocks[at].kind) else { return }
+    w.next += 1
+    let name = "on${w.next}"
+    let inside = w.body(at + 1, end, "", "    ")
+    let title = ""
+    let n: u64 = 0
+    for p in title_parts(w.kinds[k].title) {
+        if p.1 is .Some(s) {
+            title = "$title${if n < w.board.blocks[at].slots.len() { w.board.blocks[at].slots[n].clone() } else { s.1.clone() }}"
+            n += 1
+        } else { title = "$title${p.0}" }
+    }
+    w.functions = "${w.functions}// ${title.replace("\n", " ")}\nfunction $name(other) {\n$inside}\n\n"
+    let code = w.kinds[k].code.clone()
+    if code.starts_with("^start") { w.start = "${w.start}    $name();\n" }
+    if code == "^update@" { w.update = "${w.update}    $name();\n" }
+    if code.starts_with("^update:") { w.update = "${w.update}    ${w.fill(at, code[8..code.len()].clone()).replace("@", " $name(); ")}\n" }
+    if code.starts_with("^every") { w.start = "${w.start}    setInterval(() => $name(), Mathf.Max(${w.fill(at, "#1")}, 0.02) * 1000);\n" }
+    if code.starts_with("^touch") { w.touch = "${w.touch}    if (#1 == \"\" || other.tag == #1) $name(other);\n".replace("#1", w.fill(at, "#1")) }
+    if code.starts_with("^leave") { w.leave = "${w.leave}    if (#1 == \"\" || other.tag == #1) $name(other);\n".replace("#1", w.fill(at, "#1")) }
+    if code.starts_with("^click") { w.click = "${w.click}    $name();\n" }
+    if code.starts_with("^signal") { w.start = "${w.start}    Events.On(${w.fill(at, "#1")}, () => $name());\n" }
+    if code.starts_with("^hit") { w.hit = "${w.hit}    if (speed > ${w.fill(at, "#1")}) $name(other);\n" }
+}
+
+/// The function of one block of a brain; answers its name.
+priv fn BlockWeaver.thought(mut w: BlockWeaver, at: u64, end: u64) -> str {
+    let .Some(k) = find_kind(w.kinds, w.board.blocks[at].kind) else { return "" }
+    w.next += 1
+    let me = w.next
+    let name = "do$me"
+    let code = w.kinds[k].code.clone()
+    if w.board.blocks[at].kind == "heard" {
+        let word = w.fill(at, "#1")
+        if !w.ears.contains(word) { w.ears.push(word) }
+    }
+    if !w.kinds[k].holds {
+        w.functions = "${w.functions}let m$me = {};\nfunction $name() { const m = m$me; ${w.fill(at, code)} }\n"
+        return name
+    }
+    let parts: Vec<str> = []
+    let i = at + 1
+    while i < end {
+        let e = std.num.min(w.board.end_of(i), end)
+        if !w.board.blocks[i].off {
+            let p = w.thought(i, e)
+            if !p.is_empty() { parts.push(p) }
+        }
+        i = e
+    }
+    let id = w.board.blocks[at].kind.clone()
+    let b = ""
+    if id == "first" {
+        for n in 0..parts.len() { b = "$b r = ${parts[n]}(); if (r) return r;" }
+        b = "let r = 0;$b return 0;"
+    } else if id == "both" {
+        for p in parts { b = "$b r = $p(); if (r === 2) go = true; if (r === 0) bad = true;" }
+        b = "let r = 0, go = false, bad = false;$b return go ? 2 : bad ? 0 : 1;"
+    } else {
+        // One after another; what has been done is not begun again while the next goes on.
+        for n in 0..parts.len() { b = "$b if (m.n <= $n) { r = ${parts[n]}(); if (r === 2) { m.n = $n; m.last = Time.frameCount; return 2; } if (!r) { m.n = 0; return 0; } }" }
+        b = "let r = 1; if (!m.n || Time.frameCount - m.last > 1) m.n = 0;$b m.n = 0; return 1;"
+        if id == "not" { b = "const f = () => { $b }; const x = f(); return x === 2 ? 2 : x ? 0 : 1;" }
+        if id == "rest" { b = "if (m.at !== undefined && Time.time - m.at < ${w.fill(at, "#1")}) return 0; const f = () => { $b }; const x = f(); if (x === 1) m.at = Time.time; return x;" }
+        if id == "chance" { b = "if (Time.frameCount - (m.seen || -9) > 1) m.luck = Random.value * 100 < ${w.fill(at, "#1")}; m.seen = Time.frameCount; if (!m.luck) return 0; const f = () => { $b }; return f();" }
+    }
+    w.functions = "${w.functions}let m$me = {};\nfunction $name() { const m = m$me; $b }\n"
+    name
+}
+
+/// The script in JavaScript.
+pub fn Board.code(b: Board, brain: bool) -> str {
+    let w = BlockWeaver { kinds: block_kinds(brain), board: Board { blocks: b.blocks.clone() } }
+    let i: u64 = 0
+    if brain {
+        let roots: Vec<str> = []
+        while i < b.blocks.len() {
+            let e = b.end_of(i)
+            if !b.blocks[i].off {
+                let t = w.thought(i, e)
+                if !t.is_empty() { roots.push(t) }
+            }
+            i = e
+        }
+        let ears = ""
+        for x in w.ears { ears = "$ears Events.On($x, () => { heard[$x] = Time.time; });" }
+        let go = ""
+        for r in roots { go = if go.is_empty() { "$r()" } else { "$go || $r()" } }
+        return "${BRAIN_HEAD.replace("EARS", ears)}${w.functions}function Update() { ${if go.is_empty() { "" } else { "$go;" }} }\n"
+    }
+    while i < b.blocks.len() {
+        let e = b.end_of(i)
+        if !b.blocks[i].off { w.hat(i, e) }
+        i = e
+    }
+    let names = ""
+    for n in w.names { names = "${names}export let $n = 0;\n" }
+    let out = "$names\n${w.functions}"
+    if !w.start.is_empty() { out = "${out}function Start() {\n${w.start}}\n" }
+    if !w.update.is_empty() { out = "${out}function Update() {\n${w.update}}\n" }
+    if !w.touch.is_empty() { out = "${out}function OnTriggerEnter(other) {\n${w.touch}}\n" }
+    if !w.leave.is_empty() { out = "${out}function OnTriggerExit(other) {\n${w.leave}}\n" }
+    if !w.click.is_empty() { out = "${out}function OnMouseDown() {\n${w.click}}\n" }
+    if !w.hit.is_empty() { out = "${out}function OnImpact(other, speed) {\n${w.hit}}\n" }
+    out
+}
+
+priv fn lay(mut b: Board, kind: str, depth: u64, slots: str) {
+    let x = CodeBlock { kind: kind.clone(), depth }
+    if !slots.is_empty() { for s in slots.split(";") { x.slots.push(s.clone()) } }
+    b.blocks.push(move x)
+}
+
+priv fn try_board(b: Board, name: str, brain: bool) -> (Game, Library) {
+    let s = Scene.new_3d()
+    let hero = Entity.new("Герой", .Cube, vec3(0.0, 1.0, 0.0))
+    hero.script = name.clone()
+    s.entities.push(move hero)
+    let l = Library { scripts: [parse_script(name, b.code(brain))] }
+    let g = start_game(move s, "a.json", [], l)
+    (move g, move l)
+}
+
+test "blocks become a script that works" {
+    let b = Board {}
+    lay(mut b, "start", 0, "")
+    lay(mut b, "set", 1, "мои очки;5")
+    lay(mut b, "repeat", 1, "3")
+    lay(mut b, "add", 2, "мои очки;2")
+    lay(mut b, "wait", 1, "0.5")
+    lay(mut b, "repeat", 1, "2")
+    lay(mut b, "wait", 2, "0.5")
+    lay(mut b, "add", 2, "мои очки;100")
+    lay(mut b, "update", 0, "")
+    lay(mut b, "if", 1, "мои очки;>;100")
+    lay(mut b, "place", 2, "1;2;мои_очки")
+    lay(mut b, "else", 1, "")
+    lay(mut b, "place", 2, "0;0;7")
+    let (g, l) = try_board(b, "a.js", false)
+    let bad = ""
+    for x in g.log { if x.bad { bad = x.text.clone() } }
+    assert bad == ""
+    for _k in 0..10 { g.think(l, Input.none(), 0.02) }
+    assert g.variables(2)[0].1 == "11" && g.world.colliders[2].position.z == 7.0
+    for _k in 0..60 { g.think(l, Input.none(), 0.02) }
+    assert g.variables(2)[0].1 == "111" && g.world.colliders[2].position.z == 111.0
+    for _k in 0..40 { g.think(l, Input.none(), 0.02) }
+    assert g.variables(2)[0].1 == "211"
+}
+
+test "every block is a good piece of a script" {
+    for brain in [false, true] {
+        for k in block_kinds(brain) {
+            let b = Board {}
+            if !brain && !k.hat { b.blocks.push(CodeBlock { kind: "update" }) }
+            if k.id == "else" { lay(mut b, "ifground", 1, "") }
+            b.blocks.push(new_block(k, if brain || k.hat { 0 } else { 1 }))
+            if k.id == "code" { b.blocks[b.blocks.len() - 1].slots[0] = "return 1;" }
+            if k.holds { if brain { lay(mut b, "forget", 1, "") } else { lay(mut b, "hide", if k.hat { 1 } else { 2 }, "") } }
+            let s = parse_script("a.js", b.code(brain))
+            let why = if s.error is .Some(e) { "${k.id}: ${e.text}" } else { "" }
+            assert why == ""
+        }
+    }
+}
+
+test "a brain sees, chases and strikes" {
+    let b = Board {}
+    lay(mut b, "first", 0, "")
+    lay(mut b, "all", 1, "")
+    lay(mut b, "sees", 2, "Player;20;200")
+    lay(mut b, "chase", 2, "5;1.6")
+    lay(mut b, "rest", 2, "0.5")
+    lay(mut b, "strike", 3, "10;2.5")
+    lay(mut b, "patrol", 1, "5;2")
+    let s = Scene.new_3d()
+    let floor = Entity.new("Пол", .Cube, vec3(0.0, -0.5, 0.0))
+    floor.scale = vec3(50.0, 1.0, 50.0)
+    s.entities.push(move floor)
+    let foe = Entity.new("Враг", .Cylinder, vec3(0.0, 0.9, 8.0))
+    foe.scale = vec3(0.7, 1.8, 0.7)
+    foe.body = .Walker
+    foe.script = "foe.js"
+    s.entities.push(move foe)
+    let hero = Entity.new("Герой", .Cylinder, vec3(0.0, 0.9, 0.0))
+    hero.scale = vec3(0.7, 1.8, 0.7)
+    hero.tag = "Player"
+    hero.script = "hero.js"
+    s.entities.push(move hero)
+    let l = Library { scripts: [parse_script("foe.js", b.code(true)), parse_script("hero.js", "let hp = 100;")] }
+    let g = start_game(move s, "a.json", [], l)
+    for _k in 0..240 {
+        g.think(l, Input.none(), 1.0 / 60.0)
+        g.update(Controls {}, 1.0 / 60.0)
+    }
+    let bad = ""
+    for x in g.log { if x.bad { bad = x.text.clone() } }
+    assert bad == ""
+    assert g.world.colliders[3].position.z < 2.5
+    let hp = (std.num.parse_f64(g.variables(4)[0].1) ?? 0.0).to_f32()
+    assert hp < 90.0 && hp > 20.0
+}
+
+/// What a file says in the language of scripts: blocks are turned into JavaScript.
+pub fn code_of_file(name: str, text: str) -> str {
+    if !is_board(name) || !text.trim().starts_with("{") { return if is_board(name) && !text.trim().is_empty() { "" } else { text.clone() } }
+    let .Some(b) = read_board(text) else { return "" }
+    let code = b.code(name.ends_with(BRAIN_END))
+    if code.trim().is_empty() { "// пусто" } else { code }
+}

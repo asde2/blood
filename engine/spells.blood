@@ -1,0 +1,278 @@
+/// Water, wind and other places that push what comes there, and cars on their wheels.
+namespace engine
+
+/// One wheel of a car.
+pub struct Wheel {
+    /// Its middle when nothing presses it, seen from the car.
+    pub at: Vec3
+    pub radius: f32
+    pub steers: bool
+    pub pulls: bool
+    /// The object that shows it.
+    pub child: Option<u64> = .None
+    /// How far it hangs below its highest place, and how it is turned.
+    pub drop: f32 = 0.0
+    pub spin: f32 = 0.0
+    pub turn: f32 = 0.0
+    pub grounded: bool = false
+    /// How fast it slides sideways or spins on the spot.
+    pub slip: f32 = 0.0
+    /// How its picture is turned on the car.
+    pub rest: [Vec3; 3] = [Vec3 { x: 1.0, y: 0.0, z: 0.0 }, Vec3 { x: 0.0, y: 1.0, z: 0.0 }, Vec3 { x: 0.0, y: 0.0, z: 1.0 }]
+}
+
+pub struct Vehicle {
+    pub body: u64
+    pub wheels: Vec<Wheel>
+    /// What the driver does: -1 to 1, and brakes from 0 to 1.
+    pub gas: f32 = 0.0
+    pub steer: f32 = 0.0
+    pub brake: f32 = 0.0
+    pub hand: f32 = 0.0
+    steer_now: f32 = 0.0
+}
+
+/// The height of the surface of water.
+pub fn Collider.top(c: Collider) -> f32 {
+    c.middle().y + std.f32.abs(c.axes[0].y) * c.half.x + std.f32.abs(c.axes[1].y) * c.half.y + std.f32.abs(c.axes[2].y) * c.half.z
+}
+
+/// Small waves that things rock on; the picture of the water moves in the same way.
+pub fn wave_at(x: f32, z: f32, time: f32) -> f32 {
+    (std.f32.sin(x * 0.55 + time * 1.3) + std.f32.sin(z * 0.8 - time * 1.1) * 0.7 + std.f32.sin((x + z) * 1.3 + time * 1.9) * 0.35) * 0.06
+}
+
+/// Whether a point is inside a place, and for water how deep.
+pub fn World.inside(w: World, s: u64, p: Vec3) -> bool { w.colliders[s].surface(p).distance < 0.0 }
+
+/// Finds, once a frame, whom the places can touch, and wakes those they move.
+pub fn World.meet_spells(mut w: World) {
+    for b in mut w.bodies { if !b.asleep() { b.wet = 0.0 } }
+    w.meetings.clear()
+    for n in 0..w.spells.len() {
+        let s = w.spells[n]
+        let kind = w.colliders[s].spell
+        if !kind.open() || kind is .Ladder { continue }
+        for b in 0..w.bodies.len() {
+            let c = w.bodies[b].index
+            if c == s { continue }
+            let near = w.colliders[s].radius() + w.colliders[c].radius() + w.bodies[b].velocity.length() * 0.1
+            if w.colliders[c].position.sub(w.colliders[s].position).length() > near { continue }
+            if kind is .Wind | .Pull && w.inside(s, w.colliders[c].position) { w.bodies[b].quiet = 0.0 }
+            w.meetings.push((s, b))
+        }
+    }
+}
+
+/// Pushes of all places for one small step.
+pub fn World.cast_spells(mut w: World) {
+    for n in 0..w.meetings.len() {
+        let (s, b) = w.meetings[n]
+        if w.bodies[b].asleep() { continue }
+        let c = w.bodies[b].index
+        let kind = w.colliders[s].spell
+        let power = w.colliders[s].power
+        let middle = w.weight_at(b)
+        if kind is .Water {
+            w.float_in(s, b, power)
+            continue
+        }
+        if !w.inside(s, middle) { continue }
+        let v = w.bodies[b].velocity
+        match kind {
+            .Wind => {
+                let h = w.colliders[c].half
+                let area = 4.0 * std.f32.max(h.x * h.y, std.f32.max(h.y * h.z, h.x * h.z))
+                let k = std.f32.min(area * w.bodies[b].inverse_mass, 6.0)
+                w.bodies[b].velocity = v.add(w.colliders[s].axes[2].scale(-power * k * w.part))
+            }
+            .Pull => {
+                let way = w.colliders[s].middle().sub(middle)
+                let far = way.length()
+                if far > 0.05 { w.bodies[b].velocity = v.add(way.scale(power * w.part * std.f32.min(far, 1.0) / far)) }
+            }
+            .Mud => {
+                let k = 1.0 / (1.0 + std.f32.max(power, 0.0) * w.part)
+                w.bodies[b].velocity = v.scale(k)
+                w.bodies[b].spin = w.bodies[b].spin.scale(k)
+            }
+            .Weight => { w.bodies[b].velocity.y += (w.gravity * w.bodies[b].feel.fall - power) * w.part }
+            _ => {}
+        }
+    }
+}
+
+/// Eight points of a body are pushed up by the water above them, so it turns to lie well.
+priv fn World.float_in(mut w: World, s: u64, b: u64, power: f32) {
+    let c = w.bodies[b].index
+    let h = w.colliders[c].half
+    let top = w.colliders[s].top()
+    let middle = w.colliders[c].middle()
+    let tall = std.f32.abs(w.colliders[c].axes[0].y) * h.x + std.f32.abs(w.colliders[c].axes[1].y) * h.y + std.f32.abs(w.colliders[c].axes[2].y) * h.z
+    let under: f32 = 0.0
+    let up = vec3(0.0, 0.0, 0.0)
+    let turn = vec3(0.0, 0.0, 0.0)
+    // A heavy cube of the size 1 weighs 1; water of the power 1 weighs as much.
+    let push = w.bodies[b].bulk * power * w.gravity * w.part / 8.0
+    let heart = w.weight_at(b)
+    let calm = w.flat
+    for i in 0..8 {
+        let q = vec3(if i % 2 == 0 { -h.x } else { h.x }, if (i / 2) % 2 == 0 { -h.y } else { h.y }, if i / 4 == 0 { -h.z } else { h.z }).scale(0.6)
+        let p = middle.add(w.colliders[c].to_world(q))
+        if w.colliders[s].surface(vec3(p.x, w.colliders[s].middle().y, p.z)).distance > 0.0 { continue }
+        let level = top + if calm { 0.0 } else { wave_at(p.x, p.z, w.clock) }
+        if p.y < w.colliders[s].middle().y * 2.0 - top - 0.5 { continue }
+        let part = std.f32.clamp((level - p.y) / std.f32.max(tall * 0.8, 0.02) + 0.5, 0.0, 1.0)
+        under += part / 8.0
+        let lift = vec3(0.0, push * part, 0.0)
+        up = up.add(lift)
+        turn = turn.add(p.sub(heart).cross(lift))
+    }
+    if under <= 0.0 { return }
+    w.bodies[b].wet = std.f32.max(w.bodies[b].wet, under)
+    let slow = 1.0 / (1.0 + 2.2 * under * w.part)
+    let speed = w.bodies[b].velocity.add(up.scale(w.bodies[b].inverse_mass))
+    // Up and down it is held harder, or it would jump for long.
+    w.bodies[b].velocity = vec3(speed.x * slow, speed.y / (1.0 + 4.5 * under * w.part), speed.z * slow)
+    w.bodies[b].spin = w.bodies[b].spin.add(w.bodies[b].response(turn)).scale(1.0 / (1.0 + 3.5 * under * w.part))
+}
+
+/// Gives a collider wheels at places seen from it.
+pub fn World.add_car(mut w: World, body: u64, move wheels: Vec<Wheel>) {
+    w.cars.retain { v => v.body != body }
+    w.cars.push(Vehicle { body, wheels: move wheels })
+}
+
+pub fn World.car_of(w: World, body: u64) -> Option<u64> {
+    for i in 0..w.cars.len() { if w.cars[i].body == body { return .Some(i) } }
+    .None
+}
+
+/// Springs, grip and engines of all cars for one small step.
+pub fn World.roll(mut w: World) {
+    for i in 0..w.cars.len() {
+        let c = w.cars[i].body
+        let b = w.body_of(c) ?? NO_BODY
+        if b == NO_BODY { continue }
+        if w.cars[i].gas != 0.0 { w.bodies[b].quiet = 0.0 }
+        if w.bodies[b].asleep() { continue }
+        let kit = w.colliders[c].car
+        let count = std.f32.max(w.cars[i].wheels.len().to_f32(), 1.0)
+        let pulling: f32 = 0.0
+        for k in w.cars[i].wheels { if k.pulls { pulling += 1.0 } }
+        let axes = w.colliders[c].axes
+        let up = axes[1]
+        let ahead = if w.flat { axes[0] } else { axes[2].scale(-1.0) }
+        let mass = 1.0 / w.bodies[b].inverse_mass
+        let heart = w.weight_at(b)
+        let speed = w.bodies[b].velocity.dot(ahead)
+        // Wheels turn less at speed, and not at once.
+        let most = radians(kit.turn) / (1.0 + std.f32.max(std.f32.abs(speed) - 6.0, 0.0) * 0.045)
+        let wanted = std.f32.clamp(w.cars[i].steer, -1.0, 1.0) * most
+        w.cars[i].steer_now += std.f32.clamp(wanted - w.cars[i].steer_now, -3.0 * w.part, 3.0 * w.part)
+        let (ss, cs) = std.f32.sin_cos(w.cars[i].steer_now)
+        let touching: u64 = 0
+        for k in 0..w.cars[i].wheels.len() {
+            let r = w.cars[i].wheels[k].radius
+            let at = w.cars[i].wheels[k].at
+            let from = w.colliders[c].position.add(w.colliders[c].to_world(vec3(at.x, at.y + kit.travel * 0.5, at.z)))
+            let far = kit.travel + r
+            let down = up.scale(-1.0)
+            let best = far
+            let under = NO_BODY
+            for m in 0..w.around[b].len() {
+                let o = w.around[b][m].to_u64()
+                if w.colliders[o].position.sub(from).length() > w.colliders[o].radius() + far { continue }
+                if !w.links.is_empty() && w.apart(c, o) { continue }
+                if w.colliders[o].meets(from, down) is .Some(t) {
+                    if t < best {
+                        best = t
+                        under = o
+                    }
+                }
+            }
+            let steers = w.cars[i].wheels[k].steers && !w.flat
+            w.cars[i].wheels[k].turn = if steers { w.cars[i].steer_now } else { 0.0 }
+            w.cars[i].wheels[k].drop = std.f32.max(best - r, 0.0)
+            w.cars[i].wheels[k].grounded = under != NO_BODY
+            w.cars[i].wheels[k].slip = 0.0
+            if under == NO_BODY {
+                if w.cars[i].wheels[k].pulls { w.cars[i].wheels[k].spin += w.cars[i].gas * 25.0 * w.part }
+                continue
+            }
+            touching += 1
+            let place = from.add(down.scale(best))
+            let n = w.colliders[under].surface(place.add(up.scale(0.001))).normal
+            if n.dot(up) < 0.2 { continue }
+            let arm = place.sub(heart)
+            let v = w.bodies[b].velocity.add(w.bodies[b].spin.cross(arm)).sub(w.carry(under))
+            // At rest half of the way of the spring is used.
+            let stiff = mass * std.f32.max(w.gravity, 1.0) * std.f32.max(kit.hard, 0.05) / (count * 0.5 * std.f32.max(kit.travel, 0.02))
+            let damp = 1.1 * std.f32.sqrt(stiff * mass / count)
+            let press = std.f32.max(stiff * (kit.travel + r - best) - damp * v.dot(up), 0.0)
+            press = std.f32.min(press, mass * std.f32.max(w.gravity, 1.0) * 6.0)
+            let nose = if steers { ahead.scale(cs).add(up.cross(ahead).scale(-ss)) } else { ahead }
+            nose = nose.sub(n.scale(nose.dot(n))).normalized()
+            let side = nose.cross(n)
+            let run = v.dot(nose)
+            let slide = v.dot(side)
+            let hold = if w.flat { 0.0 } else { -slide / w.give_at(b, arm, side) * 0.45 }
+            let rear = !w.cars[i].wheels[k].steers
+            let grip = kit.grip * if rear && w.cars[i].hand > 0.0 { 1.0 - 0.7 * w.cars[i].hand } else { 1.0 }
+            let pull: f32 = 0.0
+            if w.cars[i].wheels[k].pulls && w.cars[i].gas != 0.0 {
+                let gas = std.f32.clamp(w.cars[i].gas, -1.0, 1.0)
+                let top = if gas > 0.0 { kit.top } else { kit.top * 0.4 }
+                let left = std.f32.clamp(1.0 - run * (if gas > 0.0 { 1.0 } else { -1.0 }) / std.f32.max(top, 0.1), 0.0, 1.0)
+                pull = gas * kit.power * mass / std.f32.max(pulling, 1.0) * std.f32.min(left * 3.0, 1.0) * w.part
+            }
+            // Brakes, the hand brake behind, and what a car without gas loses by itself.
+            let stop = std.f32.max(w.cars[i].brake, if rear { w.cars[i].hand } else { 0.0 }) * 1.0 + if w.cars[i].gas == 0.0 { 0.03 } else { 0.0 }
+            if stop > 0.0 {
+                let need = -run / w.give_at(b, arm, nose) * 0.45
+                let can = stop * kit.grip * press * w.part
+                pull += std.f32.clamp(need, -can, can)
+            }
+            let can = grip * press * w.part
+            let rub = limited(vec3(pull, hold, 0.0), can)
+            if vec3(pull, hold, 0.0).length() > can * 1.05 { w.cars[i].wheels[k].slip = std.f32.abs(slide) + if std.f32.abs(pull) > can { 2.0 } else { 0.0 } }
+            // The side push is given nearer to the weight, so a car slides before it falls over.
+            let high = place.add(up.scale(heart.sub(place).dot(up) * 0.65))
+            w.shove(b, up.scale(press * w.part).add(nose.scale(rub.x)), place)
+            w.shove(b, side.scale(rub.y), high)
+            w.cars[i].wheels[k].spin += run / std.f32.max(r, 0.02) * w.part
+        }
+        // In the air of a 2D game the driver leans.
+        if w.flat && w.cars[i].steer != 0.0 { w.bodies[b].spin.z -= w.cars[i].steer * (if touching == 0 { 7.0 } else { 3.0 }) * w.part }
+    }
+}
+
+/// How much speed a push of one gives at the end of an arm.
+priv fn World.give_at(w: World, b: u64, arm: Vec3, d: Vec3) -> f32 { w.bodies[b].inverse_mass + w.bodies[b].response(arm.cross(d)).cross(arm).dot(d) }
+
+priv fn World.shove(mut w: World, b: u64, impulse: Vec3, place: Vec3) {
+    let turn = w.bodies[b].response(place.sub(w.weight_at(b)).cross(impulse))
+    w.bodies[b].velocity = w.bodies[b].velocity.add(impulse.scale(w.bodies[b].inverse_mass))
+    w.bodies[b].spin = w.bodies[b].spin.add(turn)
+}
+
+/// Pushes everything loose away from a point; answers whom, and how hard.
+pub fn World.blast(mut w: World, point: Vec3, radius: f32, power: f32) -> Vec<(u64, f32)> {
+    let out: Vec<(u64, f32)> = []
+    for b in 0..w.bodies.len() {
+        let c = w.bodies[b].index
+        let way = w.weight_at(b).sub(point)
+        let far = std.f32.max(way.length() - w.colliders[c].half.length() * 0.5, 0.0)
+        if far >= radius { continue }
+        let share = 1.0 - far / radius
+        let dir = if way.length() < 0.01 { vec3(0.0, 1.0, 0.0) } else { way.normalized() }
+        dir = if w.from_above() { dir } else { dir.add(vec3(0.0, 0.35, 0.0)).normalized() }
+        w.bodies[b].velocity = w.bodies[b].velocity.add(dir.scale(power * share))
+        w.face(b)
+        // The near side is hit, so it tumbles.
+        w.bodies[b].spin = w.bodies[b].spin.add(dir.cross(vec3(0.3, 1.0, 0.2)).scale(power * share * 0.4))
+        w.bodies[b].quiet = 0.0
+        out.push((c, power * share))
+    }
+    out
+}

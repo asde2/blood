@@ -1,0 +1,270 @@
+/// Grass: thousands of blades over a land or the top of a box, only around the camera. They bend in the wind
+/// and under the feet of the one the camera looks after.
+namespace engine
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Grass {
+    pub on: bool = false
+    /// Tufts on a square meter.
+    pub thick: f32 = 9.0
+    pub high: f32 = 0.45
+    pub wide: f32 = 0.05
+    pub low_color: Vec3 = Vec3 { x: 0.13, y: 0.32, z: 0.07 }
+    pub high_color: Vec3 = Vec3 { x: 0.50, y: 0.72, z: 0.22 }
+    pub wind: f32 = 1.0
+    /// How far it is seen.
+    pub far: f32 = 45.0
+    /// On a land: the ground it grows on, counted from 0.
+    pub ground: i32 = 0
+    /// Every so many tufts there is a flower; 0 is none.
+    pub flowers: i32 = 0
+}
+
+pub const BLADES_SHADER: str = "blood/blades"
+
+pub const BLADES_TEXT: str = """
+uniform float wind = 1.0;
+uniform float far = 45.0;
+uniform float high = 0.45;
+uniform vec3 who = vec3(0.0, -1000.0, 0.0);
+void vertex(inout Vertex v)
+{
+    float top = v.uv.x;
+    vec3 p = v.position;
+    // Waves of wind that run over the field, and the trembling of every blade.
+    float wave = noise(p.xz * 0.12 + vec2(TIME * 0.55, TIME * 0.21));
+    float shake = sin(TIME * 3.1 + p.x * 3.7 + p.z * 2.9) * 0.12;
+    float bend = (wave * 1.3 - 0.35 + shake) * wind * high * top * top;
+    v.position.x += bend * 0.85;
+    v.position.z += bend * 0.45;
+    v.position.y -= abs(bend) * 0.35 * top;
+    vec3 way = p - who;
+    float near = 1.0 - smoothstep(0.25, 1.0, length(way.xz));
+    near *= 1.0 - smoothstep(0.6, 1.6, abs(way.y));
+    v.position.xz += normalize(way.xz + vec2(0.001)) * near * high * 0.9 * top;
+    v.position.y -= near * high * 0.65 * top;
+    // It gets lower at the end of sight.
+    float gone = smoothstep(far * 0.62, far * 0.98, distance(p.xz, EYE.xz));
+    v.position.y -= gone * high * 1.15 * top;
+    v.normal = normalize(mix(v.normal, vec3(0.0, 1.0, 0.0), 0.75));
+}
+void surface(inout Surface s)
+{
+    s.shine = 0.12;
+    s.soft = 0.5;
+    s.open = mix(0.55, 1.0, s.uv.x);
+}
+"""
+
+const PATCH: f32 = 8.0
+
+priv struct Plot {
+    owner: u64
+    x: i32
+    z: i32
+    stamp: u64
+    sparse: bool
+    mesh: Mesh
+    origin: Vec3
+    used: bool = true
+}
+
+pub struct Lawn { patches: Vec<Plot> }
+
+pub fn Lawn.new() -> Lawn { Lawn { patches: [] } }
+
+pub fn Lawn.destroy(l: Lawn) needs { gles.Gles } { for p in l.patches { p.mesh.destroy() } }
+
+priv fn mixed_seed(a: i32, b: i32, c: u64) -> u64 {
+    let h: u64 = 1469598103934665603
+    for v in [(a.to_i64() + 1_000_000).to_u64(), (b.to_i64() + 1_000_000).to_u64(), c] { h = (h ^ v).wrapping_mul(1099511628211) }
+    h ^ (h >> 29)
+}
+
+priv struct Lot { seed: u64 }
+priv fn Lot.next(mut l: Lot) -> f32 {
+    l.seed = l.seed.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+    ((l.seed >> 33) % 1_000_000).to_f32() / 1_000_000.0
+}
+
+/// The height and the way up of the place grass grows on; `None` where it does not grow.
+priv fn Entity.soil(e: Entity, x: f32, z: f32, field: Option<Heights>) -> Option<(f32, Vec3)> {
+    let lx = x - e.position.x
+    let lz = z - e.position.z
+    if std.f32.abs(lx) > e.scale.x * 0.5 || std.f32.abs(lz) > e.scale.z * 0.5 { return .None }
+    let .Some(f) = field else { return .Some((e.position.y + e.scale.y * 0.5, vec3(0.0, 1.0, 0.0))) }
+    let n = e.land.side.to_f32()
+    let px = (lx / e.scale.x + 0.5) * n
+    let pz = (lz / e.scale.z + 0.5) * n
+    let i = e.land.at((px + 0.5).to_i32(), (pz + 0.5).to_i32())
+    let s = e.land.shares(i)
+    let g = std.num.clamp(e.grass.ground, 0, 5).to_u64()
+    if s[g] < 0.5 { return .None }
+    let (h, up) = f.ground(lx, lz, vec3(e.scale.x * 0.5, 1.0, e.scale.z * 0.5))
+    if up.y < 0.72 { return .None }
+    .Some((e.position.y + h, up))
+}
+
+/// The blades of one square of the field, seen from its corner.
+pub fn Entity.blades(e: Entity, cx: i32, cz: i32, origin: Vec3, sparse: bool, field: Option<Heights>, covers: Vec<Collider>) -> MeshData {
+    let d = MeshData { vertices: [], indices: [] }
+    let g = e.grass
+    let lot = Lot { seed: mixed_seed(cx, cz, 77) }
+    let count = std.f32.clamp(g.thick * PATCH * PATCH * if sparse { 0.35 } else { 1.0 }, 0.0, 4000.0).to_u64()
+    let width = g.wide * if sparse { 2.2 } else { 1.0 }
+    for t in 0..count {
+        let x = origin.x + lot.next() * PATCH
+        let z = origin.z + lot.next() * PATCH
+        let turn = lot.next() * std.f32.TAU
+        let size = 0.6 + lot.next() * 0.65
+        let tone = lot.next()
+        let .Some((y, up)) = e.soil(x, z, field) else { continue }
+        let under = false
+        for c in covers { if c.surface(vec3(x, y + 0.05, z)).distance < 0.07 { under = true; break } }
+        if under { continue }
+        let at = vec3(x, y, z).sub(origin)
+        let flower = g.flowers > 0 && t % std.num.max(g.flowers, 1).to_u64() == 0
+        // Three blades of a tuft lean to different sides.
+        for k in 0..3 {
+            let a = turn + k.to_f32() * 2.1
+            let (s, c) = std.f32.sin_cos(a)
+            let side = vec3(c, 0.0, s).scale(width * 0.5)
+            let lean = vec3(-s, 0.0, c).scale(g.high * size * (0.22 + 0.14 * k.to_f32()))
+            let foot = at.add(vec3(-s, 0.0, c).scale(0.03))
+            let tip = foot.add(lean).add(vec3(0.0, g.high * size, 0.0))
+            let low = g.low_color
+            let high = mix(g.high_color, g.high_color.scale(0.72), tone)
+            let first = (d.vertices.len() / 12).to_u32()
+            push_full_vertex(mut d, foot.sub(side), up, 0.0, 0.0, low)
+            push_full_vertex(mut d, foot.add(side), up, 0.0, 0.0, low)
+            push_full_vertex(mut d, tip, up, 1.0, 0.0, high)
+            for q in 0u32..3 { d.indices.push(first + q) }
+            if flower && k == 0 {
+                let kinds: [Vec3; 4] = [vec3(0.95, 0.90, 0.95), vec3(0.95, 0.80, 0.20), vec3(0.80, 0.30, 0.50), vec3(0.45, 0.45, 0.95)]
+                let color = kinds[(tone * 3.99).to_u64()]
+                let r = 0.045
+                let q = (d.vertices.len() / 12).to_u32()
+                for n in 0..5 {
+                    let (sn, cn) = std.f32.sin_cos(n.to_f32() * std.f32.TAU / 5.0)
+                    push_full_vertex(mut d, tip.add(vec3(cn * r, 0.01, sn * r)), vec3(0.0, 1.0, 0.0), 1.0, 0.0, color)
+                }
+                for n in 1u32..4 { for j in [0u32, n, n + 1] { d.indices.push(q + j) } }
+            }
+        }
+    }
+    d
+}
+
+priv fn Entity.lawn_stamp(e: Entity) -> u64 {
+    let h: u64 = if e.shape is .Land { e.land.stamp() } else { 5 }
+    let g = e.grass
+    for v in [g.thick, g.high, g.wide, g.low_color.x, g.low_color.y, g.low_color.z, g.high_color.x, g.high_color.y, g.high_color.z, g.ground.to_f32(), g.flowers.to_f32(), e.position.x, e.position.y, e.position.z, e.scale.x, e.scale.y, e.scale.z] {
+        h = (h ^ (v * 1000.0 + 3.0e8).to_u64()).wrapping_mul(1099511628211)
+    }
+    h
+}
+
+/// Solid things that stand still, and water.
+priv fn Scene.lids(s: Scene, owner: u64) -> Vec<Collider> {
+    let out: Vec<Collider> = []
+    for k in 0..s.entities.len() {
+        if k == owner || !(s.entities[k].shape is .Cube | .Cylinder) || !s.entities[k].script.is_empty() || !s.shown(k) { continue }
+        if !(s.entities[k].body is .Static) && !(s.entities[k].spell is .Water) { continue }
+        out.push(s.entities[k].collider())
+    }
+    out
+}
+
+/// Puts the grass around the camera into the picture.
+pub fn Lawn.show(mut l: Lawn, s: Scene, gone: Vec<bool>, camera: Camera, who: Option<Vec3>, wind: f32, mut items: Vec<Item>) needs { gles.Gles, gles.Shim } {
+    let any = false
+    for i in 0..s.entities.len() { if s.entities[i].grass.on { any = true } }
+    if !any && l.patches.is_empty() { return }
+    for p in mut l.patches { p.used = false }
+    let made: u64 = 0
+    let fresh = l.patches.is_empty()
+    let ahead = camera.forward()
+    for i in 0..s.entities.len() {
+        if !s.entities[i].grass.on || !(s.entities[i].shape is .Land | .Cube) || camera.flat > 0.0 || !s.shown(i) { continue }
+        if i < gone.len() { if gone[i] { continue } }
+        let g = s.entities[i].grass
+        let far = std.f32.clamp(g.far, 5.0, 120.0)
+        let base = s.entities[i].lawn_stamp()
+        let lids = s.lids(i)
+        let field: Option<Heights> = .None
+        let known = false
+        let knobs: Vec<Setting> = [Setting { name: "wind", value: "${g.wind * wind}" }, Setting { name: "far", value: "$far" }, Setting { name: "high", value: "${g.high}" }, Setting { name: "who", value: if who is .Some(p) { "${p.x} ${p.y} ${p.z}" } else { "0 -1000 0" } }]
+        let r = std.f32.ceil(far / PATCH).to_i32()
+        let mx = std.f32.floor(camera.position.x / PATCH).to_i32()
+        let mz = std.f32.floor(camera.position.z / PATCH).to_i32()
+        // Rings from the feet outwards, so that the nearest squares grow first.
+        for ring in 0i32..r + 1 {
+          for cz in mz - ring..mz + ring + 1 {
+            for cx in mx - ring..mx + ring + 1 {
+                if cz != mz - ring && cz != mz + ring && cx != mx - ring && cx != mx + ring { continue }
+                let origin = vec3(cx.to_f32() * PATCH, s.entities[i].position.y, cz.to_f32() * PATCH)
+                let middle = origin.add(vec3(PATCH * 0.5, 0.0, PATCH * 0.5))
+                let way = vec3(middle.x - camera.position.x, 0.0, middle.z - camera.position.z)
+                let d = way.length()
+                if d > far + PATCH * 0.7 { continue }
+                let e = s.entities[i].position
+                let half = s.entities[i].scale.scale(0.5)
+                if std.f32.abs(middle.x - e.x) > half.x + PATCH * 0.5 || std.f32.abs(middle.z - e.z) > half.z + PATCH * 0.5 { continue }
+                // Behind the back nothing is needed, but it stays ready.
+                let seen = d < PATCH * 1.5 || way.x * ahead.x + way.z * ahead.z > d * 0.25 * std.f32.hypot(ahead.x, ahead.z) - PATCH
+                let sparse = d > far * 0.45
+                // What lies on the ground here: nothing grows through a road or a floor.
+                let stamp = base
+                let covers: Vec<Collider> = []
+                for q in lids {
+                    let r = q.radius() + PATCH * 0.75
+                    let dx = q.position.x - middle.x
+                    let dz = q.position.z - middle.z
+                    if dx * dx + dz * dz > r * r { continue }
+                    covers.push(q.clone())
+                    for v in [q.position.x, q.position.y, q.position.z, q.half.x, q.half.y, q.half.z, q.axes[0].x, q.axes[0].y] { stamp = (stamp ^ (v * 1000.0 + 3.0e8).to_u64()).wrapping_mul(1099511628211) }
+                }
+                let at: Option<u64> = .None
+                for k in 0..l.patches.len() { if l.patches[k].owner == i && l.patches[k].x == cx && l.patches[k].z == cz && l.patches[k].sparse == sparse && l.patches[k].stamp == stamp { at = .Some(k) } }
+                if at is .None {
+                    // A few new squares a frame, or the game would stop for a moment.
+                    if !seen || made >= (if fresh { 60 } else { 3 }) { continue }
+                    made += 1
+                    if !known {
+                        field = s.entities[i].field()
+                        known = true
+                    }
+                    let data = s.entities[i].blades(cx, cz, origin, sparse, field, covers)
+                    l.patches.push(Plot { owner: i, x: cx, z: cz, stamp, sparse, mesh: Mesh.upload(data), origin })
+                    at = .Some(l.patches.len() - 1)
+                }
+                let .Some(k) = at else { continue }
+                l.patches[k].used = true
+                if !seen { continue }
+                items.push(Item { mesh: l.patches[k].mesh, model: Mat4.translation(origin), color: vec3(1.0, 1.0, 1.0), both_sides: true, endless: true, casts: false, shader: BLADES_SHADER, knobs: knobs.clone(), shine: 0.1 })
+            }
+          }
+        }
+    }
+    if l.patches.len() > 40 || !any {
+        let list = std.mem.replace(mut l.patches, [])
+        for p in list { if !p.used { p.mesh.destroy() } }
+        list.retain { p => p.used }
+        l.patches = move list
+    }
+}
+
+test "grass stands on the ground and only where it grows" {
+    let e = Entity.new("Поле", .Cube, vec3(0.0, -0.5, 0.0))
+    e.scale = vec3(20.0, 1.0, 20.0)
+    e.grass.on = true
+    let d = e.blades(0, 0, vec3(0.0, -0.5, 0.0), false, .None, [])
+    assert d.vertices.len() / 12 == 8 * 8 * 9 * 9
+    // The feet are on the top of the box.
+    assert std.f32.abs(d.vertices[1] - 0.5) < 0.0001
+    assert e.blades(3, 3, vec3(24.0, -0.5, 24.0), false, .None, []).indices.is_empty()
+    // Nothing grows through a floor.
+    let floor = Entity.new("Пол", .Cube, vec3(4.0, 0.05, 4.0))
+    floor.scale = vec3(30.0, 0.1, 30.0)
+    assert e.blades(0, 0, vec3(0.0, -0.5, 0.0), false, .None, [floor.collider()]).indices.is_empty()
+}

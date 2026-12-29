@@ -1,0 +1,207 @@
+/// How bodies feel: weight, grip, bounce, what holds them, and places that push them.
+namespace engine
+
+/// The physics of one object, apart from its shape.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Feel {
+    /// Kilograms by the measure of the engine: a cube 1 by 1 by 1 is 1. 0 is by its size.
+    pub mass: f32 = 0.0
+    /// 0 is ice, 0.6 is wood, 1.5 is rubber.
+    pub grip: f32 = 0.6
+    /// 0 falls dead, 1 jumps back as high.
+    pub bounce: f32 = 0.2
+    /// How the air slows it, and how its turning slows.
+    pub drag: f32 = 0.0
+    pub turn_drag: f32 = 0.0
+    /// How much gravity pulls it; 0 floats, a negative number rises.
+    pub fall: f32 = 1.0
+    /// It cannot move along these axes of the world.
+    pub hold_x: bool = false
+    pub hold_y: bool = false
+    pub hold_z: bool = false
+    /// It cannot turn around these axes.
+    pub still_x: bool = false
+    pub still_y: bool = false
+    pub still_z: bool = false
+    /// Breaks into pieces when it is hit at such a speed; 0 is never.
+    pub fragile: f32 = 0.0
+    pub pieces: i32 = 12
+}
+
+pub fn Feel.usual(f: Feel) -> bool { f == Feel {} }
+
+/// What a place does with those who come there.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Spell {
+    None
+    /// Things float, those who walk swim.
+    Water
+    /// Blows along its own arrow «вперёд».
+    Wind
+    /// Pulls to its middle, as a planet or a magnet; a negative power pushes away.
+    Pull
+    /// Who walks climbs in it.
+    Ladder
+    /// Everything is slower in it.
+    Mud
+    /// Gravity is another one inside.
+    Weight
+    /// Throws up those who touch it.
+    Spring
+    /// Carries what lies on it along its own arrow «вперёд».
+    Belt
+}
+
+pub const SPELLS: [Spell; 9] = [.None, .Water, .Wind, .Pull, .Ladder, .Mud, .Weight, .Spring, .Belt]
+
+pub fn Spell.title(a: Spell) -> str {
+    match a {
+        .None => "Ничего"
+        .Water => "Вода"
+        .Wind => "Ветер"
+        .Pull => "Притяжение"
+        .Ladder => "Лестница"
+        .Mud => "Вязкое место"
+        .Weight => "Своя тяжесть"
+        .Spring => "Батут"
+        .Belt => "Конвейер"
+    }
+}
+
+/// The word scripts know it by.
+pub fn Spell.word(a: Spell) -> str {
+    match a {
+        .None => "None"
+        .Water => "Water"
+        .Wind => "Wind"
+        .Pull => "Pull"
+        .Ladder => "Ladder"
+        .Mud => "Mud"
+        .Weight => "Weight"
+        .Spring => "Spring"
+        .Belt => "Belt"
+    }
+}
+
+/// What the power of a kind means, for the editor.
+pub fn Spell.measure(a: Spell) -> str {
+    match a {
+        .Water => "Плотность"
+        .Wind => "Сила ветра"
+        .Pull => "Сила притяжения"
+        .Ladder => "Скорость"
+        .Mud => "Вязкость"
+        .Weight => "Сила тяжести"
+        .Spring => "Высота прыжка"
+        .Belt => "Скорость"
+        .None => ""
+    }
+}
+
+pub fn Spell.first_power(a: Spell) -> f32 {
+    match a {
+        .Water => 1.6
+        .Wind => 12.0
+        .Pull => 20.0
+        .Ladder => 3.0
+        .Mud => 4.0
+        .Weight => 4.0
+        .Spring => 5.0
+        .Belt => 2.0
+        .None => 1.0
+    }
+}
+
+/// Whether others can be inside it.
+pub fn Spell.open(a: Spell) -> bool { !(a is .None | .Spring | .Belt) }
+
+/// What holds two bodies together.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Bond {
+    /// As if glued.
+    Fixed
+    /// A door: turns around one axis.
+    Hinge
+    /// Turns every way around one point.
+    Ball
+    /// Pulls to its length.
+    Spring
+    /// Lets go no further than its length.
+    Rope
+    /// Slides along one axis.
+    Slider
+}
+
+pub const BONDS: [Bond; 6] = [.Fixed, .Hinge, .Ball, .Spring, .Rope, .Slider]
+
+pub fn Bond.title(h: Bond) -> str {
+    match h {
+        .Fixed => "Склейка"
+        .Hinge => "Петля"
+        .Ball => "Шарнир"
+        .Spring => "Пружина"
+        .Rope => "Верёвка"
+        .Slider => "Рельс"
+    }
+}
+
+pub fn Bond.word(h: Bond) -> str {
+    match h {
+        .Fixed => "Fixed"
+        .Hinge => "Hinge"
+        .Ball => "Ball"
+        .Spring => "Spring"
+        .Rope => "Rope"
+        .Slider => "Slider"
+    }
+}
+
+/// A joint as it is kept in a scene, on the object it belongs to.
+@derive(Eq, Show, std.Json)
+pub struct Tie {
+    pub kind: Bond = .Hinge
+    /// The name of the other object; empty holds to the world where it is now.
+    pub target: str = ""
+    /// The place on this object, in shares of its size: 0 0.5 0 is the middle of its top.
+    pub at: Vec3 = Vec3 { x: 0.0, y: 0.5, z: 0.0 }
+    /// The place on the other one for springs and ropes, in the same way.
+    pub there: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// The axis of a hinge or a rail, seen from the object.
+    pub axis: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    /// Borders of the turn in degrees, or of the way in meters.
+    pub limited: bool = false
+    pub low: f32 = -90.0
+    pub high: f32 = 90.0
+    /// Degrees or meters a second it moves by itself, and how strong it is.
+    pub motor: f32 = 0.0
+    pub force: f32 = 50.0
+    /// For ropes and springs; 0 is the distance they have at the start.
+    pub length: f32 = 0.0
+    pub stiff: f32 = 40.0
+    pub damp: f32 = 2.0
+    /// Tears when it is pulled harder; 0 is never.
+    pub breaks: f32 = 0.0
+    /// The two still bump into each other.
+    pub bumps: bool = false
+    /// A line between the two ends.
+    pub seen: bool = true
+    pub width: f32 = 0.05
+    pub color: Vec3 = Vec3 { x: 0.45, y: 0.33, z: 0.2 }
+}
+
+/// A body with wheels.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Car {
+    pub on: bool = false
+    /// Meters a second it gains in a second, and the most it reaches.
+    pub power: f32 = 9.0
+    pub top: f32 = 25.0
+    /// Degrees the front wheels turn.
+    pub turn: f32 = 32.0
+    pub grip: f32 = 1.4
+    /// How far a wheel goes down, and how hard it is held.
+    pub travel: f32 = 0.35
+    pub hard: f32 = 1.0
+    /// Which wheels pull: 0 all, 1 the front ones, 2 the back ones.
+    pub drive: i32 = 0
+}

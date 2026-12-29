@@ -8,6 +8,8 @@ namespace engine
 const STEP: f32 = 1.0 / 180.0
 /// Slow enough that nothing crosses a floor 0.2 thick in one step.
 const MAX_SPEED: f32 = 17.0
+/// Faster bodies look ahead before every small step.
+const TOP_SPEED: f32 = 120.0
 
 @derive(Copy, Show)
 pub struct Surface {
@@ -42,6 +44,12 @@ pub struct Collider {
     pub field: Option<Heights> = .None
     /// All figures of a body made of several; `half` and `shift` are then the box around them.
     pub parts: Vec<Figure> = []
+    /// Its weight, grip and bounce, and what its place does with others.
+    pub feel: Feel = Feel {}
+    pub spell: Spell = .None
+    pub power: f32 = 1.0
+    /// It has wheels.
+    pub car: Car = Car {}
 }
 
 /// The middle of the body.
@@ -55,6 +63,10 @@ pub fn Collider.fit(mut c: Collider, e: Entity) {
     c.look = now.look
     c.field = move now.field
     c.parts = move now.parts
+    c.feel = now.feel
+    c.spell = now.spell
+    c.power = now.power
+    c.car = now.car
 }
 
 pub fn Entity.collider(e: Entity) -> Collider {
@@ -102,7 +114,8 @@ pub fn Entity.collider(e: Entity) -> Collider {
         half, shift, look, field, parts
         position: e.position
         axes: [o.axis(0), o.axis(1), o.axis(2)]
-        solid: !(e.body is .Ghost) && !e.shape.is_device() && !(e.shape is .Tiles)
+        solid: !(e.body is .Ghost) && !e.shape.is_device() && !(e.shape is .Tiles) && !e.spell.open()
+        feel: e.feel, spell: e.spell, power: e.spell_power, car: e.car
     }
 }
 
@@ -340,20 +353,25 @@ pub struct RigidBody {
     pub velocity: Vec3
     pub spin: Vec3
     /// Where the weight is, seen from the object.
-    priv heart: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
-    priv inverse_mass: f32
-    priv inverse_inertia: Vec3
+    heart: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    inverse_mass: f32
+    inverse_inertia: Vec3
     /// The same turned into world axes, as three columns.
     priv turn_x: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     priv turn_y: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     priv turn_z: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
-    priv quiet: f32 = 0.0
+    quiet: f32 = 0.0
+    /// Copied from its collider.
+    pub feel: Feel = Feel {}
+    /// How much of it is under water, and how much water it pushes away.
+    pub wet: f32 = 0.0
+    bulk: f32 = 1.0
 }
 
 priv fn RigidBody.new(index: u64, c: Collider) -> RigidBody {
     if !c.parts.is_empty() { return RigidBody.of_figures(index, c) }
     let h = c.half
-    let mass = std.f32.clamp(8.0 * h.x * h.y * h.z, 0.02, 200.0)
+    let mass = if c.feel.mass > 0.0 { std.f32.clamp(c.feel.mass, 0.001, 100_000.0) } else { std.f32.clamp(8.0 * h.x * h.y * h.z, 0.02, 200.0) }
     let round = c.shape is .Sphere
     let k: f32 = if round { 0.2 } else { 1.0 / 3.0 }
     let i = vec3(h.y * h.y + h.z * h.z, h.x * h.x + h.z * h.z, h.x * h.x + h.y * h.y).scale(mass * k)
@@ -362,16 +380,23 @@ priv fn RigidBody.new(index: u64, c: Collider) -> RigidBody {
         velocity: vec3(0.0, 0.0, 0.0)
         spin: vec3(0.0, 0.0, 0.0)
         inverse_mass: 1.0 / mass
-        inverse_inertia: vec3(1.0 / i.x, 1.0 / i.y, 1.0 / i.z)
+        inverse_inertia: held_turn(c.feel, vec3(1.0 / std.f32.max(i.x, 0.0000001), 1.0 / std.f32.max(i.y, 0.0000001), 1.0 / std.f32.max(i.z, 0.0000001)))
+        feel: c.feel
+        bulk: 8.0 * h.x * h.y * h.z
+        // Wheels hold a car best when its weight is low.
+        heart: if c.car.on { vec3(0.0, -h.y * 0.7, 0.0) } else { vec3(0.0, 0.0, 0.0) }
     }
 }
+
+/// A body that must not turn at all is infinitely hard to turn.
+priv fn held_turn(f: Feel, v: Vec3) -> Vec3 { if f.still_x && f.still_y && f.still_z { vec3(0.0, 0.0, 0.0) } else { v } }
 
 /// Weight, balance and inertia of a body made of several figures.
 priv fn RigidBody.of_figures(index: u64, c: Collider) -> RigidBody {
     let heart = c.heart()
     let all: f32 = 0.0
     for p in c.parts { all += p.volume() }
-    let mass = std.f32.clamp(all, 0.02, 200.0)
+    let mass = if c.feel.mass > 0.0 { std.f32.clamp(c.feel.mass, 0.001, 100_000.0) } else { std.f32.clamp(all, 0.02, 200.0) }
     let i = vec3(0.0, 0.0, 0.0)
     for p in c.parts {
         let m = mass * p.volume() / std.f32.max(all, 0.000001)
@@ -385,11 +410,11 @@ priv fn RigidBody.of_figures(index: u64, c: Collider) -> RigidBody {
         i = i.add(vec3((r.y + r.z) / 3.0 + d.y * d.y + d.z * d.z, (r.x + r.z) / 3.0 + d.x * d.x + d.z * d.z, (r.x + r.y) / 3.0 + d.x * d.x + d.y * d.y).scale(m))
     }
     RigidBody {
-        index, heart
+        index, feel: c.feel, bulk: all, heart: if c.car.on { vec3(heart.x, heart.y - c.half.y * 0.7, heart.z) } else { heart }
         velocity: vec3(0.0, 0.0, 0.0)
         spin: vec3(0.0, 0.0, 0.0)
         inverse_mass: 1.0 / mass
-        inverse_inertia: vec3(1.0 / std.f32.max(i.x, 0.00001), 1.0 / std.f32.max(i.y, 0.00001), 1.0 / std.f32.max(i.z, 0.00001))
+        inverse_inertia: held_turn(c.feel, vec3(1.0 / std.f32.max(i.x, 0.00001), 1.0 / std.f32.max(i.y, 0.00001), 1.0 / std.f32.max(i.z, 0.00001)))
     }
 }
 
@@ -413,11 +438,13 @@ priv struct Contact {
     /// Speed of a moving platform.
     carrier: Vec3
     target: f32
+    /// How hard the two hold each other.
+    rough: f32 = 0.6
     pushed: f32 = 0.0
     rubbed: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
 }
 
-const NO_BODY: u64 = 0xFFFF_FFFF
+pub const NO_BODY: u64 = 0xFFFF_FFFF
 
 pub struct World {
     pub colliders: Vec<Collider>
@@ -426,16 +453,31 @@ pub struct World {
     pub flat: bool = false
     pub gravity: f32 = 20.0
     /// Seconds of one small step.
-    priv part: f32 = STEP
+    part: f32 = STEP
     /// The body of every collider, or -1.
     priv owner: Vec<i32>
     pub grid: Grid
     /// What every body can meet in this frame, and whether that is known.
-    priv around: Vec<Vec<u32>>
+    around: Vec<Vec<u32>>
     priv known: Vec<bool>
     priv contacts: Vec<Contact>
     priv points: Vec<Vec3>
     priv other_points: Vec<Vec3>
+    /// Joints, their rows in this step, and pairs that do not feel each other.
+    pub links: Vec<Link> = []
+    pub link_id: u64 = 0
+    rows: Vec<Row> = []
+    pub strangers: Vec<(u64, u64)> = []
+    /// Joints torn in this frame.
+    pub torn: Vec<(u64, u64)> = []
+    /// Places that push others.
+    pub spells: Vec<u64> = []
+    meetings: Vec<(u64, u64)> = []
+    /// Knocks of this frame: who, against what, how fast.
+    pub knocks: Vec<(u64, u64, f32)> = []
+    /// Cars with their wheels.
+    pub cars: Vec<Vehicle> = []
+    pub clock: f32 = 0.0
 }
 
 pub fn World.new(scene: Scene) -> World {
@@ -472,6 +514,7 @@ pub fn World.add(mut w: World, move c: Collider, loose: bool) {
     } else {
         w.owner.push(-1)
     }
+    if !(c.spell is .None) { w.spells.push(i) }
     w.colliders.push(move c)
     w.grid.note(i)
 }
@@ -479,6 +522,11 @@ pub fn World.add(mut w: World, move c: Collider, loose: bool) {
 /// Another collider in the place of an old one.
 pub fn World.renew(mut w: World, index: u64, move c: Collider, loose: bool) {
     w.drop_body(index)
+    w.free(index)
+    w.strangers.retain { p => p.0 != index && p.1 != index }
+    w.cars.retain { v => v.body != index }
+    w.spells.retain { s => s != index }
+    if !(c.spell is .None) { w.spells.push(index) }
     w.colliders[index] = move c
     if loose { w.loosen(index) }
     w.known.clear()
@@ -542,12 +590,12 @@ pub fn World.push(mut w: World, index: u64, impulse: Vec3) -> bool {
     true
 }
 
-priv fn World.body_of(w: World, index: u64) -> Option<u64> {
+pub fn World.body_of(w: World, index: u64) -> Option<u64> {
     if w.owner[index] < 0 { .None } else { .Some(w.owner[index].to_u64()) }
 }
 
 /// Turns the inertia of a body into world axes.
-priv fn World.face(mut w: World, body: u64) {
+fn World.face(mut w: World, body: u64) {
     let c = w.bodies[body].index
     let k = w.bodies[body].inverse_inertia
     let a = w.colliders[c].axes
@@ -560,7 +608,7 @@ priv fn World.face(mut w: World, body: u64) {
 }
 
 /// The change of spin a turning push gives.
-priv fn RigidBody.response(b: RigidBody, v: Vec3) -> Vec3 {
+fn RigidBody.response(b: RigidBody, v: Vec3) -> Vec3 {
     b.turn_x.scale(v.x).add(b.turn_y.scale(v.y)).add(b.turn_z.scale(v.z))
 }
 
@@ -607,7 +655,7 @@ priv fn World.touch(mut w: World, body: u64, own_radius: f32, other: u64, other_
 }
 
 /// The middle of the weight of a body in the world.
-priv fn World.weight_at(w: World, body: u64) -> Vec3 {
+fn World.weight_at(w: World, body: u64) -> Vec3 {
     let c = w.bodies[body].index
     let h = w.bodies[body].heart
     if h.x == 0.0 && h.y == 0.0 && h.z == 0.0 { return w.colliders[c].position }
@@ -626,7 +674,7 @@ priv fn World.add_contact(mut w: World, body: u64, other: u64, other_body: u64, 
         turn_b: zero
         stiff: 0.0
         grip: 0.0
-        carrier: w.colliders[other].velocity
+        carrier: w.carry(other)
         target: std.f32.min(std.f32.max(depth - 0.004, 0.0) * 0.2 / w.part, 2.5)
     }
     if other_body != NO_BODY {
@@ -640,12 +688,32 @@ priv fn World.add_contact(mut w: World, body: u64, other: u64, other_body: u64, 
     let t = normal.cross(side).normalized()
     c.grip = 1.0 / std.f32.max(w.give(c, t), w.give(c, normal.cross(t)))
     let closing = w.contact_speed(c).dot(normal)
-    if closing < -1.5 { c.target = std.f32.max(c.target, -closing * 0.2) }
+    let ia = w.bodies[body].index
+    let mine = w.bodies[body].feel
+    let its = w.colliders[other].feel
+    c.rough = if mine.grip == its.grip { mine.grip } else { std.f32.sqrt(std.f32.max(mine.grip * its.grip, 0.0)) }
+    let jump = std.f32.max(mine.bounce, its.bounce)
+    if closing < (if jump > 0.5 { -0.4 } else { -1.5 }) { c.target = std.f32.max(c.target, -closing * jump) }
+    if closing < -1.0 { w.note_knock(ia, other, -closing) }
+    // A trampoline throws up what falls on it.
+    if w.colliders[other].spell is .Spring && normal.dot(w.colliders[other].axes[1]) > 0.7 { c.target = std.f32.sqrt(2.0 * std.f32.max(w.gravity, 1.0) * std.f32.max(w.colliders[other].power, 0.0)) }
     w.contacts.push(move c)
+}
+
+/// Keeps the hardest knock of every pair.
+priv fn World.note_knock(mut w: World, a: u64, b: u64, speed: f32) {
+    for i in 0..w.knocks.len() {
+        if w.knocks[i].0 == a && w.knocks[i].1 == b {
+            w.knocks[i].2 = std.f32.max(w.knocks[i].2, speed)
+            return
+        }
+    }
+    if w.knocks.len() < 256 { w.knocks.push((a, b, speed)) }
 }
 
 priv fn World.solve(mut w: World) {
     for _round in 0..10 {
+        w.pull_rows()
         for i in 0..w.contacts.len() {
             let a = w.contacts[i].a
             let b = w.contacts[i].b
@@ -668,7 +736,7 @@ priv fn World.solve(mut w: World) {
             let slip = w.contact_speed(w.contacts[i])
             slip = slip.sub(n.scale(slip.dot(n)))
             let before = w.contacts[i].rubbed
-            let wanted = limited(before.sub(slip.scale(w.contacts[i].grip)), total * 0.6)
+            let wanted = limited(before.sub(slip.scale(w.contacts[i].grip)), total * w.contacts[i].rough)
             let rub = wanted.sub(before)
             if rub.dot(rub) < 0.000000000001 { continue }
             w.contacts[i].rubbed = wanted
@@ -690,11 +758,20 @@ pub fn limited(v: Vec3, most: f32) -> Vec3 {
 }
 
 /// Finds what a body can meet until the next frame.
+/// Counts the weight of a body again.
+pub fn World.weigh(mut w: World, b: u64) {
+    let fresh = RigidBody.new(w.bodies[b].index, w.colliders[w.bodies[b].index])
+    w.bodies[b].inverse_mass = fresh.inverse_mass
+    w.bodies[b].inverse_inertia = fresh.inverse_inertia
+    w.bodies[b].feel = fresh.feel
+    w.bodies[b].quiet = 0.0
+}
+
 priv fn World.look_around(mut w: World, body: u64) {
     if w.known[body] { return }
     w.known[body] = true
     let c = w.bodies[body].index
-    let reach = w.colliders[c].radius() + std.f32.min(w.bodies[body].velocity.length(), MAX_SPEED) * 0.1 + 0.25
+    let reach = w.colliders[c].radius() + w.bodies[body].velocity.length() * 0.1 + 0.25
     let list = std.mem.replace(mut w.around[body], [])
     list.clear()
     w.grid.near(w.colliders, w.colliders[c].position, reach, mut list)
@@ -708,13 +785,19 @@ priv fn World.small_step(mut w: World) {
     for i in 0..w.bodies.len() {
         if w.bodies[i].asleep() { continue }
         w.look_around(i)
-        w.bodies[i].velocity.y -= w.gravity * w.part
-        if w.around[i].is_empty() { continue }
+        w.bodies[i].velocity.y -= w.gravity * w.bodies[i].feel.fall * w.part
+    }
+    w.cast_spells()
+    w.roll()
+    w.tie_up()
+    for i in 0..w.bodies.len() {
+        if w.bodies[i].asleep() || w.around[i].is_empty() { continue }
         let points = std.mem.replace(mut w.points, [])
         let r = w.colliders[w.bodies[i].index].samples(mut points)
         w.points = move points
         for at in 0..w.around[i].len() {
             let k = w.around[i][at].to_u64()
+            if (!w.links.is_empty() || !w.strangers.is_empty()) && w.apart(w.bodies[i].index, k) { continue }
             if w.owner[k] >= 0 {
                 let j = w.owner[k].to_u64()
                 // Each awake pair once; a hard knock wakes a sleeper.
@@ -730,23 +813,35 @@ priv fn World.small_step(mut w: World) {
         }
     }
     w.solve()
+    w.tie_off()
     for i in 0..w.bodies.len() {
         if w.bodies[i].asleep() {
             w.bodies[i].velocity = vec3(0.0, 0.0, 0.0)
             w.bodies[i].spin = vec3(0.0, 0.0, 0.0)
             continue
         }
-        let v = limited(w.bodies[i].velocity, MAX_SPEED).scale(std.f32.pow(if w.from_above() { 0.985 } else { 0.9995 }, w.part / STEP))
-        let s = limited(w.bodies[i].spin, 20.0).scale(std.f32.pow(if w.from_above() { 0.985 } else { 0.996 }, w.part / STEP))
+        let feel = w.bodies[i].feel
+        let v = limited(w.bodies[i].velocity, TOP_SPEED).scale(std.f32.pow(if w.from_above() { 0.985 } else { 0.9995 }, w.part / STEP) / (1.0 + feel.drag * w.part))
+        let s = limited(w.bodies[i].spin, 40.0).scale(std.f32.pow(if w.from_above() { 0.985 } else { 0.996 }, w.part / STEP) / (1.0 + feel.turn_drag * w.part))
         if w.flat {
             v.z = 0.0
             s.x = 0.0
             s.y = 0.0
         }
+        if feel.hold_x { v.x = 0.0 }
+        if feel.hold_y { v.y = 0.0 }
+        if feel.hold_z { v.z = 0.0 }
+        if feel.still_x { s.x = 0.0 }
+        if feel.still_y { s.y = 0.0 }
+        if feel.still_z { s.z = 0.0 }
         w.bodies[i].velocity = v
         w.bodies[i].spin = s
         let c = w.bodies[i].index
-        let weight = w.weight_at(i).add(v.scale(w.part))
+        let weight = w.weight_at(i)
+        let way = v.scale(w.part)
+        // Something so fast must not jump through a wall.
+        if v.length() > MAX_SPEED && w.colliders[c].solid { way = way.scale(w.clear_way(c, weight, way)) }
+        weight = weight.add(way)
         let a = w.colliders[c].axes
         let x = a[0].add(s.cross(a[0]).scale(w.part)).normalized()
         let y = a[1].add(s.cross(a[1]).scale(w.part))
@@ -760,7 +855,10 @@ priv fn World.small_step(mut w: World) {
 /// Advances by `dt` seconds. The small steps fill the frame exactly, so that nothing
 /// jumps ahead or falls behind the picture at any number of frames in a second.
 pub fn World.step(mut w: World, dt: f32) {
+    w.knocks.clear()
     let busy = false
+    for l in w.links { busy = busy || l.motor != 0.0 }
+    for v in w.cars { busy = busy || v.gas != 0.0 }
     for b in w.bodies { busy = busy || !b.asleep() }
     if !busy || dt <= 0.0 { return }
     w.known.clear()
@@ -770,7 +868,33 @@ pub fn World.step(mut w: World, dt: f32) {
     // The last hundredth is for rounding: three steps for a frame of 1/60, not four.
     let count = std.f32.max(std.f32.ceil(time / STEP - 0.01), 1.0)
     w.part = time / count
-    for _i in 0..count.to_u64() { w.small_step() }
+    w.meet_spells()
+    for _i in 0..count.to_u64() {
+        w.small_step()
+        w.clock += w.part
+    }
+    w.share_sleep()
+}
+
+/// The share of a step that a fast body can go before it is inside something.
+priv fn World.clear_way(w: World, c: u64, from: Vec3, way: Vec3) -> f32 {
+    let long = way.length()
+    let dir = way.scale(1.0 / long)
+    let own = w.colliders[c].half
+    let r = std.f32.min(own.x, std.f32.min(own.y, own.z))
+    let best = long
+    for k in w.near(from.add(way.scale(0.5)), long * 0.5 + r + 0.5) {
+        let i = k.to_u64()
+        if i == c || !w.colliders[i].solid || w.apart(c, i) { continue }
+        if w.colliders[i].meets(from, dir) is .Some(t) { best = std.f32.min(best, std.f32.max(t - r * 0.8, 0.0)) }
+    }
+    best / long
+}
+
+/// How fast the top of a thing goes: a platform or a conveyor.
+pub fn World.carry(w: World, i: u64) -> Vec3 {
+    let v = w.colliders[i].velocity
+    if w.colliders[i].spell is .Belt { v.add(w.colliders[i].axes[2].scale(-w.colliders[i].power)) } else { v }
 }
 
 /// Lets a body react again, for example when what it stood on has moved.
@@ -928,7 +1052,7 @@ pub fn Walker.walk(mut k: Walker, mut w: World, wish: Vec3, jump: bool, jump_spe
     }
     k.velocity.y = std.f32.max(k.velocity.y - w.gravity * dt, -MAX_SPEED)
     if k.ground is .Some(g) {
-        if k.grounded && g < w.colliders.len() { k.position = k.position.add(w.colliders[g].velocity.scale(dt)) }
+        if k.grounded && g < w.colliders.len() { k.position = k.position.add(w.carry(g).scale(dt)) }
     }
 
     k.look_around(w, dt)

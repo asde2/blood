@@ -1,0 +1,271 @@
+/// Grass, decals, baked light and ready things in the editor.
+namespace editor
+
+const LAWNS: [(str, f32, f32, f32, engine.Vec3, engine.Vec3); 4] = [
+    ("Луг", 0.45, 9.0, 0.05, engine.Vec3 { x: 0.13, y: 0.32, z: 0.07 }, engine.Vec3 { x: 0.50, y: 0.72, z: 0.22 })
+    ("Газон", 0.14, 16.0, 0.035, engine.Vec3 { x: 0.08, y: 0.26, z: 0.05 }, engine.Vec3 { x: 0.30, y: 0.62, z: 0.16 })
+    ("Сухая", 0.60, 5.0, 0.045, engine.Vec3 { x: 0.30, y: 0.24, z: 0.10 }, engine.Vec3 { x: 0.80, y: 0.68, z: 0.34 })
+    ("Высокая", 1.00, 5.0, 0.07, engine.Vec3 { x: 0.06, y: 0.18, z: 0.05 }, engine.Vec3 { x: 0.32, y: 0.52, z: 0.16 })
+]
+
+/// Grass on a land or on the top of a box.
+pub fn Editor.grass_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    if !(e.scene.entities[i].shape is .Land | .Cube) || e.scene.flat() { return }
+    if !part(mut u, x, mut y, "Трава", mut e.shut, 4) { return }
+    let g = e.scene.entities[i].grass
+    g.on = switch(mut u, x, mut y, if g.on { "Растёт трава: да" } else { "Растёт трава: нет" }, g.on)
+    if g.on {
+        let w = (u.wide - 12.0) / 4.0
+        for k in 0..4 {
+            if u.button(x + k.to_f32() * (w + 4.0), y, w, LAWNS[k].0, g.high_color == LAWNS[k].5) {
+                g.high = LAWNS[k].1
+                g.thick = LAWNS[k].2
+                g.wide = LAWNS[k].3
+                g.low_color = LAWNS[k].4
+                g.high_color = LAWNS[k].5
+            }
+        }
+        y += 32.0
+        g.high = row(mut u, 7101, x, mut y, "Высота", g.high, 0.005, 0.03, 3.0)
+        g.thick = row(mut u, 7102, x, mut y, "Густота", g.thick, 0.05, 0.1, 40.0)
+        g.wide = row(mut u, 7103, x, mut y, "Толщина травинки", g.wide, 0.001, 0.005, 0.5)
+        g.wind = row(mut u, 7104, x, mut y, "Ветер", g.wind, 0.01, 0.0, 5.0)
+        g.far = row(mut u, 7105, x, mut y, "Видно до, метров", g.far, 0.2, 5.0, 120.0)
+        g.flowers = count_row(mut u, x, mut y, "Цветок на каждый куст №", g.flowers, 0, 200)
+        g.low_color = clamp_color(vector(mut u, 7106, x, y, "Цвет у земли", g.low_color, 0.005))
+        y += 56.0
+        g.high_color = clamp_color(vector(mut u, 7110, x, y, "Цвет кончиков", g.high_color, 0.005))
+        y += 56.0
+        if e.scene.entities[i].shape is .Land {
+            // The ground it grows on; painting with another one mows it.
+            let names: Vec<str> = []
+            for n in e.scene.entities[i].land.grounds { names.push(engine.own(short_name(n, 20))) }
+            if !names.is_empty() {
+                let at = std.num.clamp(g.ground, 0, names.len().to_i32() - 1)
+                u.text(x, y + 3.0, "Растёт на", engine.DIM)
+                let turn = u.pick(x + 86.0, y, u.wide - 86.0, names, at.to_u64())
+                if turn != 0 { g.ground = at + turn }
+                y += 30.0
+            }
+        }
+    }
+    e.scene.entities[i].grass = g
+}
+
+/// A sprite that lies down on what is behind it.
+pub fn Editor.sticker_row(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    if !(e.scene.entities[i].shape is .Sprite) || e.scene.flat() { return }
+    let on = e.scene.entities[i].sticker
+    e.scene.entities[i].sticker = switch(mut u, x, mut y, if on { "Наклейка: ляжет на то, что сзади" } else { "Наклейка: нет" }, on)
+}
+
+const FINENESS: [(str, u64); 3] = [("Быстро", 1500), ("Обычно", 5000), ("Точно", 16000)]
+
+/// Baked light in the settings of the scene.
+pub fn Editor.baked_rows(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) {
+    if e.scene.flat() || !part(mut u, x, mut y, "Запечённый свет", mut e.shut, 5) { return }
+    if !e.baker.is_empty() {
+        let k = e.baker[0].part()
+        u.box(x, y + 2.0, u.wide, 20.0, 5.0, engine.RAISED, engine.LINE)
+        u.box(x + 2.0, y + 4.0, std.f32.max((u.wide - 4.0) * k, 6.0), 16.0, 4.0, engine.ACCENT, engine.ACCENT)
+        y += 28.0
+        if u.button(x, y, u.wide, "Остановить", false) { e.baker = [] }
+        y += 30.0
+        return
+    }
+    let w = (u.wide - 8.0) / 3.0
+    for k in 0..3 { if u.button(x + k.to_f32() * (w + 4.0), y, w, FINENESS[k].0, e.fine == k) { e.fine = k } }
+    y += 30.0
+    if u.main_button(x, y, u.wide, if e.scene.baked.on() { "Запечь заново" } else { "Запечь свет" }) { e.bake = true }
+    y += 34.0
+    if e.scene.baked.on() {
+        e.scene.baked.power = row(mut u, 7120, x, mut y, "Сила", e.scene.baked.power, 0.005, 0.0, 10.0)
+        e.scene.baked.dark = row(mut u, 7121, x, mut y, "Свет в темноте", e.scene.baked.dark, 0.003, 0.0, 1.0)
+        if u.button(x, y, u.wide, "Убрать", false) { e.scene.baked = engine.Baked {} }
+        y += 30.0
+        u.text(x, y, "Передвинул стены: запеки снова", engine.DIM)
+    } else { u.text(x, y, "В комнатах станет темнее, стены", engine.DIM); y += 20.0; u.text(x, y, "отдадут свой цвет соседям", engine.DIM) }
+    y += 26.0
+}
+
+/// Some work on the light in every frame. `tones` are the colors of the pictures of all objects.
+pub fn Editor.bake_step(mut e: Editor, tones: Vec<engine.Vec3>, points: u64) {
+    if e.bake {
+        e.bake = false
+        e.baker = [engine.Baker.new(e.scene, tones, FINENESS[std.num.min(e.fine, 2)].1)]
+        return
+    }
+    if e.baker.is_empty() { return }
+    if !e.baker[0].go(points) { return }
+    let before = e.scene.clone()
+    e.scene.baked = e.baker[0].out.clone()
+    e.baker = []
+    let _ = e.history.record(before, e.scene)
+    e.say("Свет запечён")
+}
+
+// --- Ready things ----------------------------------------------------------------------
+
+pub const READY: [str; 12] = ["Вода", "Батут", "Лестница", "Поток воздуха", "Конвейер", "Груз на верёвке", "Качели", "Дверь на петлях", "Машина", "Бочка со взрывом", "Стеклянная стена", "Домино"]
+
+/// Puts something made of several objects in front of the camera.
+pub fn Editor.add_ready(mut e: Editor, k: u64) needs { std.sys.Fs } {
+    let p = e.place()
+    let flat = e.scene.flat()
+    let n = e.next_number()
+    let first = e.scene.entities.len()
+    let title = "${e.word(READY[std.num.min(k, 11)])} $n"
+    let x = engine.Entity.fresh(title, .Cube, p, flat)
+    match k {
+        0 => {
+            x.scale = engine.vec3(8.0, 2.0, 8.0)
+            x.body = .Ghost
+            x.spell = .Water
+            x.spell_power = 1.4
+            x.color = engine.vec3(0.10, 0.35, 0.50)
+            x.shine = 0.9
+            borrow_file(engine.SHADER_DIR, "Water.glsl")
+            e.refresh_files()
+            if e.shader_files.contains("Water.glsl") && !flat { x.shader = "Water.glsl" } else { x.alpha = 0.6 }
+        }
+        1 => {
+            x.scale = engine.vec3(2.0, 0.4, 2.0)
+            x.spell = .Spring
+            x.spell_power = 12.0
+            x.color = engine.vec3(0.90, 0.35, 0.60)
+        }
+        2 => {
+            x.scale = engine.vec3(1.0, 5.0, 0.5)
+            x.position.y += 2.0
+            x.body = .Ghost
+            x.spell = .Ladder
+            x.spell_power = 3.0
+            x.color = engine.vec3(0.55, 0.38, 0.20)
+        }
+        3 => {
+            x.scale = engine.vec3(2.0, 2.0, 6.0)
+            x.position.y += 0.5
+            x.body = .Ghost
+            x.spell = .Wind
+            x.spell_power = 14.0
+            x.color = engine.vec3(0.75, 0.88, 1.0)
+            x.alpha = 0.18
+        }
+        4 => {
+            x.scale = engine.vec3(2.0, 0.3, 6.0)
+            x.spell = .Belt
+            x.spell_power = 3.0
+            x.color = engine.vec3(0.20, 0.20, 0.22)
+        }
+        5 => {
+            x.position.y += 4.0
+            x.scale = engine.vec3(2.0, 0.3, 0.3)
+            x.color = engine.vec3(0.40, 0.30, 0.20)
+        }
+        6 => {
+            x.position.y += 0.6
+            x.scale = engine.vec3(4.0, 0.15, 0.8)
+            x.body = .Dynamic
+            x.color = engine.vec3(0.75, 0.30, 0.25)
+            x.ties = [engine.Tie { kind: .Hinge, axis: engine.vec3(0.0, 0.0, 1.0), at: engine.vec3(0.0, 0.0, 0.0) }]
+        }
+        7 => {
+            x.position.y += 1.1
+            x.scale = engine.vec3(1.2, 2.2, 0.12)
+            x.body = .Dynamic
+            x.color = engine.vec3(0.45, 0.28, 0.15)
+            x.ties = [engine.Tie { kind: .Hinge, axis: engine.vec3(0.0, 1.0, 0.0), at: engine.vec3(-0.5, 0.0, 0.0), damp: 1.0 }]
+        }
+        8 => {
+            x.position.y += 0.9
+            x.scale = if flat { engine.vec3(3.0, 0.6, 1.0) } else { engine.vec3(1.7, 0.6, 3.8) }
+            x.body = .Dynamic
+            x.car.on = true
+            x.color = engine.vec3(0.80, 0.20, 0.15)
+            x.shine = 0.7
+            x.script = "CarDrive.js"
+            if !e.script_files.contains("CarDrive.js") { e.borrow_script("CarDrive.js") }
+        }
+        9 => {
+            if !flat { x.shape = .Cylinder }
+            x.position.y += 0.6
+            x.scale = engine.vec3(0.8, 1.2, 0.8)
+            x.body = .Dynamic
+            x.color = engine.vec3(0.80, 0.18, 0.12)
+            x.script = "Barrel.js"
+            if !e.script_files.contains("Barrel.js") { e.borrow_script("Barrel.js") }
+        }
+        10 => {
+            x.position.y += 1.5
+            x.scale = engine.vec3(3.0, 3.0, 0.12)
+            x.color = engine.vec3(0.70, 0.88, 0.95)
+            x.alpha = 0.35
+            x.shine = 0.95
+            x.feel.fragile = 3.0
+            x.feel.pieces = 40
+        }
+        _ => {
+            x.position.y += 0.75
+            x.scale = engine.vec3(0.2, 1.5, 0.7)
+            x.body = .Dynamic
+        }
+    }
+    let base = x.clone()
+    e.scene.entities.push(move x)
+    if k == 5 {
+        let ball = engine.Entity.fresh("${e.word("Груз")} $n", if flat { .Sprite } else { .Sphere }, base.position.sub(engine.vec3(0.0, 3.0, 0.0)), flat)
+        ball.round = true
+        ball.color = engine.vec3(0.30, 0.30, 0.34)
+        ball.body = .Dynamic
+        ball.feel.mass = 8.0
+        ball.ties = [engine.Tie { kind: .Rope, target: base.name.clone(), at: engine.vec3(0.0, 0.0, 0.0), there: engine.vec3(0.0, 0.0, 0.0), width: 0.06 }]
+        e.scene.entities.push(move ball)
+    }
+    if k == 6 {
+        let foot = engine.Entity.fresh("${e.word("Опора")} $n", .Cube, base.position.sub(engine.vec3(0.0, 0.42, 0.0)), flat)
+        foot.scale = engine.vec3(0.4, 0.6, 0.7)
+        e.scene.entities.push(move foot)
+    }
+    if k == 8 { e.add_wheels(first) }
+    if k == 11 {
+        for m in 1..12 {
+            let d = base.clone()
+            d.name = "${base.name} ${m + 1}"
+            d.position.x += m.to_f32() * 0.75
+            d.color = engine.vec3(0.95 - m.to_f32() * 0.05, 0.35 + m.to_f32() * 0.05, 0.30)
+            e.scene.entities.push(move d)
+        }
+    }
+    e.selected = .Some(first)
+    e.also = []
+    e.brush = false
+    e.refresh_files()
+    e.say([
+        "Сюда можно падать: предметы всплывут, игрок поплывёт", "Подбрасывает всех, кто коснётся", "Подойди и иди вперёд: полезешь вверх", "Дует туда, куда смотрит объект"
+        "Везёт туда, куда смотрит объект", "Верёвка сама держит груз, толкни его в игре", "Встань на край, и доска наклонится", "Толкни дверь, она откроется"
+        "Ездит на стрелках и WASD, пробел: тормоз", "Взорвётся от сильного удара", "Разобьётся от сильного удара", "Толкни первую"
+    ][std.num.min(k, 11)])
+}
+
+test "ready things are whole" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new(engine.Scene.sample())
+        for k in 0..12 {
+            let was = e.scene.entities.len()
+            e.add_ready(k)
+            assert e.scene.entities.len() > was && e.selected == .Some(was)
+        }
+        // Joints find their things.
+        let g = engine.Game.new(e.scene.clone())
+        assert g.world.links.len() == 3 && g.world.cars.len() == 1
+    }
+}
+
+test "the light is baked piece by piece" {
+    let e = Editor.new(engine.Scene.sample())
+    e.fine = 0
+    e.bake = true
+    let n: u64 = 0
+    while (e.bake || !e.baker.is_empty()) && n < 2000 { e.bake_step([], 200); n += 1 }
+    assert e.scene.baked.on()
+}

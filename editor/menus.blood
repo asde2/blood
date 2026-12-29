@@ -46,6 +46,7 @@ pub enum Act {
     AddMenu
     Shape(engine.Shape)
     Zone
+    Ready(u64)
     Group
     Ungroup
     Out
@@ -78,6 +79,10 @@ pub enum Act {
     HelpScreens
     HelpTalks
     HelpFilms
+    HelpPhysics
+    HelpWorld
+    HelpBlocks
+    HelpGoods
     HelpWords
     HelpMore
     HelpLanguages
@@ -182,6 +187,8 @@ pub fn Editor.menu_lines(e: Editor) -> Vec<Line> {
             }
             out.push(line("Зона (невидимая)", "", .Zone))
             out.push(line("Пустая группа", "", .Shape(.Group)))
+            out.push(gap())
+            for k in 0..12 { if !flat || !(k == 2 || k == 3 || k == 7 || k == 8) { out.push(line(READY[k], "", .Ready(k))) } }
             if !e.prefabs.is_empty() { out.push(gap()) }
             for i in 0..std.num.min(e.prefabs.len(), 60) { out.push(line(engine.own(short_name(e.prefabs[i], 26)), "", .Prefab(i))) }
         }
@@ -330,6 +337,10 @@ pub fn Editor.menu_lines(e: Editor) -> Vec<Line> {
             out.push(line("Диалоги", "", .HelpTalks))
             out.push(line("Катсцены", "", .HelpFilms))
             out.push(line("Переводы", "", .HelpWords))
+            out.push(line("Физика: верёвки, вода, машины", "", .HelpPhysics))
+            out.push(line("Погода, трава, наклейки, свет", "", .HelpWorld))
+            out.push(line("Блоки, мозги, отладчик", "", .HelpBlocks))
+            out.push(line("Инвентарь, задания, рекорды", "", .HelpGoods))
             out.push(line("Меню из скрипта", "", .HelpMenu))
             out.push(line("Ландшафт и материалы", "", .HelpLand))
             out.push(line("Сглаживание, DLSS и FSR", "", .HelpSmooth))
@@ -469,6 +480,7 @@ pub fn Editor.run(mut e: Editor, a: Act) needs { std.sys.Fs } {
             e.add(s)
         } }
         .Zone => e.add_zone()
+        .Ready(k) => e.add_ready(k)
         .Group => e.group()
         .Ungroup => e.ungroup()
         .Out => e.move_under(.None)
@@ -509,6 +521,10 @@ pub fn Editor.run(mut e: Editor, a: Act) needs { std.sys.Fs } {
         .HelpTalks => e.help("dialogs")
         .HelpFilms => e.help("cutscenes")
         .HelpWords => e.help("translate")
+        .HelpPhysics => e.help("physics")
+        .HelpWorld => e.help("world")
+        .HelpBlocks => e.help("blocks")
+        .HelpGoods => e.help("goods")
         .HelpMore => e.help("more")
         .HelpLanguages => e.help("languages")
         .HelpDeck => e.help("deck")

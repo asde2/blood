@@ -1,0 +1,324 @@
+/// Joints between bodies. Every joint is a few rows: a direction in which the speed of two
+/// bodies must be equal, or not beyond a border. The solver goes over them with the contacts.
+namespace engine
+
+/// A joint that works in the world now.
+pub struct Link {
+    pub id: u64
+    pub kind: Bond
+    /// Colliders; `NO_BODY` for the world itself.
+    pub a: u64
+    pub b: u64
+    /// Ends seen from the two colliders, in meters.
+    pub at_a: Vec3
+    pub at_b: Vec3
+    /// The axis and a direction across it, seen from both.
+    pub axis_a: Vec3
+    pub axis_b: Vec3
+    pub side_a: Vec3
+    pub side_b: Vec3
+    /// How `b` is turned, seen from `a`.
+    pub rest: [Vec3; 3]
+    pub limited: bool = false
+    /// Radians or meters.
+    pub low: f32 = 0.0
+    pub high: f32 = 0.0
+    pub motor: f32 = 0.0
+    pub force: f32 = 50.0
+    pub length: f32 = 1.0
+    pub stiff: f32 = 40.0
+    pub damp: f32 = 2.0
+    pub breaks: f32 = 0.0
+    pub bumps: bool = false
+    pub seen: bool = true
+    pub width: f32 = 0.05
+    pub color: Vec3 = Vec3 { x: 0.45, y: 0.33, z: 0.2 }
+    /// Its two ends have been torn apart, and nobody was told yet.
+    pub torn: bool = false
+    /// Pushes of the last step, by which the next one begins.
+    pub load: [f32; 7] = [0.0; 7]
+    /// The hardest pull of this frame.
+    pub strain: f32 = 0.0
+}
+
+/// One border for the speeds of two bodies.
+pub struct Row {
+    /// Bodies, or `NO_BODY`.
+    a: u64
+    b: u64
+    n: Vec3
+    ta: Vec3
+    tb: Vec3
+    /// How spin changes with a push of one.
+    ga: Vec3
+    gb: Vec3
+    k: f32
+    bias: f32
+    soft: f32 = 0.0
+    low: f32 = -1.0e9
+    high: f32 = 1.0e9
+    sum: f32 = 0.0
+    link: u64
+    slot: u64
+}
+
+const NIL: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+
+/// A direction across another one.
+pub fn across(n: Vec3) -> Vec3 {
+    n.cross(if std.f32.abs(n.y) < 0.7 { vec3(0.0, 1.0, 0.0) } else { vec3(1.0, 0.0, 0.0) }).normalized()
+}
+
+/// The place of an end in the world.
+pub fn World.end_of(w: World, c: u64, at: Vec3) -> Vec3 {
+    if c == NO_BODY { at } else { w.colliders[c].position.add(w.colliders[c].to_world(at)) }
+}
+
+pub fn World.ends(w: World, i: u64) -> (Vec3, Vec3) { (w.end_of(w.links[i].a, w.links[i].at_a), w.end_of(w.links[i].b, w.links[i].at_b)) }
+
+pub fn World.out_of(w: World, c: u64, v: Vec3) -> Vec3 { if c == NO_BODY { v } else { w.colliders[c].to_world(v) } }
+pub fn World.into(w: World, c: u64, v: Vec3) -> Vec3 { if c == NO_BODY { v } else { w.colliders[c].to_local(v) } }
+
+priv fn World.body_at(w: World, c: u64) -> u64 { if c == NO_BODY { NO_BODY } else { w.body_of(c) ?? NO_BODY } }
+
+/// A place of the world seen from a collider.
+pub fn World.inner(w: World, c: u64, p: Vec3) -> Vec3 { if c == NO_BODY { p } else { w.colliders[c].to_local(p.sub(w.colliders[c].position)) } }
+
+/// Joins two colliders at places of the world; `axis` is of the world too. Answers the number of the joint.
+pub fn World.join(mut w: World, kind: Bond, a: u64, b: u64, from: Vec3, to: Vec3, axis: Vec3) -> u64 {
+    w.link_id += 1
+    let n = if axis.length() < 0.0001 { vec3(0.0, 1.0, 0.0) } else { axis.normalized() }
+    let side = across(n)
+    let axes: [Vec3; 3] = [vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0)]
+    let rest: [Vec3; 3] = axes
+    for k in 0..3 { rest[k] = w.into(a, w.out_of(b, axes[k])) }
+    w.links.push(Link {
+        id: w.link_id, kind, a, b, at_a: w.inner(a, from), at_b: w.inner(b, to)
+        axis_a: w.into(a, n), axis_b: w.into(b, n), side_a: w.into(a, side), side_b: w.into(b, side)
+        rest, length: std.f32.max(from.sub(to).length(), 0.01)
+    })
+    w.wake_link(w.links.len() - 1)
+    w.link_id
+}
+
+pub fn World.link_at(w: World, id: u64) -> Option<u64> {
+    for i in 0..w.links.len() { if w.links[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn World.wake_link(mut w: World, i: u64) {
+    for c in [w.links[i].a, w.links[i].b] {
+        let b = w.body_at(c)
+        if b != NO_BODY { w.bodies[b].quiet = 0.0 }
+    }
+}
+
+/// Takes away all joints of a collider.
+pub fn World.free(mut w: World, c: u64) {
+    for i in 0..w.links.len() { if w.links[i].a == c || w.links[i].b == c { w.wake_link(i) } }
+    w.links.retain { l => l.a != c && l.b != c }
+}
+
+/// The turn of a hinge or the way along a rail now.
+pub fn World.link_place(w: World, i: u64) -> f32 {
+    let axis = w.out_of(w.links[i].a, w.links[i].axis_a)
+    if w.links[i].kind is .Hinge {
+        let x = w.out_of(w.links[i].a, w.links[i].side_a)
+        let y = w.out_of(w.links[i].b, w.links[i].side_b)
+        // Seen from the other one, this object turns.
+        return -std.f32.atan2(x.cross(y).dot(axis), x.dot(y))
+    }
+    let (p, q) = w.ends(i)
+    if w.links[i].kind is .Slider { p.sub(q).dot(axis) } else { p.sub(q).length() }
+}
+
+/// Whether two colliders do not feel each other.
+pub fn World.apart(w: World, a: u64, b: u64) -> bool {
+    for l in w.links { if !l.bumps && ((l.a == a && l.b == b) || (l.a == b && l.b == a)) { return true } }
+    for p in w.strangers { if (p.0 == a && p.1 == b) || (p.0 == b && p.1 == a) { return true } }
+    false
+}
+
+priv fn World.row(mut w: World, l: u64, slot: u64, a: u64, b: u64, n: Vec3, ta: Vec3, tb: Vec3, error: f32) {
+    let r = Row { a, b, n, ta, tb, ga: NIL, gb: NIL, k: 0.0, bias: std.f32.clamp(error * 0.2 / w.part, -6.0, 6.0), link: l, slot }
+    if a != NO_BODY {
+        r.ga = w.bodies[a].response(ta)
+        r.k += w.bodies[a].inverse_mass * n.dot(n) + r.ga.dot(ta)
+    }
+    if b != NO_BODY {
+        r.gb = w.bodies[b].response(tb)
+        r.k += w.bodies[b].inverse_mass * n.dot(n) + r.gb.dot(tb)
+    }
+    w.rows.push(move r)
+}
+
+/// Writes down the rows of all joints for this small step.
+pub fn World.tie_up(mut w: World) {
+    w.rows.clear()
+    let way: [Vec3; 3] = [vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0)]
+    for i in 0..w.links.len() {
+        let ca = w.links[i].a
+        let cb = w.links[i].b
+        let a = w.body_at(ca)
+        let b = w.body_at(cb)
+        if (a == NO_BODY || w.bodies[a].asleep()) && (b == NO_BODY || w.bodies[b].asleep()) { continue }
+        let first = w.rows.len()
+        let (p, q) = w.ends(i)
+        let ra = if a == NO_BODY { NIL } else { p.sub(w.weight_at(a)) }
+        let rb = if b == NO_BODY { NIL } else { q.sub(w.weight_at(b)) }
+        let kind = w.links[i].kind
+        let gap = p.sub(q)
+        let axis = w.out_of(ca, w.links[i].axis_a)
+        if kind is .Fixed | .Hinge | .Ball {
+            for k in 0..3 { w.row(i, k, a, b, way[k], ra.cross(way[k]), rb.cross(way[k]), component_of(gap, k)) }
+        }
+        if kind is .Slider {
+            // The arm of the other body goes to where this one is on the rail.
+            let long = if b == NO_BODY { NIL } else { p.sub(w.weight_at(b)) }
+            let s = across(axis)
+            let t = axis.cross(s)
+            w.row(i, 0, a, b, s, ra.cross(s), long.cross(s), gap.dot(s))
+            w.row(i, 1, a, b, t, ra.cross(t), long.cross(t), gap.dot(t))
+        }
+        if kind is .Fixed | .Slider {
+            let e = NIL
+            for k in 0..3 { e = e.add(w.out_of(ca, w.links[i].rest[k]).cross(w.out_of(cb, way[k]))) }
+            // `b` is turned so far from where it should be, so `a` turns after it.
+            for k in 0..3 { w.row(i, 3 + k, a, b, NIL, way[k], way[k], component_of(e, k) * -0.5) }
+        }
+        if kind is .Hinge {
+            let e = axis.cross(w.out_of(cb, w.links[i].axis_b))
+            let s = across(axis)
+            let t = axis.cross(s)
+            w.row(i, 3, a, b, NIL, s, s, -e.dot(s))
+            w.row(i, 4, a, b, NIL, t, t, -e.dot(t))
+        }
+        if kind is .Hinge | .Slider {
+            let turns = kind is .Hinge
+            let n = if turns { NIL } else { axis }
+            let ta = if turns { axis } else { ra.cross(axis) }
+            let tb = if turns { axis } else if b == NO_BODY { NIL } else { p.sub(w.weight_at(b)).cross(axis) }
+            let now = w.link_place(i)
+            if w.links[i].limited && (now < w.links[i].low || now > w.links[i].high) {
+                let under = now < w.links[i].low
+                w.row(i, 5, a, b, n, ta, tb, if under { now - w.links[i].low } else { now - w.links[i].high })
+                let r = w.rows.len() - 1
+                if under { w.rows[r].low = 0.0 } else { w.rows[r].high = 0.0 }
+            } else if w.links[i].motor != 0.0 {
+                w.row(i, 6, a, b, n, ta, tb, 0.0)
+                let r = w.rows.len() - 1
+                w.rows[r].bias = -w.links[i].motor
+                w.rows[r].low = -w.links[i].force * w.part
+                w.rows[r].high = w.links[i].force * w.part
+            }
+        }
+        if kind is .Rope | .Spring {
+            let far = gap.length()
+            if far > 0.0001 && (kind is .Spring || far > w.links[i].length) {
+                let n = gap.scale(1.0 / far)
+                w.row(i, 0, a, b, n, ra.cross(n), rb.cross(n), far - w.links[i].length)
+                let r = w.rows.len() - 1
+                if kind is .Rope { w.rows[r].high = 0.0 } else {
+                    // A soft row does not overshoot however stiff the spring is.
+                    let c = w.links[i].damp
+                    let s = std.f32.max(w.links[i].stiff, 0.0)
+                    let soft = 1.0 / std.f32.max(w.part * (c + w.part * s), 0.000001)
+                    w.rows[r].soft = soft
+                    w.rows[r].bias = (far - w.links[i].length) * w.part * s * soft
+                }
+            }
+        }
+        // Speeds of what is not a body: doors and platforms.
+        for r in first..w.rows.len() {
+            let n = w.rows[r].n
+            if a == NO_BODY && ca != NO_BODY { w.rows[r].bias += w.colliders[ca].velocity.dot(n) }
+            if b == NO_BODY && cb != NO_BODY { w.rows[r].bias -= w.colliders[cb].velocity.dot(n) }
+            let k = w.rows[r].k + w.rows[r].soft
+            w.rows[r].k = if k > 0.0000001 { 1.0 / k } else { 0.0 }
+            // Begin with what held it a moment ago.
+            let old = std.f32.clamp(w.links[i].load[w.rows[r].slot] * 0.9, w.rows[r].low, w.rows[r].high)
+            w.rows[r].sum = old
+            if old != 0.0 { w.give_row(r, old) }
+        }
+        w.links[i].load = [0.0; 7]
+    }
+}
+
+priv fn World.give_row(mut w: World, r: u64, push: f32) {
+    let a = w.rows[r].a
+    let b = w.rows[r].b
+    if a != NO_BODY {
+        w.bodies[a].velocity = w.bodies[a].velocity.add(w.rows[r].n.scale(push * w.bodies[a].inverse_mass))
+        w.bodies[a].spin = w.bodies[a].spin.add(w.rows[r].ga.scale(push))
+    }
+    if b != NO_BODY {
+        w.bodies[b].velocity = w.bodies[b].velocity.sub(w.rows[r].n.scale(push * w.bodies[b].inverse_mass))
+        w.bodies[b].spin = w.bodies[b].spin.sub(w.rows[r].gb.scale(push))
+    }
+}
+
+/// One round over all joints.
+pub fn World.pull_rows(mut w: World) {
+    for r in 0..w.rows.len() {
+        let a = w.rows[r].a
+        let b = w.rows[r].b
+        let speed: f32 = 0.0
+        if a != NO_BODY { speed += w.bodies[a].velocity.dot(w.rows[r].n) + w.bodies[a].spin.dot(w.rows[r].ta) }
+        if b != NO_BODY { speed -= w.bodies[b].velocity.dot(w.rows[r].n) + w.bodies[b].spin.dot(w.rows[r].tb) }
+        let old = w.rows[r].sum
+        let sum = std.f32.clamp(old - (speed + w.rows[r].bias + w.rows[r].soft * old) * w.rows[r].k, w.rows[r].low, w.rows[r].high)
+        w.rows[r].sum = sum
+        if sum != old { w.give_row(r, sum - old) }
+    }
+}
+
+/// Remembers the pushes, and tears what was pulled too hard.
+pub fn World.tie_off(mut w: World) {
+    for i in 0..w.links.len() { w.links[i].strain = w.links[i].strain * 0.9 }
+    let pull: Vec<f32> = []
+    for _i in 0..w.links.len() { pull.push(0.0) }
+    for r in w.rows {
+        w.links[r.link].load[r.slot] = r.sum
+        if r.slot < 3 { pull[r.link] += r.sum * r.sum }
+    }
+    for i in 0..w.links.len() {
+        let hard = std.f32.sqrt(pull[i]) / w.part
+        w.links[i].strain = std.f32.max(w.links[i].strain, hard)
+        if w.links[i].breaks > 0.0 && hard > w.links[i].breaks { w.links[i].torn = true }
+    }
+    for l in w.links { if l.torn { w.torn.push((l.a, l.b)) } }
+    w.links.retain { l => !l.torn }
+}
+
+/// Bodies in one bundle sleep and wake together.
+pub fn World.share_sleep(mut w: World) {
+    for i in 0..w.links.len() {
+        let a = w.body_at(w.links[i].a)
+        let b = w.body_at(w.links[i].b)
+        // What a motor or a moving door holds does not sleep.
+        let busy = w.links[i].motor != 0.0
+        for c in [w.links[i].a, w.links[i].b] { if c != NO_BODY && w.body_at(c) == NO_BODY && w.colliders[c].velocity.length() > 0.001 { busy = true } }
+        let q: f32 = if busy { 0.0 } else if a == NO_BODY { if b == NO_BODY { 0.0 } else { w.bodies[b].quiet } } else if b == NO_BODY { w.bodies[a].quiet } else { std.f32.min(w.bodies[a].quiet, w.bodies[b].quiet) }
+        if a != NO_BODY { w.bodies[a].quiet = q }
+        if b != NO_BODY { w.bodies[b].quiet = q }
+    }
+}
+
+/// A push at a place of the world: it turns the body too.
+pub fn World.push_at(mut w: World, index: u64, impulse: Vec3, place: Vec3) -> bool {
+    let .Some(b) = w.body_of(index) else { return false }
+    w.face(b)
+    let turn = w.bodies[b].response(place.sub(w.weight_at(b)).cross(impulse))
+    w.bodies[b].velocity = w.bodies[b].velocity.add(impulse.scale(w.bodies[b].inverse_mass))
+    w.bodies[b].spin = w.bodies[b].spin.add(turn)
+    w.bodies[b].quiet = 0.0
+    true
+}
+
+pub fn World.twist(mut w: World, index: u64, impulse: Vec3) -> bool {
+    let .Some(b) = w.body_of(index) else { return false }
+    w.face(b)
+    w.bodies[b].spin = w.bodies[b].spin.add(w.bodies[b].response(impulse))
+    w.bodies[b].quiet = 0.0
+    true
+}

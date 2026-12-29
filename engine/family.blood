@@ -308,6 +308,7 @@ pub fn Game.set_active(mut g: Game, i: u64, on: bool) {
         for k in g.kids[family[at]] { family.push(k) }
         at += 1
     }
+    let back: Vec<u64> = []
     for k in family {
         let hidden = false
         let up: i32 = k.to_i32()
@@ -322,8 +323,10 @@ pub fn Game.set_active(mut g: Game, i: u64, on: bool) {
             g.world.colliders[k].solid = g.is_solid(k)
             // What fell before falls again.
             if g.scene.entities[k].body is .Dynamic && !g.foreign(k) { g.world.loosen(k) }
+            back.push(k)
         }
     }
+    g.tie_all(back)
 }
 
 /// Whether others bump into an object. Parts of something that walks or falls do not hold it up.
@@ -368,5 +371,6 @@ pub fn Game.spawn_family(mut g: Game, i: u64, position: Vec3) -> Vec<u64> {
         for m in 0..n { if from[m].to_i32() == parents[n] { g.adopt(out[n], .Some(out[m])) } }
         g.world.colliders[out[n]].solid = g.is_solid(out[n])
     }
+    g.tie_all(out)
     out
 }

@@ -13,6 +13,13 @@ pub enum Drawn {
     Field
     /// `text` is the name of the file.
     Picture
+    /// A circle of which a part is drawn; `wide` is its radius, `high` how thick it is.
+    Ring
+    Dot
+    /// A line to the point `wide`, `high` away.
+    Stroke
+    /// A box without an edge.
+    Flat
 }
 
 pub struct Label {
@@ -80,10 +87,18 @@ pub fn Game.script_labels(mut g: Game, assets: Assets, mut u: Ui) {
                 let high = if l.high > 0.0 { l.high } else { wide * h / w }
                 if assets.texture(l.text) is .Some(t) { u.picture(t, l.x, l.y, wide, high, [0.0, 0.0, 1.0, 1.0], tint) }
             }
+            .Ring => {
+                u.ring(l.x, l.y, l.wide, l.high, 1.0, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.35 * l.clear })
+                u.ring(l.x, l.y, l.wide, l.high, l.part, tint)
+            }
+            .Dot => u.box(l.x - l.wide, l.y - l.wide, l.wide * 2.0, l.wide * 2.0, l.wide, tint, tint)
+            .Stroke => u.line(Point { x: l.x, y: l.y }, Point { x: l.x + l.wide, y: l.y + l.high }, l.size, tint)
+            .Flat => u.rect(l.x, l.y, l.wide, l.high, tint)
             _ => u.box(l.x, l.y, l.wide, l.high, 8.0, tint, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.10 * l.clear })
         }
     }
     if cinema { g.draw_screens(assets, mut u, true) }
+    if !cinema { g.draw_more(assets, mut u) }
     g.draw_talk(assets, mut u)
     g.draw_toasts(mut u)
 }
@@ -103,9 +118,9 @@ pub fn Game.know_font(mut g: Game, mut u: Ui) {
     for c in 0u32..65536 { g.handy.steps.push(u.book.faces[i].step(c)) }
 }
 
-priv fn Game.put_label(mut g: Game, move l: Label) {
+pub fn Game.put_label(mut g: Game, move l: Label) {
     if l.text.starts_with("#") && !(l.kind is .Picture | .Field) { l.text = g.spoken(l.text) }
-    if g.labels.len() < 400 { g.labels.push(move l) } }
+    if g.labels.len() < 900 { g.labels.push(move l) } }
 
 /// `UI.Text(x, y, words, size, color)`, `UI.Box(x, y, w, h, color, clear)`, `UI.Button(x, y, w, h, words)`,
 /// `UI.Slider(x, y, w, h, words, value, least, most)`.
@@ -159,6 +174,7 @@ pub fn Game.call_ui(mut g: Game, name: str, args: Vec<Value>, input: Input, f: F
         g.put_label(Label { x, y, text: text.clone(), kind: .Field, wide, high, size: std.f32.clamp(high * 0.5, 10.0, 28.0), part: if mine { 1.0 } else { 0.0 } })
         return .Text(text)
     }
+    if g.call_more(0, "UI", name, args, input, f)? is .Some(v) { return v }
     if name != "Box" && name != "Button" && name != "Slider" && name != "Bar" { fail wrong(f, "у UI нет $name${hinted(name, names_of("UI"))}") }
     if n < 4 { fail wrong(f, "нужны место и размер: UI.$name(x, y, ширина, высота, ...)") }
     let x = as_number(args[0], f)?

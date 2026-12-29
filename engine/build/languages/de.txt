@@ -1965,3 +1965,253 @@ Ctrl+E: разрезать по линии	Ctrl+E: an der Linie teilen
 скорость {1}	Leistung {1}
 баланс {1}	Ausgewogen {1}
 качество {1}	Qualität {1}
++ Из блоков	+ Aus Blöcken
++ Мозг врага	+ Gegner-Gehirn
++ Соединение	+ Verbindung
+// пусто	// leer
+1С	1C
+Батут	Trampolin
+Без колёс	Keine Räder
+Без ограничения	Ohne Grenzen
+Блоки	Blöcke
+Бочка со взрывом	Explosives Fass
+Быстро	Schnell
+В комнатах станет темнее, стены	Räume werden dunkler, Wände
+отдадут свой цвет соседям	geben Farbe an Nachbarn ab
+В конец	Zum Ende
+Везёт туда, куда смотрит объект	Fährt in Blickrichtung des Objekts
+Верёвка сама держит груз, толкни его в игре	Das Seil hält die Last, stoß sie im Spiel an
+Верёвка	Seil
+Вес (0: по размеру)	Masse (0: nach Größe)
+Вес и трение	Masse und Reibung
+Ветер	Wind
+Взорвётся от сильного удара	Explodiert bei starkem Stoß
+Видно до, метров	Sichtbar bis, Meter
+Включить	Einschalten
+Вложи объекты с именем «Колесо»	Lege Objekte namens „Rad“ hinein
+Внутри всё движется медленнее	Innen bewegt sich alles langsamer
+Внутри другая сила тяжести	Andere Schwerkraft innen
+Внутри функции	Hinein
+Вперёд: вверх, назад: вниз	Vor: hoch, zurück: runter
+Все колёса	Alle Räder
+Встань на край, и доска наклонится	Stell dich an den Rand, das Brett kippt
+Выкл.	Aus
+Высокая	Hoch
+Высота прыжка	Sprunghöhe
+Вязкое место	Schlamm
+Вязкость	Zähigkeit
+Газон	Rasen
+Герой	Held
+Готово: дай машине скрипт CarDrive.js	Fertig: gib dem Auto das Skript CarDrive.js
+Груз на верёвке	Last am Seil
+Груз	Last
+Дальше без остановок	Weiterlaufen
+Дверь на петлях	Tür mit Angeln
+Длина (0: как сейчас)	Länge (0: wie jetzt)
+До, °	Bis, °
+До, м	Bis, m
+Домино	Domino
+Друг друга не чувствуют	Spüren sich nicht
+Другой конец, метры отсюда	Anderes Ende, Meter von hier
+Дует туда, куда смотрит объект	Weht in Blickrichtung des Objekts
+Ездит на стрелках и WASD, пробел: тормоз	Fährt mit Pfeilen und WASD, Leertaste: Bremse
+Есть колёса	Hat Räder
+Жёсткость	Steifigkeit
+Задние	Hinten
+Запечь заново	Neu backen
+Запечь свет	Licht backen
+Запечённый свет	Gebackenes Licht
+Затухание	Dämpfung
+Играть дальше F8	Weiterspielen F8
+К началу	Zum Anfang
+К списку	Zur Liste
+К чему: {1}	Woran: {1}
+К чему: к миру	Woran: Welt
+Качели	Wippe
+Когда	Wenn
+Колесо	Rad
+Колёс: {1}	Räder: {1}
+Конвейер	Förderband
+Кусков	Stücke
+Лестница	Leiter
+Луг	Wiese
+Лёд	Eis
+Машина	Auto
+Место (0.5: край объекта)	Ort (0.5: Rand des Objekts)
+Место на другом объекте	Ort am anderen Objekt
+Мозг	Gehirn
+Мотор, ° в секунду	Motor, ° pro Sekunde
+Мотор, м/с	Motor, m/s
+Мяч	Ball
+Наклейка: ляжет на то, что сзади	Aufkleber: liegt auf dem dahinter
+Наклейка: нет	Aufkleber: nein
+Не вращать	Nicht drehen
+Не двигать	Nicht bewegen
+Не разбивается	Zerbricht nicht
+Не удалось записать {1}	{1} nicht gespeichert
+Обычно	Normal
+Опора	Stütze
+Ось	Achse
+От, °	Von, °
+От, м	Von, m
+Отладка	Debugger
+Передвинул стены: запеки снова	Wände bewegt? Neu backen
+Передние	Vorn
+Переменные скрипта	Variablen des Skripts
+Перетащи сюда блок слева	Zieh einen Block von links hierher
+Петля	Scharnier
+Плотность	Dichte
+Поворот колёс, °	Lenkung, °
+Подбрасывает всех, кто коснётся	Wirft jeden hoch, der es berührt
+Подбрасывает того, кто коснулся	Wirft hoch, wer es berührt
+Подойди и иди вперёд: полезешь вверх	Geh heran und vorwärts: du kletterst
+Показать блоки	Blöcke zeigen
+Показать код	Code zeigen
+Порядок	Ablauf
+Поставить колёса	Räder anbauen
+Поток воздуха	Luftstrom
+Предметы всплывают, люди плывут	Dinge schwimmen oben, Leute schwimmen
+При скорости удара	Ab Aufpralltempo
+Привет!	Hallo!
+Привод	Antrieb
+Притяжение	Anziehung
+Проверка	Prüfung
+Пружина	Feder
+Прыгучесть	Sprungkraft
+Разбивается от удара	Zerbricht beim Aufprall
+Разгон	Beschleunigung
+Разобьётся от сильного удара	Zerbricht bei starkem Stoß
+Растёт на	Wächst auf
+Растёт трава: да	Gras wächst: ja
+Растёт трава: нет	Gras wächst: nein
+Рвётся от силы (0: нет)	Reißt bei Kraft (0: nie)
+Резина	Gummi
+Рельс	Schiene
+С ограничением	Mit Grenzen
+Свет в темноте	Licht im Dunkeln
+Свет запечён	Das Licht ist gebacken
+Своя тяжесть	Eigene Schwerkraft
+Сила ветра	Windstärke
+Сила мотора	Motorkraft
+Сила притяжения	Anziehungskraft
+Сила пружины	Federkraft
+Сила тяжести	Schwerkraft
+Склейка	Klebung
+Скорость, м/с	Tempo, m/s
+Соединение держит то, что падает: включи физику «Падает»	Verbindungen halten Fallendes: schalte Physik „Fällt“ ein
+Соединения	Verbindungen
+Стеклянная стена	Glaswand
+Стукаются друг о друга	Stoßen aneinander
+Сухая	Trocken
+Сцепление	Haftung
+Сюда можно падать: предметы всплывут, игрок поплывёт	Fall hinein: Dinge treiben auf, der Spieler schwimmt
+Тащи блоки мышкой. Повесь файл на объект, как обычный скрипт	Zieh Blöcke mit der Maus. Häng die Datei wie ein Skript an ein Objekt
+Толкни дверь, она откроется	Drück die Tür, sie öffnet sich
+Толкни первую	Stoß den ersten an
+Толщина травинки	Halmbreite
+Толщина	Dicke
+Тормозит воздух	Luftwiderstand
+Тормозит вращение	Drehwiderstand
+Точно	Genau
+Трава	Gras
+Трение	Reibung
+Тяжесть (1: как у всех)	Schwerkraft (1: normal)
+Тянет к середине, меньше 0: толкает	Zieht zur Mitte, unter 0: stößt ab
+Убрать все точки	Alle Punkte entfernen
+Файл с блоками повреждён	Die Blockdatei ist beschädigt
+файл с блоками повреждён	die Blockdatei ist beschädigt
+Ход подвески	Federweg
+Цвет кончиков	Farbe der Spitzen
+Цвет у земли	Farbe am Boden
+Цветок на каждый куст №	Blume auf jedem Büschel Nr.
+Часть куклы	Teil der Puppe
+Что делает это место	Was dieser Ort tut
+Шаг {1} из {2}, строка {3}	Schritt {1} von {2}, Zeile {3}
+Шарнир	Kugelgelenk
+Щёлкни по строке, и игра остановится на ней. Дальше можно идти по шагам вперёд и назад и смотреть переменные	Klick eine Zeile an, dort hält das Spiel. Dann geh schrittweise vor und zurück und sieh die Variablen
+Осколок	Splitter
+Когда игра началась	Wenn das Spiel startet
+Каждый кадр	Jedes Bild
+Нажали клавишу {k=e}	Taste {k=e} gedrückt
+Держат клавишу {k=w}	Taste {k=w} gehalten
+Каждые {n=1} сек.	Alle {n=1} Sek.
+Коснулся объект с меткой {g}	Objekt mit Tag {g} berührt
+Перестал касаться с меткой {g}	Tag {g} berührt nicht mehr
+По мне щёлкнули	Ich werde angeklickt
+Пришёл сигнал {t=привет}	Signal {t=привет} kam
+Ударился сильнее {n=3}	Aufprall stärker als {n=3}
+Ходить клавишами, скорость {n=5}	Mit Tasten gehen, Tempo {n=5}
+Ехать на {n=1}, {n=0}, {n=0} в секунду	Um {n=1}, {n=0}, {n=0} pro Sekunde bewegen
+Ехать вперёд со скоростью {n=3}	Vorwärts mit Tempo {n=3}
+Встать в {n=0}, {n=0}, {n=0}	Nach {n=0}, {n=0}, {n=0} setzen
+Встать туда, где {o}	Dorthin, wo {o} ist
+Идти к {o} со скоростью {n=3}	Zu {o} mit Tempo {n=3}
+Плавно доехать до {n=0}, {n=0}, {n=0} за {n=1} сек.	Sanft nach {n=0}, {n=0}, {n=0} in {n=1} Sek.
+Крутиться {n=90} градусов в секунду	{n=90} Grad pro Sekunde drehen
+Крутиться в 2D {n=90} градусов в секунду	In 2D {n=90} Grad pro Sekunde drehen
+Смотреть на {o}	{o} ansehen
+Прыгнуть на высоту {n=1.5}	{n=1.5} hoch springen
+Толкнуть на {n=0}, {n=5}, {n=0}	Um {n=0}, {n=5}, {n=0} stoßen
+Стать размером {n=1}	Größe {n=1} annehmen
+Цвет {n=1}, {n=0.3}, {n=0.2}	Farbe {n=1}, {n=0.3}, {n=0.2}
+Показаться	Zeigen
+Спрятаться	Verstecken
+Анимация {a}	Animation {a}
+Эффект {f=Искры} размером {n=1}	Effekt {f=Искры}, Größe {n=1}
+Написать {t=Привет!} на {n=2} сек.	{t=Привет!} für {n=2} Sek. schreiben
+Показать {v} в точке {n=20}, {n=20}	{v} bei {n=20}, {n=20} zeigen
+Тряхнуть камеру, сила {n=0.3}	Kamera schütteln, Stärke {n=0.3}
+Звук {s}	Ton {s}
+Музыка {s}	Musik {s}
+Выключить музыку	Musik aus
+Подождать {n=1} сек.	{n=1} Sek. warten
+Повторить {n=10} раз	{n=10} mal wiederholen
+Если {v} {c==} {n=0}	Wenn {v} {c==} {n=0}
+Если держат {k=space}	Wenn {k=space} gehalten
+Если {o} ближе {n=3}	Wenn {o} näher als {n=3}
+Если стою на земле	Wenn ich am Boden stehe
+С вероятностью {n=50} %	Mit {n=50} % Chance
+Иначе	Sonst
+{v=очки} = {n=0}	{v=очки} = {n=0}
+{v=очки} прибавить {n=1}	{v=очки} plus {n=1}
+{v=число} = случайное от {n=1} до {n=6}	{v=число} = Zufall von {n=1} bis {n=6}
+Запомнить {v=рекорд} навсегда	{v=рекорд} für immer merken
+Вспомнить {v=рекорд}	{v=рекорд} abrufen
+Создать копию {p} здесь	Kopie von {p} hier erstellen
+Создать копию {p} в {n=0}, {n=0}, {n=0}	Kopie von {p} bei {n=0}, {n=0}, {n=0}
+Исчезнуть	Verschwinden
+Убрать того, кого коснулся	Berührtes entfernen
+Разлететься на {n=12} кусков	In {n=12} Stücke zerspringen
+Взрыв радиусом {n=4}, сила {n=10}	Explosion, Radius {n=4}, Kraft {n=10}
+Включить {o}	{o} einschalten
+Выключить {o}	{o} ausschalten
+Послать сигнал {t=привет}	Signal {t=привет} senden
+Открыть сцену {l}	Szene {l} öffnen
+Открыть экран {t=Пауза}	Bildschirm {t=Пауза} öffnen
+Закрыть игру	Spiel beenden
+Строчка на JavaScript: {t=print("ку");}	Zeile JavaScript: {t=print("ку");}
+Что-то одно: первое, что получится	Eines davon: das erste, das klappt
+Всё по порядку	Alles der Reihe nach
+Всё одновременно	Alles gleichzeitig
+Не чаще раза в {n=2} сек.	Höchstens alle {n=2} Sek.
+Видит {g=Player} не дальше {n=12}, угол {n=120}	Sieht {g=Player} bis {n=12}, Winkel {n=120}
+{g=Player} ближе {n=3}	{g=Player} näher als {n=3}
+Здоровья меньше {n=30}	Leben unter {n=30}
+Слышал сигнал {t=шум} за {n=3} сек.	Signal {t=шум} in {n=3} Sek. gehört
+Впереди стена ближе {n=1.5}	Wand voraus näher als {n=1.5}
+Гнаться за целью, скорость {n=4}, подойти на {n=1.5}	Ziel verfolgen, Tempo {n=4}, bis auf {n=1.5}
+Идти туда, где видел в последний раз, скорость {n=3}	Zum letzten Sichtort, Tempo {n=3}
+Убегать от цели, скорость {n=4}, до {n=10} м	Vor dem Ziel fliehen, Tempo {n=4}, bis {n=10} m
+Гулять вокруг дома {n=6} м, скорость {n=2}	Um Zuhause gehen {n=6} m, Tempo {n=2}
+Вернуться домой, скорость {n=3}	Nach Hause, Tempo {n=3}
+Повернуться к цели	Zum Ziel drehen
+Ударить цель, урон {n=10}, достаёт на {n=2}	Ziel schlagen, Schaden {n=10}, Reichweite {n=2}
+Выстрелить копией {p}, скорость {n=15}	Kopie von {p} schießen, Tempo {n=15}
+Сказать {t=Стой!}	{t=Стой!} sagen
+Послать сигнал {t=шум}	Signal {t=шум} senden
+Забыть цель	Ziel vergessen
+Строчка на JavaScript: {t=return 1;}	Zeile JavaScript: {t=return 1;}
+Физика: верёвки, вода, машины	Physik: Seile, Wasser, Autos
+Погода, трава, наклейки, свет	Wetter, Gras, Aufkleber, Licht
+Блоки, мозги, отладчик	Blöcke, Gehirne, Debugger
+Инвентарь, задания, рекорды	Inventar, Aufgaben, Rekorde

@@ -1,7 +1,7 @@
 /// `editor`: the scene editor for `engine`.
 Package {
     name: "editor"
-    version: "0.3.0"
+    version: "0.4.0"
     entry: "editor.main"
     deps: [
         Dep { name: "gles", source: .Path { path: "../gles" }, allow_ffi: true }

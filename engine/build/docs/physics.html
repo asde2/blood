@@ -1,0 +1,51 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Физика</title><style>
+:root{--bg:#15181d;--panel:#1c2027;--line:#2c323c;--text:#dfe3ea;--dim:#98a1b0;--accent:#5aa2ff;--code:#11141a;--ok:#8fd694;--str:#e6b673;--num:#c3a6ff;--com:#6f7a8c;--key:#7cc4ff}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI",system-ui,sans-serif}
+nav{position:fixed;inset:0 auto 0 0;width:270px;background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:22px 18px}
+nav h1{font-size:18px;margin:0 0 4px}nav p{margin:0 0 14px;color:var(--dim);font-size:13px}
+nav a{display:block;color:var(--text);text-decoration:none;padding:4px 10px;border-radius:6px;font-size:14px}nav a:hover{background:var(--line)}
+nav .pages{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}nav .pages a{flex:1 1 40%;text-align:center;border:1px solid var(--line)}nav .pages a.on{background:var(--accent);color:#0b1220;border-color:var(--accent)}
+nav input{width:100%;padding:8px 10px;margin-bottom:12px;border-radius:6px;border:1px solid var(--line);background:var(--code);color:var(--text);font:inherit;font-size:14px}
+main{margin-left:270px;padding:36px 48px 120px;max-width:1040px}
+h2{font-size:25px;margin:52px 0 10px;padding-top:14px;border-top:1px solid var(--line)}h2:first-child{border:0;margin-top:0;padding-top:0}
+h3{font-size:18px;margin:28px 0 8px}p,li{max-width:74ch}
+code{font:14px/1.5 Consolas,"Cascadia Mono",monospace;background:var(--code);padding:1px 6px;border-radius:4px;color:#cfe3ff}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow:auto;margin:12px 0}pre code{background:none;padding:0;color:var(--text)}
+table{border-collapse:collapse;width:100%;margin:12px 0}th{text-align:left;color:var(--dim);font-weight:600;font-size:13px}td,th{border-bottom:1px solid var(--line);padding:7px 12px 7px 0;vertical-align:top}td:first-child{width:46%}
+.note{border-left:3px solid var(--accent);background:var(--panel);padding:10px 16px;border-radius:0 8px 8px 0;margin:14px 0}
+.c{color:var(--com)}.s{color:var(--str)}.n{color:var(--num)}.k{color:var(--key)}
+@media(max-width:860px){nav{position:static;width:auto;border:0}main{margin:0;padding:20px}}
+</style></head><body>
+<nav><h1>Физика</h1><p>Верёвки, вода, машины, взрывы и тряпичные куклы</p><div class="pages"><a href="scripts.html" class="">Скрипты</a><a href="languages.html" class="">Языки</a><a href="commands.html" class="">Команды</a><a href="objects.html" class="">Объекты</a><a href="saves.html" class="">Сохранения</a><a href="server.html" class="">Свой сервер</a><a href="git.html" class="">Версии, Git</a><a href="files.html" class="">Файлы</a><a href="materials.html" class="">Материалы</a><a href="sound.html" class="">Звук и музыка</a><a href="tiles.html" class="">Плитки</a><a href="land.html" class="">Ландшафт</a><a href="graphics.html" class="">Графика</a><a href="smooth.html" class="">DLSS, FSR</a><a href="network.html" class="">Сеть и кооп</a><a href="effects.html" class="">Эффекты</a><a href="hitboxes.html" class="">Хитбоксы</a><a href="screens.html" class="">Интерфейс</a><a href="dialogs.html" class="">Диалоги</a><a href="cutscenes.html" class="">Катсцены</a><a href="translate.html" class="">Переводы</a><a href="menu.html" class="">Меню из кода</a><a href="more.html" class="">Враги, движения</a><a href="handy.html" class="">Удобства</a><a href="build.html" class="">Сборка игры</a><a href="deck.html" class="">Steam Deck</a><a href="animation.html" class="">Анимации</a><a href="shaders.html" class="">Шейдеры</a><a href="physics.html" class="on">Физика</a><a href="world.html" class="">Погода, трава</a><a href="blocks.html" class="">Блоки, отладка</a><a href="goods.html" class="">Инвентарь, задания</a><a href="zed.html" class="">Zed</a></div><input id="q" type="search" placeholder="Найти раздел или команду"><div id="l"><a href="#start">С чего начать</a><a href="#weight">Вес, трение, прыгучесть</a><a href="#joints">Соединения</a><a href="#places">Вода, ветер, батут</a><a href="#cars">Машины</a><a href="#dolls">Тряпичная кукла</a><a href="#hands">Руки, голова, ноги</a><a href="#boom">Взрывы и броски</a></div></nav><main><h2 id="start">С чего начать</h2><p>Нажми «+ Добавить»: внизу списка лежат готовые вещи. Вода, батут, лестница, поток воздуха, конвейер, груз на верёвке, качели, дверь на петлях, машина, бочка со взрывом, стеклянная стена и домино. Всё это можно крутить в настройках справа.</p><p>Посмотреть всё сразу можно в примерах: <b>Demo 16</b> это полигон со стрельбой, <b>Demo 17</b> это гонка.</p><h2 id="weight">Вес, трение, прыгучесть</h2><p>Выбери объект и открой справа «Вес и трение». Готовые наборы: лёд, резина, мяч. Вес 0 значит «по размеру»: большой ящик тяжелее маленького.</p><p>«Разбивается от удара» делает объект хрупким: он разлетится на куски, когда удар будет быстрее этого числа.</p><pre><code><span class="k">function</span> OnImpact(other, speed) {
+    <span class="k">if</span> (speed &gt; <span class="n">6</span>) Sound.PlayAt(<span class="s">&quot;hit&quot;</span>, transform.position, <span class="n">20</span>);
+    <span class="k">if</span> (speed &gt; <span class="n">15</span>) gameObject.Shatter(<span class="n">20</span>, <span class="n">4</span>);
+}</code></pre><h2 id="joints">Соединения</h2><p>Открой «Соединения» и нажми «+ Соединение». Чтобы связать два объекта, перетащи второй в поле «К чему». Пустое поле значит, что объект привязан к миру.</p><table><tr><th>Вид</th><th>Что делает</th></tr><tr><td><code>Joint.Hinge</code></td><td>петля: дверь, качели, колесо</td></tr><tr><td><code>Joint.Ball</code></td><td>шарнир: крутится во все стороны</td></tr><tr><td><code>Joint.Rope</code></td><td>верёвка: не пускает дальше длины</td></tr><tr><td><code>Joint.Spring</code></td><td>пружина</td></tr><tr><td><code>Joint.Slider</code></td><td>рельс: лифт, поршень</td></tr><tr><td><code>Joint.Fixed</code></td><td>склейка</td></tr></table><p>Соединение может порваться: поставь «Рвётся от силы». То же самое из скрипта:</p><pre><code><span class="k">let</span> rope;
+
+<span class="k">function</span> Start() {
+    rope = Joint.Rope(gameObject, transform.position + <span class="k">Vector3</span>.up * <span class="n">4</span>, { length: <span class="n">4</span>, width: <span class="n">0.05</span>, breakForce: <span class="n">400</span> });
+}
+
+<span class="k">function</span> OnJointBreak(other) {
+    print(<span class="s">&quot;Верёвка порвалась&quot;</span>);
+}</code></pre><h2 id="places">Вода, ветер, батут</h2><p>Любой объект может менять тех, кто в него попал. Выбери «Что делает это место»: вода, ветер, притяжение, лестница, вязкое место, своя тяжесть, батут или конвейер.</p><p>В воде предметы всплывают, если они легче воды, а тот, кто ходит, начинает плыть: пробел поднимает вверх. Ветер и конвейер работают туда, куда смотрит объект.</p><pre><code><span class="k">function</span> Update() {
+    <span class="k">if</span> (gameObject.inWater) UI.Text(<span class="n">20</span>, <span class="n">20</span>, <span class="s">&quot;Плывём&quot;</span>, <span class="n">24</span>);
+    <span class="k">if</span> (gameObject.isClimbing) UI.Text(<span class="n">20</span>, <span class="n">20</span>, <span class="s">&quot;Лезем&quot;</span>, <span class="n">24</span>);
+}</code></pre><h2 id="cars">Машины</h2><p>Проще всего: «+ Добавить», «Машина». Она сразу ездит на WASD.</p><ol><li>Свою машину собери так: возьми кузов с физикой «Падает».</li><li>Вложи в него объекты, у которых в имени есть слово «Колесо».</li><li>В настройках кузова включи «Машина» и выбери привод.</li><li>Дай ей скрипт <code>CarDrive.js</code>.</li></ol><pre><code><span class="k">function</span> Update() {
+    <span class="c">// газ, руль, тормоз, ручник</span>
+    gameObject.Drive(Input.GetAxis(<span class="s">&quot;Vertical&quot;</span>), Input.GetAxis(<span class="s">&quot;Horizontal&quot;</span>), <span class="n">0</span>, Input.GetKey(<span class="s">&quot;space&quot;</span>) ? <span class="n">1</span> : <span class="n">0</span>);
+}</code></pre><h2 id="dolls">Тряпичная кукла</h2><p>Модель с костями может упасть, как тряпичная кукла, а потом встать. Смотри <code>RagdollDemo.js</code>.</p><pre><code><span class="k">function</span> TakeHit(much) {
+    gameObject.Ragdoll(<span class="k">Vector3</span>.up * <span class="n">4</span>);
+    Invoke(<span class="s">&quot;Up&quot;</span>, <span class="n">3</span>);
+}
+
+<span class="k">function</span> Up() {
+    gameObject.Ragdoll(<span class="k">false</span>);
+}</code></pre><h2 id="hands">Руки, голова, ноги</h2><p><code>Reach</code> тянет руку к точке, и она сама сгибается в локте. <code>LookBone</code> поворачивает голову. <code>FeetOnGround</code> ставит ноги на ступени и склоны. Имена костей скажет <code>BoneNames()</code>. Готовый скрипт: <code>HeadLook.js</code>.</p><h2 id="boom">Взрывы и броски</h2><pre><code><span class="k">function</span> OnMouseDown() {
+    Physics.Explode(transform.position, <span class="n">6</span>, <span class="n">14</span>);
+    Effects.Play(<span class="s">&quot;Взрыв&quot;</span>, transform.position);
+    Screen.Shake(<span class="n">1</span>, <span class="n">0.4</span>);
+}</code></pre><p><code>Physics.LaunchVelocity</code> посчитает, с какой скоростью бросить, чтобы попасть в цель. <code>Physics.Trajectory</code> даст точки пути, чтобы нарисовать линию прицела.</p><div class="note">Быстрые предметы не пролетают сквозь стены. Самая большая скорость тела 120 метров в секунду.</div></main>
+<script>const q=document.getElementById('q'),links=[...document.querySelectorAll('#l a')];const text={};let id='';for(const e of document.querySelector('main').children){if(e.tagName==='H2')id=e.id;text[id]=(text[id]||'')+' '+e.textContent.toLowerCase()}
+q.addEventListener('input',()=>{const v=q.value.trim().toLowerCase();for(const a of links)a.style.display=!v||text[a.hash.slice(1)].includes(v)?'':'none'});
+q.addEventListener('keydown',e=>{if(e.key==='Enter'){const a=links.find(a=>a.style.display!=='none');if(a)a.click()}});</script></body></html>

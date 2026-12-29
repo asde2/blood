@@ -60,9 +60,19 @@ pub fn Editor.point_under(e: Editor, ray: engine.Ray) -> engine.Vec3 {
 }
 
 /// One frame of trying the level; answers whether to go back to editing.
-priv fn Editor.play_frame(mut e: Editor, assets: engine.Assets, mut ui: engine.Ui, window: gles.Window, keys: engine.Keys, mouse: [bool; 4], dt: f32) -> bool needs { gles.Win, net.Wire, std.sys.Fs } {
+priv fn Editor.play_frame(mut e: Editor, assets: engine.Assets, mut ui: engine.Ui, window: gles.Window, keys: engine.Keys, mouse: [bool; 4], wheel: i32, dt: f32) -> bool needs { gles.Win, net.Wire, std.sys.Fs } {
     let controls = engine.read_controls(window, keys, e.game[0].options.sensitivity, dt)
     e.watch_running(dt)
+    if e.game[0].probe.ready {
+        gles.buzz_pad(0.0)
+        if e.probe_frame(mut ui, keys, wheel) {
+            e.game[0].probe_go()
+            e.put_halts()
+            e.probe.step = 0
+            e.probe.fresh = true
+        }
+        return keys.hit(gles.KEY_ESCAPE) || keys.hit(gles.KEY_F5)
+    }
     if keys.hit(gles.KEY_F6) { e.paused = !e.paused }
     e.one = keys.hit(gles.KEY_F7)
     if e.one { e.paused = true }
@@ -351,6 +361,7 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
     let audio = engine.Audio.create()
     let clouds = engine.Clouds.new()
     let ribbons = engine.Ribbons.new()
+    let lawn = engine.Lawn.new()
     t.speak(ENGINE_DIR)
     let e = start_editor(t.ui.lingo)
     e.own_language = gles.user_language()
@@ -421,19 +432,20 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
         let drawn = false
         let camera = e.camera
         let steers = false
-        if !e.game.is_empty() { steers = e.game[0].captures() && !e.paused }
+        if !e.game.is_empty() { steers = e.game[0].captures() && !e.paused && !e.game[0].probe.ready }
         t.window.capture_mouse(steers)
         let mood = e.scene.still_mood()
         if !e.game.is_empty() {
+            e.game[0].handy.clock = gles.local_clock()
             e.game[0].know_font(mut t.ui)
-            let back = e.play_frame(assets, mut t.ui, t.window, t.keys, mouse, dt)
+            let back = e.play_frame(assets, mut t.ui, t.window, t.keys, mouse, wheel, dt)
             assets.prepare(e.game[0].scene)
             assets.want(e.game[0].dust)
             assets.want_named(e.game[0].handy.pictures)
             t.renderer.prepare(e.game[0].scene, true, dt)
             assets.clear_shaders = t.renderer.clear_names()
             audio.hear(mut e.game[0])
-            e.game[0].draw(mut t.renderer, mut assets, mut clouds, mut ribbons, t.window.width(), t.window.height())
+            e.game[0].draw(mut t.renderer, mut assets, mut clouds, mut ribbons, mut lawn, t.window.width(), t.window.height())
             if e.game[0].has_saves_to_tend() { e.game[0].tend_saves(e.library, engine.small_shot(t.window.width(), t.window.height())) }
             if e.game[0].saves.load.clone() is .Some(slot) {
                 e.game[0].saves.load = .None
@@ -575,6 +587,12 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
                     if !gles.set_exe_icon("$dir/$exe", pixels) { e.say("Игра собрана, но иконка не записалась") }
                 }
             }
+            if e.wants is .Some(w) { if !w.folder && engine.is_board(w.path) {
+                // Blocks have an editor of their own here.
+                let file = w.path[engine.SCRIPT_DIR.len() + 1..w.path.len()].clone()
+                e.wants = .None
+                e.open_board(file)
+            } }
             if e.wants is .Some(w) {
                 if likes_folders(e.prefs.code) { let _ = connect_zed(gles.full_path("$ENGINE_DIR/${engine.program_file("blood-lsp")}")) }
                 let done = if w.folder { gles.open_folder(w.path) } else if e.prefs.code.is_empty() { gles.edit_file(w.path) } else { gles.open_with(e.prefs.code, w.path, if likes_folders(e.prefs.code) { "." } else { "" }) }
@@ -604,6 +622,17 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
             e.clock += dt
             items = []
             if e.preview.is_empty() { put_scene(e.scene, e.clock, mut assets, mut items) } else { put_scene(e.preview[0], e.clock, mut assets, mut items) }
+            if e.bake || !e.baker.is_empty() {
+                let tones: Vec<engine.Vec3> = []
+                if e.bake { for q in e.scene.entities { tones.push(assets.tone(if q.shape is .Land && !q.land.grounds.is_empty() { q.land.grounds[0] } else { q.texture })) } }
+                // As much as fits into a part of a frame.
+                let from = std.sys.Clock.now()
+                for _k in 0..400 {
+                    e.bake_step(tones, 4)
+                    if e.baker.is_empty() || std.sys.Clock.now() - from > 40_000_000 { break }
+                }
+            }
+            if e.preview.is_empty() && e.panel is .Closed { lawn.show(e.scene, [], camera, .None, 1.0, mut items) }
             e.dust.live(e.scene, nothing, dt)
             clouds.show(e.dust, assets, camera, mut items)
             mood = e.scene.still_mood()
@@ -679,6 +708,7 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
     e.thumbs.destroy()
     clouds.destroy()
     ribbons.destroy()
+    lawn.destroy()
     assets.destroy()
     audio.destroy()
     e.close_plugins()

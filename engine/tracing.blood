@@ -1,0 +1,134 @@
+/// The debugger: when a script comes to a marked line, everything it does until the end of the event is written
+/// down with its variables. Then the game stops, and the author walks through the lines there and back.
+namespace engine
+
+@derive(Eq)
+pub struct Halt {
+    pub file: str
+    pub line: u64
+}
+
+/// One line on the way.
+pub struct Moment {
+    pub file: str
+    pub line: u64
+    /// How many functions are around it.
+    pub depth: u64
+    pub object: u64
+    pub locals: Vec<(str, str)>
+    pub fields: Vec<(str, str)>
+}
+
+pub struct Probe {
+    pub halts: Vec<Halt> = []
+    pub writing: bool = false
+    pub moments: Vec<Moment> = []
+    /// The way is complete and waits for the author.
+    pub ready: bool = false
+    /// Stops at the line where a script fails.
+    pub at_errors: bool = true
+}
+
+const MOST_MOMENTS: u64 = 4000
+
+priv fn brief(t: str) -> str { if t.len() <= 200 { t.clone() } else { first_letters(t, 80) } }
+
+priv fn first_letters(t: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in t.chars() {
+        n += 1
+        if n > most { return "$out..." }
+        out = typed_into(out, c + 0, 1000)
+    }
+    out
+}
+
+/// Called before every command while there are marks.
+pub fn Game.probe_line(mut g: Game, l: Library, m: u64, f: Frame) {
+    let line = f.line
+    if line == 0 || g.probe.ready { return }
+    let s = g.minds[m].script
+    if !g.probe.writing {
+        let here = false
+        for h in g.probe.halts { if h.line == line && h.file == l.scripts[s].name { here = true } }
+        if !here { return }
+        g.probe.writing = true
+        g.probe.moments = []
+    }
+    let n = g.probe.moments.len()
+    if n >= MOST_MOMENTS { return }
+    let locals: Vec<(str, str)> = []
+    for v in f.locals {
+        let real = if v.value is .Box(q) { g.piles[q].items[0].clone() } else { v.value.clone() }
+        if real is .Func(_) { continue }
+        locals.push((v.name.clone(), brief(g.shown_value(real))))
+    }
+    let fields: Vec<(str, str)> = []
+    for v in g.minds[m].slots { if !(v.value is .Func(_)) { fields.push((v.name.clone(), brief(g.shown_value(v.value)))) } }
+    let i = g.minds[m].object
+    fields.push(("position", g.text_of(.Vector(g.world.colliders[i].position))))
+    // Several commands of one line are one step.
+    if n > 0 {
+        if g.probe.moments[n - 1].line == line && g.probe.moments[n - 1].depth == f.depth && g.probe.moments[n - 1].object == i && g.probe.moments[n - 1].locals.len() <= locals.len() {
+            let same = g.probe.moments[n - 1].file == l.scripts[s].name
+            if same && g.probe.moments[n - 1].locals == locals && g.probe.moments[n - 1].fields == fields { return }
+        }
+    }
+    g.probe.moments.push(Moment { file: l.scripts[s].name.clone(), line, depth: f.depth, object: i, locals, fields })
+}
+
+/// Lists and objects with what is in them.
+pub fn Game.shown_value(g: Game, v: Value) -> str {
+    let .List(i) = v else { return if v is .Text(t) { "\"$t\"" } else { g.text_of(v) } }
+    let out = ""
+    let map = g.piles[i].map
+    for k in 0..g.piles[i].items.len() {
+        if k == 12 {
+            out = "$out, ..."
+            break
+        }
+        let one = if g.piles[i].items[k] is .List(q) { if g.piles[q].map { "{...}" } else { "[${g.piles[q].items.len()}]" } } else if g.piles[i].items[k] is .Func(_) { continue } else { g.shown_value(g.piles[i].items[k]) }
+        if map { one = "${g.piles[i].keys[k]}: $one" }
+        out = if out.is_empty() { one } else { "$out, $one" }
+    }
+    if map { "{ $out }" } else { "[$out]" }
+}
+
+/// The event is over: what was written can be shown.
+pub fn Game.probe_end(mut g: Game) {
+    if !g.probe.writing { return }
+    g.probe.writing = false
+    g.probe.ready = !g.probe.moments.is_empty()
+}
+
+/// The author has seen enough; the game goes on to the next mark.
+pub fn Game.probe_go(mut g: Game) {
+    g.probe.ready = false
+    g.probe.moments = []
+}
+
+test "a marked line writes down the way of the script" {
+    let s = Scene.sample()
+    s.entities[1].script = "a.js"
+    let code = "let sum = 0;\nfunction Update() {\n    let k = 2;\n    for (let i = 0; i < 3; i++) {\n        sum += i * k;\n    }\n    done(sum);\n}\nfunction done(x) {\n    let y = x + 1;\n    print(y);\n}\n"
+    let l = Library { scripts: [parse_script("a.js", code)] }
+    let g = start_game(move s, "a.json", [], l)
+    g.probe.halts = [Halt { file: "a.js", line: 5 }]
+    g.think(l, Input.none(), 0.05)
+    assert g.probe.ready && g.probe.moments[0].line == 5
+    let lines: Vec<u64> = []
+    for m in g.probe.moments { lines.push(m.line) }
+    assert lines == [5, 4, 5, 4, 5, 4, 7, 10, 11]
+    let last = g.probe.moments.len() - 1
+    assert g.probe.moments[last].depth > g.probe.moments[0].depth
+    let y = ""
+    for v in g.probe.moments[last].locals { if v.0 == "y" { y = v.1.clone() } }
+    assert y == "7"
+    // Nothing more is written until the author goes on.
+    g.think(l, Input.none(), 0.05)
+    assert g.probe.moments.len() == last + 1
+    g.probe_go()
+    g.think(l, Input.none(), 0.05)
+    assert g.probe.ready
+}

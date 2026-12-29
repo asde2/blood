@@ -44,6 +44,8 @@ pub struct Handy {
     pub real_time: f32 = 0.0
     pub real_step: f32 = 0.0
     pub wants_shot: bool = false
+    /// The clock of the computer in seconds.
+    pub clock: i64 = 0
     /// The place of the `UI.Field` that gets the letters.
     pub typing: Option<(f32, f32)> = .None
 }
@@ -53,6 +55,7 @@ pub fn Game.handy_step(mut g: Game, dt: f32) {
     g.handy.frame += 1.0
     g.handy.real_step = dt
     g.handy.real_time += dt
+    g.more_real_step(dt)
     for t in mut g.handy.toasts {
         t.left -= dt
         t.age += dt
@@ -78,6 +81,7 @@ pub fn Game.take_over(mut g: Game, old: Game) {
         g.handy.veil = old.handy.veil
         g.handy.veil.to = 0.0
     }
+    for m in old.more.medals { g.more.medals.push(Medal { title: m.title.clone(), text: m.text.clone(), picture: m.picture.clone(), age: m.age }) }
     g.net_from(old)
     g.menus_from(old)
     g.handy.own_language = old.handy.own_language.clone()
@@ -151,7 +155,7 @@ pub fn Game.call_sound(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Va
         return .Null
     }
     if name != "Play" && name != "PlayAt" && name != "Music" { fail wrong(f, "у Sound нет $name. Есть Play, PlayAt, Music и StopMusic") }
-    need_count(args, if name == "PlayAt" { 2 } else { 1 }, if name == "PlayAt" { 4 } else { 3 }, f, name)?
+    need_count(args, if name == "PlayAt" { 2 } else { 1 }, if name == "PlayAt" { 5 } else { 3 }, f, name)?
     let sound = as_text(args[0], f)?
     if name == "Music" {
         g.handy.tune = sound
@@ -163,7 +167,7 @@ pub fn Game.call_sound(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Va
     if name == "PlayAt" {
         let place = finite(as_vector(args[1], f)?, f)?
         let range = if args.len() > 2 { std.f32.max(as_number(args[2], f)?, 0.1) } else { 20.0 }
-        g.shouts.push(Shout { sound, place, range, power: if args.len() > 3 { std.f32.clamp(as_number(args[3], f)?, 0.0, 1.0) } else { 1.0 } })
+        g.shouts.push(Shout { sound, place, range, power: if args.len() > 3 { std.f32.clamp(as_number(args[3], f)?, 0.0, 1.0) } else { 1.0 }, pitch: if args.len() > 4 { std.f32.clamp(as_number(args[4], f)?, 0.1, 8.0) } else { 1.0 } })
         return .Null
     }
     if args.len() == 1 {

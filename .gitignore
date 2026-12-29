@@ -1,5 +1,5 @@
-# Third-party compiler toolchain: install separately (Blood 0.0.19)
-/blood-0.0.19-windows-x86_64/
+# Third-party compiler toolchain: install separately (Blood 0.0.25)
+/blood-0.0.25-windows-x86_64/
 
 # Build artifacts
 # Note: the prebuilt Windows executables in engine/build/ are tracked on purpose,
@@ -7,7 +7,6 @@
 *.pack
 *.k2
 *.sig
-/engine/build/web/
 
 # Compiler / editor caches
 **/.blood/

@@ -1,0 +1,108 @@
+namespace engine
+
+test "more mathematics and lists of chances" {
+    let cases: [(str, str); 13] = [
+        ("console.log(Mathf.Map(5, 0, 10, 100, 200), Mathf.Map(50, 0, 10, 0, 1), Mathf.Snap(7.3, 0.5), Mathf.MoveTowardsAngle(350, 20, 15))", "150 1 7.5 365"),
+        ("let a = 0; for (let i = 0; i < 200; i++) a = Mathf.Damp(a, 10, 8); console.log(a > 9.99, a <= 10, Mathf.Damp(3, 5, 0))", "true true 3"),
+        ("console.log(Vector3.Snap(new Vector3(1.2, 2.6, -0.4), 1), Vector3.RotateAround(new Vector3(2, 0, 0), new Vector3(1, 0, 0), Vector3.up, 180).x)", "(1, 3, 0) 0"),
+        ("const v = Vector3.RotateTowards(Vector3.right, Vector3.up, 45); console.log(Mathf.Round(v.x * 100), Mathf.Round(v.y * 100), Mathf.Round(v.magnitude * 100))", "71 71 100"),
+        ("const v = Vector3.Slerp(Vector3.right, Vector3.left, 0.5); console.log(Mathf.Round(v.magnitude), Mathf.Round(Mathf.Abs(v.x) * 100))", "1 0"),
+        ("let gold = 0; for (let i = 0; i < 400; i++) if (Random.Weighted(['золото', 'камень'], [1, 3]) === 'золото') gold++; console.log(gold > 60, gold < 150, Random.Weighted(['а', 'б'], [0, 1]))", "true true б"),
+        ("let ok = true; for (let i = 0; i < 100; i++) { const d = Random.Dice(6); const p = Random.InBox(Vector3.zero, new Vector3(2, 4, 6)); if (d < 1 || d > 6 || Math.abs(p.x) > 1 || Math.abs(p.y) > 2 || Math.abs(p.z) > 3) ok = false } console.log(ok, Random.Dice(1, 5))", "true 5"),
+        ("console.log(Time.Ready('выстрел', 1), Time.Ready('выстрел', 1), Time.Left('выстрел'), Time.Ready('прыжок', 1), Time.Left('нет'))", "true false 1 true 0"),
+        ("const t = Time.Now(); console.log(t.year, t.month, t.day, t.hour, t.weekday)", "1970 1 1 0 4"),
+        ("console.log(World.hour, World.weather, World.wind); World.hour = 30; World.SetWeather('rain', 1, 0); World.wind = 2; console.log(World.hour, World.weather, World.wind, World.isNight)", "6 rain 2 false"),
+        ("World.dayLength = 10; console.log(World.dayLength, World.hour)", "10 9"),
+        ("const Records = { Best: () => 77 }; console.log(Records.Best('x'))", "77"),
+        ("gameObject.alpha = 0.4; console.log(Mathf.Round(gameObject.alpha * 10))", "4"),
+    ]
+    for i in 0..13 {
+        let got = js_say(cases[i].0)
+        assert got == cases[i].1
+    }
+}
+
+test "the bag, quests, medals and records" {
+    let cases: [(str, str); 6] = [
+        ("Inventory.Add('Ключ'); Inventory.Add('Монета', 5, 'coin.png'); Inventory.Add('Монета', 2); console.log(Inventory.Count('Монета'), Inventory.Has('Ключ'), Inventory.Has('Монета', 8), Inventory.List().length, Inventory.List()[1].picture)", "7 true false 2 coin.png"),
+        ("Inventory.Add('Монета', 5); console.log(Inventory.Remove('Монета', 6), Inventory.Remove('Монета', 5), Inventory.Has('Монета'), Inventory.List().length)", "false true false 0"),
+        ("Inventory.Limit(1); console.log(Inventory.Add('а'), Inventory.Add('б'), Inventory.Add('а', 3), Inventory.Count('а'))", "true false true 4"),
+        ("Quest.Start('м', 'Собери монеты', 3); console.log(Quest.Step('м'), Quest.Count('м'), Quest.Is('м'), Quest.Step('м', 2), Quest.IsDone('м'), Quest.Step('м'), Quest.List()[0].title)", "false 1 true true true false Собери монеты"),
+        ("console.log(Achievement.Unlock('Первый прыжок', 'Молодец'), Achievement.Unlock('Первый прыжок'), Achievement.Has('Первый прыжок'), Achievement.Progress('Сто', 2), Achievement.Progress('Сто', 2), Achievement.List().length)", "true false true false true 2"),
+        ("console.log(Records.Add('очки', 'Оля', 50), Records.Add('очки', 'Ваня', 70), Records.Add('очки', 'Петя', 60), Records.Best('очки'), Records.List('очки').map(x => x.name).join(' '))", "1 1 2 70 Ваня Петя Оля"),
+    ]
+    for i in 0..6 {
+        let got = js_say(cases[i].0)
+        assert got == cases[i].1
+    }
+    // It goes with the saved game and to the next scene.
+    let g = js_run("function Start() { Inventory.Add('Ключ', 2); World.SetWeather('snow', 1, 0); World.hour = 22 }", [], 0.1)
+    let s = g.capture(level([]))
+    let h = level([])
+    h.restore(Library { scripts: [] }, s)
+    assert h.bag().items.len() == 1 && h.bag().items[0].count == 2.0 && h.more.sky.kind == .Snow && h.more.sky.hour > 21.9
+    let next = level([])
+    next.take_over(g)
+    assert next.bag().items.len() == 1
+}
+
+test "things see, turn, speak and are pushed" {
+    let foe = thing(.Cube, vec3(0.0, 5.0, -15.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    foe.name = "Враг"
+    foe.tag = "Enemy"
+    let far = thing(.Cube, vec3(0.0, 5.0, 30.0), vec3(1.0, 1.0, 1.0), .Ghost)
+    far.name = "Далёкий"
+    far.tag = "Enemy"
+    let wall = thing(.Cube, vec3(0.0, 5.0, 10.0), vec3(8.0, 8.0, 1.0), .Static)
+    wall.name = "Стена"
+    let all: Vec<Entity> = [foe, far, wall]
+    let cases: [(str, str); 5] = [
+        ("const e = GameObject.Find('Враг'), d = GameObject.Find('Далёкий'); console.log(gameObject.CanSee(e), gameObject.CanSee(d), gameObject.CanSee(d, 360), gameObject.CanSee(e, 90, 5), gameObject.DistanceTo(e))", "true false false false 10"),
+        ("console.log(GameObject.FindNearest('Enemy', gameObject).name, GameObject.FindNearest('Enemy', gameObject, 3), GameObject.FindInRange('Enemy', transform.position, 100).length, GameObject.Count('Enemy'))", "Враг null 2 2"),
+        ("gameObject.RotateAround(new Vector3(0, 5, 0), Vector3.up, 90); console.log(Mathf.Round(transform.position.x), Mathf.Round(transform.position.z), Mathf.Round(transform.eulerAngles.y))", "-5 0 90"),
+        ("gameObject.Say('Привет!', 3); gameObject.Blink(1); UI.Popup('-10', gameObject, Color.red); UI.Marker(GameObject.Find('Враг'), 'Цель'); UI.Minimap(10, 10, 200, 40, gameObject, { Enemy: Color.red }); UI.Circle(50, 50, 20, 0.3); UI.Crosshair(); console.log('да')", "да"),
+        ("Camera.main.Zoom(30, 0); console.log(Camera.main.fieldOfView)", "30"),
+    ]
+    for i in 0..5 {
+        let got = last_line(js_run("function Start() { ${cases[i].0} }", all, 0.05))
+        assert got == cases[i].1
+    }
+    let g = js_run("let n = 0; function Update() { if (n++ == 1) Time.Slow(0.25, 0.5) }", all, 0.1)
+    assert g.speed == 0.25
+    for _k in 0..40 { g.handy_step(0.02) }
+    assert g.speed == 1.0
+    let t = js_run("function Update() { gameObject.LookTowards(new Vector3(100, 5, -5), 90) }", all, 0.5)
+    let y = angles(t.world.colliders[3].axes).y
+    assert std.f32.abs(y + 45.0) < 3.0
+}
+
+test "decals from scripts" {
+    let wall = thing(.Cube, vec3(0.0, 5.0, 10.0), vec3(8.0, 8.0, 1.0), .Static)
+    wall.name = "Стена"
+    let g = js_run("function Start() { const h = Physics.Raycast(transform.position, Vector3.back, 100); const d = Decal.Put('decal_hole.png', h.point, h.normal, 0.3, 5); console.log(d, Decal.Count()); Decal.Put('a.png', h.point, h.normal); Decal.Remove(d); console.log(Decal.Count()) }", [wall], 0.05)
+    assert g.stickers.len() == 1 && g.stickers[0].on == .Some(4) && g.handy.pictures.len() == 2
+}
+
+test "the sun goes over the sky and clouds dim it" {
+    let g = level([])
+    let e = Entity.new("Солнце", .Sun, vec3(0.0, 10.0, 0.0))
+    e.power = 1.0
+    let s = Scene.new()
+    s.entities.clear()
+    s.entities.push(move e)
+    let g2 = Game.new(move s)
+    let base = g2.mood()
+    g2.more.sky.hour = 12.0
+    let noon = g2.mood()
+    g2.more.sky.hour = 0.0
+    let night = g2.mood()
+    assert noon.lights[0].dir.y < -0.9 && night.lights[0].color.length() < noon.lights[0].color.length() * 0.5
+    assert night.stars == 1.0 && night.ambient < base.ambient * 0.5 && night.sky.length() < 0.2
+    g2.more.sky.hour = -1.0
+    assert g2.set_weather("storm", 1.0, 0.0) && !g2.set_weather("борщ", 1.0, 0.0)
+    let storm = g2.mood()
+    for _k in 0..60 { g2.update(STAY, 0.05) }
+    assert !(g2.more.falling is .None) && g2.dust.count() > 300
+    assert storm.clouds > 0.9 && storm.lights[0].color.length() < base.lights[0].color.length() * 0.2
+    let _ = g
+}

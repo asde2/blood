@@ -77,9 +77,13 @@ priv fn Game.ribbon(g: Game, t: Tail, camera: Camera) -> MeshData {
 }
 
 /// Meshes for the trails of a level.
-pub struct Ribbons { priv meshes: Vec<Mesh> }
+pub struct Ribbons {
+    priv meshes: Vec<Mesh>
+    /// Decals on uneven things: number, mesh, and whether it was needed in this frame.
+    pub stuck: Vec<(u64, Mesh, bool)>
+}
 
-pub fn Ribbons.new() -> Ribbons { Ribbons { meshes: [] } }
+pub fn Ribbons.new() -> Ribbons { Ribbons { meshes: [], stuck: [] } }
 
 pub fn Ribbons.show(mut r: Ribbons, g: Game, camera: Camera, mut items: Vec<Item>) needs { gles.Gles, gles.Shim } {
     let used: u64 = 0
@@ -93,9 +97,22 @@ pub fn Ribbons.show(mut r: Ribbons, g: Game, camera: Camera, mut items: Vec<Item
         })
         used += 1
     }
+    for k in 0..g.world.links.len() {
+        let l = g.world.links[k].kind
+        if !g.world.links[k].seen || !(l is .Rope | .Spring) { continue }
+        let line = g.rope_line(k)
+        let data = strip(line, g.world.links[k].width, g.world.links[k].color, camera)
+        if data.indices.is_empty() { continue }
+        if used == r.meshes.len() { r.meshes.push(Mesh.upload(data)) } else { r.meshes[used].refill(data) }
+        items.push(Item { mesh: r.meshes[used], model: Mat4.translation(line[0]), color: vec3(1.0, 1.0, 1.0), both_sides: true, endless: true, sprite: g.world.flat, knobs: [], order: 1000 })
+        used += 1
+    }
 }
 
-pub fn Ribbons.destroy(r: Ribbons) needs { gles.Gles } { for m in r.meshes { m.destroy() } }
+pub fn Ribbons.destroy(r: Ribbons) needs { gles.Gles } {
+    for m in r.meshes { m.destroy() }
+    for m in r.stuck { m.1.destroy() }
+}
 
 test "a trail follows and fades" {
     let s = Scene.sample()

@@ -1961,6 +1961,256 @@ Ctrl+E: разрезать по линии	Ctrl+E: split at the line
 скорость {1}	performance {1}
 баланс {1}	balanced {1}
 качество {1}	quality {1}
++ Из блоков	+ From blocks
++ Мозг врага	+ Enemy brain
++ Соединение	+ Joint
+// пусто	// empty
+1С	1C
+Батут	Trampoline
+Без колёс	No wheels
+Без ограничения	No limits
+Блоки	Blocks
+Бочка со взрывом	Explosive barrel
+Быстро	Fast
+В комнатах станет темнее, стены	Rooms get darker, walls
+отдадут свой цвет соседям	give their color to neighbours
+В конец	To the end
+Везёт туда, куда смотрит объект	Carries where the object looks
+Верёвка сама держит груз, толкни его в игре	The rope holds the weight, push it in the game
+Верёвка	Rope
+Вес (0: по размеру)	Mass (0: by size)
+Вес и трение	Mass and friction
+Ветер	Wind
+Взорвётся от сильного удара	Explodes from a strong hit
+Видно до, метров	Seen up to, meters
+Включить	Turn on
+Вложи объекты с именем «Колесо»	Put objects named "Wheel" inside
+Внутри всё движется медленнее	Everything inside moves slower
+Внутри другая сила тяжести	Another gravity inside
+Внутри функции	Step in
+Вперёд: вверх, назад: вниз	Forward: up, back: down
+Все колёса	All wheels
+Встань на край, и доска наклонится	Stand on the edge and the board tilts
+Выкл.	Off
+Высокая	Tall
+Высота прыжка	Jump height
+Вязкое место	Mud
+Вязкость	Thickness
+Газон	Lawn
+Герой	Hero
+Готово: дай машине скрипт CarDrive.js	Done: give the car the script CarDrive.js
+Груз на верёвке	Weight on a rope
+Груз	Weight
+Дальше без остановок	Run on
+Дверь на петлях	Hinged door
+Длина (0: как сейчас)	Length (0: as now)
+До, °	To, °
+До, м	To, m
+Домино	Dominoes
+Друг друга не чувствуют	Do not feel each other
+Другой конец, метры отсюда	Other end, meters from here
+Дует туда, куда смотрит объект	Blows where the object looks
+Ездит на стрелках и WASD, пробел: тормоз	Drives with arrows and WASD, space: brake
+Есть колёса	Has wheels
+Жёсткость	Stiffness
+Задние	Rear
+Запечь заново	Bake again
+Запечь свет	Bake light
+Запечённый свет	Baked light
+Затухание	Damping
+Играть дальше F8	Play on F8
+К началу	To the start
+К списку	To the list
+К чему: {1}	To: {1}
+К чему: к миру	To: the world
+Качели	Seesaw
+Когда	When
+Колесо	Wheel
+Колёс: {1}	Wheels: {1}
+Конвейер	Conveyor
+Кусков	Pieces
+Лестница	Ladder
+Луг	Meadow
+Лёд	Ice
+Машина	Car
+Место (0.5: край объекта)	Place (0.5: edge of the object)
+Место на другом объекте	Place on the other object
+Мозг	Brain
+Мотор, ° в секунду	Motor, ° per second
+Мотор, м/с	Motor, m/s
+Мяч	Ball
+Наклейка: ляжет на то, что сзади	Decal: lies on what is behind
+Наклейка: нет	Decal: no
+Не вращать	Do not turn
+Не двигать	Do not move
+Не разбивается	Does not break
+Не удалось записать {1}	Could not write {1}
+Обычно	Normal
+Опора	Support
+Ось	Axis
+От, °	From, °
+От, м	From, m
+Отладка	Debugger
+Передвинул стены: запеки снова	Moved the walls? Bake again
+Передние	Front
+Переменные скрипта	Variables of the script
+Перетащи сюда блок слева	Drag a block here from the left
+Петля	Hinge
+Плотность	Density
+Поворот колёс, °	Steering, °
+Подбрасывает всех, кто коснётся	Throws up everybody who touches
+Подбрасывает того, кто коснулся	Throws up whoever touches
+Подойди и иди вперёд: полезешь вверх	Come close and go forward to climb
+Показать блоки	Show blocks
+Показать код	Show code
+Порядок	Order
+Поставить колёса	Put wheels on
+Поток воздуха	Air stream
+Предметы всплывают, люди плывут	Things float, people swim
+При скорости удара	At impact speed
+Привет!	Hello!
+Привод	Drive
+Притяжение	Attraction
+Проверка	Check
+Пружина	Spring
+Прыгучесть	Bounciness
+Разбивается от удара	Breaks when hit
+Разгон	Acceleration
+Разобьётся от сильного удара	Breaks from a strong hit
+Растёт на	Grows on
+Растёт трава: да	Grass grows: yes
+Растёт трава: нет	Grass grows: no
+Рвётся от силы (0: нет)	Breaks at force (0: never)
+Резина	Rubber
+Рельс	Slider
+С ограничением	With limits
+Свет в темноте	Light in the dark
+Свет запечён	The light is baked
+Своя тяжесть	Own gravity
+Сила ветра	Wind force
+Сила мотора	Motor force
+Сила притяжения	Pull force
+Сила пружины	Spring force
+Сила тяжести	Gravity
+Склейка	Glue
+Скорость, м/с	Speed, m/s
+Соединение держит то, что падает: включи физику «Падает»	A joint holds things that fall: turn on the physics "Dynamic"
+Соединения	Joints
+Стеклянная стена	Glass wall
+Стукаются друг о друга	Hit each other
+Сухая	Dry
+Сцепление	Grip
+Сюда можно падать: предметы всплывут, игрок поплывёт	Fall in: things float up, the player swims
+Тащи блоки мышкой. Повесь файл на объект, как обычный скрипт	Drag blocks with the mouse. Put the file on an object like any script
+Толкни дверь, она откроется	Push the door and it opens
+Толкни первую	Push the first one
+Толщина травинки	Blade width
+Толщина	Thickness
+Тормозит воздух	Air drag
+Тормозит вращение	Turning drag
+Точно	Exact
+Трава	Grass
+Трение	Friction
+Тяжесть (1: как у всех)	Gravity (1: usual)
+Тянет к середине, меньше 0: толкает	Pulls to the middle, below 0: pushes
+Убрать все точки	Remove all marks
+Файл с блоками повреждён	The file with blocks is damaged
+файл с блоками повреждён	the file with blocks is damaged
+Ход подвески	Suspension travel
+Цвет кончиков	Color of the tips
+Цвет у земли	Color at the ground
+Цветок на каждый куст №	A flower on every tuft no.
+Часть куклы	Part of a ragdoll
+Что делает это место	What this place does
+Шаг {1} из {2}, строка {3}	Step {1} of {2}, line {3}
+Шарнир	Ball joint
+Щёлкни по строке, и игра остановится на ней. Дальше можно идти по шагам вперёд и назад и смотреть переменные	Click a line and the game stops there. Then go step by step, forward and back, and look at the variables
+Осколок	Shard
+Когда игра началась	When the game starts
+Каждый кадр	Every frame
+Нажали клавишу {k=e}	Key {k=e} is pressed
+Держат клавишу {k=w}	Key {k=w} is held
+Каждые {n=1} сек.	Every {n=1} sec.
+Коснулся объект с меткой {g}	An object with tag {g} touched
+Перестал касаться с меткой {g}	Tag {g} stopped touching
+По мне щёлкнули	I am clicked
+Пришёл сигнал {t=привет}	Signal {t=привет} came
+Ударился сильнее {n=3}	Hit harder than {n=3}
+Ходить клавишами, скорость {n=5}	Walk with keys, speed {n=5}
+Ехать на {n=1}, {n=0}, {n=0} в секунду	Move by {n=1}, {n=0}, {n=0} a second
+Ехать вперёд со скоростью {n=3}	Move ahead at speed {n=3}
+Встать в {n=0}, {n=0}, {n=0}	Go to {n=0}, {n=0}, {n=0}
+Встать туда, где {o}	Go where {o} is
+Идти к {o} со скоростью {n=3}	Go to {o} at speed {n=3}
+Плавно доехать до {n=0}, {n=0}, {n=0} за {n=1} сек.	Glide to {n=0}, {n=0}, {n=0} in {n=1} sec.
+Крутиться {n=90} градусов в секунду	Turn {n=90} degrees a second
+Крутиться в 2D {n=90} градусов в секунду	Turn in 2D {n=90} degrees a second
+Смотреть на {o}	Look at {o}
+Прыгнуть на высоту {n=1.5}	Jump {n=1.5} high
+Толкнуть на {n=0}, {n=5}, {n=0}	Push by {n=0}, {n=5}, {n=0}
+Стать размером {n=1}	Become size {n=1}
+Цвет {n=1}, {n=0.3}, {n=0.2}	Color {n=1}, {n=0.3}, {n=0.2}
+Показаться	Show
+Спрятаться	Hide
+Анимация {a}	Animation {a}
+Эффект {f=Искры} размером {n=1}	Effect {f=Искры} of size {n=1}
+Написать {t=Привет!} на {n=2} сек.	Write {t=Привет!} for {n=2} sec.
+Показать {v} в точке {n=20}, {n=20}	Show {v} at {n=20}, {n=20}
+Тряхнуть камеру, сила {n=0.3}	Shake the camera, power {n=0.3}
+Звук {s}	Sound {s}
+Музыка {s}	Music {s}
+Выключить музыку	Stop the music
+Подождать {n=1} сек.	Wait {n=1} sec.
+Повторить {n=10} раз	Repeat {n=10} times
+Если {v} {c==} {n=0}	If {v} {c==} {n=0}
+Если держат {k=space}	If {k=space} is held
+Если {o} ближе {n=3}	If {o} is nearer than {n=3}
+Если стою на земле	If I stand on the ground
+С вероятностью {n=50} %	With a chance of {n=50} %
+Иначе	Else
+{v=очки} = {n=0}	{v=очки} = {n=0}
+{v=очки} прибавить {n=1}	{v=очки} add {n=1}
+{v=число} = случайное от {n=1} до {n=6}	{v=число} = random from {n=1} to {n=6}
+Запомнить {v=рекорд} навсегда	Remember {v=рекорд} for ever
+Вспомнить {v=рекорд}	Recall {v=рекорд}
+Создать копию {p} здесь	Make a copy of {p} here
+Создать копию {p} в {n=0}, {n=0}, {n=0}	Make a copy of {p} at {n=0}, {n=0}, {n=0}
+Исчезнуть	Disappear
+Убрать того, кого коснулся	Remove what I touched
+Разлететься на {n=12} кусков	Break into {n=12} pieces
+Взрыв радиусом {n=4}, сила {n=10}	Explosion, radius {n=4}, power {n=10}
+Включить {o}	Turn {o} on
+Выключить {o}	Turn {o} off
+Послать сигнал {t=привет}	Send signal {t=привет}
+Открыть сцену {l}	Open scene {l}
+Открыть экран {t=Пауза}	Open screen {t=Пауза}
+Закрыть игру	Close the game
+Строчка на JavaScript: {t=print("ку");}	A line of JavaScript: {t=print("ку");}
+Что-то одно: первое, что получится	One of: the first that works
+Всё по порядку	All in order
+Всё одновременно	All at once
+Не чаще раза в {n=2} сек.	Not more often than every {n=2} sec.
+Видит {g=Player} не дальше {n=12}, угол {n=120}	Sees {g=Player} within {n=12}, angle {n=120}
+{g=Player} ближе {n=3}	{g=Player} nearer than {n=3}
+Здоровья меньше {n=30}	Health below {n=30}
+Слышал сигнал {t=шум} за {n=3} сек.	Heard signal {t=шум} within {n=3} sec.
+Впереди стена ближе {n=1.5}	A wall ahead within {n=1.5}
+Гнаться за целью, скорость {n=4}, подойти на {n=1.5}	Chase the target, speed {n=4}, come within {n=1.5}
+Идти туда, где видел в последний раз, скорость {n=3}	Go where it was last seen, speed {n=3}
+Убегать от цели, скорость {n=4}, до {n=10} м	Run from the target, speed {n=4}, up to {n=10} m
+Гулять вокруг дома {n=6} м, скорость {n=2}	Walk around home {n=6} m, speed {n=2}
+Вернуться домой, скорость {n=3}	Return home, speed {n=3}
+Повернуться к цели	Turn to the target
+Ударить цель, урон {n=10}, достаёт на {n=2}	Hit the target, damage {n=10}, reach {n=2}
+Выстрелить копией {p}, скорость {n=15}	Shoot a copy of {p}, speed {n=15}
+Сказать {t=Стой!}	Say {t=Стой!}
+Послать сигнал {t=шум}	Send signal {t=шум}
+Забыть цель	Forget the target
+Строчка на JavaScript: {t=return 1;}	A line of JavaScript: {t=return 1;}
+Физика: верёвки, вода, машины	Physics: ropes, water, cars
+Погода, трава, наклейки, свет	Weather, grass, decals, light
+Блоки, мозги, отладчик	Blocks, brains, debugger
+Инвентарь, задания, рекорды	Inventory, quests, records
 #= Ошибки и сообщения
 {1} игру телефон	{1} game phone
 Добавить заготовка {1}	Add prefab {1}
@@ -2735,6 +2985,37 @@ stop             выключить сервер	stop             turn the serve
 удалять нечего: такого места в списке нет, в нём элементов: {1}	nothing to remove: the list has no such place, it has {1} elements
 НайтиСтроки нужна Структура: какие поля чему равны	НайтиСтроки needs a Структура: which fields equal what
 {1}x{2}   {3}	{1}x{2}   {3}
+Zoom есть у камеры: Camera.main.Zoom(30, 0.3)	Zoom belongs to a camera: Camera.main.Zoom(30, 0.3)
+{1} работает у моделей с костями (.glb, .gltf)	{1} works for models with bones (.glb, .gltf)
+в инвентаре слишком много вещей	there are too many things in the inventory
+вторым нужен список весов: [1, 9]	the second must be a list of weights: [1, 9]
+достижений слишком много	there are too many achievements
+заданий слишком много	there are too many quests
+нет кости {1}. Есть: {2}	there is no bone {1}. There are: {2}
+нужно имя вещи: Inventory.{1}("Ключ")	the name of a thing is needed: Inventory.{1}("Key")
+нужно имя достижения: Achievement.{1}("Первый прыжок")	the name of an achievement is needed: Achievement.{1}("First jump")
+нужно имя задания: Quest.{1}("монеты")	the name of a quest is needed: Quest.{1}("coins")
+нужны картинка, точка и направление: Decal.Put("decal_hole.png", hit.point, hit.normal, 0.3, 20)	a picture, a point and a direction are needed: Decal.Put("decal_hole.png", hit.point, hit.normal, 0.3, 20)
+нужны список и список весов: Random.Weighted(["золото", "камень"], [1, 9])	a list and a list of weights are needed: Random.Weighted(["gold", "stone"], [1, 9])
+погода бывает "clear", "clouds", "rain", "storm", "snow", "fog"	weather can be "clear", "clouds", "rain", "storm", "snow", "fog"
+ссылка должна начинаться с https://	the link must begin with https://
+тряпичной куклой становится модель с костями или группа из нескольких объектов	a rag doll can be a model with bones or a group of several objects
+у Achievement нет {1}{2}	Achievement has no {1}{2}
+у Decal нет {1}{2}	Decal has no {1}{2}
+у Inventory нет {1}{2}	Inventory has no {1}{2}
+у Quest нет {1}{2}	Quest has no {1}{2}
+у Records нет {1}{2}	Records has no {1}{2}
+у Time нет {1}{2}	Time has no {1}{2}
+AddForceAtPosition работает у объектов с физикой «Падает»	AddForceAtPosition works for objects with the physics "Dynamic"
+AddTorque работает у объектов с физикой «Падает»	AddTorque works for objects with the physics "Dynamic"
+второе в Joint.{1}: объект, место Vector3 или null	the second in Joint.{1}: an object, a place Vector3 or null
+ехать может объект с физикой «Падает» и колёсами: включи «Машина» в настройках объекта	an object with the physics "Dynamic" and wheels can drive: turn on "Car" in the settings of the object
+направление нулевое	the direction is zero
+настройки соединения пишут в { }: { low: -90, high: 90 }	settings of a joint are written in { }: { low: -90, high: 90 }
+нет места {1}. Есть: None, Water, Wind, Pull, Ladder, Mud, Weight, Spring, Belt	there is no place {1}. There are: None, Water, Wind, Pull, Ladder, Mud, Weight, Spring, Belt
+слишком много соединений	there are too many joints
+у Joint нет {1}{2}	Joint has no {1}{2}
+у соединения нет настройки {1}. Есть: low, high, motor, force, length, stiffness, damping, breakForce, collide, visible, width, color, point, axis, to	a joint has no setting {1}. There are: low, high, motor, force, length, stiffness, damping, breakForce, collide, visible, width, color, point, axis, to
 #= Подсказки по командам
 вверх	up
 назад, вперёд это минус	back, minus is forward
@@ -3647,3 +3928,251 @@ true спрятать	true hides it
 Цвет: new Color(1, 0.5, 0).	A color: new Color(1, 0.5, 0).
 Для Cursor.lockState: CursorLockMode.None или CursorLockMode.Locked.	For Cursor.lockState: CursorLockMode.None or CursorLockMode.Locked.
 Клавиши: KeyCode.Space, KeyCode.LeftShift, KeyCode.W, KeyCode.Alpha1.	Keys: KeyCode.Space, KeyCode.LeftShift, KeyCode.W, KeyCode.Alpha1.
+высота, 1 обычная	pitch, 1 is usual
+Объект ударился. Удобно для звука удара и урона от падения.	The object was hit. Handy for the sound of a hit and for damage from a fall.
+обо что	what it hit
+с какой скоростью	how fast
+Объект сейчас разлетится на куски.	The object is about to break into pieces.
+Порвалось соединение этого объекта.	A joint of this object broke.
+с кем, null если с миром	with whom, null if with the world
+Вес. У куба 1 на 1 на 1 это 1, пока не поменяешь.	Mass. A cube of 1 by 1 by 1 has 1 until you change it.
+Трение: 0 лёд, 0.6 дерево, 1.5 резина.	Friction: 0 is ice, 0.6 wood, 1.5 rubber.
+Прыгучесть от 0 до 1.	Bounciness from 0 to 1.
+Как сильно воздух тормозит полёт. 0 не тормозит.	How much the air slows the flight. 0 does not slow it.
+Как сильно тормозится вращение.	How much the turning is slowed.
+Во сколько раз сильнее обычного тянет вниз. 0 невесомость, меньше нуля взлетает.	How many times stronger than usual it is pulled down. 0 is weightless, below zero flies up.
+Падает ли объект.	Whether the object falls.
+Запрещает телу вращаться.	Forbids the body to turn.
+Оси, по которым тело не двигается: "y", "xz" или "".	Axes along which the body does not move: "y", "xz" or "".
+Скорость вращения, градусы в секунду.	Speed of turning, degrees a second.
+При ударе с такой скоростью объект разобьётся. 0 никогда.	A hit with this speed breaks the object. 0 is never.
+Самый сильный удар за этот кадр, скорость. 0 если не было.	The strongest hit in this frame, its speed. 0 if there was none.
+Тело лежит спокойно и не считается.	The body lies still and is not computed.
+Объект в воде. У того, кто ходит, значит плывёт.	The object is in water. For the one who walks it means swimming.
+Какая часть объекта под водой, от 0 до 1.	How much of the object is under water, from 0 to 1.
+Лезет ли по лестнице.	Whether it climbs a ladder.
+На чём стоит тот, кто ходит, или null.	What the one who walks stands on, or null.
+Что место делает с другими: "Water", "Wind", "Pull", "Ladder", "Mud", "Weight", "Spring", "Belt" или "None".	What the place does to others: "Water", "Wind", "Pull", "Ladder", "Mud", "Weight", "Spring", "Belt" or "None".
+Сила места: плотность воды, скорость ветра, высота батута.	Strength of the place: density of water, speed of wind, height of a trampoline.
+Как сильно скользят колёса машины. Для звука и дыма.	How much the wheels of the car slide. For sound and smoke.
+Сколько колёс касается земли.	How many wheels touch the ground.
+Толкает вращение тела.	Pushes the turning of the body.
+ось и сила вместе	axis and strength together
+Толкает тело в точке, поэтому оно ещё и закрутится.	Pushes the body at a point, so it turns as well.
+место в мире	place in the world
+Скорость точки на теле, вместе с вращением.	Speed of a point on the body, turning included.
+Вызывает функцию во всех скриптах объекта, если она там есть. Отвечает: была ли.	Calls a function in all scripts of the object if it is there. Answers whether it was.
+что передать	what to pass
+Есть ли в скриптах объекта такая переменная.	Whether the scripts of the object have such a variable.
+Усыпляет тело, пока его не тронут.	Puts the body to sleep until it is touched.
+Будит тело.	Wakes the body.
+Разбивает объект на куски. Куски сами исчезнут.	Breaks the object into pieces. The pieces disappear by themselves.
+как сильно разлетятся	how strongly they fly apart
+откуда ударили	where the hit came from
+Управляет машиной. Вызывай каждый кадр.	Drives the car. Call it every frame.
+руль, от -1 до 1	steering, from -1 to 1
+тормоз, от 0 до 1	brake, from 0 to 1
+ручник, от 0 до 1	hand brake, from 0 to 1
+Петля, как у двери или колеса. Отвечает: номер соединения.	A hinge, as in a door or a wheel. Answers with the number of the joint.
+что держать	what to hold
+за что: объект, место или null	by what: an object, a place or null
+Шарнир: крутится во все стороны вокруг точки.	A ball joint: turns to all sides around a point.
+за что	by what
+Склеивает два тела.	Glues two bodies together.
+с чем	with what
+Пружина.	A spring.
+Верёвка: не пускает дальше длины.	A rope: does not let go farther than its length.
+Рельс: тело ездит по одной оси.	A slider: the body moves along one axis.
+Любое соединение по имени.	Any joint by its name.
+"Hinge", "Ball", "Fixed", "Spring", "Rope" или "Slider"	"Hinge", "Ball", "Fixed", "Spring", "Rope" or "Slider"
+Меняет настройку соединения.	Changes a setting of the joint.
+имя настройки, например "motor"	name of the setting, for example "motor"
+Убирает соединение.	Removes the joint.
+Цело ли соединение.	Whether the joint is whole.
+На сколько градусов повёрнута петля.	How many degrees the hinge is turned.
+Длина верёвки или пружины сейчас, путь по рельсу.	Length of the rope or the spring now, or the way along the slider.
+С какой силой соединение тянут.	How strongly the joint is pulled.
+Номера всех соединений объекта.	Numbers of all joints of the object.
+Убирает все соединения объекта.	Removes all joints of the object.
+Взрыв: раскидывает тела и ломает хрупкое. Отвечает: кого задело.	An explosion: throws bodies and breaks fragile things. Answers with those it reached.
+докуда достаёт	how far it reaches
+скорость в середине	speed in the middle
+Толстый луч: катит шар, пока он не упрётся.	A thick ray: rolls a ball until it hits something.
+радиус шара	radius of the ball
+как далеко	how far
+только с этой меткой	only with this tag
+Все, кто внутри коробки.	Everybody inside a box.
+Два объекта перестают мешать друг другу.	Two objects stop hindering each other.
+false вернёт как было	false brings it back
+Ближайшая к точке точка на объекте.	The nearest point on the object.
+С какой скоростью бросить, чтобы попасть.	The speed to throw with in order to hit.
+насколько выше выгнется путь	how much higher the path bends
+Путь броска до первого препятствия. Для линии прицела.	The path of a throw up to the first obstacle. For an aiming line.
+скорость	speed
+на сколько вперёд	how far ahead in time
+сколько точек	how many points
+Модель с костями падает, как тряпичная кукла. Обратно: Ragdoll(false).	A model with bones falls like a rag doll. Back again: Ragdoll(false).
+с какой скоростью толкнуть, можно Vector3	the speed to push with, may be a Vector3
+Тянет руку или ногу модели к точке: кость, та, что выше, и та, что ещё выше, сгибаются сами. null отпускает.	Pulls an arm or a leg of the model to a point: the bone, the one above and the one above that bend by themselves. null lets go.
+имя последней кости, например foreR	name of the last bone, for example foreR
+от 0 до 1, насколько	from 0 to 1, how much
+Поворачивает кость, например голову, к точке. null отпускает.	Turns a bone, for example the head, to a point. null lets go.
+имя кости	name of the bone
+куда смотреть	where to look
+Где сейчас кость модели.	Where a bone of the model is now.
+Ноги модели стоят на неровной земле и ступенях, а не висят.	The feet of the model stand on uneven ground and steps and do not hang.
+Имена всех костей модели.	Names of all bones of the model.
+Прозрачность: 0 не видно, 1 обычный.	Opacity: 0 is not seen, 1 is usual.
+Обводит объект вокруг точки и поворачивает вместе с собой.	Leads the object around a point and turns it along.
+вокруг чего, можно объект	around what, may be an object
+ось, например Vector3.up	axis, for example Vector3.up
+на сколько градусов	by how many degrees
+Сколько до объекта или точки.	How far it is to an object or a point.
+объект или Vector3	object or Vector3
+Плавно поворачивается к цели, только вправо и влево. Отвечает true, когда уже смотрит.	Turns to the goal smoothly, only left and right. Answers true when it already looks there.
+градусов в секунду, без него 360	degrees a second, 360 without it
+Видит ли объект другого: не за спиной, не далеко и не за стеной.	Whether the object sees another one: not behind its back, not far and not behind a wall.
+кого	whom
+какой ширины взгляд в градусах, без него 120	how wide it looks in degrees, 120 without it
+как далеко, без него 50	how far, 50 without it
+Слова над головой объекта. Пустой текст убирает.	Words over the head of the object. An empty text removes them.
+сколько видно	how long it is seen
+цвет букв	color of the letters
+Только у камеры: плавно меняет угол обзора. Меньше: ближе.	Only for a camera: changes the angle of view smoothly. Less is nearer.
+угол, обычный 60	angle, 60 is usual
+за сколько	in how much time
+Отбрасывает от объекта или точки. Работает у тех, кто ходит, и у тех, кто падает.	Throws away from an object or a point. Works for those who walk and for those who fall.
+откуда толкнули	where the push came from
+насколько вверх, без него 0.35	how much upwards, 0.35 without it
+Объект мигает, как после удара.	The object blinks, as after a hit.
+как часто, без него 0.1	how often, 0.1 without it
+Замедляет всю игру и сам возвращает обратно.	Slows the whole game down and brings it back by itself.
+1 обычно, 0.2 в пять раз медленнее	1 is usual, 0.2 is five times slower
+сколько настоящих секунд	how many real seconds
+Останавливает игру на миг: удар чувствуется сильнее.	Stops the game for a moment: a hit is felt stronger.
+сколько, например 0.06	how long, for example 0.06
+Отвечает true не чаще раза в seconds. У каждого объекта свой счёт.	Answers true not more often than once in seconds. Every object has its own count.
+имя, например "выстрел"	name, for example "shot"
+пауза	pause
+Сколько секунд до следующего Ready.	How many seconds are left until the next Ready.
+то же имя	the same name
+Часы компьютера: year, month, day, hour, minute, second, weekday (1: понедельник), text.	The clock of the computer: year, month, day, hour, minute, second, weekday (1 is Monday), text.
+Плавно подводит число к цели, одинаково при любом FPS. Вызывай каждый кадр.	Leads a number to its goal smoothly, the same at any FPS. Call it every frame.
+как быстро, например 8	how fast, for example 8
+Как Damp, но для углов: идёт короткой дорогой.	Like Damp but for angles: goes the short way.
+как быстро	how fast
+Как MoveTowards, но для углов.	Like MoveTowards but for angles.
+не больше этого за раз	not more than this at once
+Переводит число из промежутка a..b в промежуток c..d.	Moves a number from the range a..b into the range c..d.
+было от	was from
+было до	was to
+станет от	becomes from
+станет до	becomes to
+Округляет до шага.	Rounds to a step.
+шаг, например 0.5	step, for example 0.5
+Плавно подводит точку к цели, одинаково при любом FPS.	Leads a point to its goal smoothly, the same at any FPS.
+Ставит точку на сетку.	Puts a point on a grid.
+точка	point
+шаг сетки	step of the grid
+Поворачивает направление от a к b по дуге.	Turns a direction from a to b along an arc.
+Поворачивает направление не больше чем на столько градусов.	Turns a direction by not more than so many degrees.
+сколько за раз	how much at once
+Поворачивает точку вокруг другой точки.	Turns a point around another point.
+вокруг чего	around what
+ось	axis
+Берёт одно из списка: у чего вес больше, то чаще.	Takes one of a list: the greater its weight, the more often.
+из чего	out of what
+веса, например [1, 9]	weights, for example [1, 9]
+Случайная точка внутри коробки.	A random point inside a box.
+Бросает кости и складывает.	Throws dice and adds them up.
+граней, без него 6	sides, 6 without it
+Ближайший объект с меткой или null.	The nearest object with a tag, or null.
+метка	tag
+от чего искать: объект или точка	where to search from: an object or a point
+не дальше	not farther than
+Все объекты с меткой не дальше, ближние первые.	All objects with a tag that are not farther, the nearest first.
+от чего	from what
+Сколько сейчас объектов с меткой.	How many objects with the tag there are now.
+Час дня от 0 до 24: солнце, небо и звёзды меняются сами. -1 выключает.	Hour of the day from 0 to 24: the sun, the sky and the stars change by themselves. -1 turns it off.
+Сколько секунд длится весь день. 0: время стоит.	How many seconds a whole day takes. 0: time stands still.
+Ночь ли сейчас.	Whether it is night now.
+Погода: "clear", "clouds", "rain", "storm", "snow", "fog". Меняется плавно.	Weather: "clear", "clouds", "rain", "storm", "snow", "fog". Changes smoothly.
+Ветер в траве: 1 обычно, 0 нет.	Wind in the grass: 1 is usual, 0 is none.
+Меняет погоду.	Changes the weather.
+"clear", "clouds", "rain", "storm", "snow" или "fog"	"clear", "clouds", "rain", "storm", "snow" or "fog"
+от 0 до 1, насколько сильно	from 0 to 1, how strong
+Трясёт картинку.	Shakes the picture.
+сила, 1 заметно	strength, 1 is well seen
+Открывает страницу в браузере.	Opens a page in the browser.
+ссылка, начинается с https://	link, begins with https://
+Полоска по кругу: перезарядка, здоровье, загрузка.	A bar around a circle: reloading, health, loading.
+середина, слева	middle, from the left
+середина, сверху	middle, from the top
+толщина	thickness
+Кружок.	A dot.
+прозрачность	opacity
+Линия.	A line.
+Прицел в середине экрана.	A crosshair in the middle of the screen.
+длина чёрточек	length of the strokes
+дырка в середине, растёт от разброса	hole in the middle, grows with the spread
+Слова вылетают из объекта или точки: урон, очки.	Words fly out of an object or a point: damage, points.
+высота букв	height of the letters
+Знак над целью. Если её не видно, стрелка у края экрана.	A sign over the goal. When it is not seen, an arrow at the edge of the screen.
+подпись	caption
+отступ от края	distance from the edge
+Карта сверху: стены сами, объекты точками.	A map from above: walls by themselves, objects as dots.
+сторона	side
+сколько метров видно	how many meters are seen
+кто в середине	who is in the middle
+метки и цвета: { Enemy: Color.red }	tags and colors: { Enemy: Color.red }
+Кладёт картинку на поверхность: дырку, трещину, кровь, след. Держится на объекте, когда он движется. Отвечает: её номер.	Puts a picture on a surface: a hole, a crack, blood, a footprint. It stays on the object when that moves. Answers with its number.
+картинка, есть decal_hole, decal_crack, decal_burn, decal_splat, decal_foot, decal_dirt, decal_arrow	picture, there are decal_hole, decal_crack, decal_burn, decal_splat, decal_foot, decal_dirt, decal_arrow
+куда, например hit.point	where, for example hit.point
+когда исчезнет, 0 никогда	when it disappears, 0 is never
+поворот, без него любой	turn, any without it
+Убирает одну наклейку.	Removes one decal.
+номер из Decal.Put	number from Decal.Put
+Убирает все наклейки, или только с этого объекта.	Removes all decals, or only those on this object.
+объект, можно без него	object, may be left out
+Сколько наклеек сейчас.	How many decals there are now.
+Кладёт вещь в инвентарь. Остаётся между сценами и в сохранениях. false: нет места.	Puts a thing into the inventory. It stays between scenes and in saved games. false: there is no room.
+сколько, без него 1	how many, 1 without it
+Забирает вещь. false, если столько нет.	Takes a thing away. false if there are not so many.
+Сколько таких вещей.	How many of these things there are.
+Есть ли столько вещей.	Whether there are so many things.
+Все вещи: name, count, picture.	All things: name, count, picture.
+Сколько разных вещей помещается.	How many different things fit.
+ячеек, 0 сколько угодно	slots, 0 for any number
+Выбрасывает всё.	Throws everything away.
+Рисует ячейки. Отвечает: имя вещи, по которой щёлкнули, или null.	Draws the slots. Answers with the name of the thing that was clicked, or null.
+сколько в ряду	how many in a row
+размер ячейки	size of a slot
+какая выделена	which one is marked
+Даёт задание. false, если оно уже было.	Gives a quest. false if there was one already.
+имя для скриптов	name for scripts
+слова для игрока	words for the player
+сколько шагов	how many steps
+Шаг вперёд. true ровно в тот миг, когда задание выполнено.	A step ahead. true exactly at the moment the quest is done.
+сколько шагов, без него 1	how many steps, 1 without it
+Выполняет сразу.	Finishes it at once.
+Задание взято и ещё не выполнено.	The quest is taken and not done yet.
+Задание выполнено.	The quest is done.
+Сколько шагов сделано.	How many steps are done.
+Забывает задание.	Forgets the quest.
+Забывает все задания.	Forgets all quests.
+Все задания: name, title, count, need, done.	All quests: name, title, count, need, done.
+Пишет на экране невыполненные задания. Отвечает: где кончился список.	Writes the unfinished quests on the screen. Answers with where the list ended.
+Открывает достижение и показывает его. true только в первый раз. Хранится на компьютере игрока.	Opens an achievement and shows it. true only the first time. Kept on the player's computer.
+Прибавляет один шаг и открывает, когда набралось столько.	Adds one step and opens it when there are enough.
+сколько нужно	how many are needed
+сколько прибавить, без него 1	how much to add, 1 without it
+Открыто ли.	Whether it is open.
+Сколько шагов набрано.	How many steps are collected.
+Имена всех открытых.	Names of all that are open.
+Закрывает все обратно.	Closes all of them again.
+Записывает результат в таблицу лучших двадцати. Отвечает: какое место, 0 не попал.	Writes a result into the table of the best twenty. Answers with the place, 0 if it did not get in.
+имя таблицы	name of the table
+true, если меньше лучше, как время в гонке	true if less is better, as time in a race
+Лучший результат.	The best result.
+Вся таблица: name, score.	The whole table: name, score.
+Стирает таблицу.	Erases the table.

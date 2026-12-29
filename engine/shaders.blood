@@ -457,6 +457,56 @@ vec3 sky_color(vec3 dir, float blur) {
 }
 
 // How much of lamp i arrives here; to_lamp is not normalized.
+uniform sampler2D u_baked;
+uniform vec4 u_baked_low;
+uniform vec4 u_baked_size;
+uniform float u_baked_dark;
+vec3 baked_side(float side, vec3 q) {
+    vec3 size = u_baked_size.xyz;
+    float floor0 = min(floor(q.y), size.y - 2.0);
+    vec2 one = vec2(1.0 / (size.x * 6.0), 1.0 / (size.y * size.z));
+    vec2 at = vec2(side * size.x + q.x + 0.5, q.z + 0.5);
+    vec3 a = textureLod(u_baked, (at + vec2(0.0, floor0 * size.z)) * one, 0.0).rgb;
+    vec3 b = textureLod(u_baked, (at + vec2(0.0, (floor0 + 1.0) * size.z)) * one, 0.0).rgb;
+    vec3 c = mix(a, b, q.y - floor0);
+    return c * c * 4.0;
+}
+// How far the wall is from a point of the grid, in cells.
+float baked_wall(vec3 near, float side) {
+    return texelFetch(u_baked, ivec2(int(side * u_baked_size.x + near.x), int(near.y * u_baked_size.z + near.z)), 0).a;
+}
+// Points behind a wall are not asked, or light would come through it.
+float baked_axis(float q, float near, float wall) {
+    float d = q - near;
+    return wall > 0.995 ? q : abs(d) <= wall ? near : near + sign(d);
+}
+// The light of the sky and of the walls around; the fourth is how much it counts here.
+vec4 baked_light(vec3 p, vec3 n) {
+    if (u_baked_size.w <= 0.0) return vec4(0.0);
+    // A little towards the eye: there is no wall in between.
+    vec3 q = (p + (n * 0.6 + normalize(EYE - p) * 0.08) * u_baked_low.w - u_baked_low.xyz) / u_baked_low.w;
+    vec3 top = u_baked_size.xyz - 1.0;
+    vec3 in_it = clamp(q, vec3(0.0), top);
+    float out_of = length(q - in_it);
+    if (out_of > 3.0) return vec4(0.0);
+    vec3 near = floor(in_it + 0.5);
+    vec3 q0 = in_it;
+    // Side after side the asked point goes to the right side of the walls; the second round corrects the first.
+    for (int k = 0; k < 2; k++) {
+        float d = q0.x - near.x;
+        in_it.x = clamp(baked_axis(q0.x, near.x, baked_wall(near, d > 0.0 ? 0.0 : 1.0)), 0.0, top.x);
+        near.x = floor(in_it.x + 0.5);
+        d = q0.y - near.y;
+        in_it.y = clamp(baked_axis(q0.y, near.y, baked_wall(near, d > 0.0 ? 2.0 : 3.0)), 0.0, top.y);
+        near.y = floor(in_it.y + 0.5);
+        d = q0.z - near.z;
+        in_it.z = clamp(baked_axis(q0.z, near.z, baked_wall(near, d > 0.0 ? 4.0 : 5.0)), 0.0, top.z);
+        near.z = floor(in_it.z + 0.5);
+    }
+    vec3 w = n * n;
+    vec3 c = baked_side(n.x > 0.0 ? 0.0 : 1.0, in_it) * w.x + baked_side(n.y > 0.0 ? 2.0 : 3.0, in_it) * w.y + baked_side(n.z > 0.0 ? 4.0 : 5.0, in_it) * w.z;
+    return vec4(c * u_baked_size.w * u_ambient, 1.0 - smoothstep(0.0, 3.0, out_of));
+}
 float reach(int i, vec3 to_lamp) {
     float d = length(to_lamp) / u_lamp_place[i].w;
     float fall = clamp(1.0 - d * d, 0.0, 1.0);
@@ -685,6 +735,9 @@ void main() {
         float spark = diffuse > 0.0 ? pow(max(dot(n, normalize(SUN + eye)), 0.0), sharp) : 0.0;
         float lit = diffuse > 0.0 ? sunlit(normalize(v_normal), diffuse) : 0.0;
         vec3 ambient = mix(vec3(0.27, 0.27, 0.30), vec3(0.40, 0.44, 0.50), n.y * 0.5 + 0.5) * u_ambient * s.open;
+        vec4 baked = baked_light(s.position, n);
+        float open_sky = baked.a > 0.0 ? mix(1.0, clamp(dot(baked.rgb, vec3(0.4)) / max(dot(ambient, vec3(0.33)), 0.001), 0.0, 1.0), baked.a) : 1.0;
+        ambient = mix(ambient, baked.rgb * s.open + ambient * u_baked_dark, baked.a);
         color = body * (ambient + u_sun * 0.82 * diffuse * mix(u_shade_color, vec3(1.0), lit)) + u_sun * gleam * (spark * lit);
         for (int i = 0; i < u_lamps; i++) {
             vec3 way = u_lamp_place[i].xyz - s.position;
@@ -720,6 +773,7 @@ void main() {
         if (mirror > 0.004) {
             vec3 seen = sky_color(reflect(-eye, n), (1.0 - shine) * 6.0) * mix(0.35, 1.0, u_ambient);
             // A blue sky would turn gold green.
+            seen *= open_sky;
             seen = mix(seen, vec3(dot(seen, vec3(0.3, 0.55, 0.15)) * 1.25), 0.75 * metal);
             color += seen * mix(vec3(1.0), base, metal) * mirror;
         }
@@ -1168,6 +1222,7 @@ priv fn user_part(text: str) -> str { "#line 1\n$text\n#line $USER_END" }
 
 pub fn load_shader(name: str) -> Option<str> needs { std.sys.Fs } {
     if name.starts_with("$LAND_SHADER/") { return .Some(land_text(name)) }
+    if name == BLADES_SHADER { return .Some(BLADES_TEXT.clone()) }
     let text: Option<str> = try { .Some(std.sys.Fs.read_text("$SHADER_DIR/$name")?) } catch {
         std.sys.IoError { .. } => .None
         std.Malformed { .. } => .None

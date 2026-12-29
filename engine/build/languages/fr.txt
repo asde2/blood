@@ -1965,3 +1965,253 @@ Ctrl+E: разрезать по линии	Ctrl+E : couper à la ligne
 скорость {1}	performance {1}
 баланс {1}	équilibré {1}
 качество {1}	qualité {1}
++ Из блоков	+ En blocs
++ Мозг врага	+ Cerveau ennemi
++ Соединение	+ Liaison
+// пусто	// vide
+1С	1C
+Батут	Trampoline
+Без колёс	Sans roues
+Без ограничения	Sans limites
+Блоки	Blocs
+Бочка со взрывом	Baril explosif
+Быстро	Rapide
+В комнатах станет темнее, стены	Les pièces s'assombrissent,
+отдадут свой цвет соседям	les murs donnent leur couleur
+В конец	À la fin
+Везёт туда, куда смотрит объект	Transporte là où regarde l'objet
+Верёвка сама держит груз, толкни его в игре	La corde tient le poids, pousse-le en jeu
+Верёвка	Corde
+Вес (0: по размеру)	Masse (0 : selon taille)
+Вес и трение	Masse et friction
+Ветер	Vent
+Взорвётся от сильного удара	Explose sous un choc fort
+Видно до, метров	Visible jusqu'à, mètres
+Включить	Activer
+Вложи объекты с именем «Колесо»	Mets-y des objets « Roue »
+Внутри всё движется медленнее	Tout y bouge plus lentement
+Внутри другая сила тяжести	Autre gravité à l'intérieur
+Внутри функции	Entrer
+Вперёд: вверх, назад: вниз	Avant : monter, arrière : descendre
+Все колёса	Toutes les roues
+Встань на край, и доска наклонится	Mets-toi au bord et la planche penche
+Выкл.	Non
+Высокая	Haute
+Высота прыжка	Hauteur du saut
+Вязкое место	Boue
+Вязкость	Viscosité
+Газон	Gazon
+Герой	Héros
+Готово: дай машине скрипт CarDrive.js	Prêt : donne à la voiture le script CarDrive.js
+Груз на верёвке	Poids sur corde
+Груз	Poids
+Дальше без остановок	Continuer
+Дверь на петлях	Porte à charnière
+Длина (0: как сейчас)	Longueur (0 : actuelle)
+До, °	À, °
+До, м	À, m
+Домино	Dominos
+Друг друга не чувствуют	S'ignorent
+Другой конец, метры отсюда	Autre bout, mètres d'ici
+Дует туда, куда смотрит объект	Souffle là où regarde l'objet
+Ездит на стрелках и WASD, пробел: тормоз	Se conduit aux flèches et WASD, espace : frein
+Есть колёса	A des roues
+Жёсткость	Raideur
+Задние	Arrière
+Запечь заново	Recuire
+Запечь свет	Cuire la lumière
+Запечённый свет	Lumière cuite
+Затухание	Amorti
+Играть дальше F8	Continuer F8
+К началу	Au début
+К списку	À la liste
+К чему: {1}	À : {1}
+К чему: к миру	À : le monde
+Качели	Balançoire
+Когда	Quand
+Колесо	Roue
+Колёс: {1}	Roues : {1}
+Конвейер	Convoyeur
+Кусков	Morceaux
+Лестница	Échelle
+Луг	Pré
+Лёд	Glace
+Машина	Voiture
+Место (0.5: край объекта)	Lieu (0.5 : bord de l'objet)
+Место на другом объекте	Lieu sur l'autre objet
+Мозг	Cerveau
+Мотор, ° в секунду	Moteur, ° par seconde
+Мотор, м/с	Moteur, m/s
+Мяч	Balle
+Наклейка: ляжет на то, что сзади	Décalque : se colle derrière
+Наклейка: нет	Décalque : non
+Не вращать	Ne pas tourner
+Не двигать	Ne pas bouger
+Не разбивается	Incassable
+Не удалось записать {1}	Impossible d'écrire {1}
+Обычно	Normal
+Опора	Support
+Ось	Axe
+От, °	De, °
+От, м	De, m
+Отладка	Débogueur
+Передвинул стены: запеки снова	Murs déplacés ? Recuis
+Передние	Avant
+Переменные скрипта	Variables du script
+Перетащи сюда блок слева	Glisse ici un bloc de gauche
+Петля	Charnière
+Плотность	Densité
+Поворот колёс, °	Braquage, °
+Подбрасывает всех, кто коснётся	Projette ceux qui touchent
+Подбрасывает того, кто коснулся	Projette qui touche
+Подойди и иди вперёд: полезешь вверх	Approche et avance pour grimper
+Показать блоки	Voir les blocs
+Показать код	Voir le code
+Порядок	Ordre
+Поставить колёса	Mettre des roues
+Поток воздуха	Courant d'air
+Предметы всплывают, люди плывут	Les objets flottent, les gens nagent
+При скорости удара	À la vitesse de choc
+Привет!	Salut !
+Привод	Traction
+Притяжение	Attraction
+Проверка	Vérification
+Пружина	Ressort
+Прыгучесть	Rebond
+Разбивается от удара	Se casse au choc
+Разгон	Accélération
+Разобьётся от сильного удара	Se brise sous un choc fort
+Растёт на	Pousse sur
+Растёт трава: да	Herbe : oui
+Растёт трава: нет	Herbe : non
+Рвётся от силы (0: нет)	Rompt à la force (0 : non)
+Резина	Caoutchouc
+Рельс	Rail
+С ограничением	Avec limites
+Свет в темноте	Lumière dans le noir
+Свет запечён	La lumière est cuite
+Своя тяжесть	Gravité propre
+Сила ветра	Force du vent
+Сила мотора	Force du moteur
+Сила притяжения	Force d'attraction
+Сила пружины	Force du ressort
+Сила тяжести	Gravité
+Склейка	Collage
+Скорость, м/с	Vitesse, m/s
+Соединение держит то, что падает: включи физику «Падает»	Une liaison tient ce qui tombe : active la physique « Tombe »
+Соединения	Liaisons
+Стеклянная стена	Mur de verre
+Стукаются друг о друга	Se cognent
+Сухая	Sèche
+Сцепление	Adhérence
+Сюда можно падать: предметы всплывут, игрок поплывёт	Tombe dedans : les objets flottent, le joueur nage
+Тащи блоки мышкой. Повесь файл на объект, как обычный скрипт	Glisse les blocs à la souris. Mets le fichier sur un objet comme un script
+Толкни дверь, она откроется	Pousse la porte, elle s'ouvre
+Толкни первую	Pousse le premier
+Толщина травинки	Largeur du brin
+Толщина	Épaisseur
+Тормозит воздух	Frein de l'air
+Тормозит вращение	Frein de rotation
+Точно	Précis
+Трава	Herbe
+Трение	Friction
+Тяжесть (1: как у всех)	Gravité (1 : normale)
+Тянет к середине, меньше 0: толкает	Attire au centre, sous 0 : repousse
+Убрать все точки	Retirer tous les points
+Файл с блоками повреждён	Le fichier de blocs est abîmé
+файл с блоками повреждён	le fichier de blocs est abîmé
+Ход подвески	Débattement
+Цвет кончиков	Couleur des pointes
+Цвет у земли	Couleur au sol
+Цветок на каждый куст №	Fleur toutes les touffes nº
+Часть куклы	Partie du pantin
+Что делает это место	Ce que fait ce lieu
+Шаг {1} из {2}, строка {3}	Étape {1} sur {2}, ligne {3}
+Шарнир	Rotule
+Щёлкни по строке, и игра остановится на ней. Дальше можно идти по шагам вперёд и назад и смотреть переменные	Clique une ligne et le jeu s'y arrête. Avance ou recule ensuite pas à pas et regarde les variables
+Осколок	Éclat
+Когда игра началась	Quand le jeu commence
+Каждый кадр	À chaque image
+Нажали клавишу {k=e}	Touche {k=e} pressée
+Держат клавишу {k=w}	Touche {k=w} maintenue
+Каждые {n=1} сек.	Toutes les {n=1} s
+Коснулся объект с меткой {g}	Contact avec l'étiquette {g}
+Перестал касаться с меткой {g}	L'étiquette {g} ne touche plus
+По мне щёлкнули	On me clique
+Пришёл сигнал {t=привет}	Signal {t=привет} reçu
+Ударился сильнее {n=3}	Choc plus fort que {n=3}
+Ходить клавишами, скорость {n=5}	Marcher au clavier, vitesse {n=5}
+Ехать на {n=1}, {n=0}, {n=0} в секунду	Avancer de {n=1}, {n=0}, {n=0} par seconde
+Ехать вперёд со скоростью {n=3}	Avancer à la vitesse {n=3}
+Встать в {n=0}, {n=0}, {n=0}	Se placer en {n=0}, {n=0}, {n=0}
+Встать туда, где {o}	Se placer où est {o}
+Идти к {o} со скоростью {n=3}	Aller vers {o} à la vitesse {n=3}
+Плавно доехать до {n=0}, {n=0}, {n=0} за {n=1} сек.	Glisser vers {n=0}, {n=0}, {n=0} en {n=1} s
+Крутиться {n=90} градусов в секунду	Tourner de {n=90} degrés par seconde
+Крутиться в 2D {n=90} градусов в секунду	Tourner en 2D de {n=90} degrés par seconde
+Смотреть на {o}	Regarder {o}
+Прыгнуть на высоту {n=1.5}	Sauter à {n=1.5} de haut
+Толкнуть на {n=0}, {n=5}, {n=0}	Pousser de {n=0}, {n=5}, {n=0}
+Стать размером {n=1}	Prendre la taille {n=1}
+Цвет {n=1}, {n=0.3}, {n=0.2}	Couleur {n=1}, {n=0.3}, {n=0.2}
+Показаться	Apparaître
+Спрятаться	Se cacher
+Анимация {a}	Animation {a}
+Эффект {f=Искры} размером {n=1}	Effet {f=Искры} de taille {n=1}
+Написать {t=Привет!} на {n=2} сек.	Écrire {t=Привет!} pendant {n=2} s
+Показать {v} в точке {n=20}, {n=20}	Afficher {v} en {n=20}, {n=20}
+Тряхнуть камеру, сила {n=0.3}	Secouer la caméra, force {n=0.3}
+Звук {s}	Son {s}
+Музыка {s}	Musique {s}
+Выключить музыку	Arrêter la musique
+Подождать {n=1} сек.	Attendre {n=1} s
+Повторить {n=10} раз	Répéter {n=10} fois
+Если {v} {c==} {n=0}	Si {v} {c==} {n=0}
+Если держат {k=space}	Si {k=space} est maintenue
+Если {o} ближе {n=3}	Si {o} est à moins de {n=3}
+Если стою на земле	Si je suis au sol
+С вероятностью {n=50} %	Avec {n=50} % de chances
+Иначе	Sinon
+{v=очки} = {n=0}	{v=очки} = {n=0}
+{v=очки} прибавить {n=1}	{v=очки} ajouter {n=1}
+{v=число} = случайное от {n=1} до {n=6}	{v=число} = au hasard de {n=1} à {n=6}
+Запомнить {v=рекорд} навсегда	Retenir {v=рекорд} pour toujours
+Вспомнить {v=рекорд}	Rappeler {v=рекорд}
+Создать копию {p} здесь	Créer une copie de {p} ici
+Создать копию {p} в {n=0}, {n=0}, {n=0}	Créer une copie de {p} en {n=0}, {n=0}, {n=0}
+Исчезнуть	Disparaître
+Убрать того, кого коснулся	Retirer ce que j'ai touché
+Разлететься на {n=12} кусков	Éclater en {n=12} morceaux
+Взрыв радиусом {n=4}, сила {n=10}	Explosion, rayon {n=4}, force {n=10}
+Включить {o}	Activer {o}
+Выключить {o}	Désactiver {o}
+Послать сигнал {t=привет}	Envoyer le signal {t=привет}
+Открыть сцену {l}	Ouvrir la scène {l}
+Открыть экран {t=Пауза}	Ouvrir l'écran {t=Пауза}
+Закрыть игру	Fermer le jeu
+Строчка на JavaScript: {t=print("ку");}	Ligne de JavaScript : {t=print("ку");}
+Что-то одно: первое, что получится	Un seul : le premier qui marche
+Всё по порядку	Tout dans l'ordre
+Всё одновременно	Tout à la fois
+Не чаще раза в {n=2} сек.	Au plus toutes les {n=2} s
+Видит {g=Player} не дальше {n=12}, угол {n=120}	Voit {g=Player} à moins de {n=12}, angle {n=120}
+{g=Player} ближе {n=3}	{g=Player} à moins de {n=3}
+Здоровья меньше {n=30}	Vie sous {n=30}
+Слышал сигнал {t=шум} за {n=3} сек.	A entendu {t=шум} en {n=3} s
+Впереди стена ближе {n=1.5}	Mur devant à moins de {n=1.5}
+Гнаться за целью, скорость {n=4}, подойти на {n=1.5}	Poursuivre, vitesse {n=4}, jusqu'à {n=1.5}
+Идти туда, где видел в последний раз, скорость {n=3}	Aller où il a été vu, vitesse {n=3}
+Убегать от цели, скорость {n=4}, до {n=10} м	Fuir, vitesse {n=4}, jusqu'à {n=10} m
+Гулять вокруг дома {n=6} м, скорость {n=2}	Se promener à {n=6} m, vitesse {n=2}
+Вернуться домой, скорость {n=3}	Rentrer, vitesse {n=3}
+Повернуться к цели	Se tourner vers la cible
+Ударить цель, урон {n=10}, достаёт на {n=2}	Frapper, dégâts {n=10}, portée {n=2}
+Выстрелить копией {p}, скорость {n=15}	Tirer une copie de {p}, vitesse {n=15}
+Сказать {t=Стой!}	Dire {t=Стой!}
+Послать сигнал {t=шум}	Envoyer le signal {t=шум}
+Забыть цель	Oublier la cible
+Строчка на JavaScript: {t=return 1;}	Ligne de JavaScript : {t=return 1;}
+Физика: верёвки, вода, машины	Physique : cordes, eau, voitures
+Погода, трава, наклейки, свет	Météo, herbe, décalques, lumière
+Блоки, мозги, отладчик	Blocs, cerveaux, débogueur
+Инвентарь, задания, рекорды	Inventaire, quêtes, records

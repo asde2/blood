@@ -389,6 +389,7 @@ pub fn Editor.work_in_view(mut e: Editor, mut u: engine.Ui, p: Projector, assets
         }
         for k in e.also { if k != i && k < e.scene.entities.len() && !(e.scene.entities[k].shape is .Group) { outline(mut u, p, e.scene.entities[k], engine.Rgba { r: 1.0, g: 0.72, b: 0.20, a: 0.45 }) } }
         e.show_boxes(mut u, p, i)
+        e.show_ties(mut u, p, i)
         handles(mut u, p, e.camera, e.tool, e.held(i), hot)
     }
     if !u.down { e.drag = .None }
@@ -613,6 +614,7 @@ priv fn Editor.scene_rows(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) n
         y += 56.0
         e.scene.corners = row(mut u, 190, x, mut y, "Тени в углах", e.scene.corners, 0.005, 0.0, 2.0)
     }
+    e.baked_rows(mut u, x, mut y)
     if part(mut u, x, mut y, "Звук места", mut e.closed, 33) {
         let rooms: [(str, f32, f32, f32); 6] = [("Обычный", 0.0, 0.6, 0.0), ("Комната", 0.18, 0.2, 0.0), ("Зал", 0.35, 0.7, 0.0), ("Пещера", 0.6, 0.95, 0.0), ("Под водой", 0.3, 0.5, 0.7), ("За стеной", 0.15, 0.3, 0.55)]
         let half = u.half()
@@ -1092,6 +1094,9 @@ priv fn Editor.object_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut 
         e.device_rows(mut u, i, x, mut y)
     } else {
         e.physics_rows(mut u, i, x, mut y)
+        e.sticker_row(mut u, i, x, mut y)
+        e.feel_rows(mut u, i, x, mut y)
+        e.grass_rows(mut u, i, x, mut y)
         if !(kind is .Tiles | .Land) { e.hitbox_rows(mut u, i, x, mut y) }
         if kind is .Sprite { e.scene.entities[i].round = switch(mut u, x, mut y, if e.scene.entities[i].round { "Касается как круг" } else { "Касается как коробка" }, e.scene.entities[i].round) }
         let seen = e.scene.entities[i].visible

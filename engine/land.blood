@@ -184,7 +184,7 @@ pub fn Entity.field(e: Entity) -> Option<Heights> {
 }
 
 /// Height over the middle of the land and the way up, at a place in the land's own axes. `h` is half its size.
-priv fn Heights.ground(f: Heights, x: f32, z: f32, h: Vec3) -> (f32, Vec3) {
+pub fn Heights.ground(f: Heights, x: f32, z: f32, h: Vec3) -> (f32, Vec3) {
     let n = f.side.to_f32()
     let gx = std.f32.clamp((x / h.x * 0.5 + 0.5) * n, 0.0, n - 0.0001)
     let gz = std.f32.clamp((z / h.z * 0.5 + 0.5) * n, 0.0, n - 0.0001)

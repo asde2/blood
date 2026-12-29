@@ -1,0 +1,1079 @@
+/// Things many games need: weather and the time of day, a bag, quests, medals, records,
+/// speech over heads, numbers that fly up, a map in the corner.
+namespace engine
+
+pub struct Speech {
+    pub object: u64
+    pub text: str
+    pub color: Vec3
+    pub left: f32
+    pub age: f32 = 0.0
+}
+
+pub struct Floating {
+    pub text: str
+    pub place: Vec3
+    pub color: Vec3
+    pub size: f32
+    pub age: f32 = 0.0
+    pub life: f32 = 1.0
+    pub aside: f32 = 0.0
+}
+
+/// The panel that tells about a medal.
+pub struct Medal {
+    pub title: str
+    pub text: str
+    pub picture: str
+    pub age: f32 = 0.0
+}
+
+/// How the sky is right now. Changes only the picture; the scene stays as it is.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Sky {
+    /// Hours from 0 to 24; below 0 the sun is as the scene has it.
+    pub hour: f32 = -1.0
+    /// Seconds of a whole day; 0 when time stands still.
+    pub day: f32 = 0.0
+    pub kind: Weather = .Clear
+    pub power: f32 = 1.0
+    /// How far the change has come, from 0 to 1.
+    pub now: f32 = 0.0
+    pub pace: f32 = 0.5
+    /// What goes away while the new one comes.
+    pub old: Weather = .Clear
+    pub old_power: f32 = 0.0
+    pub wind: f32 = 1.0
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Weather {
+    Clear
+    Clouds
+    Rain
+    Storm
+    Snow
+    Fog
+}
+
+pub const WEATHERS: [(str, Weather); 6] = [("clear", .Clear), ("clouds", .Clouds), ("rain", .Rain), ("storm", .Storm), ("snow", .Snow), ("fog", .Fog)]
+
+pub fn Weather.word(w: Weather) -> str {
+    for k in 0..6 { if WEATHERS[k].1 == w { return WEATHERS[k].0 } }
+    ""
+}
+
+pub struct Sundries {
+    pub sky: Sky = Sky {}
+    /// The number of the effect that rains or snows, and its name.
+    pub falling: Option<(u64, str)> = .None
+    pub covered: f32 = 0.0
+    pub lightning: f32 = 0.0
+    pub next_bolt: f32 = 4.0
+    pub says: Vec<Speech> = []
+    pub floats: Vec<Floating> = []
+    pub medals: Vec<Medal> = []
+    /// Names and the time when they are ready again.
+    pub waits: Vec<(str, f32)> = []
+    /// Time that is slowed down: the speed, real seconds left, and the speed before.
+    pub slow: Option<(f32, f32, f32)> = .None
+    pub zoom: Option<(u64, f32, f32, f32, f32)> = .None
+}
+
+const RAIN: str = "{\"version\":1,\"time\":2,\"loops\":true,\"layers\":[{\"name\":\"rain\",\"source\":\"Box\",\"area\":{\"x\":28,\"y\":0.5,\"z\":28},\"rate\":900,\"life\":1.2,\"mess\":0.15,\"speed\":-17,\"spread\":2,\"size\":0.03,\"last_size\":0.03,\"color\":{\"x\":0.72,\"y\":0.8,\"z\":0.9},\"last_color\":{\"x\":0.72,\"y\":0.8,\"z\":0.9},\"clear\":0.5,\"stretch\":0.6,\"rise\":0}]}"
+const SNOWFALL: str = "{\"version\":1,\"time\":2,\"loops\":true,\"layers\":[{\"name\":\"snow\",\"source\":\"Box\",\"area\":{\"x\":28,\"y\":0.5,\"z\":28},\"rate\":520,\"life\":5,\"mess\":0.6,\"speed\":-2.6,\"spread\":18,\"size\":0.11,\"last_size\":0.11,\"color\":{\"x\":1,\"y\":1,\"z\":1},\"last_color\":{\"x\":1,\"y\":1,\"z\":1},\"clear\":0.9,\"rise\":0}]}"
+
+// --- Time and weather -------------------------------------------------------------
+
+/// Runs with the time of the game.
+pub fn Game.more_step(mut g: Game, dt: f32) {
+    for s in mut g.more.says { s.left -= dt; s.age += dt }
+    let gone = g.gone.clone()
+    g.more.says.retain { s => s.left > 0.0 && !gone[s.object] }
+    for p in mut g.more.floats { p.age += dt }
+    g.more.floats.retain { p => p.age < p.life }
+    let s = g.more.sky
+    if s.hour >= 0.0 && s.day > 0.0 {
+        s.hour += dt * 24.0 / s.day
+        while s.hour >= 24.0 { s.hour -= 24.0 }
+    }
+    s.now = std.f32.min(s.now + s.pace * dt, 1.0)
+    g.more.sky = s
+    let want = if s.kind is .Rain | .Storm { "#rain" } else if s.kind is .Snow { "#snow" } else { "" }
+    let c = g.camera()
+    if g.world.flat || c.flat > 0.0 { want = "" }
+    if !want.is_empty() {
+        // Under a roof it does not rain.
+        let roof = !g.rays(c.position, vec3(0.0, 1.0, 0.0), 40.0, false, "", g.eye_now()).is_empty()
+        g.more.covered = std.f32.clamp(g.more.covered + dt * if roof { 3.0 } else { -3.0 }, 0.0, 1.0)
+        if g.more.covered >= 1.0 { want = "" }
+    }
+    let have = if g.more.falling is .Some(x) { x.1.clone() } else { "" }
+    if want != have {
+        if g.more.falling is .Some(x) { g.dust.stop(x.0) }
+        g.more.falling = .None
+        if !want.is_empty() {
+            g.dust.learn(want, if want == "#rain" { RAIN } else { SNOWFALL })
+            if g.dust.play(want, .None, c.position, [vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0)], 1.0) is .Some(id) { g.more.falling = .Some((id, want.clone())) }
+        }
+    }
+    if g.more.falling is .Some(x) {
+        let f = c.forward()
+        g.dust.put(x.0, c.position.add(vec3(f.x * 7.0, if x.1 == "#rain" { 11.0 } else { 8.0 }, f.z * 7.0)))
+    }
+    g.more.lightning = std.f32.max(g.more.lightning - dt * 4.0, 0.0)
+    if s.kind is .Storm && s.now > 0.5 {
+        g.more.next_bolt -= dt
+        if g.more.next_bolt <= 0.0 {
+            g.more.next_bolt = 3.0 + g.dice() * 9.0
+            g.more.lightning = 1.0
+        }
+    }
+    if g.more.zoom is .Some(z) {
+        let t = std.f32.min(z.3 + dt, z.4)
+        g.scene.entities[z.0].angle = z.1 + (z.2 - z.1) * eased(t / z.4, 0)
+        g.more.zoom = if t >= z.4 { .None } else { .Some((z.0, z.1, z.2, t, z.4)) }
+    }
+}
+
+/// Runs with real time, also when the game stands still.
+pub fn Game.more_real_step(mut g: Game, dt: f32) {
+    for m in mut g.more.medals { m.age += dt }
+    g.more.medals.retain { m => m.age < 5.0 }
+    if g.more.slow is .Some(s) {
+        let left = s.1 - dt
+        if left <= 0.0 {
+            // Whoever has set another speed meanwhile keeps it.
+            if g.speed == s.0 { g.speed = s.2 }
+            g.more.slow = .None
+        } else { g.more.slow = .Some((s.0, left, s.2)) }
+    }
+}
+
+priv fn Weather.looks(w: Weather, p: f32) -> [f32; 6] {
+    // Clouds, fog, light of the sun, light of the sky, saturation, gray of the sky.
+    match w {
+        .Clear => [-1.0, 1.0, 1.0, 1.0, 1.0, 0.0]
+        .Clouds => [0.85 * p, 1.2, 1.0 - 0.45 * p, 1.0, 1.0 - 0.08 * p, 0.45 * p]
+        .Rain => [0.95 * p, 1.0 + 2.2 * p, 1.0 - 0.72 * p, 1.0 - 0.10 * p, 1.0 - 0.18 * p, 0.8 * p]
+        .Storm => [1.0 * p, 1.0 + 3.2 * p, 1.0 - 0.88 * p, 1.0 - 0.32 * p, 1.0 - 0.25 * p, 0.95 * p]
+        .Snow => [0.9 * p, 1.0 + 3.0 * p, 1.0 - 0.55 * p, 1.0 + 0.08 * p, 1.0 - 0.15 * p, 0.6 * p]
+        .Fog => [0.6 * p, 1.0 + 22.0 * p, 1.0 - 0.65 * p, 1.0, 1.0 - 0.18 * p, 0.7 * p]
+    }
+}
+
+/// The weather and the hour over the look of the scene.
+pub fn Game.skies(g: Game, mut m: Mood) {
+    let s = g.more.sky
+    if s.hour >= 0.0 && !m.flat {
+        // Sunrise at six, noon at twelve, sunset at eighteen.
+        let turn = (s.hour - 6.0) / 12.0 * std.f32.PI
+        let high = std.f32.sin(turn)
+        let day = std.f32.clamp(high * 3.0 + 0.55, 0.0, 1.0)
+        let dusk = std.f32.clamp(1.0 - std.f32.abs(high) * 3.2, 0.0, 1.0)
+        let night = 1.0 - day
+        let dir = vec3(-std.f32.cos(turn), -high, -0.35).normalized()
+        for l in mut m.lights {
+            if !l.sun { continue }
+            if high > -0.05 {
+                l.dir = dir
+                l.color = l.color.times(mix(vec3(1.0, 1.0, 1.0), vec3(1.25, 0.62, 0.32), dusk)).scale(std.f32.clamp(high * 5.0 + 0.25, 0.0, 1.0))
+            } else {
+                // The moon.
+                l.dir = dir.scale(-1.0)
+                if l.dir.y > -0.1 { l.dir.y = -0.1 }
+                l.color = vec3(0.24, 0.31, 0.48).scale(std.f32.clamp(-high * 5.0 - 0.25, 0.0, 1.0))
+            }
+        }
+        m.sky = mix(m.sky.scale(0.07).add(vec3(0.006, 0.010, 0.030)), m.sky, day).times(mix(vec3(1.0, 1.0, 1.0), vec3(1.35, 0.82, 0.62), dusk * day))
+        m.fog_color = mix(m.fog_color.scale(0.05), m.fog_color, day).times(mix(vec3(1.0, 1.0, 1.0), vec3(1.35, 0.80, 0.58), dusk * day))
+        m.ambient = m.ambient * (0.36 + 0.64 * day)
+        m.sky_power = m.sky_power * (0.06 + 0.94 * day)
+        m.stars = std.f32.max(m.stars * day, night)
+    }
+    if s.now < 1.0 || !(s.kind is .Clear) {
+        let a = s.old.looks(s.old_power)
+        let b = s.kind.looks(s.power)
+        let k = s.now * s.now * (3.0 - 2.0 * s.now)
+        let v: [f32; 6] = [0.0; 6]
+        // Clear weather has the clouds of the scene.
+        if a[0] < 0.0 { a[0] = m.clouds }
+        if b[0] < 0.0 { b[0] = m.clouds }
+        for i in 0..6 { v[i] = a[i] + (b[i] - a[i]) * k }
+        m.clouds = std.f32.clamp(v[0], 0.0, 1.0)
+        if v[1] > 1.001 {
+            if !m.fog { m.fog_power = 0.2 }
+            m.fog = true
+            m.fog_power = std.f32.max(m.fog_power, 0.15) * v[1]
+        }
+        for l in mut m.lights { if l.sun { l.color = l.color.scale(v[2]) } }
+        m.ambient = m.ambient * v[3]
+        m.saturation = m.saturation * v[4]
+        let tone = m.sky.dot(vec3(0.3, 0.5, 0.2)) * 0.8
+        m.sky = mix(m.sky, vec3(tone, tone, tone * 1.06), v[5])
+        m.fog_color = mix(m.fog_color, vec3(tone, tone, tone * 1.06), v[5])
+    }
+    if g.more.lightning > 0.0 { m.exposure = m.exposure * (1.0 + g.more.lightning * 1.6) }
+}
+
+pub fn Vec3.times(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x * b.x, a.y * b.y, a.z * b.z) }
+
+pub fn Game.set_weather(mut g: Game, word: str, power: f32, seconds: f32) -> bool {
+    for k in 0..6 {
+        if WEATHERS[k].0 != word { continue }
+        let s = g.more.sky
+        s.old = s.kind
+        s.old_power = s.power * s.now
+        s.kind = WEATHERS[k].1
+        s.power = std.f32.clamp(power, 0.0, 2.0)
+        s.now = if seconds <= 0.0 { 1.0 } else { 0.0 }
+        s.pace = 1.0 / std.f32.max(seconds, 0.001)
+        g.more.sky = s
+        g.more.next_bolt = 1.5
+        return true
+    }
+    false
+}
+
+/// `World.hour` and the others that are not kept in the scene.
+pub fn Game.read_sky(g: Game, name: str) -> Option<Value> {
+    if name == "hour" { return .Some(.Number(if g.more.sky.hour < 0.0 { 12.0 } else { g.more.sky.hour })) }
+    if name == "dayLength" { return .Some(.Number(g.more.sky.day)) }
+    if name == "isNight" { return .Some(.Flag(g.more.sky.hour >= 0.0 && (g.more.sky.hour < 5.7 || g.more.sky.hour > 18.3))) }
+    if name == "weather" { return .Some(.Text(g.more.sky.kind.word())) }
+    if name == "wind" { return .Some(.Number(g.more.sky.wind)) }
+    .None
+}
+
+pub fn Game.write_sky(mut g: Game, name: str, v: Value, f: Frame) -> bool fails { ScriptError } {
+    if name == "hour" {
+        let h = as_number(v, f)?
+        g.more.sky.hour = if h < 0.0 { -1.0 } else { h - std.f32.floor(h / 24.0) * 24.0 }
+    } else if name == "dayLength" {
+        g.more.sky.day = std.f32.clamp(as_number(v, f)?, 0.0, 1_000_000.0)
+        if g.more.sky.hour < 0.0 && g.more.sky.day > 0.0 { g.more.sky.hour = 9.0 }
+    } else if name == "wind" {
+        g.more.sky.wind = std.f32.clamp(as_number(v, f)?, 0.0, 5.0)
+    } else if name == "weather" {
+        let w = as_text(v, f)?
+        if !g.set_weather(w, 1.0, 4.0) { fail wrong(f, "погода бывает \"clear\", \"clouds\", \"rain\", \"storm\", \"snow\", \"fog\"") }
+    } else { return false }
+    true
+}
+
+// --- What stays between scenes ---------------------------------------------------------
+
+@derive(std.Json)
+pub struct BagItem {
+    pub name: str
+    pub count: f32 = 1.0
+    pub picture: str = ""
+}
+
+@derive(std.Json)
+pub struct Bag {
+    pub items: Vec<BagItem> = []
+    /// How many different things fit; 0 is any number.
+    pub limit: f32 = 0.0
+}
+
+@derive(std.Json)
+pub struct QuestLine {
+    pub name: str
+    pub title: str
+    pub need: f32 = 1.0
+    pub count: f32 = 0.0
+    pub done: bool = false
+}
+
+@derive(std.Json)
+pub struct QuestBook { pub quests: Vec<QuestLine> = [] }
+
+@derive(std.Json)
+pub struct MedalLine {
+    pub name: str
+    pub count: f32 = 0.0
+    pub done: bool = false
+}
+
+@derive(std.Json)
+pub struct MedalBook { pub medals: Vec<MedalLine> = [] }
+
+@derive(std.Json)
+pub struct RecordLine {
+    pub name: str
+    pub score: f32
+}
+
+@derive(std.Json)
+pub struct RecordBook { pub lines: Vec<RecordLine> = [] }
+
+const BAG: str = "@bag"
+const QUESTS: str = "@quests"
+const MEDALS: str = "@medals"
+
+priv fn kept_word(list: Vec<Setting>, name: str) -> str {
+    for x in list { if x.name == name { return x.value.clone() } }
+    ""
+}
+
+pub fn Game.bag(g: Game) -> Bag { std.json.decode<Bag>(kept_word(g.saves.bag, BAG)) catch { _ => Bag {} } }
+pub fn Game.quests(g: Game) -> QuestBook { std.json.decode<QuestBook>(kept_word(g.saves.bag, QUESTS)) catch { _ => QuestBook {} } }
+pub fn Game.medal_book(g: Game) -> MedalBook { std.json.decode<MedalBook>(kept_word(g.saved, MEDALS)) catch { _ => MedalBook {} } }
+pub fn Game.records(g: Game, table: str) -> RecordBook { std.json.decode<RecordBook>(kept_word(g.saved, "@records:$table")) catch { _ => RecordBook {} } }
+
+priv fn Game.keep_for_ever(mut g: Game, name: str, text: str) {
+    put_knob(mut g.saved, name, text)
+    g.saved_changed = true
+}
+
+pub const EXTRA_OWNERS: [str; 5] = ["Decal", "Inventory", "Quest", "Achievement", "Records"]
+
+pub fn is_extra(name: str) -> bool {
+    for k in 0..5 { if EXTRA_OWNERS[k] == name { return true } }
+    false
+}
+
+/// A script, a variable or a function of the user with this name comes before the engine's.
+pub fn Game.taken(g: Game, l: Library, m: u64, f: Frame, name: str) -> bool {
+    for x in f.locals { if x.name == name { return true } }
+    for v in g.minds[m].slots { if v.name == name { return true } }
+    for s in l.scripts { if s.name == name || s.name.starts_with("$name.") { return true } }
+    false
+}
+
+pub fn Game.call_extra(mut g: Game, owner: str, name: str, args: Vec<Value>, input: Input, f: Frame) -> Value fails { ScriptError } {
+    if owner == "Decal" { return g.call_decal(name, args, f)? }
+    if owner == "Inventory" { return g.call_bag(name, args, input, f)? }
+    if owner == "Quest" { return g.call_quest(name, args, f)? }
+    if owner == "Achievement" { return g.call_medal(name, args, f)? }
+    g.call_records(name, args, f)?
+}
+
+priv fn Game.call_bag(mut g: Game, name: str, args: Vec<Value>, input: Input, f: Frame) -> Value fails { ScriptError } {
+    let bag = g.bag()
+    if name == "List" {
+        let out: Vec<Value> = []
+        for x in bag.items { out.push(g.map_of([("name", .Text(x.name.clone())), ("count", .Number(x.count)), ("picture", .Text(x.picture.clone()))])) }
+        return g.loose_list(move out, false)
+    }
+    if name == "Clear" { bag.items.clear() } else if name == "Limit" {
+        need_count(args, 1, 1, f, name)?
+        bag.limit = std.f32.clamp(as_number(args[0], f)?, 0.0, 1000.0)
+    } else if name == "Draw" {
+        need_count(args, 2, 5, f, name)?
+        let x = as_number(args[0], f)?
+        let y = as_number(args[1], f)?
+        let cols = if args.len() > 2 { std.f32.clamp(as_number(args[2], f)?, 1.0, 30.0).to_u64() } else { 6 }
+        let size = if args.len() > 3 { std.f32.clamp(as_number(args[3], f)?, 16.0, 300.0) } else { 64.0 }
+        let chosen = if args.len() > 4 { g.text_of(args[4]) } else { "" }
+        let cells = std.num.max(bag.items.len(), if bag.limit > 0.0 { bag.limit.to_u64() } else { cols })
+        let out: Value = .Null
+        for k in 0..std.num.min(cells, 120) {
+            let cx = x + (k % cols).to_f32() * (size + 6.0)
+            let cy = y + (k / cols).to_f32() * (size + 6.0)
+            let hot = !g.captures() && input.point_x >= cx && input.point_x < cx + size && input.point_y >= cy && input.point_y < cy + size
+            let full = k < bag.items.len()
+            let mine = full && bag.items[k].name == chosen
+            g.put_label(Label { x: cx, y: cy, text: "", kind: .Box, wide: size, high: size, color: if mine { vec3(0.30, 0.30, 0.31) } else if hot && full { vec3(0.18, 0.18, 0.19) } else { vec3(0.05, 0.05, 0.052) }, clear: 0.82 })
+            if !full { continue }
+            if bag.items[k].picture.is_empty() {
+                let letter = std.f32.max(size * 0.2, 9.0)
+                g.put_label(Label { x: cx + 5.0, y: cy + size * 0.5 - letter * 0.6, text: bag.items[k].name.clone(), size: letter })
+            } else {
+                let file = bag.items[k].picture.clone()
+                if !g.handy.pictures.contains(file) && g.handy.pictures.len() < 200 { g.handy.pictures.push(file.clone()) }
+                g.put_label(Label { x: cx + size * 0.14, y: cy + size * 0.10, text: file, kind: .Picture, wide: size * 0.72, high: size * 0.72 })
+            }
+            if bag.items[k].count != 1.0 {
+                let word = g.text_of(.Number(bag.items[k].count))
+                let letter = std.f32.max(size * 0.24, 10.0)
+                g.put_label(Label { x: cx + size - g.words_wide(word, letter) - 5.0, y: cy + size - letter * 1.25, text: word, size: letter })
+            }
+            if hot && input.hit.contains("mouse 0") { out = .Text(bag.items[k].name.clone()) }
+        }
+        return out
+    } else {
+        if args.is_empty() { fail wrong(f, "нужно имя вещи: Inventory.$name(\"Ключ\")") }
+        let what = as_text(args[0], f)?
+        let at: Option<u64> = .None
+        for k in 0..bag.items.len() { if bag.items[k].name == what { at = .Some(k) } }
+        let n = if args.len() > 1 { as_number(args[1], f)? } else { 1.0 }
+        if name == "Count" { return .Number(if at is .Some(k) { bag.items[k].count } else { 0.0 }) }
+        if name == "Has" { return .Flag(if at is .Some(k) { bag.items[k].count >= n } else { false }) }
+        if name == "Add" {
+            need_count(args, 1, 3, f, name)?
+            if at is .Some(k) {
+                bag.items[k].count += n
+                if args.len() > 2 { bag.items[k].picture = as_text(args[2], f)? }
+            } else {
+                if bag.limit > 0.0 && bag.items.len() >= bag.limit.to_u64() { return .Flag(false) }
+                if bag.items.len() >= 1000 { fail wrong(f, "в инвентаре слишком много вещей") }
+                bag.items.push(BagItem { name: what, count: n, picture: if args.len() > 2 { as_text(args[2], f)? } else { "" } })
+            }
+        } else if name == "Remove" {
+            need_count(args, 1, 2, f, name)?
+            let .Some(k) = at else { return .Flag(false) }
+            if bag.items[k].count < n { return .Flag(false) }
+            bag.items[k].count -= n
+            if bag.items[k].count <= 0.0 { let _ = try bag.items.remove(k) }
+        } else { fail wrong(f, "у Inventory нет $name${hinted(name, names_of("Inventory"))}") }
+    }
+    put_knob(mut g.saves.bag, BAG, std.json.encode(bag))
+    .Flag(true)
+}
+
+priv fn Game.call_quest(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    let book = g.quests()
+    if name == "List" {
+        let out: Vec<Value> = []
+        for q in book.quests { out.push(g.map_of([("name", .Text(q.name.clone())), ("title", .Text(q.title.clone())), ("count", .Number(q.count)), ("need", .Number(q.need)), ("done", .Flag(q.done))])) }
+        return g.loose_list(move out, false)
+    }
+    if name == "Draw" {
+        need_count(args, 2, 3, f, name)?
+        let x = as_number(args[0], f)?
+        let y = as_number(args[1], f)?
+        let size = if args.len() > 2 { std.f32.clamp(as_number(args[2], f)?, 8.0, 100.0) } else { 20.0 }
+        for q in book.quests {
+            if q.done { continue }
+            let title = if q.title.is_empty() { q.name.clone() } else { g.spoken(q.title.clone()) }
+            let line = if q.need > 1.0 { "$title  ${g.text_of(.Number(q.count))} / ${g.text_of(.Number(q.need))}" } else { title }
+            g.put_label(Label { x: x, y: y + size * 0.28, text: "", kind: .Dot, wide: size * 0.16, high: 0.0, color: vec3(1.0, 0.82, 0.30) })
+            g.put_label(Label { x: x + size * 0.7, y, text: line, size })
+            y += size * 1.5
+        }
+        return .Number(y)
+    }
+    if name == "Clear" { book.quests.clear() } else {
+        if args.is_empty() { fail wrong(f, "нужно имя задания: Quest.$name(\"монеты\")") }
+        let what = as_text(args[0], f)?
+        let at: Option<u64> = .None
+        for k in 0..book.quests.len() { if book.quests[k].name == what { at = .Some(k) } }
+        if name == "Is" || name == "IsDone" { return .Flag(if at is .Some(k) { book.quests[k].done == (name == "IsDone") } else { false }) }
+        if name == "Count" { return .Number(if at is .Some(k) { book.quests[k].count } else { 0.0 }) }
+        if name == "Start" {
+            need_count(args, 1, 3, f, name)?
+            if !(at is .None) { return .Flag(false) }
+            if book.quests.len() >= 500 { fail wrong(f, "заданий слишком много") }
+            book.quests.push(QuestLine { name: what, title: if args.len() > 1 { g.text_of(args[1]) } else { "" }, need: if args.len() > 2 { std.f32.max(as_number(args[2], f)?, 0.0001) } else { 1.0 } })
+        } else if name == "Step" || name == "Finish" {
+            need_count(args, 1, 2, f, name)?
+            let .Some(k) = at else { return .Flag(false) }
+            if book.quests[k].done { return .Flag(false) }
+            book.quests[k].count = if name == "Finish" { book.quests[k].need } else { std.f32.clamp(book.quests[k].count + (if args.len() > 1 { as_number(args[1], f)? } else { 1.0 }), 0.0, book.quests[k].need) }
+            book.quests[k].done = book.quests[k].count >= book.quests[k].need
+            let done = book.quests[k].done
+            put_knob(mut g.saves.bag, QUESTS, std.json.encode(book))
+            // True only at the moment it is finished.
+            return .Flag(done)
+        } else if name == "Drop" {
+            book.quests.retain { q => q.name != what }
+        } else { fail wrong(f, "у Quest нет $name${hinted(name, names_of("Quest"))}") }
+    }
+    put_knob(mut g.saves.bag, QUESTS, std.json.encode(book))
+    .Flag(true)
+}
+
+priv fn Game.call_medal(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    let book = g.medal_book()
+    if name == "List" {
+        let out: Vec<Value> = []
+        for q in book.medals { if q.done { out.push(.Text(q.name.clone())) } }
+        return g.loose_list(move out, false)
+    }
+    if name == "Reset" {
+        g.keep_for_ever(MEDALS, std.json.encode(MedalBook {}))
+        return .Null
+    }
+    if args.is_empty() { fail wrong(f, "нужно имя достижения: Achievement.$name(\"Первый прыжок\")") }
+    let what = as_text(args[0], f)?
+    let at: Option<u64> = .None
+    for k in 0..book.medals.len() { if book.medals[k].name == what { at = .Some(k) } }
+    if name == "Has" { return .Flag(if at is .Some(k) { book.medals[k].done } else { false }) }
+    if name == "Count" { return .Number(if at is .Some(k) { book.medals[k].count } else { 0.0 }) }
+    if name != "Unlock" && name != "Progress" { fail wrong(f, "у Achievement нет $name${hinted(name, names_of("Achievement"))}") }
+    let steps = name == "Progress"
+    need_count(args, if steps { 2 } else { 1 }, if steps { 5 } else { 3 }, f, name)?
+    if at is .None {
+        if book.medals.len() >= 1000 { fail wrong(f, "достижений слишком много") }
+        book.medals.push(MedalLine { name: what.clone() })
+        at = .Some(book.medals.len() - 1)
+    }
+    let .Some(k) = at else { return .Null }
+    if book.medals[k].done { return .Flag(false) }
+    if steps {
+        // One more each time, until there are enough.
+        book.medals[k].count += if args.len() > 4 { as_number(args[4], f)? } else { 1.0 }
+        book.medals[k].done = book.medals[k].count >= as_number(args[1], f)?
+    } else { book.medals[k].done = true }
+    let done = book.medals[k].done
+    g.keep_for_ever(MEDALS, std.json.encode(book))
+    if done {
+        let first: u64 = if steps { 2 } else { 1 }
+        let picture = if args.len() > first + 1 { g.text_of(args[first + 1]) } else { "" }
+        if !picture.is_empty() && !g.handy.pictures.contains(picture) { g.handy.pictures.push(picture.clone()) }
+        g.more.medals.push(Medal { title: g.spoken(what), text: if args.len() > first && !(args[first] is .Null) { g.spoken(g.text_of(args[first])) } else { "" }, picture })
+    }
+    .Flag(done)
+}
+
+priv fn Game.call_records(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Add" {
+        // Table, who, how much; the place comes back, counted from 1, or 0 when it is not among the best.
+        need_count(args, 3, 4, f, name)?
+        let table = as_text(args[0], f)?
+        let book = g.records(table)
+        let score = as_number(args[2], f)?
+        let small = args.len() > 3 && as_flag(args[3], f)?
+        let at: u64 = 0
+        while at < book.lines.len() && (if small { book.lines[at].score <= score } else { book.lines[at].score >= score }) { at += 1 }
+        if at >= 20 { return .Number(0.0) }
+        book.lines.insert(at, RecordLine { name: g.text_of(args[1]), score }) catch { _ => {} }
+        while book.lines.len() > 20 { let _ = try book.lines.pop() }
+        g.keep_for_ever("@records:$table", std.json.encode(book))
+        return .Number((at + 1).to_f32())
+    }
+    need_count(args, 1, 1, f, name)?
+    let table = as_text(args[0], f)?
+    if name == "Clear" {
+        g.keep_for_ever("@records:$table", std.json.encode(RecordBook {}))
+        return .Null
+    }
+    let book = g.records(table)
+    if name == "Best" { return .Number(if book.lines.is_empty() { 0.0 } else { book.lines[0].score }) }
+    if name != "List" { fail wrong(f, "у Records нет $name${hinted(name, names_of("Records"))}") }
+    let out: Vec<Value> = []
+    for x in book.lines { out.push(g.map_of([("name", .Text(x.name.clone())), ("score", .Number(x.score))])) }
+    g.loose_list(move out, false)
+}
+
+// --- More for owners that exist -------------------------------------------------------
+
+priv fn piece_of(t: str, a: u64, b: u64) -> f32 { if b <= t.len() { (std.num.parse_f64(t[a..b].clone()) ?? 0.0).to_f32() } else { 0.0 } }
+
+/// `Time.Slow(0.2, 1)`, `Time.Freeze(0.08)`, `Time.Ready("shot", 0.3)`, `Time.Left("shot")`, `Time.Now()`.
+pub fn Game.call_time(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Slow" || name == "Freeze" {
+        let slow = name == "Slow"
+        need_count(args, if slow { 2 } else { 1 }, if slow { 2 } else { 1 }, f, name)?
+        let speed = if slow { std.f32.clamp(as_number(args[0], f)?, 0.0, 20.0) } else { 0.0 }
+        let left = std.f32.clamp(as_number(args[args.len() - 1], f)?, 0.0, 3600.0)
+        let before = if g.more.slow is .Some(s) { s.2 } else { g.speed }
+        g.more.slow = .Some((speed, left, before))
+        g.speed = speed
+        return .Null
+    }
+    if name == "Ready" || name == "Left" {
+        need_count(args, if name == "Ready" { 2 } else { 1 }, if name == "Ready" { 2 } else { 1 }, f, name)?
+        // Every object has its own.
+        let key = "${g.thinking} ${as_text(args[0], f)?}"
+        for w in mut g.more.waits {
+            if w.0 != key { continue }
+            if name == "Left" { return .Number(std.f32.max(w.1 - g.time, 0.0)) }
+            if g.time < w.1 { return .Flag(false) }
+            w.1 = g.time + as_number(args[1], f)?
+            return .Flag(true)
+        }
+        if name == "Left" { return .Number(0.0) }
+        if g.more.waits.len() > 5000 { let now = g.time; g.more.waits.retain { w => w.1 > now } }
+        g.more.waits.push((key, g.time + as_number(args[1], f)?))
+        return .Flag(true)
+    }
+    if name == "Now" {
+        // "28.12.2026 17:05"
+        let t = date_text(g.handy.clock)
+        let days = (g.handy.clock / 86400).to_f32()
+        return g.map_of([("year", .Number(piece_of(t, 6, 10))), ("month", .Number(piece_of(t, 3, 5))), ("day", .Number(piece_of(t, 0, 2))), ("hour", .Number(piece_of(t, 11, 13))), ("minute", .Number(piece_of(t, 14, 16))), ("second", .Number((g.handy.clock % 60).to_f32())), ("weekday", .Number(((g.handy.clock / 86400 + 3) % 7).to_f32() + 1.0)), ("days", .Number(days)), ("text", .Text(t))])
+    }
+    fail wrong(f, "у Time нет $name${hinted(name, names_of("Time"))}")
+}
+
+/// More functions of `Mathf`, `Vector3`, `Random`, `GameObject`, `World`, `Application` and `Tween`; nothing when it is not one of them.
+pub fn Game.call_more(mut g: Game, m: u64, owner: str, name: str, args: Vec<Value>, input: Input, f: Frame) -> Option<Value> fails { ScriptError } {
+    match "$owner.$name" {
+        "Mathf.Damp" => {
+            // Goes to the goal quickly at first and slowly at the end, the same at any frame rate.
+            need_count(args, 3, 3, f, name)?
+            let a = as_number(args[0], f)?
+            .Some(.Number(a + (as_number(args[1], f)? - a) * (1.0 - std.f32.exp(-std.f32.max(as_number(args[2], f)?, 0.0) * g.last_step))))
+        }
+        "Mathf.DampAngle" => {
+            need_count(args, 3, 3, f, name)?
+            let a = as_number(args[0], f)?
+            let d = as_number(args[1], f)? - a
+            d = d - std.f32.floor((d + 180.0) / 360.0) * 360.0
+            .Some(.Number(a + d * (1.0 - std.f32.exp(-std.f32.max(as_number(args[2], f)?, 0.0) * g.last_step))))
+        }
+        "Mathf.MoveTowardsAngle" => {
+            need_count(args, 3, 3, f, name)?
+            let a = as_number(args[0], f)?
+            let d = as_number(args[1], f)? - a
+            d = d - std.f32.floor((d + 180.0) / 360.0) * 360.0
+            let s = std.f32.abs(as_number(args[2], f)?)
+            .Some(.Number(a + std.f32.clamp(d, -s, s)))
+        }
+        "Mathf.Map" => {
+            need_count(args, 5, 5, f, name)?
+            let n: [f32; 5] = [0.0; 5]
+            for k in 0..5 { n[k] = as_number(args[k], f)? }
+            let part = if n[2] == n[1] { 0.0 } else { std.f32.clamp((n[0] - n[1]) / (n[2] - n[1]), 0.0, 1.0) }
+            .Some(.Number(n[3] + (n[4] - n[3]) * part))
+        }
+        "Mathf.Snap" => {
+            need_count(args, 2, 2, f, name)?
+            let s = std.f32.abs(as_number(args[1], f)?)
+            let v = as_number(args[0], f)?
+            .Some(.Number(if s < 0.000001 { v } else { std.f32.round(v / s) * s }))
+        }
+        "Vector3.Damp" | "Vector2.Damp" => {
+            need_count(args, 3, 3, f, name)?
+            let a = as_vector(args[0], f)?
+            .Some(.Vector(mix(a, as_vector(args[1], f)?, 1.0 - std.f32.exp(-std.f32.max(as_number(args[2], f)?, 0.0) * g.last_step))))
+        }
+        "Vector3.Snap" | "Vector2.Snap" => {
+            need_count(args, 2, 2, f, name)?
+            let s = std.f32.max(std.f32.abs(as_number(args[1], f)?), 0.000001)
+            let p = as_vector(args[0], f)?
+            .Some(.Vector(vec3(std.f32.round(p.x / s) * s + 0.0, std.f32.round(p.y / s) * s + 0.0, std.f32.round(p.z / s) * s + 0.0)))
+        }
+        "Vector3.RotateTowards" | "Vector2.RotateTowards" | "Vector3.Slerp" | "Vector2.Slerp" => {
+            need_count(args, 3, 3, f, name)?
+            let a = as_vector(args[0], f)?
+            let b = as_vector(args[1], f)?
+            let la = a.length()
+            let lb = b.length()
+            if la < 0.00001 || lb < 0.00001 { return .Some(.Vector(b)) }
+            let u = a.scale(1.0 / la)
+            let v = b.scale(1.0 / lb)
+            let whole = std.f32.acos(std.f32.clamp(u.dot(v), -1.0, 1.0))
+            let k = as_number(args[2], f)?
+            let part = if name == "Slerp" { std.f32.clamp(k, 0.0, 1.0) } else if whole < 0.00001 { 1.0 } else { std.f32.clamp(radians(k) / whole, 0.0, 1.0) }
+            // Exactly opposite ways need some side to turn over.
+            let side = v.sub(u.scale(u.dot(v)))
+            if side.length() < 0.00001 { side = if std.f32.abs(u.y) < 0.9 { vec3(0.0, 1.0, 0.0).cross(u) } else { vec3(1.0, 0.0, 0.0).cross(u) } }
+            let (s, c) = std.f32.sin_cos(whole * part)
+            .Some(.Vector(u.scale(c).add(side.normalized().scale(s)).scale(la + (lb - la) * part)))
+        }
+        "Vector3.RotateAround" | "Vector2.RotateAround" => {
+            // Point, middle, axis, degrees.
+            need_count(args, 4, 4, f, name)?
+            let o = as_vector(args[1], f)?
+            .Some(.Vector(o.add(spun(as_vector(args[0], f)?.sub(o), as_vector(args[2], f)?, radians(as_number(args[3], f)?)))))
+        }
+        "Random.Weighted" => {
+            // Random.Weighted(["gold", "nothing"], [1, 9])
+            need_count(args, 2, 2, f, name)?
+            let .List(a) = args[0] else { fail wrong(f, "нужны список и список весов: Random.Weighted([\"золото\", \"камень\"], [1, 9])") }
+            let .List(b) = args[1] else { fail wrong(f, "вторым нужен список весов: [1, 9]") }
+            let sum: f32 = 0.0
+            let all: Vec<f32> = []
+            for v in g.piles[b].items { let w = std.f32.max(as_number(v, f)?, 0.0); sum += w; all.push(w) }
+            if g.piles[a].items.is_empty() { return .Some(.Null) }
+            let r = g.dice() * sum
+            for k in 0..g.piles[a].items.len() {
+                if k >= all.len() { break }
+                if r < all[k] || k + 1 == g.piles[a].items.len() { return .Some(g.piles[a].items[k].clone()) }
+                r -= all[k]
+            }
+            .Some(g.piles[a].items[0].clone())
+        }
+        "Random.InBox" => {
+            need_count(args, 2, 2, f, name)?
+            let p = as_vector(args[0], f)?
+            let s = as_vector(args[1], f)?
+            .Some(.Vector(p.add(vec3((g.dice() - 0.5) * s.x, (g.dice() - 0.5) * s.y, (g.dice() - 0.5) * s.z))))
+        }
+        "Random.Dice" => {
+            need_count(args, 0, 2, f, name)?
+            let sides = if args.is_empty() { 6.0 } else { std.f32.max(std.f32.floor(as_number(args[0], f)?), 1.0) }
+            let times = if args.len() < 2 { 1.0 } else { std.f32.clamp(as_number(args[1], f)?, 1.0, 1000.0) }
+            let sum: f32 = 0.0
+            for _k in 0..times.to_u64() { sum += std.f32.floor(g.dice() * sides) + 1.0 }
+            .Some(.Number(sum))
+        }
+        "GameObject.FindNearest" | "GameObject.FindInRange" => {
+            // Tag, from where, how far.
+            let one = name == "FindNearest"
+            need_count(args, if one { 2 } else { 3 }, 3, f, name)?
+            let tag = as_text(args[0], f)?
+            let own: Option<u64> = if args[1] is .Object(i) { .Some(i) } else { .None }
+            let p = if own is .Some(i) { g.world.colliders[i].position } else { as_vector(args[1], f)? }
+            let far = if args.len() > 2 { as_number(args[2], f)? } else { 1_000_000.0 }
+            let found: Vec<(f32, u64)> = []
+            for i in 0..g.scene.entities.len() {
+                if g.gone[i] || own == .Some(i) || !g.scene.shown(i) || g.scene.entities[i].tag != tag { continue }
+                let d = g.world.colliders[i].position.sub(p).length()
+                if d <= far { found.push((d, i)) }
+            }
+            found.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal } }
+            if one { return .Some(if found.is_empty() { .Null } else { .Object(found[0].1) }) }
+            let out: Vec<Value> = []
+            for x in found { out.push(.Object(x.1)) }
+            .Some(g.loose_list(move out, false))
+        }
+        "GameObject.Count" => {
+            need_count(args, 1, 1, f, name)?
+            let tag = as_text(args[0], f)?
+            let n: f32 = 0.0
+            for i in 0..g.scene.entities.len() { if !g.gone[i] && g.scene.entities[i].tag == tag { n += 1.0 } }
+            .Some(.Number(n))
+        }
+        "World.SetWeather" => {
+            need_count(args, 1, 3, f, name)?
+            if !g.set_weather(as_text(args[0], f)?, if args.len() > 1 { as_number(args[1], f)? } else { 1.0 }, if args.len() > 2 { as_number(args[2], f)? } else { 4.0 }) { fail wrong(f, "погода бывает \"clear\", \"clouds\", \"rain\", \"storm\", \"snow\", \"fog\"") }
+            .Some(.Null)
+        }
+        "Application.OpenURL" => {
+            need_count(args, 1, 1, f, name)?
+            let word = as_text(args[0], f)?
+            if !word.starts_with("https://") && !word.starts_with("http://") { fail wrong(f, "ссылка должна начинаться с https://") }
+            g.handy.link = word
+            .Some(.Null)
+        }
+        "Screen.Shake" => {
+            need_count(args, 0, 2, f, name)?
+            g.shake(if args.is_empty() { 1.0 } else { std.f32.clamp(as_number(args[0], f)?, 0.0, 100.0) }, if args.len() > 1 { as_number(args[1], f)? } else { 0.4 })
+            .Some(.Null)
+        }
+        "UI.Circle" => {
+            need_count(args, 4, 6, f, name)?
+            g.put_label(Label {
+                x: as_number(args[0], f)?, y: as_number(args[1], f)?, text: "", kind: .Ring, wide: std.f32.clamp(as_number(args[2], f)?, 2.0, 2000.0), part: std.f32.clamp(as_number(args[3], f)?, 0.0, 1.0)
+                color: if args.len() > 4 { finite(as_vector(args[4], f)?, f)? } else { vec3(1.0, 1.0, 1.0) }
+                high: if args.len() > 5 { std.f32.clamp(as_number(args[5], f)?, 1.0, 500.0) } else { 6.0 }
+            })
+            .Some(.Null)
+        }
+        "UI.Dot" => {
+            need_count(args, 3, 5, f, name)?
+            g.put_label(Label {
+                x: as_number(args[0], f)?, y: as_number(args[1], f)?, text: "", kind: .Dot, wide: std.f32.clamp(as_number(args[2], f)?, 0.5, 2000.0)
+                color: if args.len() > 3 { finite(as_vector(args[3], f)?, f)? } else { vec3(1.0, 1.0, 1.0) }, clear: if args.len() > 4 { std.f32.clamp(as_number(args[4], f)?, 0.0, 1.0) } else { 1.0 }
+            })
+            .Some(.Null)
+        }
+        "UI.Line" => {
+            need_count(args, 4, 7, f, name)?
+            let x = as_number(args[0], f)?
+            let y = as_number(args[1], f)?
+            g.put_label(Label {
+                x, y, text: "", kind: .Stroke, wide: as_number(args[2], f)? - x, high: as_number(args[3], f)? - y
+                color: if args.len() > 4 { finite(as_vector(args[4], f)?, f)? } else { vec3(1.0, 1.0, 1.0) }, size: if args.len() > 5 { std.f32.clamp(as_number(args[5], f)?, 0.5, 200.0) } else { 2.0 }
+                clear: if args.len() > 6 { std.f32.clamp(as_number(args[6], f)?, 0.0, 1.0) } else { 1.0 }
+            })
+            .Some(.Null)
+        }
+        "UI.Crosshair" => {
+            need_count(args, 0, 4, f, name)?
+            let size = if args.is_empty() { 8.0 } else { std.f32.clamp(as_number(args[0], f)?, 1.0, 300.0) }
+            let color = if args.len() > 1 { finite(as_vector(args[1], f)?, f)? } else { vec3(1.0, 1.0, 1.0) }
+            // The gap grows when the shot is less exact.
+            let gap = if args.len() > 2 { std.f32.clamp(as_number(args[2], f)?, 0.0, 500.0) } else { 4.0 }
+            let thick = if args.len() > 3 { std.f32.clamp(as_number(args[3], f)?, 1.0, 40.0) } else { 2.0 }
+            let x = input.width * 0.5
+            let y = input.height * 0.5
+            for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                g.put_label(Label { x: x + dx * gap, y: y + dy * gap, text: "", kind: .Stroke, wide: dx * size, high: dy * size, color: vec3(0.0, 0.0, 0.0), size: thick + 2.0, clear: 0.35 })
+                g.put_label(Label { x: x + dx * gap, y: y + dy * gap, text: "", kind: .Stroke, wide: dx * size, high: dy * size, color, size: thick, clear: 0.95 })
+            }
+            .Some(.Null)
+        }
+        "UI.Popup" => {
+            // Words that fly up from a place: damage, points.
+            need_count(args, 2, 5, f, name)?
+            let p = if args[1] is .Object(i) { g.world.colliders[i].position.add(vec3(0.0, g.world.colliders[i].half.y, 0.0)) } else { finite(as_vector(args[1], f)?, f)? }
+            if g.more.floats.len() >= 200 { let _ = try g.more.floats.remove(0) }
+            let one = Floating { text: g.text_of(args[0]), place: p, color: if args.len() > 2 { finite(as_vector(args[2], f)?, f)? } else { vec3(1.0, 1.0, 1.0) }, size: if args.len() > 3 { std.f32.clamp(as_number(args[3], f)?, 6.0, 200.0) } else { 28.0 }, life: if args.len() > 4 { std.f32.clamp(as_number(args[4], f)?, 0.05, 60.0) } else { 1.0 }, aside: g.dice() - 0.5 }
+            g.more.floats.push(move one)
+            .Some(.Null)
+        }
+        "UI.Marker" => {
+            // A sign over a thing, or an arrow at the edge of the picture when it is not seen.
+            need_count(args, 1, 4, f, name)?
+            let p = if args[0] is .Object(i) { if g.gone[i] { return .Some(.Null) } else { g.world.colliders[i].position.add(vec3(0.0, g.world.colliders[i].half.y + 0.35, 0.0)) } } else { as_vector(args[0], f)? }
+            let text = if args.len() > 1 && !(args[1] is .Null) { g.text_of(args[1]) } else { "" }
+            let color = if args.len() > 2 { finite(as_vector(args[2], f)?, f)? } else { vec3(1.0, 0.82, 0.30) }
+            let edge = if args.len() > 3 { as_number(args[3], f)? } else { 46.0 }
+            let (x, y, ahead) = on_window(g.camera(), p, input.width, input.height)
+            let cx = input.width * 0.5
+            let cy = input.height * 0.5
+            let inside = ahead && x > edge && x < input.width - edge && y > edge && y < input.height - edge
+            if inside {
+                let s: f32 = 7.0
+                for (dx, dy) in [(-1.0f32, -1.0f32), (1.0, -1.0)] { g.put_label(Label { x, y, text: "", kind: .Stroke, wide: dx * s, high: dy * s * 1.2, color, size: 3.5 }) }
+            } else {
+                let way = (x - cx, y - cy)
+                if !ahead { way = (cx - x, if y > cy { y - cy } else { cy - y }) }
+                let k = std.f32.max(std.f32.abs(way.0) / std.f32.max(cx - edge, 1.0), std.f32.abs(way.1) / std.f32.max(cy - edge, 1.0))
+                x = cx + way.0 / std.f32.max(k, 0.0001)
+                y = cy + way.1 / std.f32.max(k, 0.0001)
+                let a = std.f32.atan2(way.1, way.0)
+                for side in [2.5f32, -2.5] { g.put_label(Label { x: x + std.f32.cos(a) * 9.0, y: y + std.f32.sin(a) * 9.0, text: "", kind: .Stroke, wide: std.f32.cos(a + side) * 18.0, high: std.f32.sin(a + side) * 18.0, color, size: 4.0 }) }
+            }
+            if !text.is_empty() {
+                let wide = g.words_wide(g.spoken(text.clone()), 16.0)
+                g.put_label(Label { x: std.f32.clamp(x - wide * 0.5, 4.0, std.f32.max(input.width - wide - 4.0, 4.0)), y: if inside { y - 32.0 } else if y > cy { y - 36.0 } else { y + 14.0 }, text, size: 16.0, color })
+            }
+            .Some(.Null)
+        }
+        "UI.Minimap" => {
+            // Left, top, size, how much of the level is seen, who is in the middle, and colors by tag.
+            need_count(args, 3, 6, f, name)?
+            let x = as_number(args[0], f)?
+            let y = as_number(args[1], f)?
+            let size = std.f32.clamp(as_number(args[2], f)?, 20.0, 2000.0)
+            let range = if args.len() > 3 { std.f32.clamp(as_number(args[3], f)?, 1.0, 10_000.0) } else { 30.0 }
+            let who = if args.len() > 4 { if args[4] is .Object(i) { i } else { g.minds[m].object } } else { g.minds[m].object }
+            let p = g.world.colliders[who].position
+            let flat = g.world.flat
+            let k = size * 0.5 / range
+            let cx = x + size * 0.5
+            let cy = y + size * 0.5
+            g.put_label(Label { x, y, text: "", kind: .Box, wide: size, high: size, color: vec3(0.05, 0.055, 0.06), clear: 0.75 })
+            // The walls first.
+            let left = 220u64
+            for i in 0..g.scene.entities.len() {
+                if left == 0 { break }
+                if g.gone[i] || !(g.scene.entities[i].body is .Static) || !(g.scene.entities[i].shape is .Cube | .Cylinder | .Sphere) || !g.world.colliders[i].solid || !g.scene.shown(i) { continue }
+                let c = g.world.colliders[i]
+                let h = vec3(0.0, 0.0, 0.0)
+                for a in 0..3 { let q = c.axes[a].scale(c.half.at(a)); h.x += std.f32.abs(q.x); h.y += std.f32.abs(q.y); h.z += std.f32.abs(q.z) }
+                // What one stands on is not a wall.
+                if !flat && (c.position.y + h.y < p.y || c.position.y - h.y > p.y + 3.0) { continue }
+                let dx = (c.position.x - p.x) * k
+                let dy = (if flat { p.y - c.position.y } else { c.position.z - p.z }) * k
+                let hx = h.x * k
+                let hy = (if flat { h.y } else { h.z }) * k
+                let r = size * 0.5 - 2.0
+                let x0 = std.f32.clamp(dx - hx, -r, r)
+                let x1 = std.f32.clamp(dx + hx, -r, r)
+                let y0 = std.f32.clamp(dy - hy, -r, r)
+                let y1 = std.f32.clamp(dy + hy, -r, r)
+                if x1 - x0 < 0.3 || y1 - y0 < 0.3 { continue }
+                left -= 1
+                g.put_label(Label { x: cx + x0, y: cy + y0, text: "", kind: .Flat, wide: std.f32.max(x1 - x0, 1.5), high: std.f32.max(y1 - y0, 1.5), color: vec3(0.45, 0.48, 0.52), clear: 0.9 })
+            }
+            if args.len() > 5 {
+                if args[5] is .List(q) {
+                    if g.piles[q].map {
+                        for n in 0..g.piles[q].keys.len() {
+                            let tag = g.piles[q].keys[n].clone()
+                            let color = as_vector(g.piles[q].items[n], f)?
+                            for i in 0..g.scene.entities.len() {
+                                if g.gone[i] || g.scene.entities[i].tag != tag || i == who || !g.scene.shown(i) { continue }
+                                let d = g.world.colliders[i].position.sub(p)
+                                let dx = d.x * k
+                                let dy = (if flat { -d.y } else { d.z }) * k
+                                let r = size * 0.5 - 5.0
+                                if std.f32.abs(dx) > r || std.f32.abs(dy) > r { continue }
+                                g.put_label(Label { x: cx + dx, y: cy + dy, text: "", kind: .Dot, wide: 3.5, color })
+                            }
+                        }
+                    }
+                }
+            }
+            // An arrow for the one in the middle, turned as it looks.
+            let way = if flat { vec3(0.0, -1.0, 0.0) } else { vec3(-g.world.colliders[who].axes[2].x, -g.world.colliders[who].axes[2].z, 0.0) }
+            let a = std.f32.atan2(way.y, way.x)
+            for side in [2.5f32, -2.5] { g.put_label(Label { x: cx + std.f32.cos(a) * 6.0, y: cy + std.f32.sin(a) * 6.0, text: "", kind: .Stroke, wide: std.f32.cos(a + side) * 12.0, high: std.f32.sin(a + side) * 12.0, color: vec3(1.0, 1.0, 1.0), size: 3.0 }) }
+            .Some(.Null)
+        }
+        _ => .None
+    }
+}
+
+/// Where a point is in the window, and whether it is in front.
+pub fn on_window(c: Camera, p: Vec3, width: f32, height: f32) -> (f32, f32, bool) {
+    let m = c.view_projection(std.num.max(width.to_i32(), 1), std.num.max(height.to_i32(), 1))
+    let w = m.point_w(p)
+    let q = m.point(p)
+    let k = std.f32.max(std.f32.abs(w), 0.0001)
+    ((q.x / k + 1.0) * 0.5 * width, (1.0 - q.y / k) * 0.5 * height, w > 0.01)
+}
+
+/// A vector turned around an axis.
+pub fn spun(v: Vec3, axis: Vec3, angle: f32) -> Vec3 {
+    let n = axis.normalized()
+    let (s, c) = std.f32.sin_cos(angle)
+    v.scale(c).add(n.cross(v).scale(s)).add(n.scale(n.dot(v) * (1.0 - c)))
+}
+
+pub fn Vec3.at(v: Vec3, k: u64) -> f32 { if k == 0 { v.x } else if k == 1 { v.y } else { v.z } }
+
+/// More functions of an object.
+pub fn Game.call_thing(mut g: Game, i: u64, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    match name {
+        "RotateAround" => {
+            need_count(args, 3, 3, f, name)?
+            let o = if args[0] is .Object(k) { g.world.colliders[k].position } else { as_vector(args[0], f)? }
+            let axis = as_vector(args[1], f)?
+            let a = radians(as_number(args[2], f)?)
+            g.place(i, o.add(spun(g.world.colliders[i].position.sub(o), axis, a)))
+            let turned: [Vec3; 3] = g.world.colliders[i].axes
+            for k in 0..3 { turned[k] = spun(turned[k], axis, a) }
+            g.set_turn(i, angles(turned))
+            .Some(.Null)
+        }
+        "DistanceTo" => {
+            need_count(args, 1, 1, f, name)?
+            let p = if args[0] is .Object(k) { g.world.colliders[k].position } else { as_vector(args[0], f)? }
+            .Some(.Number(p.sub(g.world.colliders[i].position).length()))
+        }
+        "LookTowards" => {
+            // Turns to a goal by so many degrees a second, only around the vertical.
+            need_count(args, 1, 2, f, name)?
+            let p = if args[0] is .Object(k) { g.world.colliders[k].position } else { as_vector(args[0], f)? }
+            let d = p.sub(g.world.colliders[i].position)
+            if std.f32.hypot(d.x, d.z) < 0.001 { return .Some(.Flag(true)) }
+            let now = angles(g.world.colliders[i].axes)
+            let want = std.f32.atan2(-d.x, -d.z) * 180.0 / std.f32.PI
+            let rest = want - now.y
+            rest = rest - std.f32.floor((rest + 180.0) / 360.0) * 360.0
+            let step = (if args.len() > 1 { std.f32.max(as_number(args[1], f)?, 0.0) } else { 360.0 }) * g.last_step
+            g.set_turn(i, vec3(0.0, now.y + std.f32.clamp(rest, -step, step), 0.0))
+            .Some(.Flag(std.f32.abs(rest) <= step + 0.5))
+        }
+        "CanSee" => {
+            // Whom, how wide the eyes look, how far.
+            need_count(args, 1, 3, f, name)?
+            let k = g.as_object(args[0], f)?
+            if g.gone[k] || !g.scene.shown(k) { return .Some(.Flag(false)) }
+            let wide = if args.len() > 1 { as_number(args[1], f)? } else { 120.0 }
+            let far = if args.len() > 2 { as_number(args[2], f)? } else { 50.0 }
+            let from = g.world.colliders[i].position.add(vec3(0.0, g.world.colliders[i].half.y * 0.7, 0.0))
+            let to = g.world.colliders[k].position.add(vec3(0.0, g.world.colliders[k].half.y * 0.4, 0.0))
+            let way = to.sub(from)
+            if way.length() > far { return .Some(.Flag(false)) }
+            if way.length() < 0.001 { return .Some(.Flag(true)) }
+            let ahead = if g.world.flat { vec3(if g.scene.entities[i].flip { -1.0 } else { 1.0 }, 0.0, 0.0) } else { g.world.colliders[i].axes[2].scale(-1.0) }
+            if way.normalized().dot(ahead) < std.f32.cos(radians(std.f32.clamp(wide, 0.0, 360.0)) * 0.5) { return .Some(.Flag(false)) }
+            let hits = g.rays(from, way.normalized(), way.length(), false, "", .Some(i))
+            let clear = true
+            for h in hits { if h.object != k && !g.belongs(h.object, k) && !g.belongs(k, h.object) { clear = false } }
+            .Some(.Flag(clear))
+        }
+        "Say" => {
+            need_count(args, 1, 3, f, name)?
+            g.more.says.retain { s => s.object != i }
+            let text = g.text_of(args[0])
+            if !text.is_empty() {
+                let left = if args.len() > 1 { std.f32.clamp(as_number(args[1], f)?, 0.05, 3600.0) } else { 1.5 + text.len().to_f32() * 0.03 }
+                g.more.says.push(Speech { object: i, text, color: if args.len() > 2 { as_vector(args[2], f)? } else { vec3(0.95, 0.95, 0.95) }, left })
+            }
+            .Some(.Null)
+        }
+        "Zoom" => {
+            need_count(args, 1, 2, f, name)?
+            if !(g.scene.entities[i].shape is .Camera) { fail wrong(f, "Zoom есть у камеры: Camera.main.Zoom(30, 0.3)") }
+            let to = std.f32.clamp(as_number(args[0], f)?, 1.0, 170.0)
+            let time = if args.len() > 1 { std.f32.max(as_number(args[1], f)?, 0.0) } else { 0.25 }
+            if time <= 0.001 { g.scene.entities[i].angle = to } else { g.more.zoom = .Some((i, g.scene.entities[i].angle, to, 0.0, time)) }
+            .Some(.Null)
+        }
+        "Knock" => {
+            // Pushed away from a place, for those who walk and for those who fall.
+            need_count(args, 2, 3, f, name)?
+            let from = if args[0] is .Object(k) { g.world.colliders[k].position } else { as_vector(args[0], f)? }
+            let power = std.f32.clamp(as_number(args[1], f)?, -200.0, 200.0)
+            let up = if args.len() > 2 { as_number(args[2], f)? } else { 0.35 }
+            let way = g.world.colliders[i].position.sub(from)
+            if !g.world.flat { way.y = 0.0 }
+            let v = (if way.length() < 0.001 { vec3(0.0, 0.0, 0.0) } else { way.normalized() }).add(vec3(0.0, up, 0.0)).scale(power)
+            if g.legs_of(i) is .Some(k) {
+                g.legs[k].body.velocity = g.legs[k].body.velocity.add(v)
+                if v.y > 0.0 { g.legs[k].body.grounded = false }
+            } else if g.world.body_of(i) is .Some(b) {
+                g.world.bodies[b].velocity = g.world.bodies[b].velocity.add(v)
+                g.world.bodies[b].quiet = 0.0
+            }
+            .Some(.Null)
+        }
+        "Blink" => {
+            // Appears and disappears for some time, as after a hit.
+            need_count(args, 1, 2, f, name)?
+            g.blinks.retain { b => b.0 != i }
+            g.blinks.push((i, g.time + std.f32.clamp(as_number(args[0], f)?, 0.0, 3600.0), if args.len() > 1 { std.f32.clamp(as_number(args[1], f)?, 0.02, 10.0) } else { 0.1 }))
+            .Some(.Null)
+        }
+        _ => .None
+    }
+}
+
+/// Whether a blinking thing is out right now.
+pub fn Game.blinks_out(g: Game, i: u64) -> bool {
+    for b in g.blinks { if b.0 == i && g.time < b.1 { return ((b.1 - g.time) / b.2).to_i32() % 2 == 1 } }
+    false
+}
+
+// --- On the screen -----------------------------------------------------------------------
+
+pub fn Game.draw_more(mut g: Game, assets: Assets, mut u: Ui) {
+    let font = g.handy.font.clone()
+    if !g.more.says.is_empty() || !g.more.floats.is_empty() {
+        let c = g.camera()
+        for s in g.more.says {
+            let i = s.object
+            let top = g.world.colliders[i].position.add(vec3(0.0, g.world.colliders[i].half.y + 0.35, 0.0))
+            let (x, y, ahead) = on_window(c, top, u.width, u.height)
+            if !ahead { continue }
+            let size: f32 = 18.0
+            let lines = u.wrapped(font, g.spoken(s.text.clone()), size, 300.0)
+            let wide: f32 = 0.0
+            for l in lines { wide = std.f32.max(wide, u.words_width(font, l, size)) }
+            let a = std.f32.clamp(std.f32.min(s.left * 5.0, s.age * 8.0 + 0.1), 0.0, 1.0)
+            let h = lines.len().to_f32() * size * 1.3 + 14.0
+            let bx = x - wide * 0.5 - 12.0
+            let by = y - h - 8.0
+            u.box(bx, by, wide + 24.0, h, 9.0, Rgba { r: 0.05, g: 0.05, b: 0.055, a: 0.88 * a }, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.18 * a })
+            for (dx, w) in [(-5.0f32, 3.0f32), (5.0, 3.0)] { u.line(Point { x: x + dx, y: by + h }, Point { x, y: by + h + 7.0 }, w, Rgba { r: 0.05, g: 0.05, b: 0.055, a: 0.88 * a }) }
+            for k in 0..lines.len() { u.words(font, x - u.words_width(font, lines[k], size) * 0.5, by + 6.0 + k.to_f32() * size * 1.3, lines[k], size, Rgba { r: s.color.x, g: s.color.y, b: s.color.z, a }) }
+        }
+        for p in g.more.floats {
+            let (x, y, ahead) = on_window(c, p.place, u.width, u.height)
+            if !ahead { continue }
+            let t = p.age / p.life
+            let size = p.size * (if t < 0.12 { 0.6 + t / 0.12 * 0.65 } else { 1.25 - std.f32.min((t - 0.12) * 2.0, 0.25) })
+            let a = std.f32.clamp((1.0 - t) * 3.0, 0.0, 1.0)
+            let px = x + p.aside * 40.0 * (0.3 + t) - u.words_width(font, p.text, size) * 0.5
+            let py = y - 20.0 - 60.0 * (1.0 - (1.0 - t) * (1.0 - t))
+            u.words(font, px + 1.5, py + 1.5, p.text, size, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 * a })
+            u.words(font, px, py, p.text, size, Rgba { r: p.color.x, g: p.color.y, b: p.color.z, a })
+        }
+    }
+    let y: f32 = 24.0
+    for m in g.more.medals {
+        let a = std.f32.clamp(std.f32.min(m.age * 5.0, (5.0 - m.age) * 2.5), 0.0, 1.0)
+        let has = !m.picture.is_empty()
+        let wide = std.f32.max(u.words_width(font, m.title, 20.0), u.words_width(font, m.text, 15.0)) + if has { 92.0 } else { 40.0 }
+        wide = std.f32.clamp(wide, 220.0, std.f32.max(u.width - 40.0, 220.0))
+        let x = u.width - (wide + 24.0) * (1.0 - (1.0 - a) * (1.0 - a))
+        let h: f32 = if m.text.is_empty() && !has { 46.0 } else { 66.0 }
+        u.box(x, y, wide, h, 10.0, Rgba { r: 0.05, g: 0.05, b: 0.055, a: 0.92 * a }, Rgba { r: 1.0, g: 0.82, b: 0.30, a: 0.55 * a })
+        let tx = x + 18.0
+        if has {
+            if assets.texture(m.picture) is .Some(t) { u.picture(t, x + 11.0, y + 10.0, 46.0, 46.0, [0.0, 0.0, 1.0, 1.0], Rgba { r: 1.0, g: 1.0, b: 1.0, a }) }
+            tx = x + 70.0
+        }
+        u.words(font, tx, y + 10.0, m.title, 20.0, Rgba { r: 1.0, g: 0.86, b: 0.42, a })
+        if !m.text.is_empty() { u.words(font, tx, y + 37.0, m.text, 15.0, Rgba { r: 0.85, g: 0.85, b: 0.86, a }) }
+        y += h + 8.0
+    }
+}
+
+priv fn on_ring(x: f32, y: f32, radius: f32, k: f32) -> Point {
+    let (s, c) = std.f32.sin_cos(k * std.f32.TAU)
+    Point { x: x + s * radius, y: y - c * radius }
+}
+
+/// A part of a circle; `part` runs clockwise from the top.
+pub fn Ui.ring(mut u: Ui, x: f32, y: f32, radius: f32, thick: f32, part: f32, c: Rgba) {
+    let n = std.f32.clamp(radius * 0.7, 16.0, 96.0)
+    let last = (n * std.f32.clamp(part, 0.0, 1.0)).to_u64()
+    for k in 0..last + 1 {
+        let a = k.to_f32() / n
+        let b = std.f32.min((k + 1).to_f32() / n, part)
+        if b > a { u.line(on_ring(x, y, radius, a), on_ring(x, y, radius, b), thick, c) }
+    }
+}
+

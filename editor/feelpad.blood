@@ -1,0 +1,240 @@
+/// The physics of an object in the inspector: weight and grip, what its place does, joints and wheels.
+namespace editor
+
+const FEELS: [(str, f32, f32); 6] = [("Дерево", 0.6, 0.2), ("Камень", 0.7, 0.1), ("Металл", 0.45, 0.15), ("Резина", 1.4, 0.75), ("Лёд", 0.03, 0.05), ("Мяч", 0.8, 0.9)]
+const BOND_TITLES: [str; 6] = ["Склейка", "Петля", "Шарнир", "Пружина", "Верёвка", "Рельс"]
+const SPELL_TITLES: [str; 9] = ["Ничего", "Вода", "Ветер", "Притяжение", "Лестница", "Вязкое место", "Своя тяжесть", "Батут", "Конвейер"]
+const DRIVE_TITLES: [str; 3] = ["Все колёса", "Передние", "Задние"]
+
+priv fn listed(names: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in names { out.push(n.clone()) }
+    out
+}
+
+/// What a place does, in a few words.
+priv fn spell_words(s: engine.Spell) -> str {
+    match s {
+        .None => ""
+        .Water => "Предметы всплывают, люди плывут"
+        .Wind => "Дует туда, куда смотрит объект"
+        .Pull => "Тянет к середине, меньше 0: толкает"
+        .Ladder => "Вперёд: вверх, назад: вниз"
+        .Mud => "Внутри всё движется медленнее"
+        .Weight => "Внутри другая сила тяжести"
+        .Spring => "Подбрасывает того, кто коснулся"
+        .Belt => "Везёт туда, куда смотрит объект"
+    }
+}
+
+/// One of three axes, chosen by a button.
+priv fn axis_row(mut u: engine.Ui, x: f32, mut y: f32, title: str, v: engine.Vec3) -> engine.Vec3 {
+    u.text(x, y + 3.0, title, engine.DIM)
+    let now: u64 = if std.f32.abs(v.x) > 0.5 { 0 } else if std.f32.abs(v.y) > 0.5 { 1 } else { 2 }
+    let out = v
+    let w = (u.wide - 84.0) / 3.0
+    for k in 0..3 {
+        if u.button(x + 76.0 + k.to_f32() * (w + 4.0), y, w, ["X", "Y", "Z"][k], k == now) { out = engine.vec3(if k == 0 { 1.0 } else { 0.0 }, if k == 1 { 1.0 } else { 0.0 }, if k == 2 { 1.0 } else { 0.0 }) }
+    }
+    y += 30.0
+    out
+}
+
+/// Everything of physics beside «Стоит» or «Падает».
+pub fn Editor.feel_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    if e.scene.entities[i].shape is .Tiles | .Land { return }
+    let flat = e.scene.flat()
+    let loose = e.scene.entities[i].body is .Dynamic
+    if part(mut u, x, mut y, "Вес и трение", mut e.shut, 0) {
+        let w = (u.wide - 8.0) / 3.0
+        for k in 0..6 {
+            if u.button(x + (k % 3).to_f32() * (w + 4.0), y + (k / 3).to_f32() * 30.0, w, FEELS[k].0, e.scene.entities[i].feel.grip == FEELS[k].1 && e.scene.entities[i].feel.bounce == FEELS[k].2) {
+                e.scene.entities[i].feel.grip = FEELS[k].1
+                e.scene.entities[i].feel.bounce = FEELS[k].2
+            }
+        }
+        y += 64.0
+        e.scene.entities[i].feel.grip = row(mut u, 7001, x, mut y, "Трение", e.scene.entities[i].feel.grip, 0.005, 0.0, 10.0)
+        e.scene.entities[i].feel.bounce = row(mut u, 7002, x, mut y, "Прыгучесть", e.scene.entities[i].feel.bounce, 0.005, 0.0, 1.0)
+        if loose {
+            e.scene.entities[i].feel.mass = row(mut u, 7000, x, mut y, "Вес (0: по размеру)", e.scene.entities[i].feel.mass, 0.02, 0.0, 100_000.0)
+            e.scene.entities[i].feel.fall = row(mut u, 7003, x, mut y, "Тяжесть (1: как у всех)", e.scene.entities[i].feel.fall, 0.01, -100.0, 100.0)
+            e.scene.entities[i].feel.drag = row(mut u, 7004, x, mut y, "Тормозит воздух", e.scene.entities[i].feel.drag, 0.01, 0.0, 1000.0)
+            e.scene.entities[i].feel.turn_drag = row(mut u, 7005, x, mut y, "Тормозит вращение", e.scene.entities[i].feel.turn_drag, 0.01, 0.0, 1000.0)
+            u.text(x, y + 3.0, "Не двигать", engine.DIM)
+            let f = e.scene.entities[i].feel
+            if u.button(x + u.wide - 92.0, y, 28.0, "X", f.hold_x) { e.scene.entities[i].feel.hold_x = !f.hold_x }
+            if u.button(x + u.wide - 60.0, y, 28.0, "Y", f.hold_y) { e.scene.entities[i].feel.hold_y = !f.hold_y }
+            if u.button(x + u.wide - 28.0, y, 28.0, "Z", f.hold_z) { e.scene.entities[i].feel.hold_z = !f.hold_z }
+            y += 30.0
+            u.text(x, y + 3.0, "Не вращать", engine.DIM)
+            if u.button(x + u.wide - 92.0, y, 28.0, "X", f.still_x) { e.scene.entities[i].feel.still_x = !f.still_x }
+            if u.button(x + u.wide - 60.0, y, 28.0, "Y", f.still_y) { e.scene.entities[i].feel.still_y = !f.still_y }
+            if u.button(x + u.wide - 28.0, y, 28.0, "Z", f.still_z) { e.scene.entities[i].feel.still_z = !f.still_z }
+            y += 30.0
+        }
+        let weak = e.scene.entities[i].feel.fragile > 0.0
+        let now = switch(mut u, x, mut y, if weak { "Разбивается от удара" } else { "Не разбивается" }, weak)
+        if now != weak { e.scene.entities[i].feel.fragile = if now { 6.0 } else { 0.0 } }
+        if now {
+            e.scene.entities[i].feel.fragile = row(mut u, 7006, x, mut y, "При скорости удара", e.scene.entities[i].feel.fragile, 0.05, 0.1, 1000.0)
+            e.scene.entities[i].feel.pieces = count_row(mut u, x, mut y, "Кусков", e.scene.entities[i].feel.pieces, 2, 200)
+        }
+    }
+    if part(mut u, x, mut y, "Что делает это место", mut e.shut, 1) {
+        let at: u64 = 0
+        for k in 0..9 { if engine.SPELLS[k] == e.scene.entities[i].spell { at = k } }
+        let to = pick_row(mut u, x, mut y, "Действие", listed(SPELL_TITLES), at)
+        if to != at {
+            e.scene.entities[i].spell = engine.SPELLS[to]
+            e.scene.entities[i].spell_power = engine.SPELLS[to].first_power()
+        }
+        let s = e.scene.entities[i].spell
+        if !(s is .None) {
+            u.text(x, y, spell_words(s), engine.gray(0.40))
+            y += 24.0
+            e.scene.entities[i].spell_power = row(mut u, 7010, x, mut y, s.measure(), e.scene.entities[i].spell_power, 0.02, -1000.0, 1000.0)
+        }
+    }
+    if loose && part(mut u, x, mut y, "Машина", mut e.shut, 2) {
+        let on = e.scene.entities[i].car.on
+        e.scene.entities[i].car.on = switch(mut u, x, mut y, if on { "Есть колёса" } else { "Без колёс" }, on)
+        if on {
+            let n: u64 = 0
+            for k in e.scene.children(i) { if engine.is_wheel(e.scene.entities[k].name) { n += 1 } }
+            u.text(x, y, if n == 0 { "Вложи объекты с именем «Колесо»" } else { "Колёс: $n" }, engine.gray(0.40))
+            y += 24.0
+            if n == 0 && u.button(x, y, u.wide, "Поставить колёса", false) { e.add_wheels(i) }
+            if n == 0 { y += 30.0 }
+            e.scene.entities[i].car.power = row(mut u, 7020, x, mut y, "Разгон", e.scene.entities[i].car.power, 0.05, 0.0, 200.0)
+            e.scene.entities[i].car.top = row(mut u, 7021, x, mut y, "Скорость, м/с", e.scene.entities[i].car.top, 0.1, 0.1, 120.0)
+            if !flat { e.scene.entities[i].car.turn = row(mut u, 7022, x, mut y, "Поворот колёс, °", e.scene.entities[i].car.turn, 0.1, 0.0, 80.0) }
+            e.scene.entities[i].car.grip = row(mut u, 7023, x, mut y, "Сцепление", e.scene.entities[i].car.grip, 0.01, 0.0, 10.0)
+            e.scene.entities[i].car.travel = row(mut u, 7024, x, mut y, "Ход подвески", e.scene.entities[i].car.travel, 0.005, 0.02, 5.0)
+            e.scene.entities[i].car.hard = row(mut u, 7025, x, mut y, "Жёсткость", e.scene.entities[i].car.hard, 0.01, 0.1, 10.0)
+            let d = std.num.max(std.num.min(e.scene.entities[i].car.drive, 2), 0).to_u64()
+            e.scene.entities[i].car.drive = pick_row(mut u, x, mut y, "Привод", listed(DRIVE_TITLES), d).to_i32()
+        }
+    }
+    if part(mut u, x, mut y, "Соединения", mut e.shut, 3) { e.tie_rows(mut u, i, x, mut y) }
+}
+
+priv fn Editor.tie_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    let gone: Option<u64> = .None
+    for n in 0..e.scene.entities[i].ties.len() {
+        let id = 7100 + n * 30
+        let kind = e.scene.entities[i].ties[n].kind
+        let at: u64 = 0
+        for k in 0..6 { if engine.BONDS[k] == kind { at = k } }
+        let turn = u.pick(x, y, u.wide - 30.0, BOND_TITLES, at)
+        if u.button(x + u.wide - 26.0, y, 26.0, "x", false) { gone = .Some(n) }
+        y += 30.0
+        if turn != 0 {
+            kind = engine.BONDS[((at.to_i32() + turn + 12) % 6).to_u64()]
+            let loose = kind is .Rope | .Spring
+            e.scene.entities[i].ties[n].kind = kind
+            if loose && e.scene.entities[i].ties[n].target.is_empty() { e.scene.entities[i].ties[n].there = engine.vec3(0.0, 3.0, 0.0) }
+        }
+        // To whom.
+        let place = "tie#$n"
+        let waits = e.picking == .Some(i) && e.picking_field == place
+        let other = e.scene.entities[i].ties[n].target.clone()
+        let line = if waits { "Щёлкни по объекту..." } else if other.is_empty() { "К чему: к миру" } else { short_name("К чему: $other", 26) }
+        let w = if other.is_empty() { u.wide } else { u.wide - 30.0 }
+        if e.towed(mut u, x, y, w) is .Some(k) { if k != i { e.scene.entities[i].ties[n].target = e.only_name(k) } } else if u.button(x, y, w, line, waits) {
+            e.picking = if waits { .None } else { .Some(i) }
+            e.picking_field = place.clone()
+        }
+        if !other.is_empty() && u.button(x + u.wide - 26.0, y, 26.0, "x", false) { e.scene.entities[i].ties[n].target = "" }
+        y += 30.0
+        let t = e.scene.entities[i].ties[n].clone()
+        t.at = vector(mut u, id, x, y, "Место (0.5: край объекта)", t.at, 0.005)
+        y += 52.0
+        if kind is .Rope | .Spring {
+            t.there = vector(mut u, id + 3, x, y, if other.is_empty() { "Другой конец, метры отсюда" } else { "Место на другом объекте" }, t.there, 0.005)
+            y += 52.0
+            t.length = row(mut u, id + 6, x, mut y, "Длина (0: как сейчас)", t.length, 0.02, 0.0, 1000.0)
+            t.seen = switch(mut u, x, mut y, if t.seen { "Видно в игре" } else { "В игре не видно" }, t.seen)
+            if t.seen { t.width = row(mut u, id + 7, x, mut y, "Толщина", t.width, 0.002, 0.005, 10.0) }
+        }
+        if kind is .Spring {
+            t.stiff = row(mut u, id + 8, x, mut y, "Сила пружины", t.stiff, 0.2, 0.0, 100_000.0)
+            t.damp = row(mut u, id + 9, x, mut y, "Затухание", t.damp, 0.02, 0.0, 10_000.0)
+        }
+        if kind is .Hinge | .Slider {
+            if !e.scene.flat() || kind is .Slider { t.axis = axis_row(mut u, x, mut y, "Ось", t.axis) }
+            t.limited = switch(mut u, x, mut y, if t.limited { "С ограничением" } else { "Без ограничения" }, t.limited)
+            if t.limited {
+                t.low = row(mut u, id + 10, x, mut y, if kind is .Hinge { "От, °" } else { "От, м" }, t.low, 0.2, -10_000.0, 10_000.0)
+                t.high = row(mut u, id + 11, x, mut y, if kind is .Hinge { "До, °" } else { "До, м" }, t.high, 0.2, -10_000.0, 10_000.0)
+            }
+            t.motor = row(mut u, id + 12, x, mut y, if kind is .Hinge { "Мотор, ° в секунду" } else { "Мотор, м/с" }, t.motor, 0.5, -10_000.0, 10_000.0)
+            if t.motor != 0.0 { t.force = row(mut u, id + 13, x, mut y, "Сила мотора", t.force, 0.5, 0.0, 1_000_000.0) }
+        }
+        t.breaks = row(mut u, id + 14, x, mut y, "Рвётся от силы (0: нет)", t.breaks, 0.5, 0.0, 1_000_000.0)
+        t.bumps = switch(mut u, x, mut y, if t.bumps { "Стукаются друг о друга" } else { "Друг друга не чувствуют" }, t.bumps)
+        e.scene.entities[i].ties[n] = move t
+        y += 6.0
+    }
+    if gone is .Some(n) { let _ = try e.scene.entities[i].ties.remove(n) }
+    if u.button(x, y, u.wide, "+ Соединение", false) && e.scene.entities[i].ties.len() < 16 {
+        let t = engine.Tie {}
+        if e.scene.entities[i].body is .Static { e.say("Соединение держит то, что падает: включи физику «Падает»") }
+        e.scene.entities[i].ties.push(move t)
+    }
+    y += 34.0
+}
+
+/// Four wheels of the right size under a car, two in 2D.
+pub fn Editor.add_wheels(mut e: Editor, i: u64) {
+    let s = e.scene.entities[i].scale
+    let flat = e.scene.flat()
+    let r = std.f32.clamp(s.y * 0.6, 0.15, 0.8)
+    let pose = e.scene.entities[i].pose()
+    for n in 0..(if flat { 2u64 } else { 4u64 }) {
+        let side: f32 = if n % 2 == 0 { -1.0 } else { 1.0 }
+        let shift = if flat { engine.vec3(side * (s.x * 0.5 - r), -s.y * 0.5, 0.0) } else { engine.vec3(side * (s.x * 0.5 + 0.05), -s.y * 0.5, if n < 2 { -(s.z * 0.5 - r * 1.2) } else { s.z * 0.5 - r * 1.2 }) }
+        let p = pose.position.add(pose.axes[0].scale(shift.x)).add(pose.axes[1].scale(shift.y)).add(pose.axes[2].scale(shift.z))
+        let w = engine.Entity.fresh("${e.word("Колесо")} ${n + 1}", if flat { .Sprite } else { .Cylinder }, p, flat)
+        w.scale = if flat { engine.vec3(r * 2.0, r * 2.0, 1.0) } else { engine.vec3(r * 2.0, 0.28, r * 2.0) }
+        w.round = flat
+        w.rotation = if flat { engine.vec3(0.0, 0.0, 0.0) } else { engine.vec3(e.scene.entities[i].rotation.x, e.scene.entities[i].rotation.y, 90.0) }
+        w.color = engine.vec3(0.10, 0.10, 0.11)
+        w.body = .Ghost
+        w.parent = i.to_i32()
+        e.scene.entities.push(move w)
+    }
+    e.say("Готово: дай машине скрипт CarDrive.js")
+}
+
+/// Lines of the joints of an object, and an arrow of the wind.
+pub fn Editor.show_ties(e: Editor, mut u: engine.Ui, p: Projector, i: u64) {
+    let pose = e.scene.entities[i].pose()
+    let c = engine.Rgba { r: 0.35, g: 0.75, b: 1.0, a: 0.95 }
+    for t in e.scene.entities[i].ties {
+        let a = pose.outward(t.at)
+        world_line(mut u, p, a.sub(engine.vec3(0.12, 0.0, 0.0)), a.add(engine.vec3(0.12, 0.0, 0.0)), 2.0, c)
+        world_line(mut u, p, a.sub(engine.vec3(0.0, 0.12, 0.0)), a.add(engine.vec3(0.0, 0.12, 0.0)), 2.0, c)
+        world_line(mut u, p, a.sub(engine.vec3(0.0, 0.0, 0.12)), a.add(engine.vec3(0.0, 0.0, 0.12)), 2.0, c)
+        let other: Option<u64> = .None
+        for k in 0..e.scene.entities.len() { if other is .None && k != i && !t.target.is_empty() && e.scene.entities[k].name == t.target { other = .Some(k) } }
+        if t.kind is .Rope | .Spring {
+            let b = if other is .Some(k) { e.scene.entities[k].pose().outward(t.there) } else { a.add(t.there) }
+            world_line(mut u, p, a, b, 1.5, c)
+        } else if other is .Some(k) { world_line(mut u, p, a, e.scene.entities[k].position, 1.2, c) }
+        if t.kind is .Hinge | .Slider {
+            let axis = if e.scene.flat() && t.kind is .Hinge { engine.vec3(0.0, 0.0, 1.0) } else { pose.axes[0].scale(t.axis.x).add(pose.axes[1].scale(t.axis.y)).add(pose.axes[2].scale(t.axis.z)) }
+            world_line(mut u, p, a.sub(axis.scale(0.8)), a.add(axis.scale(0.8)), 2.0, engine.Rgba { r: 1.0, g: 0.85, b: 0.3, a: 0.95 })
+        }
+    }
+    if e.scene.entities[i].spell is .Wind | .Belt | .Spring {
+        let way = if e.scene.entities[i].spell is .Spring { pose.axes[1] } else { pose.axes[2].scale(-1.0) }
+        let from = pose.position
+        let to = from.add(way.scale(2.0))
+        let side = engine.across(way)
+        let k = engine.Rgba { r: 0.45, g: 1.0, b: 0.7, a: 0.95 }
+        world_line(mut u, p, from, to, 2.5, k)
+        world_line(mut u, p, to, to.sub(way.scale(0.4)).add(side.scale(0.25)), 2.5, k)
+        world_line(mut u, p, to, to.sub(way.scale(0.4)).sub(side.scale(0.25)), 2.5, k)
+    }
+}

@@ -169,6 +169,7 @@ pub fn Game.speed_now(g: Game, i: u64) -> Vec3 {
 pub fn Game.capture(g: Game, fresh: Game) -> SavedGame {
     let world = g.scene.without_things()
     let out = SavedGame { scene: g.name.clone(), played: g.saves.played, time: g.time, yaw: g.yaw, pitch: g.pitch, names: [], world, things: [], minds: [], piles: [], doomed: [], bag: g.saves.bag.clone() }
+    if g.more.sky != (Sky {}) { put_knob(mut out.bag, "@sky", std.json.encode(g.more.sky)) }
     for i in 0..g.first_count { out.names.push(g.scene.entities[i].name.clone()) }
     for i in 0..g.scene.entities.len() {
         let old = i < g.first_count
@@ -322,13 +323,17 @@ pub fn Game.restore(mut g: Game, l: Library, s: SavedGame) {
     g.doomed = []
     for d in s.doomed { if Places.of(p.things, d.i) is .Some(i) { g.doomed.push((i, d.left, d.keep)) } }
     let things = std.mem.replace(mut g.scene.entities, [])
+    let baked = g.scene.baked.clone()
     g.scene = s.world.clone()
+    g.scene.baked = move baked
     g.scene.entities = move things
     g.world.gravity = g.scene.gravity
     g.time = s.time
     g.yaw = s.yaw
     g.pitch = s.pitch
     g.saves.bag = s.bag.clone()
+    for x in s.bag { if x.name == "@sky" { g.more.sky = std.json.decode<Sky>(x.value) catch { _ => Sky {} } } }
+    g.saves.bag.retain { x => x.name != "@sky" }
     g.saves.played = s.played
     g.saves.loaded = true
     g.minds.retain { x => !x.over }
@@ -389,6 +394,8 @@ priv fn Game.put_thing(mut g: Game, i: u64, t: SavedThing) {
 pub fn Scene.without_things(s: Scene) -> Scene {
     let c = s.clone()
     c.entities = []
+    // The baked light stays with the scene.
+    c.baked = Baked {}
     c
 }
 

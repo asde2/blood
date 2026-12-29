@@ -242,6 +242,16 @@ pub fn Dust.play(mut d: Dust, name: str, on: Option<u64>, position: Vec3, axes: 
     .Some(d.begin(k, .None, on, position, axes, std.f32.clamp(size, 0.01, 100.0)))
 }
 
+/// An effect the engine itself needs.
+pub fn Dust.learn(mut d: Dust, name: str, text: str) {
+    if !(d.find(name) is .None) { return }
+    let e = std.json.decode<Effect>(text) catch { _ => return }
+    d.book.push(NamedEffect { name: name.clone(), effect: e })
+}
+
+/// Moves an effect that follows nobody.
+pub fn Dust.put(mut d: Dust, id: u64, place: Vec3) { for r in mut d.runs { if r.id == id { r.position = place } } }
+
 /// The effect makes nothing new; what flies already stays.
 pub fn Dust.stop(mut d: Dust, id: u64) { for r in mut d.runs { if r.id == id { r.over = true } } }
 
@@ -621,6 +631,8 @@ pub fn Game.blow(mut g: Game, dt: f32) {
         if g.gone[i] { g.dust.stop_on(i) } else { g.dust.carry(i, g.world.colliders[i].position, g.world.colliders[i].axes) }
     }
     g.dust.move_on(g.world, g.world.flat, dt)
+    g.age_stickers(dt)
+    g.more_step(dt)
     let eye = g.camera_index()
     for k in move std.mem.replace(mut g.dust.knocks, []) {
         if !k.sound.is_empty() { g.shouts.push(Shout { sound: k.sound.clone(), place: k.place, power: 1.0, range: 30.0 }) }

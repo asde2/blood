@@ -1,0 +1,503 @@
+/// The window where scripts and brains are put together from blocks.
+namespace editor
+
+pub struct BlockPad {
+    pub file: str = ""
+    pub board: engine.Board = engine.Board {}
+    kinds: Vec<engine.CodeBlockKind> = []
+    brain: bool = false
+    group: str = ""
+    /// Rows above the window, and of the list of blocks.
+    scroll: f32 = 0.0
+    shelf: f32 = 0.0
+    chosen: Option<u64> = .None
+    /// What the mouse carries: a stack out of the script, or a new block.
+    carried: Option<u64> = .None
+    fresh: str = ""
+    press_x: f32 = 0.0
+    press_y: f32 = 0.0
+    moved: bool = false
+    /// Texts of the board before every change.
+    past: Vec<str> = []
+    last: str = ""
+    code: bool = false
+    error: str = ""
+    /// What lists offer.
+    pub sounds: Vec<str> = []
+    pub clips: Vec<str> = []
+    pub effects: Vec<str> = []
+    pub scenes: Vec<str> = []
+}
+
+const BLOCK_ROW: f32 = 34.0
+const BLOCK_KEYS: [str; 30] = ["space", "e", "w", "a", "s", "d", "q", "r", "f", "shift", "ctrl", "enter", "tab", "up", "down", "left", "right", "1", "2", "3", "4", "5", "mouse 0", "mouse 1", "x", "z", "c", "v", "escape", "pad a"]
+const COMPARES: [str; 6] = ["=", "≠", ">", "<", ">=", "<="]
+
+priv fn group_tint(g: str) -> engine.Vec3 {
+    match g {
+        "Когда" => engine.vec3(0.80, 0.58, 0.16)
+        "Движение" | "Проверка" => engine.vec3(0.20, 0.45, 0.80)
+        "Вид" => engine.vec3(0.52, 0.34, 0.76)
+        "Звук" => engine.vec3(0.70, 0.30, 0.55)
+        "Порядок" => engine.vec3(0.78, 0.44, 0.14)
+        "Переменные" => engine.vec3(0.80, 0.34, 0.22)
+        "Объекты" | "Действие" => engine.vec3(0.18, 0.56, 0.36)
+        _ => engine.vec3(0.22, 0.52, 0.58)
+    }
+}
+
+pub fn first_board(brain: bool) -> engine.Board {
+    let b = engine.Board {}
+    if brain {
+        b.blocks = [
+            engine.CodeBlock { kind: "first" },
+            engine.CodeBlock { kind: "all", depth: 1 },
+            engine.CodeBlock { kind: "sees", slots: ["Player", "12", "140"], depth: 2 },
+            engine.CodeBlock { kind: "chase", slots: ["4", "1.6"], depth: 2 },
+            engine.CodeBlock { kind: "rest", slots: ["1"], depth: 2 },
+            engine.CodeBlock { kind: "strike", slots: ["10", "2.2"], depth: 3 },
+            engine.CodeBlock { kind: "last", slots: ["3"], depth: 1 },
+            engine.CodeBlock { kind: "patrol", slots: ["6", "2"], depth: 1 },
+        ]
+    } else {
+        b.blocks = [
+            engine.CodeBlock { kind: "start" },
+            engine.CodeBlock { kind: "say", slots: ["Привет!", "2"], depth: 1 },
+            engine.CodeBlock { kind: "update" },
+            engine.CodeBlock { kind: "turn", slots: ["90"], depth: 1 },
+        ]
+    }
+    b
+}
+
+/// A new file with blocks.
+pub fn Editor.make_board(mut e: Editor, typed: str, brain: bool) needs { std.sys.Fs } {
+    let name = typed.trim().clone()
+    let ending = if brain { engine.BRAIN_END } else { engine.BLOCKS_END }
+    if name.ends_with(ending) { name = name[0..name.len() - ending.len()].clone() }
+    if name.is_empty() { name = if brain { "Мозг" } else { "Блоки" } }
+    for c in ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"] { name = name.replace(c, "") }
+    let dir = engine.SCRIPT_DIR
+    let full = "$name$ending"
+    let n: u64 = 2
+    while std.sys.Fs.exists("$dir/$full") ?? false {
+        full = "$name $n$ending"
+        n += 1
+    }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic("$dir/$full", std.bytes.of_str(std.json.format_pretty(std.json.encode(first_board(brain)))?))?
+    } catch { _ => {
+        e.say("Не удалось создать файл")
+        return
+    } }
+    e.files.fresh = ""
+    e.refresh_files()
+    e.open_board(full)
+}
+
+pub fn Editor.open_board(mut e: Editor, name: str) needs { std.sys.Fs } {
+    let dir = engine.SCRIPT_DIR
+    let text = std.sys.Fs.read_text("$dir/$name") ?? ""
+    let brain = name.ends_with(engine.BRAIN_END)
+    let .Some(b) = engine.read_board(if text.trim().is_empty() { "{}" } else { text }) else {
+        e.say("Файл с блоками повреждён")
+        return
+    }
+    let p = BlockPad { file: name.clone(), board: move b, brain, kinds: engine.block_kinds(brain) }
+    p.group = p.kinds[0].group.clone()
+    p.last = std.json.encode(p.board)
+    p.sounds = e.sound_names.clone()
+    p.clips = engine.clip_names()
+    for m in e.models { if engine.is_glb(m) { let (names, _) = engine.glb_clip_names("${engine.MODEL_DIR}/$m", engine.folder_of_file("${engine.MODEL_DIR}/$m")); for c in names { if !p.clips.contains(c) { p.clips.push(c.clone()) } } } }
+    for f in engine.files_in(engine.EFFECT_DIR, [".fx"]) { p.effects.push(f[0..f.len() - 3].clone()) }
+    for f in engine.files_in("levels", [".json"]) { p.scenes.push(f[0..f.len() - 5].clone()) }
+    p.check()
+    e.bricks = move p
+    e.panel = .Blocks
+}
+
+priv fn BlockPad.check(mut p: BlockPad) {
+    let s = engine.parse_script("a.js", p.board.code(p.brain))
+    p.error = if s.error is .Some(bad) { bad.text.clone() } else { "" }
+}
+
+/// Writes the file when something has changed.
+pub fn Editor.keep_board(mut e: Editor) needs { std.sys.Fs } {
+    let now = std.json.encode(e.bricks.board)
+    if now == e.bricks.last { return }
+    e.bricks.past.push(std.mem.replace(mut e.bricks.last, now.clone()))
+    if e.bricks.past.len() > 200 { let _ = try e.bricks.past.remove(0) }
+    e.write_board()
+}
+
+priv fn Editor.write_board(mut e: Editor) needs { std.sys.Fs } {
+    let dir = engine.SCRIPT_DIR
+    let name = e.bricks.file.clone()
+    e.bricks.check()
+    try { std.sys.Fs.write_atomic("$dir/$name", std.bytes.of_str(std.json.format_pretty(std.json.encode(e.bricks.board))?))? } catch { _ => e.say("Не удалось записать $name") }
+}
+
+priv fn BlockPad.holds(p: BlockPad, at: u64) -> bool { if engine.find_kind(p.kinds, p.board.blocks[at].kind) is .Some(k) { p.kinds[k].holds } else { false } }
+
+/// How deep a block may stand after the row `row`.
+priv fn BlockPad.deepest(p: BlockPad, row: u64, hat: bool) -> u64 {
+    if row == 0 || hat { return 0 }
+    p.board.blocks[row - 1].depth + if p.holds(row - 1) { 1 } else { 0 }
+}
+
+/// Puts blocks before the row `row`.
+priv fn BlockPad.put(mut p: BlockPad, row: u64, depth: u64, move list: Vec<engine.CodeBlock>) {
+    let base = if list.is_empty() { 0u64 } else { list[0].depth }
+    let out: Vec<engine.CodeBlock> = []
+    for k in 0..row { out.push(p.board.blocks[k].clone()) }
+    for b in list {
+        let c = b.clone()
+        c.depth = c.depth - base + depth
+        out.push(move c)
+    }
+    for k in row..p.board.blocks.len() { out.push(p.board.blocks[k].clone()) }
+    p.board.blocks = move out
+    p.tidy()
+    p.chosen = .Some(row)
+}
+
+/// No holes in the depths; in a script only hats stand at the left.
+priv fn BlockPad.tidy(mut p: BlockPad) {
+    let before: i64 = -1
+    for k in 0..p.board.blocks.len() {
+        let hat = p.is_hat(p.board.blocks[k].kind)
+        let most = if k == 0 { 0u64 } else { (before + if p.holds(k - 1) { 1 } else { 0 }).to_u64() }
+        let d = std.num.min(p.board.blocks[k].depth, most)
+        if hat { d = 0 } else if !p.brain && d == 0 && k > 0 { d = std.num.min(1u64, most) }
+        p.board.blocks[k].depth = d
+        before = d.to_i64()
+    }
+}
+
+priv fn BlockPad.is_hat(p: BlockPad, kind: str) -> bool { if engine.find_kind(p.kinds, kind) is .Some(k) { p.kinds[k].hat } else { false } }
+
+priv fn BlockPad.take(mut p: BlockPad, at: u64) -> Vec<engine.CodeBlock> {
+    let end = p.board.end_of(at)
+    let out: Vec<engine.CodeBlock> = []
+    for k in at..end { out.push(p.board.blocks[k].clone()) }
+    let rest: Vec<engine.CodeBlock> = []
+    for k in 0..p.board.blocks.len() { if k < at || k >= end { rest.push(p.board.blocks[k].clone()) } }
+    p.board.blocks = move rest
+    p.chosen = .None
+    out
+}
+
+/// A new block after the chosen one, or inside it when it is empty.
+priv fn BlockPad.add(mut p: BlockPad, kind: str) {
+    let .Some(k) = engine.find_kind(p.kinds, kind) else { return }
+    let hat = p.kinds[k].hat
+    let row = p.board.blocks.len()
+    let depth: u64 = if hat || p.brain { 0 } else { 1 }
+    if !hat {
+        if p.chosen is .Some(c) {
+            if c < p.board.blocks.len() {
+                if p.holds(c) {
+                    row = p.board.end_of(c)
+                    depth = p.board.blocks[c].depth + 1
+                    if kind == "else" { depth = p.board.blocks[c].depth }
+                } else {
+                    row = p.board.end_of(c)
+                    depth = p.board.blocks[c].depth
+                }
+            }
+        }
+    }
+    if row == 0 && !hat && !p.brain {
+        p.put(0, 0, [engine.CodeBlock { kind: "start" }])
+        row = 1
+        depth = 1
+    }
+    p.put(row, depth, [engine.new_block(p.kinds[k], 0)])
+}
+
+/// The names a place can have; empty when it is typed.
+priv fn Editor.slot_names(e: Editor, k: engine.SlotKind) -> Vec<str> {
+    let out: Vec<str> = []
+    match k {
+        .Key => { for x in BLOCK_KEYS { out.push(x.clone()) } }
+        .Object => { for x in e.scene.entities { if !out.contains(x.name) { out.push(x.name.clone()) } } }
+        .Tag => {
+            out.push("")
+            out.push("Player")
+            for x in e.scene.entities { if !x.tag.is_empty() && !out.contains(x.tag) { out.push(x.tag.clone()) } }
+        }
+        .Sound => out = e.bricks.sounds.clone()
+        .Clip => out = e.bricks.clips.clone()
+        .Effect => out = e.bricks.effects.clone()
+        .Scene => out = e.bricks.scenes.clone()
+        .Prefab => {
+            for x in e.scene.entities { if x.prefab && !out.contains(x.name) { out.push(x.name.clone()) } }
+            for x in e.prefabs { if !out.contains(x) { out.push(x.clone()) } }
+        }
+        .Compare => { for x in COMPARES { out.push(x.clone()) } }
+        _ => {}
+    }
+    out
+}
+
+/// Draws one block; its places can be changed when `live`. Answers its width and whether the mouse is on a place.
+priv fn Editor.draw_block(mut e: Editor, mut u: engine.Ui, x: f32, y: f32, kind: u64, at: Option<u64>, faint: bool) -> (f32, bool) {
+    // The whole line is translated at once, with its places.
+    let title = u.said(e.bricks.kinds[kind].title)
+    let tint = group_tint(e.bricks.kinds[kind].group)
+    let parts = engine.title_parts(title)
+    // Its width first.
+    let w: f32 = 12.0
+    for p in parts { w += if p.1 is .Some(s) { slot_width(s.0) + 6.0 } else { u.line_width(p.0.trim()) + 8.0 } }
+    let a: f32 = if faint { 0.45 } else { 1.0 }
+    let chosen = at is .Some(_) && e.bricks.chosen == at
+    u.box(x, y, w, BLOCK_ROW - 4.0, 6.0, engine.Rgba { r: tint.x * 0.62, g: tint.y * 0.62, b: tint.z * 0.62, a }, if chosen { engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.9 } } else { engine.Rgba { r: tint.x, g: tint.y, b: tint.z, a } })
+    let px = x + 10.0
+    let on_slot = false
+    let n: u64 = 0
+    for p in parts {
+        let .Some(s) = p.1 else {
+            let t = p.0.trim().clone()
+            u.plain_text(px, y + 6.0, t, engine.Rgba { r: 0.98, g: 0.98, b: 0.98, a })
+            px += u.line_width(t) + 8.0
+            continue
+        }
+        let sw = slot_width(s.0)
+        if at is .Some(b) {
+            while e.bricks.board.blocks[b].slots.len() <= n { e.bricks.board.blocks[b].slots.push(s.1.clone()) }
+            let now = e.bricks.board.blocks[b].slots[n].clone()
+            if u.over(px, y, sw, BLOCK_ROW - 4.0) { on_slot = true }
+            let names = e.slot_names(s.0)
+            if names.is_empty() {
+                e.bricks.board.blocks[b].slots[n] = u.field(20_000 + b * 8 + n, px, y + 2.0, sw, now)
+            } else {
+                if !names.contains(now) { let _ = try names.insert(0, now.clone()) }
+                let k: u64 = 0
+                for i in 0..names.len() { if names[i] == now { k = i } }
+                let turn = u.pick(px, y + 2.0, sw, names, k)
+                if turn != 0 {
+                    let m = names.len().to_i32()
+                    e.bricks.board.blocks[b].slots[n] = names[((k.to_i32() + turn + m * 4) % m).to_u64()].clone()
+                }
+            }
+        } else {
+            u.box(px, y + 4.0, sw, BLOCK_ROW - 12.0, 4.0, engine.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.35 }, engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.12 })
+            u.text(px + 6.0, y + 6.0, short_name(s.1, ((sw - 12.0) / 8.0).to_u64()), engine.Rgba { r: 0.9, g: 0.9, b: 0.9, a: a * 0.8 })
+        }
+        px += sw + 6.0
+        n += 1
+    }
+    (w, on_slot)
+}
+
+priv fn slot_width(k: engine.SlotKind) -> f32 {
+    match k {
+        .Number => 58.0
+        .Text => 210.0
+        .Key => 90.0
+        .Compare => 62.0
+        .Variable => 100.0
+        .Tag => 104.0
+        _ => 138.0
+    }
+}
+
+pub fn Editor.blocks_panel(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, wheel: i32) needs { std.sys.Fs } {
+    let top: f32 = 104.0
+    let left: f32 = 30.0
+    let shelf_w: f32 = 380.0
+    let bottom = u.height - 40.0
+    // The head.
+    if u.button(left, 66.0, 110.0, "К списку", false) {
+        e.keep_board()
+        e.open_panel(.Scripts)
+        return
+    }
+    let name = e.bricks.file.clone()
+    u.plain_text(left + 124.0, 69.0, name, engine.TEXT)
+    let bx = u.width - 30.0
+    if u.button(bx - 150.0, 66.0, 150.0, if e.bricks.code { "Показать блоки" } else { "Показать код" }, e.bricks.code) { e.bricks.code = !e.bricks.code }
+    if u.button(bx - 260.0, 66.0, 104.0, "Отладка", false) {
+        e.keep_board()
+        e.open_probe(name)
+        return
+    }
+    let back = u.button(bx - 370.0, 66.0, 104.0, "Отменить", false) || (keys.held(gles.KEY_CONTROL) && keys.hit(gles.KEY_Z) && u.typing == 0)
+    if back && !e.bricks.past.is_empty() {
+        let old = e.bricks.past.pop() catch { _ => "" }
+        if engine.read_board(old) is .Some(b) {
+            e.bricks.board = move b
+            e.bricks.last = move old
+            e.bricks.chosen = .None
+            e.write_board()
+        }
+        return
+    }
+    if !e.bricks.error.is_empty() { u.text(left + 124.0 + u.line_width(name) + 20.0, 69.0, short_name(e.bricks.error, 70), engine.RED) } else { u.text(left + 124.0 + u.line_width(name) + 20.0, 69.0, "Тащи блоки мышкой. Повесь файл на объект, как обычный скрипт", engine.DIM) }
+    if e.bricks.code {
+        let p = std.mem.replace(mut e.probe, ProbePad {})
+        p.show_text(e.bricks.board.code(e.bricks.brain))
+        p.code(mut u, left, top, u.width - 60.0, bottom - top, .None, wheel)
+        p.halts = e.probe.halts.clone()
+        e.bricks.scroll = 0.0
+        e.probe = move p
+        return
+    }
+    // The shelf: groups and their blocks.
+    let gy = top
+    let groups: Vec<str> = []
+    for k in e.bricks.kinds { if !groups.contains(k.group) { groups.push(k.group.clone()) } }
+    for i in 0..groups.len() {
+        let gx = left + (i % 3).to_f32() * 126.0
+        let y = gy + (i / 3).to_f32() * 30.0
+        let c = group_tint(groups[i])
+        if u.button(gx, y, 122.0, groups[i], e.bricks.group == groups[i]) {
+            e.bricks.group = groups[i].clone()
+            e.bricks.shelf = 0.0
+        }
+        u.rect(gx + 4.0, y + 5.0, 4.0, 16.0, engine.Rgba { r: c.x, g: c.y, b: c.z, a: 1.0 })
+    }
+    let sy = gy + ((groups.len() + 2) / 3).to_f32() * 30.0 + 10.0
+    let on_shelf = u.over(left - 30.0, top, shelf_w + 30.0, bottom - top)
+    u.frame_in(left, sy, shelf_w, bottom - sy)
+    let y = sy - e.bricks.shelf
+    let total: f32 = 0.0
+    for k in 0..e.bricks.kinds.len() {
+        if e.bricks.kinds[k].group != e.bricks.group { continue }
+        let (w, _) = e.draw_block(mut u, left, y, k, .None, false)
+        if u.pressed && u.active == 0 && y > sy - 20.0 && u.over(left, y, std.f32.min(w, shelf_w), BLOCK_ROW - 4.0) && u.mouse_y > sy {
+            u.active = 1
+            u.typing = 0
+            e.bricks.fresh = e.bricks.kinds[k].id.clone()
+            e.bricks.press_x = u.mouse_x
+            e.bricks.press_y = u.mouse_y
+            e.bricks.moved = false
+        }
+        y += BLOCK_ROW + 2.0
+        total += BLOCK_ROW + 2.0
+    }
+    u.frame_out()
+    if on_shelf { e.bricks.shelf = std.f32.clamp(e.bricks.shelf - wheel.to_f32() * 40.0, 0.0, std.f32.max(total - (bottom - sy), 0.0)) }
+    // The script.
+    let cx = left + shelf_w + 24.0
+    let cw = u.width - cx - 30.0
+    u.box(cx - 8.0, top - 4.0, cw + 16.0, bottom - top + 8.0, 8.0, engine.Rgba { r: 0.045, g: 0.045, b: 0.05, a: 1.0 }, engine.LINE)
+    let carrying = e.bricks.moved && (!e.bricks.fresh.is_empty() || !(e.bricks.carried is .None))
+    u.frame_in(cx - 7.0, top - 3.0, cw + 14.0, bottom - top + 6.0)
+    let ry = top + 4.0 - e.bricks.scroll
+    let tops: Vec<f32> = []
+    let gone: Option<u64> = .None
+    let twin: Option<u64> = .None
+    let hold_end: u64 = if e.bricks.carried is .Some(c) { if c < e.bricks.board.blocks.len() { e.bricks.board.end_of(c) } else { 0 } } else { 0 }
+    for i in 0..e.bricks.board.blocks.len() {
+        let depth = e.bricks.board.blocks[i].depth
+        if depth == 0 && i > 0 { ry += 12.0 }
+        tops.push(ry)
+        let k = engine.find_kind(e.bricks.kinds, e.bricks.board.blocks[i].kind) ?? 0
+        let x = cx + depth.to_f32() * 26.0
+        // A line down from what holds others.
+        for d in 0..depth { u.rect(cx + d.to_f32() * 26.0 + 9.0, ry - 4.0, 2.0, BLOCK_ROW, engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.10 }) }
+        let lifted = carrying && e.bricks.carried is .Some(c) && i >= c && i < hold_end
+        let faint = lifted || e.bricks.board.blocks[i].off
+        let (w, on_slot) = e.draw_block(mut u, x, ry, k, .Some(i), faint)
+        if !carrying && e.bricks.chosen == .Some(i) {
+            let hx = x + w + 8.0
+            if u.button(hx, ry + 1.0, 60.0, "Копия", false) { twin = .Some(i) }
+            if u.button(hx + 64.0, ry + 1.0, 66.0, if e.bricks.board.blocks[i].off { "Включить" } else { "Выкл." }, false) { e.bricks.board.blocks[i].off = !e.bricks.board.blocks[i].off }
+            if u.button(hx + 134.0, ry + 1.0, 28.0, "x", false) { gone = .Some(i) }
+        }
+        if u.pressed && u.active == 0 && !on_slot && u.over(x, ry, w, BLOCK_ROW - 4.0) && u.mouse_y > top {
+            u.active = 1
+            u.typing = 0
+            e.bricks.chosen = .Some(i)
+            e.bricks.carried = .Some(i)
+            e.bricks.press_x = u.mouse_x
+            e.bricks.press_y = u.mouse_y
+            e.bricks.moved = false
+        }
+        ry += BLOCK_ROW
+    }
+    if e.bricks.board.blocks.is_empty() { u.text(cx + 10.0, top + 12.0, "Перетащи сюда блок слева", engine.DIM) }
+    // Where the carried one would fall.
+    let spot: Option<(u64, u64)> = .None
+    if carrying && u.over(cx - 8.0, top - 4.0, cw + 16.0, bottom - top + 8.0) {
+        let row: u64 = 0
+        while row < tops.len() && u.mouse_y > tops[row] + BLOCK_ROW * 0.5 { row += 1 }
+        // Not inside itself.
+        let inside = e.bricks.carried is .Some(c) && row > c && row < hold_end
+        if !inside {
+            let kind = if e.bricks.carried is .Some(c) { e.bricks.board.blocks[c].kind.clone() } else { e.bricks.fresh.clone() }
+            let hat = e.bricks.is_hat(kind)
+            // A stack begins only between stacks.
+            if hat { while row < tops.len() && e.bricks.board.blocks[row].depth > 0 { row += 1 } }
+            let most = e.bricks.deepest(row, hat)
+            let least: u64 = if row < tops.len() && !hat { if row > 0 && e.bricks.board.blocks[row].depth > 0 { std.num.min(e.bricks.board.blocks[row].depth, most) } else { 0 } } else { 0 }
+            if !hat && !e.bricks.brain && least == 0 && most > 0 { least = 1 }
+            let want = std.f32.max((u.mouse_x - cx - 6.0) / 26.0, 0.0).to_u64()
+            let depth = std.num.max(std.num.min(want, most), least)
+            if kind == "else" && row > 0 { depth = std.num.min(depth, most) }
+            spot = .Some((row, depth))
+            let ly = if row < tops.len() { tops[row] - 3.0 } else if tops.is_empty() { top + 4.0 } else { tops[tops.len() - 1] + BLOCK_ROW - 3.0 }
+            u.rect(cx + depth.to_f32() * 26.0, ly, 220.0, 3.0, engine.Rgba { r: 0.95, g: 0.85, b: 0.35, a: 1.0 })
+        }
+    }
+    u.frame_out()
+    let high = ry + e.bricks.scroll - top + 60.0
+    if u.over(cx - 8.0, top, cw + 16.0, bottom - top) { e.bricks.scroll = std.f32.clamp(e.bricks.scroll - wheel.to_f32() * 40.0, 0.0, std.f32.max(high - (bottom - top), 0.0)) }
+    // The mouse with its load.
+    if !e.bricks.fresh.is_empty() || !(e.bricks.carried is .None) {
+        if std.f32.abs(u.mouse_x - e.bricks.press_x) + std.f32.abs(u.mouse_y - e.bricks.press_y) > 6.0 { e.bricks.moved = true }
+        if e.bricks.moved {
+            let kind = if e.bricks.carried is .Some(c) { e.bricks.board.blocks[c].kind.clone() } else { e.bricks.fresh.clone() }
+            if engine.find_kind(e.bricks.kinds, kind) is .Some(k) { let _ = e.draw_block(mut u, u.mouse_x - 12.0, u.mouse_y - 12.0, k, .None, false) }
+        }
+        if !u.down {
+            if e.bricks.moved {
+                if spot is .Some((row, depth)) {
+                    if e.bricks.carried is .Some(c) {
+                        let list = e.bricks.take(c)
+                        let n = list.len()
+                        e.bricks.put(if row > c { row - n } else { row }, depth, move list)
+                    } else if engine.find_kind(e.bricks.kinds, e.bricks.fresh) is .Some(k) { e.bricks.put(row, depth, [engine.new_block(e.bricks.kinds[k], 0)]) }
+                } else if e.bricks.carried is .Some(c) && on_shelf { let _ = e.bricks.take(c) }
+            } else if !e.bricks.fresh.is_empty() { e.bricks.add(e.bricks.fresh.clone()) }
+            e.bricks.fresh = ""
+            e.bricks.carried = .None
+            e.bricks.moved = false
+        }
+    }
+    if keys.hit(gles.KEY_DELETE) && u.typing == 0 { gone = e.bricks.chosen }
+    if twin is .Some(i) {
+        let end = e.bricks.board.end_of(i)
+        let list: Vec<engine.CodeBlock> = []
+        for k in i..end { list.push(e.bricks.board.blocks[k].clone()) }
+        e.bricks.put(end, e.bricks.board.blocks[i].depth, move list)
+    }
+    if gone is .Some(i) {
+        if i < e.bricks.board.blocks.len() {
+            let _ = e.bricks.take(i)
+            e.bricks.tidy()
+        }
+    }
+    if u.typing == 0 && !u.down { e.keep_board() }
+}
+
+test "blocks are moved, copied and taken away" {
+    let p = BlockPad { kinds: engine.block_kinds(false), board: first_board(false) }
+    p.chosen = .Some(1)
+    p.add("sound")
+    assert p.board.blocks.len() == 5 && p.board.blocks[2].kind == "sound" && p.board.blocks[2].depth == 1
+    p.add("repeat")
+    p.add("hide")
+    assert p.board.blocks[3].kind == "repeat" && p.board.blocks[4].depth == 2
+    // The loop goes into the other stack with what it holds.
+    let list = p.take(3)
+    assert list.len() == 2 && p.board.blocks.len() == 5
+    p.put(5, 1, move list)
+    assert p.board.blocks[5].kind == "repeat" && p.board.blocks[6].kind == "hide" && p.board.blocks[6].depth == 2
+    let _ = p.take(0)
+    p.tidy()
+    assert p.board.blocks[0].kind == "update" && p.board.blocks[0].depth == 0
+    assert engine.parse_script("a.js", p.board.code(false)).error is .None
+}

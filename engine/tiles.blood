@@ -231,7 +231,7 @@ priv fn block_entity(map: Entity, i: u64, place: Vec3, size: Vec3) -> Entity {
 }
 
 /// The object a collider belongs to: blocks of a tile map belong to the map.
-pub fn Game.real(g: Game, i: u64) -> u64 { if g.scene.entities[i].block { g.scene.entities[i].parent_index() ?? i } else { i } }
+pub fn Game.real(g: Game, i: u64) -> u64 { if !g.dolls.is_empty() && !g.scene.entities[i].visible { g.doll_owner(i) } else if g.scene.entities[i].block { g.scene.entities[i].parent_index() ?? i } else { i } }
 
 /// Makes the blocks of a map fit its cells again.
 pub fn Game.renew_blocks(mut g: Game, i: u64) {

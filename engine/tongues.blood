@@ -32,9 +32,9 @@ pub const TONGUES: [Tongue; 21] = [
     .JavaScript, .TypeScript, .Python, .Lua, .GDScript, .CSharp, .Java, .Cpp, .Blood, .Rust,
     .C, .Kotlin, .Swift, .Go, .Dart, .Php, .Ruby, .Haxe, .Pascal, .Basic, .OneC,
 ]
-pub const SCRIPT_ENDINGS: [str; 21] = [
+pub const SCRIPT_ENDINGS: [str; 23] = [
     ".js", ".ts", ".py", ".lua", ".gd", ".cs", ".java", ".cpp", ".blood", ".rs",
-    ".c", ".kt", ".swift", ".go", ".dart", ".php", ".rb", ".hx", ".pas", ".vb", ".bsl",
+    ".c", ".kt", ".swift", ".go", ".dart", ".php", ".rb", ".hx", ".pas", ".vb", ".bsl", ".blocks", ".brain",
 ]
 const TONGUE_TITLES: [str; 21] = [
     "JavaScript", "TypeScript", "Python", "Lua", "GDScript", "C#", "Java", "C++", "Blood", "Rust",
@@ -52,11 +52,13 @@ pub fn Tongue.ending(t: Tongue) -> str { SCRIPT_ENDINGS[t.index()].clone() }
 
 /// By the end of a file name; anything unknown is C#, as it always was.
 pub fn tongue_of(name: str) -> Tongue {
+    if is_board(name) { return .JavaScript }
     for i in 0..TONGUE_COUNT { if name.ends_with(SCRIPT_ENDINGS[i]) { return TONGUES[i] } }
     .CSharp
 }
 
 pub fn is_script(name: str) -> bool {
+    if is_board(name) { return true }
     for i in 0..TONGUE_COUNT { if name.ends_with(SCRIPT_ENDINGS[i]) { return true } }
     false
 }

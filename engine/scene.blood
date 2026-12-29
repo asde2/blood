@@ -217,6 +217,16 @@ pub struct Entity {
     pub body_box: HitBox = HitBox {}
     /// More figures of the body, for things that one box does not describe: a table, an arch, a chair.
     pub body_more: Vec<HitBox> = []
+    /// Weight, grip, bounce and the like; what holds it; what its place does with others; its wheels.
+    pub feel: Feel = Feel {}
+    pub ties: Vec<Tie> = []
+    pub spell: Spell = .None
+    pub spell_power: f32 = 1.0
+    pub car: Car = Car {}
+    /// Grass on a land or on the top of a box.
+    pub grass: Grass = Grass {}
+    /// A sprite that lies down on the surface behind it when the game starts.
+    pub sticker: bool = false
     /// Its shadow, and whether shadows of others fall on it.
     pub shade: Shade = .Usual
     pub shaded: bool = true
@@ -372,6 +382,8 @@ pub struct Scene {
     /// A shader for the whole picture.
     pub screen: str = ""
     pub screen_knobs: Vec<Setting> = []
+    /// Light worked out beforehand.
+    pub baked: Baked = Baked {}
     pub entities: Vec<Entity>
 }
 

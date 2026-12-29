@@ -60,6 +60,8 @@ pub struct Quality {
     pub bloom: bool = true
     /// Darker corners, where light from everywhere does not reach.
     pub corners: bool = true
+    /// Does not draw what is behind large boxes.
+    pub walls: bool = true
     /// Smooth edges found in the finished picture, instead of `samples`.
     pub edges: EdgeKind = .None
     /// How a small picture becomes as large as the window.
@@ -74,6 +76,8 @@ pub struct Stats {
     pub calls: u64 = 0
     pub shown: u64 = 0
     pub total: u64 = 0
+    /// Not drawn because a wall hides it.
+    pub behind: u64 = 0
 }
 
 /// A program with the places of its uniforms.
@@ -113,6 +117,9 @@ priv struct Paint {
     shift: Option<gles.Uniform>
     bones_was: Option<gles.Uniform>
     bias: Option<gles.Uniform>
+    baked_low: Option<gles.Uniform>
+    baked_size: Option<gles.Uniform>
+    baked_dark: Option<gles.Uniform>
 }
 
 pub fn Paint.create(sources: (str, str)) -> Paint needs { gles.Gles, gles.Shim } fails { gles.ProgramError } {
@@ -123,6 +130,7 @@ pub fn Paint.create(sources: (str, str)) -> Paint needs { gles.Gles, gles.Shim }
     if program.uniform("u_shadow") is .Some(slot) { slot.set_sampler(1) }
     if program.uniform("u_shadow_raw") is .Some(slot) { slot.set_sampler(12) }
     if program.uniform("u_lamp_map") is .Some(slot) { slot.set_sampler(13) }
+    if program.uniform("u_baked") is .Some(slot) { slot.set_sampler(15) }
     if program.uniform("u_lamp_raw") is .Some(slot) { slot.set_sampler(14) }
     if program.uniform("u_bones") is .Some(slot) { slot.set_sampler(2) }
     if program.uniform("u_picture") is .Some(slot) { slot.set_sampler(0) }
@@ -173,6 +181,9 @@ pub fn Paint.create(sources: (str, str)) -> Paint needs { gles.Gles, gles.Shim }
         shift: program.uniform("u_shift")
         bones_was: program.uniform("u_bones_was")
         bias: program.uniform("u_bias")
+        baked_low: program.uniform("u_baked_low")
+        baked_size: program.uniform("u_baked_size")
+        baked_dark: program.uniform("u_baked_dark")
     }
 }
 
@@ -235,6 +246,11 @@ priv struct Small {
 }
 
 pub struct Renderer {
+    /// Baked light: its picture, where its points are, and which one it is.
+    priv baked: Vec<gles.Texture>
+    priv baked_size: [f32; 8]
+    priv baked_mark: u64
+    priv baked_dark: f32
     priv plain: Paint
     priv plain_shadow: Paint
     priv holes_shadow: Paint
@@ -335,6 +351,7 @@ pub fn Renderer.create() -> Renderer needs { gles.Gles, gles.Shim } fails { gles
     gles.Gles.bind_sampler(14u32, plain_read[0])
     gles.clear_errors()
     Renderer {
+        baked: [], baked_size: [0.0; 8], baked_mark: 0, baked_dark: 0.0
         plain, plain_shadow, holes_shadow, lamp_map: [], sky, dim, corners, rays, last, white, deep_color, most_samples, quality, shadow_map, shadow_frame
         customs: [], targets: [], copies: gles.Buffer.create(), floats: [], shadow_size: quality.shadows
         empty: gles.VertexArray.create(), bones, stats: Stats {}
@@ -525,6 +542,7 @@ pub fn Renderer.custom(r: Renderer, name: str) -> Option<u64> {
 pub fn Renderer.prepare(mut r: Renderer, scene: Scene, watch: bool, dt: f32) needs { gles.Gles, gles.Shim, std.sys.Fs } {
     r.age += dt
     r.step_time = dt
+    r.take_baked(scene.baked)
     if watch && r.age > 0.7 {
         r.age = 0.0
         for i in 0..r.customs.len() {
@@ -537,12 +555,34 @@ pub fn Renderer.prepare(mut r: Renderer, scene: Scene, watch: bool, dt: f32) nee
     }
     for e in scene.entities {
         if !e.shader.is_empty() && r.custom(e.shader) is .None { r.customs.push(r.compile(e.shader)) }
+        if e.grass.on && r.custom(BLADES_SHADER) is .None { r.customs.push(r.compile(BLADES_SHADER)) }
         if e.shape is .Land && e.shader.is_empty() {
             let name = e.land.shader()
             if r.custom(name) is .None { r.customs.push(r.compile(name)) }
         }
     }
     if !scene.screen.is_empty() && r.custom(scene.screen) is .None { r.customs.push(r.compile(scene.screen)) }
+}
+
+/// Baked light goes to the video card when it changes.
+priv fn Renderer.take_baked(mut r: Renderer, b: Baked) needs { gles.Gles } {
+    let on = b.on()
+    r.baked_dark = b.dark
+    r.baked_size = if on { [b.low.x, b.low.y, b.low.z, b.step, b.nx.to_f32(), b.ny.to_f32(), b.nz.to_f32(), b.power] } else { [0.0; 8] }
+    let mark: u64 = if on { b.mark.to_u64() + 1 } else { 0 }
+    if mark == r.baked_mark { return }
+    r.baked_mark = mark
+    for t in r.baked { t.destroy() }
+    r.baked.clear()
+    let .Some((w, h, bytes)) = b.picture() else {
+        r.baked_size = [0.0; 8]
+        return
+    }
+    let t = gles.Texture.create()
+    t.upload_2d(0, .Rgba8, w, h, .Rgba, .U8, bytes)
+    t.set_filter(.Texture2D, .Linear, .Linear)
+    t.set_wrap(.Texture2D, .ClampToEdge, .ClampToEdge)
+    r.baked.push(t)
 }
 
 /// Looks at the files of shaders in the next frame already.
@@ -745,6 +785,8 @@ priv struct Air {
     soft: f32
     live: bool
     sun_soft: f32
+    baked: [f32; 8]
+    baked_dark: f32
     sky_kind: i32
     /// Looks into the shadow map for one point.
     taps: i32
@@ -766,6 +808,9 @@ priv fn Paint.begin(p: Paint, a: Air, mood: Mood) needs { gles.Gles } {
     if p.cascade is .Some(slot) { slot.set_mat4_array(4, a.cascades) }
     if p.reach is .Some(slot) { slot.set_vec4(a.reaches[0], a.reaches[1], a.reaches[2], a.reaches[3]) }
     if p.look is .Some(slot) { slot.set_vec4(if a.live { 1.0 } else { 0.0 }, a.areas, a.sun_soft, 0.0) }
+    if p.baked_low is .Some(slot) { slot.set_vec4(a.baked[0], a.baked[1], a.baked[2], a.baked[3]) }
+    if p.baked_size is .Some(slot) { slot.set_vec4(a.baked[4], a.baked[5], a.baked[6], a.baked[7]) }
+    if p.baked_dark is .Some(slot) { slot.set_f32(a.baked_dark) }
     set_vec3(p.shade_color, mood.shadow_color)
     set_f32(p.soft, a.soft)
     if p.taps is .Some(slot) { slot.set_i32(a.taps) }
@@ -818,6 +863,34 @@ priv fn inside(planes: [(Vec3, f32); 6], c: Vec3, r: f32) -> bool {
         if n.dot(c) + d < -r { return false }
     }
     true
+}
+
+/// The boxes that hide the most: large, near, solid, and in sight.
+priv fn pick_walls(items: Vec<Item>, cube: u64, eye: Vec3, seen: [(Vec3, f32); 6]) -> Vec<Shade3> {
+    let best: Vec<(f32, u64)> = []
+    for k in 0..items.len() {
+        if items[k].blend || items[k].hidden || items[k].holes || items[k].alpha < 0.999 || items[k].grid || !items[k].shader.is_empty() || items[k].mesh.id() != cube { continue }
+        let m = items[k].model
+        let a = m.axis(0).length()
+        let b = m.axis(1).length()
+        let c = m.axis(2).length()
+        // Its two longest sides make the wall.
+        let area = a * b * c / std.f32.max(std.f32.min(a, std.f32.min(b, c)), 0.0001)
+        if area < 2.0 { continue }
+        let (middle, radius) = items[k].ball()
+        if !inside(seen, middle, radius) { continue }
+        let d = std.f32.max(middle.sub(eye).length() - radius * 0.5, 0.5)
+        let worth = area / (d * d)
+        if worth < 0.02 { continue }
+        if best.len() == 10 {
+            let least: u64 = 0
+            for n in 1..10 { if best[n].0 < best[least].0 { least = n } }
+            if best[least].0 < worth { best[least] = (worth, k) }
+        } else { best.push((worth, k)) }
+    }
+    let out: Vec<Shade3> = []
+    for b in best { if shade_of(items[b.1].model, eye) is .Some(s) { out.push(move s) } }
+    out
 }
 
 /// Items with the same key can be drawn by one call, except when users' shaders differ.
@@ -967,7 +1040,7 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
         shadows: if sunny { 1.0 } else { 0.0 }
         lamps, cascades, reaches, sky_kind
         areas: areas.to_f32()
-        soft: mood.shadow_soft, sun_soft
+        soft: mood.shadow_soft, sun_soft, baked: if flat { [0.0; 8] } else { r.baked_size }, baked_dark: r.baked_dark
         live: mood.shadow_live && r.shadow_size > 1024
         taps: if r.quality.shadows <= 1024 { if r.quality.samples == 0 { 5 } else { 8 } } else if r.quality.shadows <= 2048 { 12 } else { 16 }
     }
@@ -984,6 +1057,8 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
     }
     let solid: Vec<Batch> = []
     let late: Vec<u64> = []
+    let walls = if flat || !r.quality.walls { Vec<Shade3>.new() } else { pick_walls(items, assets.shape(.Cube).id(), camera.position, seen) }
+    let behind: u64 = 0
     for k in 0..items.len() {
         let (middle, radius) = items[k].ball()
         let blend = items[k].blend
@@ -1001,7 +1076,15 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
             }
         }
         if items[k].hidden { continue }
-        if !items[k].endless && !items[k].grid && !inside(seen, middle, radius) { continue }
+        if !items[k].endless && !items[k].grid {
+            if !inside(seen, middle, radius) { continue }
+            let hidden = false
+            for w in walls { if w.hides(middle, radius) { hidden = true; break } }
+            if hidden {
+                behind += 1
+                continue
+            }
+        }
         if blend || flat { late.push(k) } else { add_to(mut solid, items, k, false) }
     }
     let f = camera.forward()
@@ -1039,7 +1122,7 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
     r.send_bones(assets.bones, back)
     if back { r.keep(camera, air.now, items, assets.bones) }
     r.floats = move floats
-    r.stats = Stats { total: items.len() }
+    r.stats = Stats { total: items.len(), behind }
     for b in solid { r.stats.shown += b.members.len() }
     r.stats.shown += late.len()
 
@@ -1090,6 +1173,7 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
     lamp_map.bind_unit(13, .Texture2D)
     lamp_map.bind_unit(14, .Texture2D)
     panorama.bind_unit(3, .Texture2D)
+    (if r.baked.is_empty() { r.white } else { r.baked[0] }).bind_unit(15, .Texture2D)
     if back { main.draw_buffers([gles.GL_COLOR_ATTACHMENT0, gles.GL_COLOR_ATTACHMENT0 + 1]) }
     r.draw_batches(solid, items, air, mood, assets, false)
     if !flat { r.draw_sky(camera, air, mood, width, height) }
@@ -1433,7 +1517,7 @@ priv fn Assets.put_plain(mut a: Assets, e: Entity, model: Mat4, time: f32, moves
     let start = a.bones.len() / 4 + 1
     if a.models[m].skeleton[0].has_bones() {
         let bones = std.mem.replace(mut a.bones, [])
-        a.models[m].skeleton[0].bones(moves.clip, moves.time, moves.before, moves.before_time, moves.share, mut bones)
+        a.models[m].skeleton[0].bones(moves, mut bones)
         a.bones = move bones
     }
     for k in 0..a.models[m].parts.len() {

@@ -1,0 +1,443 @@
+/// Commands of scripts for joints, weights, cars, explosions and for looking around in the physics.
+namespace engine
+
+priv fn spelled(word: str) -> Option<Spell> {
+    for s in SPELLS { if recased(s.word(), false) == recased(word, false) { return .Some(s) } }
+    .None
+}
+
+priv fn bond_named(word: str) -> Option<Bond> {
+    for b in BONDS { if recased(b.word(), false) == recased(word, false) { return .Some(b) } }
+    .None
+}
+
+/// Values of physics an object has; `None` when the name is another one.
+pub fn Game.read_feel(g: Game, i: u64, name: str) -> Option<Value> {
+    let f = g.world.colliders[i].feel
+    match name {
+        "mass" => .Some(.Number(if g.world.body_of(i) is .Some(b) { 1.0 / g.world.bodies[b].inverse_mass } else { f.mass }))
+        "friction" => .Some(.Number(f.grip))
+        "bounciness" => .Some(.Number(f.bounce))
+        "drag" => .Some(.Number(f.drag))
+        "alpha" => .Some(.Number(g.scene.entities[i].alpha))
+        "angularDrag" => .Some(.Number(f.turn_drag))
+        "gravityScale" => .Some(.Number(f.fall))
+        "useGravity" => .Some(.Flag(f.fall != 0.0))
+        "freezeRotation" => .Some(.Flag(f.still_x && f.still_y && f.still_z))
+        "freezePosition" => .Some(.Text("${if f.hold_x { "x" } else { "" }}${if f.hold_y { "y" } else { "" }}${if f.hold_z { "z" } else { "" }}"))
+        "fragile" => .Some(.Number(f.fragile))
+        "angularVelocity" => .Some(.Vector(if g.world.body_of(i) is .Some(b) { g.world.bodies[b].spin.scale(180.0 / std.f32.PI) } else { vec3(0.0, 0.0, 0.0) }))
+        "isSleeping" => .Some(.Flag(if g.world.body_of(i) is .Some(b) { g.world.bodies[b].asleep() } else { true }))
+        "inWater" => .Some(.Flag(g.wetness(i) > 0.02))
+        "underWater" => .Some(.Number(g.wetness(i)))
+        "isClimbing" => .Some(.Flag(if g.legs_of(i) is .Some(k) { g.legs[k].climbs } else { false }))
+        "impact" => .Some(.Number(g.impact(i)))
+        "zone" => .Some(.Text(g.world.colliders[i].spell.word()))
+        "zonePower" => .Some(.Number(g.world.colliders[i].power))
+        "ground" => .Some(if g.legs_of(i) is .Some(k) { if g.legs[k].body.grounded { if g.legs[k].body.ground is .Some(o) { .Object(g.real(o)) } else { .Null } } else { .Null } } else { .Null })
+        "wheelSlip" => {
+            let most: f32 = 0.0
+            if g.world.car_of(i) is .Some(c) { for w in g.world.cars[c].wheels { most = std.f32.max(most, w.slip) } }
+            .Some(.Number(most))
+        }
+        "wheelsOnGround" => {
+            let n: f32 = 0.0
+            if g.world.car_of(i) is .Some(c) { for w in g.world.cars[c].wheels { if w.grounded { n += 1.0 } } }
+            .Some(.Number(n))
+        }
+        _ => .None
+    }
+}
+
+/// Puts a changed weight or grip to work at once.
+priv fn Game.refeel(mut g: Game, i: u64, f: Feel) {
+    let old = g.world.colliders[i].feel
+    g.world.colliders[i].feel = f
+    g.scene.entities[i].feel = f
+    let .Some(b) = g.world.body_of(i) else { return }
+    g.world.bodies[b].feel = f
+    g.world.bodies[b].quiet = 0.0
+    let still = f.still_x && f.still_y && f.still_z
+    if old.mass != f.mass || still != (old.still_x && old.still_y && old.still_z) { g.world.weigh(b) }
+}
+
+/// Changes a value of physics; answers whether there is one of this name.
+pub fn Game.write_feel(mut g: Game, i: u64, name: str, v: Value, f: Frame) -> bool fails { ScriptError } {
+    let feel = g.world.colliders[i].feel
+    match name {
+        "alpha" => {
+            g.scene.entities[i].alpha = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+            return true
+        }
+        "mass" => { feel.mass = std.f32.clamp(as_number(v, f)?, 0.0, 100_000.0) }
+        "friction" => { feel.grip = std.f32.clamp(as_number(v, f)?, 0.0, 10.0) }
+        "bounciness" => { feel.bounce = std.f32.clamp(as_number(v, f)?, 0.0, 1.0) }
+        "drag" => { feel.drag = std.f32.clamp(as_number(v, f)?, 0.0, 1000.0) }
+        "angularDrag" => { feel.turn_drag = std.f32.clamp(as_number(v, f)?, 0.0, 1000.0) }
+        "gravityScale" => { feel.fall = std.f32.clamp(as_number(v, f)?, -100.0, 100.0) }
+        "useGravity" => { feel.fall = if as_flag(v, f)? { 1.0 } else { 0.0 } }
+        "fragile" => { feel.fragile = std.f32.clamp(as_number(v, f)?, 0.0, 1000.0) }
+        "freezeRotation" => {
+            let on = as_flag(v, f)?
+            feel.still_x = on
+            feel.still_y = on
+            feel.still_z = on
+        }
+        "freezePosition" => {
+            let t = recased(as_text(v, f)?, false)
+            feel.hold_x = t.contains("x")
+            feel.hold_y = t.contains("y")
+            feel.hold_z = t.contains("z")
+        }
+        "angularVelocity" => {
+            let s = limited(finite(as_vector(v, f)?, f)?.scale(std.f32.PI / 180.0), 40.0)
+            if g.world.body_of(i) is .Some(b) {
+                g.world.bodies[b].spin = s
+                g.world.bodies[b].quiet = 0.0
+            }
+            return true
+        }
+        "zonePower" => {
+            g.world.colliders[i].power = finite(vec3(as_number(v, f)?, 0.0, 0.0), f)?.x
+            g.scene.entities[i].spell_power = g.world.colliders[i].power
+            return true
+        }
+        "zone" => {
+            let word = if v is .Null { "None" } else { as_text(v, f)? }
+            let .Some(s) = spelled(word) else { fail wrong(f, "нет места $word. Есть: None, Water, Wind, Pull, Ladder, Mud, Weight, Spring, Belt") }
+            g.scene.entities[i].spell = s
+            g.world.colliders[i].spell = s
+            g.world.spells.retain { k => k != i }
+            if !(s is .None) { g.world.spells.push(i) }
+            g.world.colliders[i].solid = !g.gone[i] && !s.open() && g.is_solid(i)
+            return true
+        }
+        _ => return false
+    }
+    g.refeel(i, feel)
+    true
+}
+
+/// Calls of physics on an object; `None` when the name is another one.
+pub fn Game.call_feel(mut g: Game, l: Library, input: Input, i: u64, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    match name {
+        "AddTorque" => {
+            need_count(args, 1, 1, f, name)?
+            if !g.world.twist(i, limited(finite(as_vector(args[0], f)?, f)?, 10_000.0)) { fail wrong(f, "AddTorque работает у объектов с физикой «Падает»") }
+            .Some(.Null)
+        }
+        "AddForceAtPosition" => {
+            need_count(args, 2, 2, f, name)?
+            if !g.world.push_at(i, limited(finite(as_vector(args[0], f)?, f)?, 10_000.0), finite(as_vector(args[1], f)?, f)?) { fail wrong(f, "AddForceAtPosition работает у объектов с физикой «Падает»") }
+            .Some(.Null)
+        }
+        "GetPointVelocity" => {
+            need_count(args, 1, 1, f, name)?
+            let p = as_vector(args[0], f)?
+            .Some(.Vector(if g.world.body_of(i) is .Some(b) { g.world.bodies[b].velocity.add(g.world.bodies[b].spin.cross(p.sub(g.world.weight_at(b)))) } else { g.speed_now(i) }))
+        }
+        "SendMessage" => {
+            // A function that may be there or not: nobody complains.
+            need_count(args, 1, 4, f, name)?
+            let method = as_text(args[0], f)?
+            let given: Vec<Value> = []
+            for k in 1..args.len() { given.push(args[k].clone()) }
+            let heard = false
+            for x in g.minds { if x.object == i && !x.broken && !x.over && !(l.scripts[x.script].method(method) is .None) { heard = true } }
+            if heard { g.report(l, input, i, method, given) }
+            .Some(.Flag(heard))
+        }
+        "HasField" => {
+            need_count(args, 1, 1, f, name)?
+            .Some(.Flag(!(g.field_of(i, as_text(args[0], f)?) is .None)))
+        }
+        "Sleep" | "WakeUp" => {
+            need_count(args, 0, 0, f, name)?
+            if g.world.body_of(i) is .Some(b) { g.world.bodies[b].quiet = if name == "Sleep" { 1.0 } else { 0.0 } }
+            .Some(.Null)
+        }
+        "Shatter" => {
+            need_count(args, 0, 3, f, name)?
+            let n = if args.len() > 0 { std.f32.clamp(as_number(args[0], f)?, 2.0, 200.0).to_u64() } else { std.num.max(g.scene.entities[i].feel.pieces, 2).to_u64() }
+            let power = if args.len() > 1 { std.f32.clamp(as_number(args[1], f)?, 0.0, 60.0) } else { 3.0 }
+            let from = if args.len() > 2 { as_vector(args[2], f)? } else { g.world.colliders[i].middle().sub(vec3(0.0, 0.3, 0.0)) }
+            g.shatter(l, input, i, n, power, from)
+            .Some(.Null)
+        }
+        "Drive" => {
+            need_count(args, 1, 4, f, name)?
+            if g.world.car_of(i) is .None {
+                if !(g.scene.entities[i].body is .Dynamic) { fail wrong(f, "ехать может объект с физикой «Падает» и колёсами: включи «Машина» в настройках объекта") }
+                g.scene.entities[i].car.on = true
+                g.world.colliders[i].car = g.scene.entities[i].car
+                g.put_wheels(i)
+            }
+            let n: [f32; 4] = [0.0; 4]
+            for k in 0..args.len() { n[k] = std.f32.clamp(if args[k] is .Flag(b) { if b { 1.0 } else { 0.0 } } else { as_number(args[k], f)? }, -1.0, 1.0) }
+            if g.world.car_of(i) is .Some(c) {
+                g.world.cars[c].gas = n[0]
+                g.world.cars[c].steer = n[1]
+                g.world.cars[c].brake = std.f32.abs(n[2])
+                g.world.cars[c].hand = std.f32.abs(n[3])
+                if g.world.body_of(i) is .Some(b) { if n[0] != 0.0 || n[1] != 0.0 { g.world.bodies[b].quiet = 0.0 } }
+            }
+            .Some(.Null)
+        }
+        _ => .None
+    }
+}
+
+/// `Joint.Hinge(door, null, { ... })` and the others.
+pub fn Game.call_joint(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Remove" || name == "Exists" || name == "Angle" || name == "Length" || name == "Pull" {
+        need_count(args, 1, 1, f, name)?
+        let id = as_number(args[0], f)?
+        let k = g.world.link_at(std.f32.max(id, 0.0).to_u64())
+        if name == "Exists" { return .Flag(!(k is .None)) }
+        let .Some(n) = k else { return if name == "Remove" { .Null } else { .Number(0.0) } }
+        if name == "Remove" {
+            g.world.wake_link(n)
+            let _ = try g.world.links.swap_remove(n)
+            return .Null
+        }
+        if name == "Pull" { return .Number(g.world.links[n].strain) }
+        return .Number(g.world.link_place(n) * if g.world.links[n].kind is .Hinge { 180.0 / std.f32.PI } else { 1.0 })
+    }
+    if name == "Of" {
+        need_count(args, 1, 1, f, name)?
+        let i = g.as_object(args[0], f)?
+        let out: Vec<Value> = []
+        for q in g.world.links { if q.a == i || q.b == i { out.push(.Number(q.id.to_f32())) } }
+        return g.loose_list(move out, false)
+    }
+    if name == "Clear" {
+        need_count(args, 1, 1, f, name)?
+        g.world.free(g.as_object(args[0], f)?)
+        return .Null
+    }
+    if name == "Set" {
+        need_count(args, 2, 3, f, name)?
+        let .Some(k) = g.world.link_at(std.f32.max(as_number(args[0], f)?, 0.0).to_u64()) else { return .Null }
+        g.world.wake_link(k)
+        if args.len() == 3 { g.set_link(k, as_text(args[1], f)?, args[2], f)? } else { g.set_links(k, args[1], f)? }
+        return .Null
+    }
+    let first: u64 = if name == "Create" { 1 } else { 0 }
+    let word = if name == "Create" { as_text(if args.is_empty() { Value.Null } else { args[0].clone() }, f)? } else { name.clone() }
+    let .Some(kind) = bond_named(word) else { fail wrong(f, "у Joint нет $name${hinted(name, names_of("Joint"))}") }
+    need_count(args, first + 1, first + 3, f, name)?
+    let a = g.as_object(args[first], f)?
+    let b = NO_BODY
+    let from = g.world.colliders[a].position
+    let to = from
+    let has = args.len() > first + 1
+    if has {
+        if args[first + 1] is .Object(o) {
+            b = o
+            to = g.world.colliders[o].position
+        } else if args[first + 1] is .Vector(p) { to = finite(p, f)? } else if !(args[first + 1] is .Null) { fail wrong(f, "второе в Joint.$word: объект, место Vector3 или null") }
+    }
+    let far = kind is .Rope | .Spring
+    // Between two things that turn or slide it is in the middle; a point of the world is itself.
+    if !far { if b != NO_BODY { from = from.add(to).scale(0.5) } else { from = to } }
+    let axis = if g.world.flat { vec3(0.0, 0.0, 1.0) } else { vec3(0.0, 1.0, 0.0) }
+    if kind is .Slider && b != NO_BODY && to.sub(g.world.colliders[a].position).length() > 0.01 { axis = to.sub(g.world.colliders[a].position) }
+    let more: Value = if args.len() > first + 2 { args[first + 2].clone() } else { .Null }
+    if more is .List(p) {
+        if g.map_value(p, "point") is .Some(v) { from = finite(as_vector(v, f)?, f)? }
+        if g.map_value(p, "axis") is .Some(v) { axis = finite(as_vector(v, f)?, f)? }
+        if g.map_value(p, "to") is .Some(v) { to = finite(as_vector(v, f)?, f)? }
+    }
+    if g.world.links.len() >= 2000 { fail wrong(f, "слишком много соединений") }
+    let id = g.world.join(kind, a, b, from, if far { to } else { from }, axis)
+    if !(more is .Null) { g.set_links(g.world.links.len() - 1, more, f)? }
+    .Number(id.to_f32())
+}
+
+priv fn Game.set_links(mut g: Game, k: u64, v: Value, f: Frame) fails { ScriptError } {
+    let .List(p) = v else { fail wrong(f, "настройки соединения пишут в { }: { low: -90, high: 90 }") }
+    let keys = g.piles[p].keys.clone()
+    for n in 0..keys.len() {
+        let one = g.piles[p].items[n].clone()
+        g.set_link(k, keys[n], one, f)?
+    }
+}
+
+priv fn Game.set_link(mut g: Game, k: u64, name: str, v: Value, f: Frame) fails { ScriptError } {
+    let turn: f32 = if g.world.links[k].kind is .Hinge { std.f32.PI / 180.0 } else { 1.0 }
+    match name {
+        "point" | "axis" | "to" => {}
+        "low" => {
+            g.world.links[k].low = as_number(v, f)? * turn
+            g.world.links[k].limited = true
+        }
+        "high" => {
+            g.world.links[k].high = as_number(v, f)? * turn
+            g.world.links[k].limited = true
+        }
+        "limited" => { g.world.links[k].limited = as_flag(v, f)? }
+        "motor" => { g.world.links[k].motor = as_number(v, f)? * turn }
+        "force" => { g.world.links[k].force = std.f32.max(as_number(v, f)?, 0.0) }
+        "length" => { g.world.links[k].length = std.f32.max(as_number(v, f)?, 0.0) }
+        "stiffness" => { g.world.links[k].stiff = std.f32.max(as_number(v, f)?, 0.0) }
+        "damping" => { g.world.links[k].damp = std.f32.max(as_number(v, f)?, 0.0) }
+        "breakForce" => { g.world.links[k].breaks = std.f32.max(as_number(v, f)?, 0.0) }
+        "collide" => { g.world.links[k].bumps = as_flag(v, f)? }
+        "visible" => { g.world.links[k].seen = as_flag(v, f)? }
+        "width" => { g.world.links[k].width = std.f32.clamp(as_number(v, f)?, 0.001, 10.0) }
+        "color" => { g.world.links[k].color = finite(as_vector(v, f)?, f)? }
+        _ => fail wrong(f, "у соединения нет настройки $name. Есть: low, high, motor, force, length, stiffness, damping, breakForce, collide, visible, width, color, point, axis, to")
+    }
+}
+
+/// The part of `Physics` that pushes, aims and asks; `None` when the name is another one.
+pub fn Game.call_more_physics(mut g: Game, l: Library, input: Input, m: u64, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    let own = g.minds[m].object
+    match name {
+        "Explode" => {
+            need_count(args, 3, 4, f, name)?
+            let p = finite(as_vector(args[0], f)?, f)?
+            let radius = std.f32.clamp(as_number(args[1], f)?, 0.01, 1000.0)
+            let power = std.f32.clamp(as_number(args[2], f)?, 0.0, 200.0)
+            let hit = g.world.blast(p, radius, power)
+            let out: Vec<Value> = []
+            for k in 0..g.legs.len() {
+                let i = g.legs[k].index
+                if g.gone[i] || g.foreign(i) { continue }
+                let way = g.legs[k].body.position.add(vec3(0.0, g.legs[k].body.height * 0.5, 0.0)).sub(p)
+                if way.length() >= radius { continue }
+                let share = 1.0 - way.length() / radius
+                g.legs[k].body.velocity = g.legs[k].body.velocity.add(way.normalized().add(vec3(0.0, 0.4, 0.0)).scale(power * share))
+                g.legs[k].body.grounded = false
+                hit.push((i, power * share))
+            }
+            for i in 0..g.scene.entities.len() {
+                let weak = g.scene.entities[i].feel.fragile
+                if weak <= 0.0 || g.gone[i] || !(g.world.body_of(i) is .None) { continue }
+                let d = std.f32.max(g.world.colliders[i].surface(p).distance, 0.0)
+                if d < radius { hit.push((i, power * (1.0 - d / radius))) }
+            }
+            for h in hit {
+                if g.gone[h.0] { continue }
+                out.push(.Object(h.0))
+                let weak = g.scene.entities[h.0].feel.fragile
+                if weak > 0.0 && h.1 >= weak { g.shatter(l, input, h.0, std.num.max(g.scene.entities[h.0].feel.pieces, 2).to_u64(), std.f32.min(h.1, 14.0), p) }
+            }
+            .Some(g.loose_list(move out, false))
+        }
+        "IgnoreCollision" => {
+            need_count(args, 2, 3, f, name)?
+            let a = g.as_object(args[0], f)?
+            let b = g.as_object(args[1], f)?
+            let on = if args.len() == 3 { as_flag(args[2], f)? } else { true }
+            g.world.strangers.retain { p => !((p.0 == a && p.1 == b) || (p.0 == b && p.1 == a)) }
+            if on { g.world.strangers.push((a, b)) }
+            .Some(.Null)
+        }
+        "ClosestPoint" => {
+            need_count(args, 2, 2, f, name)?
+            let i = g.as_object(args[0], f)?
+            let p = finite(as_vector(args[1], f)?, f)?
+            for _k in 0..6 {
+                let s = g.world.colliders[i].surface(p)
+                if s.distance <= 0.001 { break }
+                p = p.sub(s.normal.scale(s.distance))
+            }
+            .Some(.Vector(p))
+        }
+        "LaunchVelocity" => {
+            // The throw that lands on a place, its top so much higher than both.
+            need_count(args, 2, 3, f, name)?
+            let a = finite(as_vector(args[0], f)?, f)?
+            let b = finite(as_vector(args[1], f)?, f)?
+            let rise = std.f32.max(if args.len() == 3 { as_number(args[2], f)? } else { 1.0 }, 0.05)
+            let g0 = std.f32.max(g.world.gravity, 0.1)
+            let top = std.f32.max(a.y, b.y) + rise
+            let up = std.f32.sqrt(2.0 * g0 * (top - a.y))
+            let time = up / g0 + std.f32.sqrt(2.0 * (top - b.y) / g0)
+            .Some(.Vector(vec3((b.x - a.x) / time, up, (b.z - a.z) / time)))
+        }
+        "Trajectory" => {
+            need_count(args, 2, 4, f, name)?
+            let p = finite(as_vector(args[0], f)?, f)?
+            let v = finite(as_vector(args[1], f)?, f)?
+            let seconds = if args.len() > 2 { std.f32.clamp(as_number(args[2], f)?, 0.05, 20.0) } else { 2.0 }
+            let count = if args.len() > 3 { std.f32.clamp(as_number(args[3], f)?, 2.0, 200.0).to_u64() } else { 24 }
+            let out: Vec<Value> = [.Vector(p)]
+            let step = seconds / count.to_f32()
+            for _k in 0..count {
+                let q = p.add(v.scale(step)).sub(vec3(0.0, 0.5 * g.world.gravity * step * step, 0.0))
+                v.y -= g.world.gravity * step
+                let way = q.sub(p)
+                if way.length() > 0.0001 {
+                    let hits = g.rays(p, way.normalized(), way.length(), false, "", .Some(own))
+                    if !hits.is_empty() {
+                        out.push(.Vector(hits[0].point))
+                        break
+                    }
+                }
+                out.push(.Vector(q))
+                p = q
+            }
+            .Some(g.loose_list(move out, false))
+        }
+        "SphereCast" => {
+            need_count(args, 3, 5, f, name)?
+            let p = finite(as_vector(args[0], f)?, f)?
+            let r = std.f32.clamp(as_number(args[1], f)?, 0.01, 100.0)
+            let dir = finite(as_vector(args[2], f)?, f)?
+            if dir.length() < 0.00001 { fail wrong(f, "направление нулевое") }
+            dir = dir.normalized()
+            let far = if args.len() > 3 { std.f32.clamp(as_number(args[3], f)?, 0.0, 10_000.0) } else { 100.0 }
+            let tag = if args.len() > 4 { as_text(args[4], f)? } else { "" }
+            let best = far + 1.0
+            let who: Option<u64> = .None
+            for i in 0..g.scene.entities.len() {
+                if g.gone[i] || g.scene.entities[i].shape.is_device() || g.scene.entities[i].shape is .Tiles || !g.world.colliders[i].solid || !g.scene.entities[i].zone.is_empty() { continue }
+                if g.belongs(g.real(i), own) || (!tag.is_empty() && g.scene.entities[g.real(i)].tag != tag) { continue }
+                let c = g.world.colliders[i].position.sub(p)
+                let along = std.f32.clamp(c.dot(dir), 0.0, far)
+                if c.sub(dir.scale(along)).length() > g.world.colliders[i].radius() + r { continue }
+                let t: f32 = 0.0
+                for _k in 0..64 {
+                    let d = g.world.colliders[i].surface(p.add(dir.scale(t))).distance - r
+                    if d < 0.004 {
+                        if t < best {
+                            best = t
+                            who = .Some(i)
+                        }
+                        break
+                    }
+                    t += std.f32.max(d * 0.95, 0.004)
+                    if t > std.f32.min(far, best) { break }
+                }
+            }
+            let .Some(i) = who else { return .Some(.Null) }
+            let at = p.add(dir.scale(best))
+            let s = g.world.colliders[i].surface(at)
+            .Some(g.hit_value(RayHit { object: g.real(i), distance: best, point: at.sub(s.normal.scale(s.distance)), normal: s.normal }))
+        }
+        "OverlapBox" => {
+            need_count(args, 2, 3, f, name)?
+            let p = finite(as_vector(args[0], f)?, f)?
+            let h = finite(as_vector(args[1], f)?, f)?.scale(0.5)
+            let tag = if args.len() > 2 { as_text(args[2], f)? } else { "" }
+            let box = Collider { shape: .Cube, half: sane_scale(h), position: p, axes: [vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0)] }
+            let at = g.world.colliders.len()
+            g.world.colliders.push(move box)
+            let out: Vec<Value> = []
+            for i in 0..g.scene.entities.len() {
+                if g.gone[i] || g.scene.entities[i].shape.is_device() || g.scene.entities[i].shape is .Tiles || !g.scene.entities[i].zone.is_empty() { continue }
+                let who = g.real(i)
+                if g.belongs(who, own) || (!tag.is_empty() && g.scene.entities[who].tag != tag) { continue }
+                if !g.world.touching(at, i, 0.0) { continue }
+                let known = false
+                for v in out { if v is .Object(k) { if k == who { known = true } } }
+                if !known { out.push(.Object(who)) }
+            }
+            let _ = try g.world.colliders.pop()
+            .Some(g.loose_list(move out, false))
+        }
+        _ => .None
+    }
+}

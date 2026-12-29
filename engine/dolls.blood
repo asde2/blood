@@ -1,0 +1,482 @@
+/// Bones that listen to more than their clips: hands that reach, heads that look, feet on uneven
+/// ground, and a body that has gone limp and falls as a doll.
+namespace engine
+
+/// Where a script wants a bone.
+pub struct Wish {
+    pub object: u64
+    pub node: u64
+    /// Turns towards the place instead of going there.
+    pub looks: bool
+    pub to: Vec3
+    /// 0 is as in the clip, 1 is all the way.
+    pub share: f32
+    /// Goes to `share` smoothly.
+    pub now: f32 = 0.0
+    /// Made by the engine for feet, and lives one frame.
+    pub foot: bool = false
+}
+
+/// A limp body: every part is an invisible thing that falls by itself.
+pub struct Doll {
+    pub object: u64
+    /// The bone, the thing that carries it, and how the bone stands in the thing.
+    pub parts: Vec<(u64, u64, Mat4)>
+    /// How it was before.
+    pub body: Body
+    pub height: f32
+}
+
+/// A place a bone must take, for drawing; in the unit space of the model.
+@derive(Copy)
+pub struct Goal {
+    pub node: u64
+    pub looks: bool
+    pub to: Vec3
+    pub share: f32
+    pub ahead: Vec3 = Vec3 { x: 0.0, y: 0.0, z: -1.0 }
+}
+
+/// The inside of a matrix without perspective, turned back.
+pub fn Mat4.undone(a: Mat4) -> Mat4 {
+    let x = a.axis(0)
+    let y = a.axis(1)
+    let z = a.axis(2)
+    let d = x.dot(y.cross(z))
+    let k: f32 = if std.f32.abs(d) < 1.0e-20 { 0.0 } else { 1.0 / d }
+    let r0 = y.cross(z).scale(k)
+    let r1 = z.cross(x).scale(k)
+    let r2 = x.cross(y).scale(k)
+    let t = a.axis(3)
+    Mat4 { m: [r0.x, r1.x, r2.x, 0.0, r0.y, r1.y, r2.y, 0.0, r0.z, r1.z, r2.z, 0.0, -r0.dot(t), -r1.dot(t), -r2.dot(t), 1.0] }
+}
+
+/// A direction through a matrix, without its place.
+priv fn Mat4.along(a: Mat4, v: Vec3) -> Vec3 { a.axis(0).scale(v.x).add(a.axis(1).scale(v.y)).add(a.axis(2).scale(v.z)) }
+
+/// The turn that takes one direction to another, around a point, `share` of it.
+pub fn turn_between(from: Vec3, to: Vec3, around: Vec3, share: f32, most: f32) -> Mat4 {
+    let a = from.normalized()
+    let b = to.normalized()
+    let axis = a.cross(b)
+    let s = axis.length()
+    if s < 0.00001 { return Mat4.identity() }
+    let n = axis.scale(1.0 / s)
+    let (sn, cs) = std.f32.sin_cos(std.f32.min(std.f32.atan2(s, a.dot(b)), most) * share)
+    let cols: [Vec3; 3] = [vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0)]
+    for k in 0..3 {
+        let v = cols[k]
+        cols[k] = v.scale(cs).add(n.cross(v).scale(sn)).add(n.scale(n.dot(v) * (1.0 - cs)))
+    }
+    let turn = Mat4 { m: [cols[0].x, cols[0].y, cols[0].z, 0.0, cols[1].x, cols[1].y, cols[1].z, 0.0, cols[2].x, cols[2].y, cols[2].z, 0.0, 0.0, 0.0, 0.0, 1.0] }
+    Mat4.translation(around).mul(turn).mul(Mat4.translation(around.scale(-1.0)))
+}
+
+/// The box of the vertices that every bone carries, seen from the bone: its middle and half of its size.
+pub fn Glb.measure(mut g: Glb) {
+    let low: Vec<Vec3> = []
+    let high: Vec<Vec3> = []
+    for _k in 0..g.joints.len() {
+        low.push(vec3(1.0e9, 1.0e9, 1.0e9))
+        high.push(vec3(-1.0e9, -1.0e9, -1.0e9))
+    }
+    for p in g.parts {
+        if p.bones.is_empty() { continue }
+        for i in 0..p.data.vertices.len() / VERTEX_FLOATS {
+            let best: u64 = 0
+            for k in 1..4 { if p.bones[i * 8 + 4 + k] > p.bones[i * 8 + 4 + best] { best = k } }
+            let b = p.bones[i * 8 + best].to_u64()
+            let v = g.binds[b].point(vec3(p.data.vertices[i * VERTEX_FLOATS], p.data.vertices[i * VERTEX_FLOATS + 1], p.data.vertices[i * VERTEX_FLOATS + 2]))
+            low[b] = vec3(std.f32.min(low[b].x, v.x), std.f32.min(low[b].y, v.y), std.f32.min(low[b].z, v.z))
+            high[b] = vec3(std.f32.max(high[b].x, v.x), std.f32.max(high[b].y, v.y), std.f32.max(high[b].z, v.z))
+        }
+    }
+    g.boxes = []
+    for _n in 0..g.rest.len() { g.boxes.push((vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, 0.0))) }
+    for k in 0..g.joints.len() {
+        if low[k].x > high[k].x { continue }
+        g.boxes[g.joints[k]] = (low[k].add(high[k]).scale(0.5), high[k].sub(low[k]).scale(0.5))
+    }
+}
+
+/// The bones of a model without its figures, for the running game.
+pub fn load_rig(path: str, dir: str) -> Option<Glb> needs { std.sys.Fs } {
+    let g = load_glb(path, dir) catch { BadGlb { .. } => return .None }
+    if !g.has_bones() { return .None }
+    g.parts = []
+    g.images = []
+    .Some(g)
+}
+
+/// A bone by its name, or by a part of it.
+pub fn Glb.node_named(g: Glb, name: str) -> Option<u64> {
+    for i in 0..g.names.len() { if g.names[i] == name { return .Some(i) } }
+    let low = recased(name, false)
+    for i in 0..g.names.len() { if recased(g.names[i], false) == low { return .Some(i) } }
+    for i in 0..g.names.len() { if g.joints.contains(i) && recased(g.names[i], false).contains(low) { return .Some(i) } }
+    .None
+}
+
+/// Where the far end of a bone is, seen from the bone.
+priv fn Glb.tip(g: Glb, node: u64) -> Vec3 {
+    if node >= g.boxes.len() { return vec3(0.0, 0.0, 0.0) }
+    // The bone begins at one end of what it carries.
+    g.boxes[node].0.scale(2.0)
+}
+
+/// Places of all bones, in the unit space of the model, with what scripts want put over the clip.
+pub fn Glb.settle(g: Glb, moves: Moves) -> Vec<Mat4> {
+    let pose = g.rest.clone()
+    if moves.share < 1.0 { if g.clip(moves.before) is .Some(i) { g.clips[i].put_on(mut pose, moves.before_time, 1.0) } }
+    if g.clip(moves.clip) is .Some(i) { g.clips[i].put_on(mut pose, moves.time, std.f32.clamp(moves.share, 0.0, 1.0)) }
+    let places = g.world_places(pose)
+    if !moves.doll.is_empty() {
+        let out: Vec<Mat4> = []
+        for m in places { out.push(m) }
+        let known: Vec<bool> = []
+        for _m in places { known.push(false) }
+        for d in moves.doll {
+            out[d.0] = d.1
+            known[d.0] = true
+        }
+        for i in g.order {
+            if known[i] { continue }
+            out[i] = if g.parents[i] >= 0 { out[g.parents[i].to_u64()].mul(pose[i].matrix()) } else { g.fit.mul(places[i]) }
+        }
+        return out
+    }
+    let back = g.fit.undone()
+    for goal in moves.goals { if goal.node < places.len() { g.bend_to(mut places, pose, goal, back) } }
+    let out: Vec<Mat4> = []
+    for m in places { out.push(g.fit.mul(m)) }
+    out
+}
+
+/// Moves a bone and those above it so that it gets to its goal.
+priv fn Glb.bend_to(g: Glb, mut places: Vec<Mat4>, pose: Vec<Joint>, goal: Goal, back: Mat4) {
+    let to = back.point(goal.to)
+    let end = goal.node
+    let old: Vec<Mat4> = places.clone()
+    if goal.looks {
+        let at = old[end].axis(3)
+        let d = turn_between(back.along(goal.ahead), to.sub(at), at, goal.share, 1.2)
+        g.turn_below(mut places, pose, end, d)
+        return
+    }
+    // The last bone may be a hand of its own, or a forearm that ends with its own tip.
+    let leaf = true
+    for p in g.parents { if p == end.to_i64() { leaf = false } }
+    let up = g.parents[end]
+    if up < 0 { return }
+    let top = g.parents[up.to_u64()]
+    let hand = !leaf || g.boxes.is_empty() || (top >= 0 && g.tip(end).length() < old[end].axis(3).sub(old[up.to_u64()].axis(3)).length() * 0.7)
+    let first = if hand && top >= 0 { top.to_u64() } else { up.to_u64() }
+    let second = if hand && top >= 0 { up.to_u64() } else { end }
+    let a = old[first].axis(3)
+    let b = old[second].axis(3)
+    let c = if hand && top >= 0 { old[end].axis(3) } else { old[end].point(g.tip(end)) }
+    let aim = c.add(to.sub(c).scale(goal.share))
+    let la = b.sub(a).length()
+    let lb = c.sub(b).length()
+    if la < 0.00001 || lb < 0.00001 { return }
+    let way = aim.sub(a)
+    let far = std.f32.clamp(way.length(), std.f32.abs(la - lb) * 1.001 + 0.00001, (la + lb) * 0.999)
+    let n = way.normalized()
+    // The elbow stays on the side where it was.
+    let side = b.sub(a).sub(n.scale(b.sub(a).dot(n)))
+    if side.length() < la * 0.02 { side = across(n).scale(la) }
+    let x = (la * la - lb * lb + far * far) / (2.0 * far)
+    let y = std.f32.sqrt(std.f32.max(la * la - x * x, 0.0))
+    let elbow = a.add(n.scale(x)).add(side.normalized().scale(y))
+    let d = turn_between(b.sub(a), elbow.sub(a), a, 1.0, 4.0)
+    g.turn_below(mut places, pose, first, d)
+    let moved = d.point(c)
+    let at = places[second].axis(3)
+    g.turn_below(mut places, pose, second, turn_between(moved.sub(at), a.add(n.scale(far)).sub(at), at, 1.0, 4.0))
+}
+
+/// Turns a bone and everything that hangs on it.
+priv fn Glb.turn_below(g: Glb, mut places: Vec<Mat4>, _pose: Vec<Joint>, node: u64, d: Mat4) {
+    let hangs: Vec<bool> = []
+    for _p in places { hangs.push(false) }
+    hangs[node] = true
+    for i in g.order {
+        if g.parents[i] >= 0 && hangs[g.parents[i].to_u64()] { hangs[i] = true }
+        if hangs[i] { places[i] = d.mul(places[i]) }
+    }
+}
+
+// --- In the game -------------------------------------------------------------
+
+pub fn Library.rig(l: Library, model: str) -> Option<u64> {
+    for i in 0..l.models.len() { if l.models[i].model == model && !l.models[i].rig.is_empty() { return .Some(i) } }
+    .None
+}
+
+/// What moves the bones of an object now.
+pub fn Game.moves_of(g: Game, i: u64) -> Moves {
+    let out = Moves {}
+    if g.act_of(i) is .Some(k) {
+        if g.acts[k].bones { out = Moves { clip: g.acts[k].clip.clone(), time: g.acts[k].time, before: g.acts[k].before.clone(), before_time: g.acts[k].before_time, share: g.acts[k].share } }
+    }
+    if g.wishes.is_empty() && g.dolls.is_empty() { return out }
+    let back = Mat4.identity()
+    let known = false
+    for w in g.wishes {
+        if w.object != i || w.now <= 0.001 { continue }
+        if !known {
+            back = g.world.model(i).undone()
+            known = true
+        }
+        out.goals.push(Goal { node: w.node, looks: w.looks, to: back.point(w.to), share: w.now, ahead: back.along(g.world.colliders[i].axes[2].scale(-1.0)) })
+    }
+    for d in g.dolls {
+        if d.object != i { continue }
+        let m = g.world.model(i).undone()
+        for p in d.parts { out.doll.push((p.0, m.mul(g.world.stand(p.1)).mul(p.2))) }
+    }
+    out
+}
+
+/// The place and the turn of a collider, without its size.
+pub fn World.stand(w: World, i: u64) -> Mat4 {
+    let a = w.colliders[i].axes
+    let p = w.colliders[i].position
+    Mat4 { m: [a[0].x, a[0].y, a[0].z, 0.0, a[1].x, a[1].y, a[1].z, 0.0, a[2].x, a[2].y, a[2].z, 0.0, p.x, p.y, p.z, 1.0] }
+}
+
+/// The place of a bone in the world now.
+pub fn Game.bone_place(g: Game, l: Library, i: u64, node: u64) -> Vec3 {
+    let .Some(r) = l.rig(g.scene.entities[i].model) else { return g.world.colliders[i].position }
+    g.world.model(i).point(l.models[r].rig[0].settle(g.moves_of(i))[node].axis(3))
+}
+
+/// The end of a limb: the tip of a last bone, the bone itself otherwise.
+pub fn Game.limb_end(g: Game, l: Library, i: u64, node: u64) -> Vec3 {
+    let .Some(r) = l.rig(g.scene.entities[i].model) else { return g.world.colliders[i].position }
+    let leaf = true
+    for p in l.models[r].rig[0].parents { if p == node.to_i64() { leaf = false } }
+    g.world.model(i).point(l.models[r].rig[0].settle(g.moves_of(i))[node].point(if leaf { l.models[r].rig[0].tip(node) } else { vec3(0.0, 0.0, 0.0) }))
+}
+
+/// Everything falls limp. Answers false when there is nothing to fall apart.
+pub fn Game.go_limp(mut g: Game, l: Library, i: u64) -> bool {
+    for d in g.dolls { if d.object == i { return true } }
+    let kind = g.scene.entities[i].body
+    let speed = g.speed_now(i)
+    let doll = Doll { object: i, parts: [], body: kind, height: g.world.colliders[i].half.y }
+    let part = Entity.new("Часть куклы", .Cube, vec3(0.0, 0.0, 0.0))
+    part.visible = false
+    part.body = .Dynamic
+    part.tag = g.scene.entities[i].tag.clone()
+    part.feel.turn_drag = 2.5
+    part.feel.drag = 0.15
+    let made: Vec<u64> = []
+    if l.rig(g.scene.entities[i].model) is .Some(r) {
+        let places = l.models[r].rig[0].settle(g.moves_of(i))
+        let model = g.world.model(i)
+        let owner: Vec<i64> = []
+        for _p in places { owner.push(-1) }
+        let tall = g.world.colliders[i].half.length() * 2.0
+        for n in l.models[r].rig[0].order {
+            let up = l.models[r].rig[0].parents[n]
+            if up >= 0 { owner[n] = owner[up.to_u64()] }
+            let (middle, half) = l.models[r].rig[0].boxes[n]
+            if half.length() <= 0.0 { continue }
+            let w = model.mul(places[n])
+            let x = w.axis(0)
+            let y = w.axis(1)
+            let z = w.axis(2)
+            let h = vec3(half.x * x.length(), half.y * y.length(), half.z * z.length())
+            // Fingers and eyes stay with what they hang on.
+            if h.length() < tall * 0.035 && up >= 0 { continue }
+            let e = part.clone()
+            e.scale = sane_scale(h.scale(1.8))
+            let c = g.spawn_copy(e, w.point(middle))
+            let ax = x.normalized()
+            let az = ax.cross(y).normalized()
+            g.world.colliders[c].axes = [ax, az.cross(ax), az]
+            let _ = g.world.set_speed(c, speed)
+            if owner[n] >= 0 {
+                let p = w.axis(3)
+                let _ = g.world.join(.Ball, c, owner[n].to_u64(), p, p, vec3(0.0, 1.0, 0.0))
+            }
+            owner[n] = c.to_i64()
+            doll.parts.push((n, c, g.world.stand(c).undone().mul(w)))
+            made.push(c)
+        }
+    } else {
+        // A figure made of several objects: each falls by itself, held where it touches its parent.
+        for k in g.family_of(i) {
+            if g.gone[k] || g.scene.entities[k].shape.is_device() || g.scene.entities[k].body is .Dynamic { continue }
+            if k == i && g.kids[i].is_empty() { continue }
+            made.push(k)
+        }
+        for k in made {
+            if k == i { continue }
+            g.scene.entities[k].feel.turn_drag = 2.5
+            g.world.colliders[k].feel.turn_drag = 2.5
+            g.set_body(k, .Dynamic)
+            g.world.colliders[k].solid = true
+            let _ = g.world.set_speed(k, speed)
+            doll.parts.push((0, k, Mat4.identity()))
+        }
+        if made.contains(i) { g.set_body(i, .Dynamic) }
+        for k in made {
+            let .Some(up) = g.scene.entities[k].parent_index() else { continue }
+            if !made.contains(up) { continue }
+            let p = g.world.colliders[up].position
+            for _n in 0..5 {
+                let s = g.world.colliders[k].surface(p)
+                if s.distance <= 0.001 { break }
+                p = p.sub(s.normal.scale(s.distance))
+            }
+            let _ = g.world.join(.Ball, k, up, p, p, vec3(0.0, 1.0, 0.0))
+        }
+    }
+    if made.is_empty() { return false }
+    // Its own parts do not push each other apart.
+    for a in 0..made.len() { for b in a + 1..made.len() { g.world.strangers.push((made[a], made[b])) } }
+    if !(l.rig(g.scene.entities[i].model) is .None) { g.set_body(i, .Ghost) }
+    g.dolls.push(move doll)
+    true
+}
+
+/// Stands up again where it lies.
+pub fn Game.get_up(mut g: Game, l: Library, i: u64) {
+    let at: Option<u64> = .None
+    for k in 0..g.dolls.len() { if g.dolls[k].object == i { at = .Some(k) } }
+    let .Some(k) = at else { return }
+    let d = try g.dolls.swap_remove(k)
+    let .Ok(doll) = d else { return }
+    if doll.parts.is_empty() || l.rig(g.scene.entities[i].model) is .None { return }
+    let p = g.world.colliders[doll.parts[0].1].position
+    let look = g.world.colliders[doll.parts[0].1].axes[2]
+    for x in doll.parts { g.doomed.push((x.1, 0.0, false)) }
+    for x in doll.parts { g.world.colliders[x.1].solid = false }
+    let ground = p.y
+    let hits = g.rays(p.add(vec3(0.0, 0.5, 0.0)), vec3(0.0, -1.0, 0.0), 4.0, false, "", .Some(i))
+    for h in hits { if g.world.body_of(h.object) is .None { ground = h.point.y } }
+    g.set_turn(i, vec3(0.0, std.f32.atan2(look.x, look.z) * 180.0 / std.f32.PI, 0.0))
+    g.place(i, vec3(p.x, ground + doll.height + 0.02, p.z))
+    g.set_body(i, doll.body)
+}
+
+/// Dolls carry their owners; wishes of bones come and go smoothly; feet feel the ground.
+pub fn Game.settle_bones(mut g: Game, l: Library, dt: f32) {
+    for k in 0..g.dolls.len() {
+        let i = g.dolls[k].object
+        if g.gone[i] {
+            for p in g.dolls[k].parts { if p.1 != i && !g.gone[p.1] { g.doomed.push((p.1, 0.0, false)) } }
+            g.dolls[k].parts = []
+            continue
+        }
+        if !g.dolls[k].parts.is_empty() && !(l.rig(g.scene.entities[i].model) is .None) { g.world.colliders[i].position = g.world.colliders[g.dolls[k].parts[0].1].position }
+    }
+    g.dolls.retain { d => !d.parts.is_empty() }
+    let gone = g.gone.clone()
+    for w in mut g.wishes {
+        if w.foot { continue }
+        let step = dt * 5.0
+        w.now += std.f32.clamp(w.share - w.now, -step, step)
+    }
+    g.wishes.retain { w => !w.foot && !gone[w.object] && (w.share > 0.0 || w.now > 0.001) }
+    for n in 0..g.sure_feet.len() { if !gone[g.sure_feet[n]] { g.plant_feet(l, g.sure_feet[n]) } }
+}
+
+/// Puts the feet of a walking model on steps and slopes.
+priv fn Game.plant_feet(mut g: Game, l: Library, i: u64) {
+    let .Some(r) = l.rig(g.scene.entities[i].model) else { return }
+    if g.legs_of(i) is .Some(k) { if !g.legs[k].body.grounded || g.legs[k].swims { return } }
+    for d in g.dolls { if d.object == i { return } }
+    let feet: Vec<u64> = []
+    for word in ["foot", "ankle", "toe", "стоп", "shin", "calf", "lowerleg", "голен"] {
+        for n in l.models[r].rig[0].joints {
+            let name = recased(l.models[r].rig[0].names[n], false)
+            if name.contains(word) && feet.len() < 4 { feet.push(n) }
+        }
+        if !feet.is_empty() { break }
+    }
+    let base = g.world.colliders[i].position.y - g.world.colliders[i].half.y
+    if g.legs_of(i) is .Some(k) { base = g.legs[k].body.position.y }
+    let tall = g.world.colliders[i].half.y * 2.0
+    let ends: Vec<(u64, Vec3, f32)> = []
+    let lowest: f32 = 0.0
+    for n in feet {
+        let p = g.limb_end(l, i, n)
+        let hits = g.rays(vec3(p.x, base + tall * 0.45, p.z), vec3(0.0, -1.0, 0.0), tall * 0.8, false, "", .Some(i))
+        if hits.is_empty() { continue }
+        let off = std.f32.clamp(hits[0].point.y - base, -tall * 0.25, tall * 0.35)
+        ends.push((n, p, off))
+        lowest = std.f32.min(lowest, off)
+    }
+    // The body goes down to the lower foot.
+    let was = g.sway[i].y
+    g.sway[i].y = was + (lowest - was) * 0.25
+    for e in ends { g.wishes.push(Wish { object: i, node: e.0, looks: false, to: e.1.add(vec3(0.0, e.2 - g.sway[i].y, 0.0)), share: 1.0, now: 1.0, foot: true }) }
+}
+
+/// `Ragdoll(on)`, `Reach(bone, place, share)`, `LookBone(bone, place, share)`, `BonePosition(bone)`, `FeetOnGround(on)`.
+pub fn Game.call_bones(mut g: Game, l: Library, i: u64, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    if name == "Ragdoll" {
+        need_count(args, 0, 1, f, name)?
+        if !args.is_empty() { if !as_flag(args[0], f)? {
+            g.get_up(l, i)
+            return .Some(.Null)
+        } }
+        if !g.go_limp(l, i) { fail wrong(f, "тряпичной куклой становится модель с костями или группа из нескольких объектов") }
+        // A push at once: a direction, or how fast upwards.
+        let push = if args.is_empty() { vec3(0.0, 0.0, 0.0) } else if args[0] is .Vector(v) { v } else if args[0] is .Number(v) { vec3(0.0, v, 0.0) } else { vec3(0.0, 0.0, 0.0) }
+        if push.length() > 0.001 {
+            for d in g.dolls { if d.object == i { for part in d.parts { if g.world.body_of(part.1) is .Some(b) { g.world.bodies[b].velocity = g.world.bodies[b].velocity.add(push) } } } }
+        }
+        return .Some(.Null)
+    }
+    if name != "Reach" && name != "LookBone" && name != "BonePosition" && name != "FeetOnGround" && name != "BoneNames" { return .None }
+    let .Some(r) = l.rig(g.scene.entities[i].model) else { fail wrong(f, "$name работает у моделей с костями (.glb, .gltf)") }
+    if name == "FeetOnGround" {
+        need_count(args, 0, 1, f, name)?
+        g.sure_feet.retain { k => k != i }
+        if args.is_empty() || as_flag(args[0], f)? { g.sure_feet.push(i) } else { g.sway[i].y = 0.0 }
+        return .Some(.Null)
+    }
+    if name == "BoneNames" {
+        let out: Vec<Value> = []
+        for n in l.models[r].rig[0].joints { out.push(.Text(l.models[r].rig[0].names[n].clone())) }
+        return .Some(g.loose_list(move out, false))
+    }
+    need_count(args, 1, 3, f, name)?
+    let bone = as_text(args[0], f)?
+    let .Some(node) = l.models[r].rig[0].node_named(bone) else {
+        let all: Vec<str> = []
+        for n in l.models[r].rig[0].joints { all.push(l.models[r].rig[0].names[n].clone()) }
+        fail wrong(f, "нет кости $bone. Есть: ${some_of(all, 12)}")
+    }
+    if name == "BonePosition" { return .Some(.Vector(g.limb_end(l, i, node))) }
+    let looks = name == "LookBone"
+    let at: Option<u64> = .None
+    for k in 0..g.wishes.len() { if g.wishes[k].object == i && g.wishes[k].node == node && g.wishes[k].looks == looks && !g.wishes[k].foot { at = .Some(k) } }
+    if args.len() < 2 || args[1] is .Null {
+        if at is .Some(k) { g.wishes[k].share = 0.0 }
+        return .Some(.Null)
+    }
+    let to = finite(if args[1] is .Object(o) { g.world.colliders[o].position } else { as_vector(args[1], f)? }, f)?
+    let share = if args.len() == 3 { std.f32.clamp(as_number(args[2], f)?, 0.0, 1.0) } else { 1.0 }
+    if at is .Some(k) {
+        g.wishes[k].to = to
+        g.wishes[k].share = share
+    } else { g.wishes.push(Wish { object: i, node, looks, to, share }) }
+    .Some(.Null)
+}
+
+test "a matrix turned back gives the same place" {
+    let m = Mat4.translation(vec3(3.0, -2.0, 5.0)).mul(Mat4.rotation_y(0.7)).mul(Mat4.rotation_x(-1.1)).mul(Mat4.scaling(vec3(2.0, 0.5, 3.0)))
+    let p = m.undone().point(m.point(vec3(0.3, 4.0, -1.0)))
+    assert p.sub(vec3(0.3, 4.0, -1.0)).length() < 0.0001
+}
+
+/// Whose part of a limp body this is, or the thing itself.
+pub fn Game.doll_owner(g: Game, i: u64) -> u64 {
+    for d in g.dolls { for p in d.parts { if p.1 == i { return d.object } } }
+    if g.scene.entities[i].block { g.scene.entities[i].parent_index() ?? i } else { i }
+}

@@ -1,0 +1,271 @@
+/// Decals: holes, cracks, dirt and signs that lie on the surface of things and move with them.
+namespace engine
+
+pub struct Sticker {
+    pub id: u64
+    pub picture: str
+    /// What it lies on, or nothing when it stays in the world.
+    pub on: Option<u64>
+    /// The object that put it there: a sprite with «Наклейка».
+    pub from: Option<u64> = .None
+    /// Middle, side, top and way out, in the axes of what it lies on.
+    pub middle: Vec3
+    pub side: Vec3
+    pub top: Vec3
+    pub out: Vec3
+    pub color: Vec3
+    pub alpha: f32 = 1.0
+    pub age: f32 = 0.0
+    /// Seconds until it is gone; 0 is for ever.
+    pub life: f32 = 0.0
+    /// Triangles for a surface that is not flat, around the middle.
+    pub shape: MeshData
+}
+
+/// Rays along a side of a decal.
+const FEELERS: u64 = 8
+pub const MOST_STICKERS: u64 = 400
+
+priv fn Collider.own_way(c: Collider, v: Vec3) -> Vec3 { vec3(v.dot(c.axes[0]), v.dot(c.axes[1]), v.dot(c.axes[2])) }
+
+/// Finds what a decal lies on: the nearest solid thing right behind the point.
+priv fn Game.behind(g: Game, point: Vec3, normal: Vec3, far: f32) -> Option<u64> {
+    let hits = g.rays(point.add(normal.scale(far)), normal.scale(-1.0), far * 2.0, false, "", .None)
+    if hits.is_empty() { .None } else { .Some(hits[0].object) }
+}
+
+/// Puts a picture on a surface. `turn` is in degrees; without `on` the thing at the point is found.
+pub fn Game.stick(mut g: Game, picture: str, point: Vec3, normal: Vec3, size: (f32, f32), turn: f32, on: Option<u64>, color: Vec3, life: f32) -> Option<u64> {
+    let n = if normal.length() < 0.001 { vec3(0.0, 1.0, 0.0) } else { normal.normalized() }
+    let owner = if on is .None { g.behind(point, n, std.f32.max(size.0, size.1) * 0.6 + 0.05) } else { on }
+    // Two ways along the surface; up stays up on a wall.
+    let up = if std.f32.abs(n.y) > 0.95 { vec3(0.0, 0.0, -1.0) } else { vec3(0.0, 1.0, 0.0) }
+    let side0 = up.cross(n).normalized()
+    let top0 = n.cross(side0).normalized()
+    let (s, c) = std.f32.sin_cos(radians(turn))
+    let side = side0.scale(c).add(top0.scale(s))
+    let top = top0.scale(c).sub(side0.scale(s))
+    let shape = MeshData { vertices: [], indices: [] }
+    let flat = true
+    if owner is .Some(i) {
+        // Rays from above feel how the surface goes on.
+        let deep = std.f32.max(size.0, size.1) * 0.6 + 0.05
+        let found: Vec<Option<Vec3>> = []
+        for a in 0..FEELERS + 1 {
+            for b in 0..FEELERS + 1 {
+                let u = a.to_f32() / FEELERS.to_f32() - 0.5
+                let v = b.to_f32() / FEELERS.to_f32() - 0.5
+                let from = point.add(side.scale(u * size.0)).add(top.scale(v * size.1)).add(n.scale(deep))
+                let at: Option<Vec3> = .None
+                if g.world.colliders[i].meets(from, n.scale(-1.0)) is .Some(t) { if t < deep * 2.0 && t > 0.0001 { at = .Some(from.sub(n.scale(t))) } }
+                if at is .Some(p) { if std.f32.abs(p.sub(point).dot(n)) > 0.004 { flat = false } } else { flat = false }
+                found.push(at)
+            }
+        }
+        if !flat {
+            let row = FEELERS + 1
+            let place: Vec<u32> = []
+            let count: u32 = 0
+            for k in 0..found.len() {
+                if found[k] is .Some(p) {
+                    let u = (k / row).to_f32() / FEELERS.to_f32()
+                    let v = (k % row).to_f32() / FEELERS.to_f32()
+                    let way = if g.world.colliders[i].shape is .Cube { n } else { g.world.colliders[i].surface(p.add(n.scale(0.002))).normal }
+                    push_full_vertex(mut shape, g.world.colliders[i].own_way(p.sub(point).add(way.scale(0.004))), g.world.colliders[i].own_way(way), u, v, vec3(1.0, 1.0, 1.0))
+                    place.push(count)
+                    count += 1
+                } else { place.push(0xffff_ffff) }
+            }
+            let long = std.f32.max(size.0, size.1) / FEELERS.to_f32() * 2.2
+            for a in 0..FEELERS {
+                for b in 0..FEELERS {
+                    let q = a * row + b
+                    for t in [[q, q + row, q + 1], [q + 1, q + row, q + row + 1]] {
+                        if found[t[0]] is .Some(x) { if found[t[1]] is .Some(y) { if found[t[2]] is .Some(z) {
+                            // A step down is not covered.
+                            if std.f32.abs(x.sub(y).dot(n)) > long || std.f32.abs(y.sub(z).dot(n)) > long || std.f32.abs(x.sub(z).dot(n)) > long { continue }
+                            for k in 0..3 { shape.indices.push(place[t[k]]) }
+                        } } }
+                    }
+                }
+            }
+            if shape.indices.is_empty() { return .None }
+        }
+    }
+    if g.stickers.len() >= MOST_STICKERS {
+        // The oldest that nobody placed in the editor goes away.
+        for k in 0..g.stickers.len() { if g.stickers[k].from is .None { let _ = try g.stickers.remove(k); break } }
+    }
+    g.sticker_id += 1
+    let one = Sticker { id: g.sticker_id, picture: picture.clone(), on: owner, middle: point, side: side.scale(size.0), top: top.scale(size.1), out: n, color, life, shape: move shape }
+    if owner is .Some(i) {
+        one.middle = g.world.colliders[i].own_way(point.sub(g.world.colliders[i].position))
+        one.side = g.world.colliders[i].own_way(one.side)
+        one.top = g.world.colliders[i].own_way(one.top)
+        one.out = g.world.colliders[i].own_way(one.out)
+    }
+    if !g.handy.pictures.contains(picture) && g.handy.pictures.len() < 200 { g.handy.pictures.push(picture.clone()) }
+    g.stickers.push(move one)
+    .Some(g.sticker_id)
+}
+
+/// Sprites with «Наклейка» go onto what is behind them.
+pub fn Game.stick_all(mut g: Game) {
+    for i in 0..g.scene.entities.len() {
+        if !g.scene.entities[i].sticker || !(g.scene.entities[i].shape is .Sprite) || g.gone[i] || g.world.flat { continue }
+        g.world.colliders[i].solid = false
+        let n = g.world.colliders[i].axes[2]
+        let p = g.world.colliders[i].position
+        let size = g.sizes[i]
+        let far = std.f32.max(size.x, size.y) + 0.5
+        let hits = g.rays(p.add(n.scale(far * 0.5)), n.scale(-1.0), far * 1.5, false, "", .Some(i))
+        if hits.is_empty() {
+            g.scene.entities[i].sticker = false
+            continue
+        }
+        let on = hits[0].object
+        // How it is turned around the way out.
+        let up = if std.f32.abs(n.y) > 0.95 { vec3(0.0, 0.0, -1.0) } else { vec3(0.0, 1.0, 0.0) }
+        let side0 = up.cross(n).normalized()
+        let top0 = n.cross(side0).normalized()
+        let x = g.world.colliders[i].axes[0]
+        let turn = std.f32.atan2(x.dot(top0), x.dot(side0)) * 180.0 / std.f32.PI
+        let texture = g.scene.entities[i].texture.clone()
+        let color = g.scene.entities[i].color
+        let id = g.stick(texture, hits[0].point, n, (size.x, size.y), turn, .Some(on), color, 0.0)
+        if id is .None { g.scene.entities[i].sticker = false } else {
+            let k = g.stickers.len() - 1
+            g.stickers[k].from = .Some(i)
+            g.stickers[k].alpha = g.scene.entities[i].alpha
+        }
+    }
+}
+
+pub fn Game.age_stickers(mut g: Game, dt: f32) {
+    if g.stickers.is_empty() { return }
+    for s in mut g.stickers { s.age += dt }
+    let list = std.mem.replace(mut g.stickers, [])
+    let gone = g.gone.clone()
+    list.retain { s => (s.life <= 0.0 || s.age < s.life) && (if s.on is .Some(i) { !gone[i] } else { true }) }
+    g.stickers = move list
+}
+
+/// The decals of this frame. Flat ones share one mesh; `made` keeps the others by number.
+pub fn Game.show_stickers(g: Game, assets: Assets, camera: Camera, mut made: Vec<(u64, Mesh, bool)>, mut items: Vec<Item>) needs { gles.Gles, gles.Shim } {
+    for m in mut made { m.2 = false }
+    let square = assets.shape(.Sprite)
+    for s in g.stickers {
+        if s.from is .Some(i) { if g.gone[i] || !g.scene.shown(i) { continue } }
+        let axes: [Vec3; 3] = [vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0)]
+        let origin = vec3(0.0, 0.0, 0.0)
+        if s.on is .Some(i) {
+            if g.gone[i] || !g.scene.shown(i) { continue }
+            axes = g.world.colliders[i].axes
+            origin = g.world.colliders[i].position
+        }
+        let out = laid(axes, s.out)
+        let middle = origin.add(laid(axes, s.middle))
+        // Far away a little more air is needed, or the two surfaces flicker.
+        let air = 0.004 + middle.sub(camera.position).length() * 0.0007
+        let place = middle.add(out.scale(air))
+        let left = if s.life > 0.0 { std.f32.clamp((s.life - s.age) / std.f32.min(1.0, s.life * 0.3), 0.0, 1.0) } else { 1.0 }
+        let item = Item {
+            mesh: square, model: Mat4.identity(), color: s.color, texture: assets.texture(s.picture), blend: true, casts: false, knobs: [], order: -1
+            alpha: s.alpha * left, both_sides: true, shine: 0.1
+        }
+        if item.texture is .None { continue }
+        if s.shape.indices.is_empty() {
+            item.model = axes_matrix(laid(axes, s.side), laid(axes, s.top), out, place)
+        } else {
+            let at: Option<u64> = .None
+            for k in 0..made.len() { if made[k].0 == s.id { at = .Some(k) } }
+            if at is .None {
+                made.push((s.id, Mesh.upload(s.shape), true))
+                at = .Some(made.len() - 1)
+            }
+            let .Some(k) = at else { continue }
+            made[k].2 = true
+            item.mesh = made[k].1
+            item.endless = true
+            item.model = axes_matrix(axes[0], axes[1], axes[2], place)
+        }
+        items.push(move item)
+    }
+    for m in made { if !m.2 { m.1.destroy() } }
+    made.retain { m => m.2 }
+}
+
+priv fn laid(axes: [Vec3; 3], v: Vec3) -> Vec3 { axes[0].scale(v.x).add(axes[1].scale(v.y)).add(axes[2].scale(v.z)) }
+
+pub fn axes_matrix(x: Vec3, y: Vec3, z: Vec3, p: Vec3) -> Mat4 {
+    let m = Mat4.identity()
+    let all: [Vec3; 4] = [x, y, z, p]
+    for k in 0..4 {
+        m.m[k * 4] = all[k].x
+        m.m[k * 4 + 1] = all[k].y
+        m.m[k * 4 + 2] = all[k].z
+    }
+    m
+}
+
+/// `Decal.Put(picture, point, normal, size, seconds, color)` and the rest.
+pub fn Game.call_decal(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
+    if name == "Clear" {
+        need_count(args, 0, 1, f, name)?
+        if args.is_empty() { g.stickers.retain { s => !(s.from is .None) } } else {
+            let i = g.as_object(args[0], f)?
+            g.stickers.retain { s => s.on != .Some(i) }
+        }
+        return .Null
+    }
+    if name == "Count" { return .Number(g.stickers.len().to_f32()) }
+    if name == "Remove" {
+        need_count(args, 1, 1, f, name)?
+        if args[0] is .Null { return .Null }
+        let id = std.f32.max(as_number(args[0], f)?, 0.0).to_u64()
+        g.stickers.retain { s => s.id != id }
+        return .Null
+    }
+    if name != "Put" { fail wrong(f, "у Decal нет $name${hinted(name, names_of("Decal"))}") }
+    if args.len() < 3 || args.len() > 7 { fail wrong(f, "нужны картинка, точка и направление: Decal.Put(\"decal_hole.png\", hit.point, hit.normal, 0.3, 20)") }
+    let picture = as_text(args[0], f)?
+    let point = finite(as_vector(args[1], f)?, f)?
+    let normal = finite(as_vector(args[2], f)?, f)?
+    let size = if args.len() > 3 { std.f32.clamp(as_number(args[3], f)?, 0.01, 50.0) } else { 0.5 }
+    let life = if args.len() > 4 { std.f32.clamp(as_number(args[4], f)?, 0.0, 100_000.0) } else { 0.0 }
+    let color = if args.len() > 5 { finite(as_vector(args[5], f)?, f)? } else { vec3(1.0, 1.0, 1.0) }
+    let turn = if args.len() > 6 { as_number(args[6], f)? } else { g.dice() * 360.0 }
+    match g.stick(picture, point, normal, (size, size), turn, .None, color, life) {
+        .Some(id) => .Number(id.to_f32())
+        .None => .Null
+    }
+}
+
+test "decals lie on walls and balls and move with them" {
+    let s = Scene.new()
+    s.entities.clear()
+    let wall = Entity.new("Стена", .Cube, vec3(0.0, 0.0, 0.0))
+    wall.scale = vec3(4.0, 4.0, 1.0)
+    s.entities.push(move wall)
+    let ball = Entity.new("Шар", .Sphere, vec3(10.0, 0.0, 0.0))
+    ball.scale = vec3(2.0, 2.0, 2.0)
+    s.entities.push(move ball)
+    let g = Game.new(move s)
+    let a = g.stick("hole.png", vec3(0.0, 0.0, 0.5), vec3(0.0, 0.0, 1.0), (0.5, 0.5), 30.0, .None, vec3(1.0, 1.0, 1.0), 2.0)
+    assert !(a is .None) && g.stickers[0].on == .Some(0) && g.stickers[0].shape.indices.is_empty()
+    // Over the edge only the part on the wall stays.
+    let _ = g.stick("hole.png", vec3(2.0, 0.0, 0.5), vec3(0.0, 0.0, 1.0), (1.0, 1.0), 0.0, .None, vec3(1.0, 1.0, 1.0), 0.0)
+    assert g.stickers[1].shape.indices.len() == 8 * 4 * 6
+    let _ = g.stick("hole.png", vec3(11.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0), (1.0, 1.0), 0.0, .None, vec3(1.0, 1.0, 1.0), 0.0)
+    assert g.stickers[2].on == .Some(1) && g.stickers[2].shape.indices.len() > 300
+    // Every point of it is on the ball.
+    let k: u64 = 0
+    while k < g.stickers[2].shape.vertices.len() {
+        let v = g.stickers[2].shape.vertices
+        let p = vec3(v[k] + 1.0, v[k + 1], v[k + 2])
+        assert std.f32.abs(p.length() - 1.004) < 0.003
+        k += 12
+    }
+    g.age_stickers(2.5)
+    assert g.stickers.len() == 2
+}

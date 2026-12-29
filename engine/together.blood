@@ -268,7 +268,7 @@ pub fn Game.share_keys(mut g: Game, k: Keys, all: Input, c: Controls, sensitivit
 }
 
 /// Draws a running level: the whole window, or a part for each camera.
-pub fn Game.draw(mut g: Game, mut r: Renderer, mut assets: Assets, mut clouds: Clouds, mut ribbons: Ribbons, width: i32, height: i32) needs { gles.Gles, gles.Shim } {
+pub fn Game.draw(mut g: Game, mut r: Renderer, mut assets: Assets, mut clouds: Clouds, mut ribbons: Ribbons, mut lawn: Lawn, width: i32, height: i32) needs { gles.Gles, gles.Shim } {
     let all = g.views()
     let count = std.num.max(all.len(), 1)
     let stats = Stats {}
@@ -280,15 +280,28 @@ pub fn Game.draw(mut g: Game, mut r: Renderer, mut assets: Assets, mut clouds: C
         let items = g.items(mut assets)
         clouds.show(g.dust, assets, camera, mut items)
         ribbons.show(g, camera, mut items)
+        g.show_stickers(assets, camera, mut ribbons.stuck, mut items)
+        lawn.show(g.scene, g.gone, camera, g.treader(), g.more.sky.wind, mut items)
         // The window counts from below.
         r.render(Shot { camera, width: std.num.max(area[2], 8), height: std.num.max(area[3], 8), time: g.time, left: area[0], low: height - area[1] - area[3], slot: n, several: count > 1 }, g.mood(), items, assets)
         stats.calls += r.stats.calls
         stats.shown += r.stats.shown
         stats.total += r.stats.total
+        stats.behind += r.stats.behind
     }
     g.view = .None
     gles.viewport(0, 0, width, height)
     r.stats = stats
+}
+
+/// The feet that press the grass: of the one the camera looks after.
+pub fn Game.treader(g: Game) -> Option<Vec3> {
+    let .Some(c) = g.eye_now() else { return .None }
+    let who = g.target_of(c)
+    if who is .None { for k in 0..g.legs.len() { if !g.gone[g.legs[k].index] && !g.foreign(g.legs[k].index) { who = .Some(g.legs[k].index); break } } }
+    let .Some(i) = who else { return .None }
+    let p = g.world.colliders[i].position
+    .Some(vec3(p.x, p.y - g.world.colliders[i].half.y, p.z))
 }
 
 /// Texts that stand in the level, for every camera.

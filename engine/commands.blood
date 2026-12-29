@@ -366,7 +366,7 @@ Screen|void Flash(Color color, float seconds)|Короткая вспышка: �
 Debug|void Log(object value)|Пишет строку внизу экрана, видно в редакторе.|value=что написать
 Debug|void LogError(object value)|То же красным.|value=что написать
 Sound|void Play(string sound, float volume, float pitch)|Играет звук один раз.|sound="coin", "jump", "door" или свой файл из assets/sounds;volume=громкость от 0 до 1, можно не писать;pitch=высота: 1 обычная, 2 выше и быстрее, 0.5 ниже, можно не писать
-Sound|void PlayAt(string sound, Vector3 place, float range, float volume)|Звук из точки сцены: чем дальше камера, тем тише.|sound=имя звука;place=откуда;range=с какого расстояния уже не слышно, без него 20;volume=громкость от 0 до 1
+Sound|void PlayAt(string sound, Vector3 place, float range, float volume, float pitch)|Звук из точки сцены: чем дальше камера, тем тише.|sound=имя звука;place=откуда;range=с какого расстояния уже не слышно, без него 20;volume=громкость от 0 до 1;pitch=высота, 1 обычная
 Sound|void Music(string sound, float volume, float seconds)|Включает музыку по кругу, старая плавно уходит. В новой сцене музыка продолжается.|sound=имя звука, "music" есть сразу;volume=громкость от 0 до 1;seconds=за сколько секунд появится, без них 1
 Sound|void StopMusic(float seconds)|Плавно выключает музыку.|seconds=за сколько секунд, без них 1
 UI|void Text(float x, float y, string text, float size, Color color)|Пишет поверх игры. Вызывать каждый кадр, в Update.|x=слева, в точках;y=сверху, в точках;text=что написать;size=высота букв, можно не писать;color=цвет, можно не писать
@@ -580,6 +580,144 @@ free|string String(object value)|Делает из чего угодно тек�
 free|int parseInt(string text)|Целое число из начала текста: "12 px" это 12.|text=текст
 free|float parseFloat(string text)|Число из начала текста.|text=текст
 free|bool isNaN(object value)|Отвечает: true, если это не число.|value=что проверить
+event|void OnImpact(GameObject other, float speed)|Объект ударился. Удобно для звука удара и урона от падения.|other=обо что;speed=с какой скоростью
+event|void OnBreak()|Объект сейчас разлетится на куски.
+event|void OnJointBreak(GameObject other)|Порвалось соединение этого объекта.|other=с кем, null если с миром
+object|*float mass|Вес. У куба 1 на 1 на 1 это 1, пока не поменяешь.
+object|*float friction|Трение: 0 лёд, 0.6 дерево, 1.5 резина.
+object|*float bounciness|Прыгучесть от 0 до 1.
+object|*float drag|Как сильно воздух тормозит полёт. 0 не тормозит.
+object|*float angularDrag|Как сильно тормозится вращение.
+object|*float gravityScale|Во сколько раз сильнее обычного тянет вниз. 0 невесомость, меньше нуля взлетает.
+object|*bool useGravity|Падает ли объект.
+object|*bool freezeRotation|Запрещает телу вращаться.
+object|*string freezePosition|Оси, по которым тело не двигается: "y", "xz" или "".
+object|*Vector3 angularVelocity|Скорость вращения, градусы в секунду.
+object|*float fragile|При ударе с такой скоростью объект разобьётся. 0 никогда.
+object|float impact|Самый сильный удар за этот кадр, скорость. 0 если не было.
+object|bool isSleeping|Тело лежит спокойно и не считается.
+object|bool inWater|Объект в воде. У того, кто ходит, значит плывёт.
+object|float underWater|Какая часть объекта под водой, от 0 до 1.
+object|bool isClimbing|Лезет ли по лестнице.
+object|GameObject ground|На чём стоит тот, кто ходит, или null.
+object|*string zone|Что место делает с другими: "Water", "Wind", "Pull", "Ladder", "Mud", "Weight", "Spring", "Belt" или "None".
+object|*float zonePower|Сила места: плотность воды, скорость ветра, высота батута.
+object|float wheelSlip|Как сильно скользят колёса машины. Для звука и дыма.
+object|int wheelsOnGround|Сколько колёс касается земли.
+object|void AddTorque(Vector3 force)|Толкает вращение тела.|force=ось и сила вместе
+object|void AddForceAtPosition(Vector3 force, Vector3 point)|Толкает тело в точке, поэтому оно ещё и закрутится.|force=куда и как сильно;point=место в мире
+object|Vector3 GetPointVelocity(Vector3 point)|Скорость точки на теле, вместе с вращением.|point=место в мире
+object|bool SendMessage(string method, object value)|Вызывает функцию во всех скриптах объекта, если она там есть. Отвечает: была ли.|method=имя функции;value=что передать
+object|bool HasField(string name)|Есть ли в скриптах объекта такая переменная.|name=имя
+object|void Sleep()|Усыпляет тело, пока его не тронут.
+object|void WakeUp()|Будит тело.
+object|void Shatter(int pieces, float power, Vector3 from)|Разбивает объект на куски. Куски сами исчезнут.|pieces=сколько;power=как сильно разлетятся;from=откуда ударили
+object|void Drive(float gas, float steer, float brake, float handbrake)|Управляет машиной. Вызывай каждый кадр.|gas=от -1 до 1;steer=руль, от -1 до 1;brake=тормоз, от 0 до 1;handbrake=ручник, от 0 до 1
+Joint|int Hinge(GameObject a, GameObject b, Object settings)|Петля, как у двери или колеса. Отвечает: номер соединения.|a=что держать;b=за что: объект, место или null;settings={ point, axis, low, high, motor, force, breakForce }
+Joint|int Ball(GameObject a, GameObject b, Object settings)|Шарнир: крутится во все стороны вокруг точки.|a=что;b=за что;settings={ point, breakForce }
+Joint|int Fixed(GameObject a, GameObject b, Object settings)|Склеивает два тела.|a=что;b=с чем;settings={ breakForce }
+Joint|int Spring(GameObject a, GameObject b, Object settings)|Пружина.|a=что;b=с чем;settings={ length, stiffness, damping, visible }
+Joint|int Rope(GameObject a, GameObject b, Object settings)|Верёвка: не пускает дальше длины.|a=что;b=с чем;settings={ length, breakForce, visible, width, color }
+Joint|int Slider(GameObject a, GameObject b, Object settings)|Рельс: тело ездит по одной оси.|a=что;b=с чем;settings={ axis, low, high, motor, force }
+Joint|int Create(string kind, GameObject a, GameObject b, Object settings)|Любое соединение по имени.|kind="Hinge", "Ball", "Fixed", "Spring", "Rope" или "Slider";a=что;b=с чем;settings=настройки
+Joint|void Set(int id, string name, object value)|Меняет настройку соединения.|id=номер;name=имя настройки, например "motor";value=значение
+Joint|void Remove(int id)|Убирает соединение.|id=номер
+Joint|bool Exists(int id)|Цело ли соединение.|id=номер
+Joint|float Angle(int id)|На сколько градусов повёрнута петля.|id=номер
+Joint|float Length(int id)|Длина верёвки или пружины сейчас, путь по рельсу.|id=номер
+Joint|float Pull(int id)|С какой силой соединение тянут.|id=номер
+Joint|int[] Of(GameObject target)|Номера всех соединений объекта.|target=объект
+Joint|void Clear(GameObject target)|Убирает все соединения объекта.|target=объект
+Physics|GameObject[] Explode(Vector3 point, float radius, float power)|Взрыв: раскидывает тела и ломает хрупкое. Отвечает: кого задело.|point=где;radius=докуда достаёт;power=скорость в середине
+Physics|Hit SphereCast(Vector3 from, float radius, Vector3 direction, float distance, string tag)|Толстый луч: катит шар, пока он не упрётся.|from=откуда;radius=радиус шара;direction=куда;distance=как далеко;tag=только с этой меткой
+Physics|GameObject[] OverlapBox(Vector3 center, Vector3 size, string tag)|Все, кто внутри коробки.|center=середина;size=размер;tag=только с этой меткой
+Physics|void IgnoreCollision(GameObject a, GameObject b, bool on)|Два объекта перестают мешать друг другу.|a=первый;b=второй;on=false вернёт как было
+Physics|Vector3 ClosestPoint(GameObject target, Vector3 point)|Ближайшая к точке точка на объекте.|target=объект;point=место
+Physics|Vector3 LaunchVelocity(Vector3 from, Vector3 to, float height)|С какой скоростью бросить, чтобы попасть.|from=откуда;to=куда;height=насколько выше выгнется путь
+Physics|Vector3[] Trajectory(Vector3 from, Vector3 velocity, float seconds, int points)|Путь броска до первого препятствия. Для линии прицела.|from=откуда;velocity=скорость;seconds=на сколько вперёд;points=сколько точек
+object|Vector3 Ragdoll(float power)|Модель с костями падает, как тряпичная кукла. Обратно: Ragdoll(false).|power=с какой скоростью толкнуть, можно Vector3
+object|void Reach(string bone, Vector3 point, float part)|Тянет руку или ногу модели к точке: кость, та, что выше, и та, что ещё выше, сгибаются сами. null отпускает.|bone=имя последней кости, например foreR;point=куда;part=от 0 до 1, насколько
+object|void LookBone(string bone, Vector3 point, float part)|Поворачивает кость, например голову, к точке. null отпускает.|bone=имя кости;point=куда смотреть;part=от 0 до 1, насколько
+object|Vector3 BonePosition(string bone)|Где сейчас кость модели.|bone=имя кости
+object|void FeetOnGround(bool on)|Ноги модели стоят на неровной земле и ступенях, а не висят.|on=true включить
+object|string[] BoneNames()|Имена всех костей модели.
+object|*float alpha|Прозрачность: 0 не видно, 1 обычный.
+object|void RotateAround(Vector3 point, Vector3 axis, float angle)|Обводит объект вокруг точки и поворачивает вместе с собой.|point=вокруг чего, можно объект;axis=ось, например Vector3.up;angle=на сколько градусов
+object|float DistanceTo(object target)|Сколько до объекта или точки.|target=объект или Vector3
+object|bool LookTowards(object target, float speed)|Плавно поворачивается к цели, только вправо и влево. Отвечает true, когда уже смотрит.|target=объект или Vector3;speed=градусов в секунду, без него 360
+object|bool CanSee(GameObject target, float angle, float distance)|Видит ли объект другого: не за спиной, не далеко и не за стеной.|target=кого;angle=какой ширины взгляд в градусах, без него 120;distance=как далеко, без него 50
+object|void Say(string text, float seconds, Color color)|Слова над головой объекта. Пустой текст убирает.|text=что;seconds=сколько видно;color=цвет букв
+object|void Zoom(float angle, float seconds)|Только у камеры: плавно меняет угол обзора. Меньше: ближе.|angle=угол, обычный 60;seconds=за сколько
+object|void Knock(object from, float power, float up)|Отбрасывает от объекта или точки. Работает у тех, кто ходит, и у тех, кто падает.|from=откуда толкнули;power=скорость;up=насколько вверх, без него 0.35
+object|void Blink(float seconds, float every)|Объект мигает, как после удара.|seconds=сколько;every=как часто, без него 0.1
+Time|void Slow(float speed, float seconds)|Замедляет всю игру и сам возвращает обратно.|speed=1 обычно, 0.2 в пять раз медленнее;seconds=сколько настоящих секунд
+Time|void Freeze(float seconds)|Останавливает игру на миг: удар чувствуется сильнее.|seconds=сколько, например 0.06
+Time|bool Ready(string name, float seconds)|Отвечает true не чаще раза в seconds. У каждого объекта свой счёт.|name=имя, например "выстрел";seconds=пауза
+Time|float Left(string name)|Сколько секунд до следующего Ready.|name=то же имя
+Time|Object Now()|Часы компьютера: year, month, day, hour, minute, second, weekday (1: понедельник), text.
+Mathf|float Damp(float from, float to, float speed)|Плавно подводит число к цели, одинаково при любом FPS. Вызывай каждый кадр.|from=сейчас;to=цель;speed=как быстро, например 8
+Mathf|float DampAngle(float from, float to, float speed)|Как Damp, но для углов: идёт короткой дорогой.|from=сейчас;to=цель;speed=как быстро
+Mathf|float MoveTowardsAngle(float from, float to, float step)|Как MoveTowards, но для углов.|from=сейчас;to=цель;step=не больше этого за раз
+Mathf|float Map(float value, float a, float b, float c, float d)|Переводит число из промежутка a..b в промежуток c..d.|value=число;a=было от;b=было до;c=станет от;d=станет до
+Mathf|float Snap(float value, float step)|Округляет до шага.|value=число;step=шаг, например 0.5
+Vector3|Vector3 Damp(Vector3 from, Vector3 to, float speed)|Плавно подводит точку к цели, одинаково при любом FPS.|from=сейчас;to=цель;speed=как быстро, например 8
+Vector3|Vector3 Snap(Vector3 value, float step)|Ставит точку на сетку.|value=точка;step=шаг сетки
+Vector3|Vector3 Slerp(Vector3 a, Vector3 b, float part)|Поворачивает направление от a к b по дуге.|a=от;b=до;part=от 0 до 1
+Vector3|Vector3 RotateTowards(Vector3 from, Vector3 to, float degrees)|Поворачивает направление не больше чем на столько градусов.|from=сейчас;to=куда;degrees=сколько за раз
+Vector3|Vector3 RotateAround(Vector3 value, Vector3 middle, Vector3 axis, float angle)|Поворачивает точку вокруг другой точки.|value=точка;middle=вокруг чего;axis=ось;angle=градусы
+Random|object Weighted(object[] list, float[] weights)|Берёт одно из списка: у чего вес больше, то чаще.|list=из чего;weights=веса, например [1, 9]
+Random|Vector3 InBox(Vector3 center, Vector3 size)|Случайная точка внутри коробки.|center=середина;size=размер
+Random|int Dice(int sides, int times)|Бросает кости и складывает.|sides=граней, без него 6;times=сколько раз
+GameObject|GameObject FindNearest(string tag, object from, float distance)|Ближайший объект с меткой или null.|tag=метка;from=от чего искать: объект или точка;distance=не дальше
+GameObject|GameObject[] FindInRange(string tag, object from, float distance)|Все объекты с меткой не дальше, ближние первые.|tag=метка;from=от чего;distance=не дальше
+GameObject|int Count(string tag)|Сколько сейчас объектов с меткой.|tag=метка
+World|*float hour|Час дня от 0 до 24: солнце, небо и звёзды меняются сами. -1 выключает.
+World|*float dayLength|Сколько секунд длится весь день. 0: время стоит.
+World|bool isNight|Ночь ли сейчас.
+World|*string weather|Погода: "clear", "clouds", "rain", "storm", "snow", "fog". Меняется плавно.
+World|*float wind|Ветер в траве: 1 обычно, 0 нет.
+World|void SetWeather(string kind, float power, float seconds)|Меняет погоду.|kind="clear", "clouds", "rain", "storm", "snow" или "fog";power=от 0 до 1, насколько сильно;seconds=за сколько
+Screen|void Shake(float power, float seconds)|Трясёт картинку.|power=сила, 1 заметно;seconds=сколько
+Application|void OpenURL(string link)|Открывает страницу в браузере.|link=ссылка, начинается с https://
+UI|void Circle(float x, float y, float radius, float part, Color color, float thickness)|Полоска по кругу: перезарядка, здоровье, загрузка.|x=середина, слева;y=середина, сверху;radius=радиус;part=от 0 до 1;color=цвет;thickness=толщина
+UI|void Dot(float x, float y, float radius, Color color, float alpha)|Кружок.|x=слева;y=сверху;radius=радиус;color=цвет;alpha=прозрачность
+UI|void Line(float x1, float y1, float x2, float y2, Color color, float thickness, float alpha)|Линия.|x1=начало;y1=начало;x2=конец;y2=конец;color=цвет;thickness=толщина;alpha=прозрачность
+UI|void Crosshair(float size, Color color, float gap, float thickness)|Прицел в середине экрана.|size=длина чёрточек;color=цвет;gap=дырка в середине, растёт от разброса;thickness=толщина
+UI|void Popup(string text, object place, Color color, float size, float seconds)|Слова вылетают из объекта или точки: урон, очки.|text=что;place=объект или Vector3;color=цвет;size=высота букв;seconds=сколько видно
+UI|void Marker(object target, string text, Color color, float edge)|Знак над целью. Если её не видно, стрелка у края экрана.|target=объект или Vector3;text=подпись;color=цвет;edge=отступ от края
+UI|void Minimap(float x, float y, float size, float range, GameObject who, Object colors)|Карта сверху: стены сами, объекты точками.|x=слева;y=сверху;size=сторона;range=сколько метров видно;who=кто в середине;colors=метки и цвета: { Enemy: Color.red }
+Decal|int Put(string picture, Vector3 point, Vector3 normal, float size, float seconds, Color color, float angle)|Кладёт картинку на поверхность: дырку, трещину, кровь, след. Держится на объекте, когда он движется. Отвечает: её номер.|picture=картинка, есть decal_hole, decal_crack, decal_burn, decal_splat, decal_foot, decal_dirt, decal_arrow;point=куда, например hit.point;normal=hit.normal;size=размер;seconds=когда исчезнет, 0 никогда;color=цвет;angle=поворот, без него любой
+Decal|void Remove(int id)|Убирает одну наклейку.|id=номер из Decal.Put
+Decal|void Clear(GameObject target)|Убирает все наклейки, или только с этого объекта.|target=объект, можно без него
+Decal|int Count()|Сколько наклеек сейчас.
+Inventory|bool Add(string item, float count, string picture)|Кладёт вещь в инвентарь. Остаётся между сценами и в сохранениях. false: нет места.|item=имя;count=сколько, без него 1;picture=картинка
+Inventory|bool Remove(string item, float count)|Забирает вещь. false, если столько нет.|item=имя;count=сколько, без него 1
+Inventory|float Count(string item)|Сколько таких вещей.|item=имя
+Inventory|bool Has(string item, float count)|Есть ли столько вещей.|item=имя;count=сколько, без него 1
+Inventory|Object[] List()|Все вещи: name, count, picture.
+Inventory|void Limit(int slots)|Сколько разных вещей помещается.|slots=ячеек, 0 сколько угодно
+Inventory|void Clear()|Выбрасывает всё.
+Inventory|string Draw(float x, float y, int columns, float size, string chosen)|Рисует ячейки. Отвечает: имя вещи, по которой щёлкнули, или null.|x=слева;y=сверху;columns=сколько в ряду;size=размер ячейки;chosen=какая выделена
+Quest|bool Start(string name, string title, float need)|Даёт задание. false, если оно уже было.|name=имя для скриптов;title=слова для игрока;need=сколько шагов
+Quest|bool Step(string name, float count)|Шаг вперёд. true ровно в тот миг, когда задание выполнено.|name=имя;count=сколько шагов, без него 1
+Quest|bool Finish(string name)|Выполняет сразу.|name=имя
+Quest|bool Is(string name)|Задание взято и ещё не выполнено.|name=имя
+Quest|bool IsDone(string name)|Задание выполнено.|name=имя
+Quest|float Count(string name)|Сколько шагов сделано.|name=имя
+Quest|void Drop(string name)|Забывает задание.|name=имя
+Quest|void Clear()|Забывает все задания.
+Quest|Object[] List()|Все задания: name, title, count, need, done.
+Quest|float Draw(float x, float y, float size)|Пишет на экране невыполненные задания. Отвечает: где кончился список.|x=слева;y=сверху;size=высота букв
+Achievement|bool Unlock(string name, string text, string picture)|Открывает достижение и показывает его. true только в первый раз. Хранится на компьютере игрока.|name=имя;text=за что;picture=картинка
+Achievement|bool Progress(string name, float need, string text, string picture, float step)|Прибавляет один шаг и открывает, когда набралось столько.|name=имя;need=сколько нужно;text=за что;picture=картинка;step=сколько прибавить, без него 1
+Achievement|bool Has(string name)|Открыто ли.|name=имя
+Achievement|float Count(string name)|Сколько шагов набрано.|name=имя
+Achievement|string[] List()|Имена всех открытых.
+Achievement|void Reset()|Закрывает все обратно.
+Records|int Add(string table, string who, float score, bool small)|Записывает результат в таблицу лучших двадцати. Отвечает: какое место, 0 не попал.|table=имя таблицы;who=кто;score=сколько;small=true, если меньше лучше, как время в гонке
+Records|float Best(string table)|Лучший результат.|table=имя таблицы
+Records|Object[] List(string table)|Вся таблица: name, score.|table=имя таблицы
+Records|void Clear(string table)|Стирает таблицу.|table=имя таблицы
 word|if|Делает что-то, только если условие верно: if (hp > 0) { ... } else { ... }
 word|else|Что делать, если условие в if неверно.
 word|for|Повторяет нужное число раз: for (let i = 0; i < 10; i++) { ... }. По списку: for (const x of list) { ... }

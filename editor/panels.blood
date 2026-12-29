@@ -7,6 +7,10 @@ pub enum Panel {
     Settings
     Scripts
     Shaders
+    /// A script put together from blocks.
+    Blocks
+    /// The text of one script with marks of the debugger.
+    Probe
     /// Scripts of the engine that can be added.
     Stock
     Materials
@@ -48,6 +52,8 @@ priv fn folder_of(p: Panel) -> str { if p is .Shaders { engine.SHADER_DIR.clone(
 /// The ending a file has, or that of the language for a new one.
 priv fn Editor.ending(e: Editor, name: str) -> str {
     if e.panel is .Shaders { return ".glsl" }
+    if name.ends_with(engine.BLOCKS_END) { return engine.BLOCKS_END.clone() }
+    if name.ends_with(engine.BRAIN_END) { return engine.BRAIN_END.clone() }
     if engine.is_script(name) { engine.tongue_of(name).ending() } else { e.project.language.ending() }
 }
 
@@ -302,7 +308,7 @@ pub fn Editor.panel_frame(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, as
         let (p, title) = tabs[i]
         if p is .Net && !e.project.online() { continue }
         let w = u.wide_of(title) + 32.0
-        if u.button(x, 18.0, w, title, e.panel == p || (e.panel is .Stock && p is .Scripts)) && e.panel != p {
+        if u.button(x, 18.0, w, title, e.panel == p || (e.panel is .Stock | .Probe | .Blocks && p is .Scripts)) && e.panel != p {
             e.keep_material()
             e.keep_windows()
             if e.panel is .Studio { e.leave_studio() }
@@ -319,7 +325,7 @@ pub fn Editor.panel_frame(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, as
         return
     }
     u.rect(if first { 0.0 } else { 30.0 }, 54.0, if first { u.width } else { u.width - 60.0 }, 1.0, engine.LINE)
-    if e.panel is .Settings { e.settings_panel(mut u) } else if first {} else if e.panel is .Stock { e.stock_panel(mut u, wheel) } else if e.panel is .Git { e.git_panel(mut u, keys, wheel, dt) } else if e.panel is .Speech { e.speech_panel(mut u, wheel, dt) } else if e.panel is .Lingo { e.lexi.frame(mut u, ENGINE_DIR, e.tongue(), 68.0, wheel, keys.held(gles.KEY_SHIFT), dt) } else if e.panel is .Build { e.build_panel(mut u) } else if e.panel is .Net { e.net_panel(mut u) } else { e.files_panel(mut u, wheel) }
+    if e.panel is .Settings { e.settings_panel(mut u) } else if first {} else if e.panel is .Stock { e.stock_panel(mut u, wheel) } else if e.panel is .Probe { e.probe_panel(mut u, wheel) } else if e.panel is .Blocks { e.blocks_panel(mut u, keys, wheel) } else if e.panel is .Git { e.git_panel(mut u, keys, wheel, dt) } else if e.panel is .Speech { e.speech_panel(mut u, wheel, dt) } else if e.panel is .Lingo { e.lexi.frame(mut u, ENGINE_DIR, e.tongue(), 68.0, wheel, keys.held(gles.KEY_SHIFT), dt) } else if e.panel is .Build { e.build_panel(mut u) } else if e.panel is .Net { e.net_panel(mut u) } else { e.files_panel(mut u, wheel) }
     if e.message_time > 0.0 {
         e.message_time -= dt
         u.text(if e.panel is .Materials | .Screens | .Talks { 256.0 } else { 30.0 }, u.height - 30.0, e.message, engine.TEXT)
@@ -330,6 +336,7 @@ pub fn Editor.panel_frame(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, as
 pub fn Editor.keep_windows(mut e: Editor) needs { std.sys.Fs } {
     if e.panel is .Screens { e.keep_screen() }
     if e.panel is .Talks { e.keep_talk() }
+    if e.panel is .Blocks { e.keep_board() }
     if e.panel is .Speech { e.keep_speech() }
     if e.panel is .Lingo { e.lexi.keep(ENGINE_DIR) }
 }
@@ -367,7 +374,15 @@ priv fn Editor.files_panel(mut e: Editor, mut u: engine.Ui, wheel: i32) needs { 
         let turn = u.pick(150.0, 100.0, 260.0, tongues, e.project.language.index())
         u.text(30.0, 103.0, "Язык:", engine.DIM)
         if turn != 0 { e.turn_language(turn) }
-        u.text(420.0, 103.0, "Языки можно мешать, их видно по окончанию файла", engine.DIM)
+        if u.width > 1300.0 { u.text(420.0, 103.0, "Языки можно мешать, их видно по окончанию файла", engine.DIM) }
+        if u.button(u.width - 560.0, 100.0, 150.0, "+ Из блоков", false) {
+            e.make_board(e.files.fresh.clone(), false)
+            return
+        }
+        if u.button(u.width - 404.0, 100.0, 168.0, "+ Мозг врага", false) {
+            e.make_board(e.files.fresh.clone(), true)
+            return
+        }
         if u.button(u.width - 230.0, 100.0, 200.0, "Взять стандартные", false) {
             e.open_stock()
             return
@@ -393,7 +408,8 @@ priv fn Editor.files_panel(mut e: Editor, mut u: engine.Ui, wheel: i32) needs { 
     if wheel > 0 { e.files.scroll -= std.num.min(e.files.scroll, 3) }
     if wheel < 0 { e.files.scroll += 3 }
     e.files.scroll = std.num.min(e.files.scroll, last)
-    let bx = u.width - 30.0 - 384.0
+    let codes = !(e.panel is .Shaders)
+    let bx = u.width - 30.0 - if codes { 484.0 } else { 384.0 }
     for row in 0..std.num.min(fit, count) {
         let i = row + e.files.scroll
         // The list can change while its buttons are pressed.
@@ -423,8 +439,16 @@ priv fn Editor.files_panel(mut e: Editor, mut u: engine.Ui, wheel: i32) needs { 
             let places = e.files.list[i].places.clone()
             u.text(290.0, y + 6.0, short_name("объектов $uses: $places", room), engine.DIM)
         }
+        if codes && u.button(bx + 380.0, y + 3.0, 96.0, "Отладка", false) {
+            e.open_probe(name)
+            return
+        }
         if u.button(bx, y + 3.0, 90.0, "Открыть", true) {
             let dir = folder_of(e.panel)
+            if engine.is_board(name) {
+                e.open_board(name)
+                return
+            }
             e.wants = .Some(Wanted { path: "$dir/$name", folder: false })
         }
         if u.button(bx + 94.0, y + 3.0, 60.0, "Имя", false) {

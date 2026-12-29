@@ -1,0 +1,171 @@
+/// The debugger in the editor: the text of a script with marks, and the way it went.
+namespace editor
+
+pub struct ProbePad {
+    pub file: str = ""
+    lines: Vec<str> = []
+    scroll: u64 = 0
+    /// Which step of the way is shown.
+    pub step: u64 = 0
+    pub halts: Vec<engine.Halt> = []
+    /// Another stop has just begun.
+    pub fresh: bool = false
+}
+
+const CODE_ROW: f32 = 22.0
+
+/// Opens the text of a script to set marks.
+pub fn Editor.open_probe(mut e: Editor, name: str) needs { std.sys.Fs } {
+    e.probe.read(name)
+    e.probe.scroll = 0
+    e.panel = .Probe
+}
+
+pub fn ProbePad.read(mut p: ProbePad, name: str) needs { std.sys.Fs } {
+    p.file = name.clone()
+    p.lines = []
+    let dir = engine.SCRIPT_DIR
+    for line in engine.code_of_file(name, std.sys.Fs.read_text("$dir/$name") ?? "").split("\n") { p.lines.push(plain_line(line)) }
+}
+
+/// Shows a text that is not a file.
+pub fn ProbePad.show_text(mut p: ProbePad, text: str) {
+    p.lines = []
+    p.file = ""
+    for line in text.split("\n") { p.lines.push(plain_line(line)) }
+}
+
+/// Tabs as spaces, without the sign of the end of a line.
+priv fn plain_line(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '\t' { out.push_str("    ") } else if c != '\r' { out.push_byte(c) }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn ProbePad.marked(p: ProbePad, line: u64) -> bool {
+    for h in p.halts { if h.line == line && h.file == p.file { return true } }
+    false
+}
+
+pub fn ProbePad.mark(mut p: ProbePad, line: u64) {
+    if p.marked(line) {
+        let file = p.file.clone()
+        p.halts.retain { h => !(h.line == line && h.file == file) }
+    } else { p.halts.push(engine.Halt { file: p.file.clone(), line }) }
+}
+
+/// Lines with numbers; a click on a line marks it. `now` is where the script stands.
+pub fn ProbePad.code(mut p: ProbePad, mut u: engine.Ui, x: f32, y: f32, w: f32, h: f32, now: Option<u64>, wheel: i32) {
+    let fit = std.f32.max(h / CODE_ROW, 1.0).to_u64()
+    let last = if p.lines.len() > fit { p.lines.len() - fit } else { 0 }
+    if u.over(x, y, w, h) {
+        if wheel > 0 { p.scroll -= std.num.min(p.scroll, 3) }
+        if wheel < 0 { p.scroll += 3 }
+    }
+    p.scroll = std.num.min(p.scroll, last)
+    u.box(x, y, w, h, 6.0, engine.Rgba { r: 0.045, g: 0.045, b: 0.05, a: 1.0 }, engine.LINE)
+    u.frame_in(x, y, w, h)
+    for row in 0..std.num.min(fit + 1, p.lines.len() - std.num.min(p.scroll, p.lines.len())) {
+        let k = row + p.scroll
+        let ly = y + 4.0 + row.to_f32() * CODE_ROW
+        let here = now == .Some(k + 1)
+        if here { u.rect(x + 1.0, ly - 1.0, w - 2.0, CODE_ROW, engine.Rgba { r: 0.85, g: 0.70, b: 0.20, a: 0.22 }) }
+        let over = u.active == 0 && u.over(x, ly, w, CODE_ROW)
+        if over && !here { u.rect(x + 1.0, ly - 1.0, w - 2.0, CODE_ROW, engine.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.05 }) }
+        if p.marked(k + 1) { u.box(x + 8.0, ly + 4.0, 12.0, 12.0, 6.0, engine.RED, engine.RED) } else if over { u.box(x + 8.0, ly + 4.0, 12.0, 12.0, 6.0, engine.Rgba { r: 0.9, g: 0.3, b: 0.3, a: 0.25 }, engine.Rgba { r: 0.9, g: 0.3, b: 0.3, a: 0.6 }) }
+        let n = "${k + 1}"
+        u.plain_text(x + 58.0 - u.line_width(n), ly, n, engine.gray(0.35))
+        u.plain_text(x + 70.0, ly, u.fitting(p.lines[k], w - 84.0, true), if here { engine.TEXT } else { engine.gray(0.74) })
+        if over && u.pressed {
+            u.active = 1
+            p.mark(k + 1)
+        }
+    }
+    u.frame_out()
+}
+
+/// The window with one script.
+pub fn Editor.probe_panel(mut e: Editor, mut u: engine.Ui, wheel: i32) needs { std.sys.Fs } {
+    if u.button(30.0, 68.0, 130.0, "К списку", false) {
+        e.open_panel(.Scripts)
+        return
+    }
+    let name = e.probe.file.clone()
+    u.plain_text(176.0, 71.0, name, engine.TEXT)
+    if u.button(u.width - 180.0, 68.0, 150.0, "Править", false) {
+        let dir = engine.SCRIPT_DIR
+        e.wants = .Some(Wanted { path: "$dir/$name", folder: false })
+    }
+    if !e.probe.halts.is_empty() && u.button(u.width - 400.0, 68.0, 210.0, "Убрать все точки", false) { e.probe.halts.clear() }
+    u.text(30.0, 100.0, "Щёлкни по строке, и игра остановится на ней. Дальше можно идти по шагам вперёд и назад и смотреть переменные", engine.DIM)
+    e.probe.code(mut u, 30.0, 126.0, u.width - 60.0, u.height - 166.0, .None, wheel)
+}
+
+/// The game stands on a mark: the way on the left, the variables on the right. Answers whether it goes on.
+pub fn Editor.probe_frame(mut e: Editor, mut u: engine.Ui, keys: engine.Keys, wheel: i32) -> bool needs { std.sys.Fs } {
+    let count = e.game[0].probe.moments.len()
+    if count == 0 { return true }
+    let left = 40.0
+    let top = 40.0
+    let w = u.width - 80.0
+    let h = u.height - 80.0
+    u.box(left, top, w, h, 10.0, engine.BACK, engine.BRIGHT_EDGE)
+    let was = e.probe.step
+    let last = count - 1
+    e.probe.step = std.num.min(e.probe.step, last)
+    let k = e.probe.step
+    let bx = left + 16.0
+    let by = top + 14.0
+    if u.button(bx, by, 100.0, "К началу", false) { e.probe.step = 0 }
+    if (u.button(bx + 104.0, by, 110.0, "Назад", false) || keys.hit(gles.KEY_LEFT)) && k > 0 { e.probe.step = k - 1 }
+    if (u.button(bx + 218.0, by, 110.0, "Вперёд", false) || keys.hit(gles.KEY_RIGHT)) && k < last { e.probe.step = k + 1 }
+    if u.button(bx + 332.0, by, 100.0, "В конец", false) { e.probe.step = last }
+    let on = u.main_button(bx + 446.0, by, 190.0, "Играть дальше F8") || keys.hit(gles.KEY_F8)
+    if u.button(bx + 640.0, by, 230.0, "Дальше без остановок", false) {
+        e.probe.halts.clear()
+        on = true
+    }
+    let n = e.probe.step
+    let file = e.game[0].probe.moments[n].file.clone()
+    let line = e.game[0].probe.moments[n].line
+    if e.probe.file != file { e.probe.read(file) }
+    let side = std.f32.min(420.0, w * 0.4)
+    let code_h = h - 110.0
+    let fit = std.f32.max(code_h / CODE_ROW, 1.0).to_u64()
+    // The line stays in sight.
+    if n != was || e.probe.fresh {
+        if line < e.probe.scroll + 3 || line > e.probe.scroll + fit - 3 { e.probe.scroll = if line > fit / 2 { line - fit / 2 } else { 0 } }
+        e.probe.fresh = false
+    }
+    let who = e.game[0].scene.entities[e.game[0].probe.moments[n].object].name.clone()
+    u.text(bx, top + 54.0, "Шаг ${n + 1} из $count, строка $line", engine.DIM)
+    u.plain_text(bx + 260.0, top + 54.0, "$file, $who", engine.TEXT)
+    e.probe.code(mut u, bx, top + 82.0, w - side - 48.0, code_h, .Some(line), wheel)
+    let x = left + w - side - 16.0
+    let y = top + 82.0
+    u.frame_in(x, y, side, code_h)
+    for part in 0..2 {
+        let list = if part == 0 { e.game[0].probe.moments[n].locals.clone() } else { e.game[0].probe.moments[n].fields.clone() }
+        if list.is_empty() { continue }
+        u.text(x, y, if part == 0 { "Внутри функции" } else { "Переменные скрипта" }, engine.TEXT)
+        y += 26.0
+        for v in list {
+            // What has changed since the step before is bright.
+            let old: Option<str> = .None
+            if n > 0 {
+                let before = if part == 0 { e.game[0].probe.moments[n - 1].locals.clone() } else { e.game[0].probe.moments[n - 1].fields.clone() }
+                for b in before { if b.0 == v.0 { old = .Some(b.1.clone()) } }
+            }
+            let changed = n > 0 && old != .Some(v.1.clone())
+            u.plain_text(x + 8.0, y, u.fitting(v.0, 140.0, true), engine.DIM)
+            u.plain_text(x + 156.0, y, u.fitting(v.1, side - 160.0, true), if changed { engine.Rgba { r: 1.0, g: 0.82, b: 0.30, a: 1.0 } } else { engine.TEXT })
+            y += 22.0
+        }
+        y += 14.0
+    }
+    u.frame_out()
+    on
+}
