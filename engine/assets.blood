@@ -33,6 +33,9 @@ pub struct Moves {
     /// Bones that scripts lead, and places of the bones of a limp body.
     pub goals: Vec<Goal> = []
     pub doll: Vec<(u64, Mat4)> = []
+    /// All bones as they lay before getting up, and how far that has gone.
+    pub rise: Vec<Mat4> = []
+    pub risen: f32 = 1.0
 }
 
 priv struct Picture {

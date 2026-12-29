@@ -63,10 +63,10 @@ Ready builds are on the [releases page](https://github.com/asde2/blood/releases/
 | Engine core (`engine`, version 0.4.0) | 142 `.blood` files, about 64,000 lines |
 | Editor (`editor`, version 0.4.0) | 52 `.blood` files, about 21,000 lines |
 | All workspace packages | about 113,000 source lines (Blood, C, JS, Python, Swift, Java) |
-| Automated tests in code | 352 `test` blocks (265 in `engine`, 66 in `editor`, the rest in supporting packages) |
+| Automated tests in code | 353 `test` blocks (266 in `engine`, 66 in `editor`, the rest in supporting packages) |
 | Game scripting languages | 21 |
 | Languages of the editor | 8, and your own can be added inside the editor |
-| Demo project | 17 scenes, 100 scripts, 34 textures, 15 models, 17 effects, 13 shaders, 10 materials, 5 animations, 3 screens, 2 cutscenes, 1 dialogue |
+| Demo project | 17 scenes, 100 scripts, 35 textures, 15 models, 17 effects, 13 shaders, 10 materials, 5 animations, 3 screens, 2 cutscenes, 1 dialogue |
 | Built-in documentation | 33 HTML pages in `engine/build/docs/` |
 | Starter scripts and templates | about 100 files, including examples for all 21 languages |
 
@@ -415,7 +415,7 @@ The Git repository excludes only the Blood compiler (`blood-0.0.25-windows-x86_6
 - **Audio.** `sound/` provides the low-level mixer and decoders; `engine/audio.blood` handles in-game playback; `dsp.blood`/`synth.blood`/`song.blood` handle processing, synthesis and the tracker; `rack/` handles plugins and MIDI.
 - **Networking.** `net/wire.c` provides non-blocking TCP/UDP sockets and LAN discovery; `engine/online.blood` implements ownership, synchronization, RPCs and messages; `net_rules.blood` holds the toggleable automatic rules; `serve.blood` is the dedicated server. Transport and game logic are separate, so two `Game` instances can be tested in one process.
 - **Game builds.** `engine/platforms.blood`, `engine/phone.blood` and `engine/apple.blood` assemble the output folders: they copy `game.exe`/`server.exe`, libraries, assets and projects; for Linux they pack a tar.gz, for the browser a page and zip, for Android a signed APK, for Apple an Xcode project/archive.
-- **Tests.** 352 `test` blocks cover scenes, physics, networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
+- **Tests.** 353 `test` blocks cover scenes, physics, networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
 
 ## Limitations and things to know
 

@@ -86,3 +86,13 @@
   Dialog.Start("Торговец")             начать диалог; готовый скрипт: Talker.js
   Cutscene.Play("Ворота")              включить катсцену; готовый скрипт: CutsceneZone.js
   Lang.Get("play")                     слово на языке игрока
+
+ФИЗИКА, МАШИНЫ, ВЗРЫВЫ
+  Physics.Explode(transform.position, 6, 14)     волна     gameObject.Ragdoll()     упасть куклой, Ragdoll(false) встать
+  gameObject.Drive(газ, руль)     машина, готовый скрипт: CarDrive.js. В 2D едет и на A, D
+  Готовое: Barrel.js, Mine.js, ThrowGrenade.js, Breakable.js, GrabThings.js, Grapple.js, Magnet.js, FloatBoat.js
+
+ДЛЯ ИГРЫ
+  BagWindow.js инвентарь, QuestGiver.js задания, MiniMap.js карта, Health.js здоровье, Checkpoint.js точка сохранения,
+  WaveSpawner.js волны врагов, Turret.js пушка, RaceTimer.js гонка, DayNight.js день и ночь, WeatherChange.js погода
+  Что делает каждый, написано в его первой строке.

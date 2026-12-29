@@ -296,3 +296,14 @@ test "a car of the scene is driven by a script and its wheels turn" {
     g.go_on(l, 1.0)
     assert g.world.colliders[2].axes[1].y > 0.9
 }
+
+test "getting up begins where the body lay and ends where it stands" {
+    let lay = Mat4 { m: [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, -2.0, 0.0, 0.0, 1.0, 0.2, 0.0, 1.0] }
+    let stands = Mat4 { m: [2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 1.0, 1.8, 0.0, 1.0] }
+    let a = lay.blend(stands, 0.0)
+    let b = lay.blend(stands, 1.0)
+    let c = lay.blend(stands, 0.5)
+    for n in 0..16 { assert std.f32.abs(a.m[n] - lay.m[n]) < 0.001 && std.f32.abs(b.m[n] - stands.m[n]) < 0.001 }
+    // Halfway nothing shrinks.
+    assert std.f32.abs(c.axis(1).length() - 2.0) < 0.001 && std.f32.abs(c.axis(3).y - 1.0) < 0.001
+}

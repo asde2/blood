@@ -175,7 +175,8 @@ pub fn Game.call_feel(mut g: Game, l: Library, input: Input, i: u64, name: str, 
             let n: [f32; 4] = [0.0; 4]
             for k in 0..args.len() { n[k] = std.f32.clamp(if args[k] is .Flag(b) { if b { 1.0 } else { 0.0 } } else { as_number(args[k], f)? }, -1.0, 1.0) }
             if g.world.car_of(i) is .Some(c) {
-                g.world.cars[c].gas = n[0]
+                // From the side there is nowhere to turn: the wheel is one more pedal.
+                g.world.cars[c].gas = if g.world.flat && n[0] == 0.0 { n[1] } else { n[0] }
                 g.world.cars[c].steer = n[1]
                 g.world.cars[c].brake = std.f32.abs(n[2])
                 g.world.cars[c].hand = std.f32.abs(n[3])

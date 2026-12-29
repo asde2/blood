@@ -27,6 +27,29 @@ pub struct Doll {
     pub height: f32
 }
 
+/// Somebody who gets up: its bones as they lay, in the world, and how long ago.
+pub struct Rise {
+    pub object: u64
+    pub places: Vec<Mat4>
+    pub time: f32 = 0.0
+}
+
+/// How long it takes to get up.
+const RISE_TIME: f32 = 0.7
+
+/// A place between two, `k` of the way to the second.
+pub fn Mat4.blend(a: Mat4, b: Mat4, k: f32) -> Mat4 {
+    let c: [Vec3; 3] = [vec3(0.0, 0.0, 0.0); 3]
+    for n in 0..3 {
+        let x = a.axis(n)
+        let y = b.axis(n)
+        let d = x.scale(1.0 - k).add(y.scale(k))
+        c[n] = d.normalized().scale(x.length() * (1.0 - k) + y.length() * k)
+    }
+    let p = a.axis(3).scale(1.0 - k).add(b.axis(3).scale(k))
+    Mat4 { m: [c[0].x, c[0].y, c[0].z, 0.0, c[1].x, c[1].y, c[1].z, 0.0, c[2].x, c[2].y, c[2].z, 0.0, p.x, p.y, p.z, 1.0] }
+}
+
 /// A place a bone must take, for drawing; in the unit space of the model.
 @derive(Copy)
 pub struct Goal {
@@ -149,6 +172,7 @@ pub fn Glb.settle(g: Glb, moves: Moves) -> Vec<Mat4> {
     for goal in moves.goals { if goal.node < places.len() { g.bend_to(mut places, pose, goal, back) } }
     let out: Vec<Mat4> = []
     for m in places { out.push(g.fit.mul(m)) }
+    if moves.rise.len() == out.len() { for n in 0..out.len() { out[n] = moves.rise[n].blend(out[n], moves.risen) } }
     out
 }
 
@@ -219,7 +243,7 @@ pub fn Game.moves_of(g: Game, i: u64) -> Moves {
     if g.act_of(i) is .Some(k) {
         if g.acts[k].bones { out = Moves { clip: g.acts[k].clip.clone(), time: g.acts[k].time, before: g.acts[k].before.clone(), before_time: g.acts[k].before_time, share: g.acts[k].share } }
     }
-    if g.wishes.is_empty() && g.dolls.is_empty() { return out }
+    if g.wishes.is_empty() && g.dolls.is_empty() && g.rises.is_empty() { return out }
     let back = Mat4.identity()
     let known = false
     for w in g.wishes {
@@ -234,6 +258,13 @@ pub fn Game.moves_of(g: Game, i: u64) -> Moves {
         if d.object != i { continue }
         let m = g.world.model(i).undone()
         for p in d.parts { out.doll.push((p.0, m.mul(g.world.stand(p.1)).mul(p.2))) }
+    }
+    for r in g.rises {
+        if r.object != i { continue }
+        let m = g.world.model(i).undone()
+        for p in r.places { out.rise.push(m.mul(p)) }
+        let k = std.f32.clamp(r.time / RISE_TIME, 0.0, 1.0)
+        out.risen = k * k * (3.0 - 2.0 * k)
     }
     out
 }
@@ -347,6 +378,11 @@ pub fn Game.get_up(mut g: Game, l: Library, i: u64) {
     let at: Option<u64> = .None
     for k in 0..g.dolls.len() { if g.dolls[k].object == i { at = .Some(k) } }
     let .Some(k) = at else { return }
+    let rise = Rise { object: i, places: [] }
+    if l.rig(g.scene.entities[i].model) is .Some(r) {
+        let m = g.world.model(i)
+        for p in l.models[r].rig[0].settle(g.moves_of(i)) { rise.places.push(m.mul(p)) }
+    }
     let d = try g.dolls.swap_remove(k)
     let .Ok(doll) = d else { return }
     if doll.parts.is_empty() || l.rig(g.scene.entities[i].model) is .None { return }
@@ -360,6 +396,8 @@ pub fn Game.get_up(mut g: Game, l: Library, i: u64) {
     g.set_turn(i, vec3(0.0, std.f32.atan2(look.x, look.z) * 180.0 / std.f32.PI, 0.0))
     g.place(i, vec3(p.x, ground + doll.height + 0.02, p.z))
     g.set_body(i, doll.body)
+    g.rises.retain { x => x.object != i }
+    g.rises.push(move rise)
 }
 
 /// Dolls carry their owners; wishes of bones come and go smoothly; feet feel the ground.
@@ -375,6 +413,8 @@ pub fn Game.settle_bones(mut g: Game, l: Library, dt: f32) {
     }
     g.dolls.retain { d => !d.parts.is_empty() }
     let gone = g.gone.clone()
+    for x in mut g.rises { x.time += dt }
+    g.rises.retain { x => x.time < RISE_TIME && !gone[x.object] }
     for w in mut g.wishes {
         if w.foot { continue }
         let step = dt * 5.0

@@ -213,7 +213,7 @@ pub fn Editor.add_ready(mut e: Editor, k: u64) needs { std.sys.Fs } {
     let base = x.clone()
     e.scene.entities.push(move x)
     if k == 5 {
-        let ball = engine.Entity.fresh("${e.word("Груз")} $n", if flat { .Sprite } else { .Sphere }, base.position.sub(engine.vec3(0.0, 3.0, 0.0)), flat)
+        let ball = engine.Entity.fresh("${e.word("Груз")} $n", .Sphere, base.position.sub(engine.vec3(0.0, 3.0, 0.0)), flat)
         ball.round = true
         ball.color = engine.vec3(0.30, 0.30, 0.34)
         ball.body = .Dynamic

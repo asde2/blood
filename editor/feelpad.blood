@@ -41,7 +41,7 @@ priv fn axis_row(mut u: engine.Ui, x: f32, mut y: f32, title: str, v: engine.Vec
 }
 
 /// Everything of physics beside «Стоит» or «Падает».
-pub fn Editor.feel_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+pub fn Editor.feel_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
     if e.scene.entities[i].shape is .Tiles | .Land { return }
     let flat = e.scene.flat()
     let loose = e.scene.entities[i].body is .Dynamic
@@ -186,11 +186,15 @@ priv fn Editor.tie_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: 
 }
 
 /// Four wheels of the right size under a car, two in 2D.
-pub fn Editor.add_wheels(mut e: Editor, i: u64) {
+pub fn Editor.add_wheels(mut e: Editor, i: u64) needs { std.sys.Fs } {
     let s = e.scene.entities[i].scale
     let flat = e.scene.flat()
     let r = std.f32.clamp(s.y * 0.6, 0.15, 0.8)
     let pose = e.scene.entities[i].pose()
+    if flat {
+        borrow_file(engine.TEXTURE_DIR, "wheel.png")
+        e.refresh_files()
+    }
     for n in 0..(if flat { 2u64 } else { 4u64 }) {
         let side: f32 = if n % 2 == 0 { -1.0 } else { 1.0 }
         let shift = if flat { engine.vec3(side * (s.x * 0.5 - r), -s.y * 0.5, 0.0) } else { engine.vec3(side * (s.x * 0.5 + 0.05), -s.y * 0.5, if n < 2 { -(s.z * 0.5 - r * 1.2) } else { s.z * 0.5 - r * 1.2 }) }
@@ -198,8 +202,9 @@ pub fn Editor.add_wheels(mut e: Editor, i: u64) {
         let w = engine.Entity.fresh("${e.word("Колесо")} ${n + 1}", if flat { .Sprite } else { .Cylinder }, p, flat)
         w.scale = if flat { engine.vec3(r * 2.0, r * 2.0, 1.0) } else { engine.vec3(r * 2.0, 0.28, r * 2.0) }
         w.round = flat
+        if flat { w.texture = "wheel.png" }
         w.rotation = if flat { engine.vec3(0.0, 0.0, 0.0) } else { engine.vec3(e.scene.entities[i].rotation.x, e.scene.entities[i].rotation.y, 90.0) }
-        w.color = engine.vec3(0.10, 0.10, 0.11)
+        w.color = if flat { engine.vec3(1.0, 1.0, 1.0) } else { engine.vec3(0.10, 0.10, 0.11) }
         w.body = .Ghost
         w.parent = i.to_i32()
         e.scene.entities.push(move w)

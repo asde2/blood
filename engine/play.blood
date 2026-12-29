@@ -153,6 +153,7 @@ pub struct Game {
     /// Bones that scripts lead, limp bodies, and those whose feet feel the ground.
     pub wishes: Vec<Wish> = []
     pub dolls: Vec<Doll> = []
+    pub rises: Vec<Rise> = []
     pub sure_feet: Vec<u64> = []
     /// How far an animation moves the picture of a walking object.
     pub sway: Vec<Vec3>
