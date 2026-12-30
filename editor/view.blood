@@ -321,6 +321,10 @@ priv fn Editor.brush_work(mut e: Editor, mut u: engine.Ui, p: Projector, ray: en
         e.vox_work(mut u, p, ray, i, free, erase, take)
         return
     }
+    if e.scene.entities[i].shape is .Voxel {
+        e.lump_work(mut u, p, ray, i, free, erase, take)
+        return
+    }
     if e.scene.entities[i].shape is .Tiles {
         e.tile_work(mut u, p, ray, i, free, erase, take)
         return
@@ -432,7 +436,7 @@ pub fn Editor.toggle_brush(mut e: Editor) {
         e.say("Выбери объект, которым рисовать, и снова нажми B")
         return
     }
-    if e.scene.entities[i].shape is .Tiles | .Land | .Blocks {
+    if e.scene.entities[i].shape is .Tiles | .Land | .Blocks | .Voxel {
         e.brush = true
         return
     }
@@ -574,6 +578,7 @@ priv fn Editor.scene_rows(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) n
         }
         y += 126.0
     }
+    e.nature_rows(mut u, x, mut y)
     if part(mut u, x, mut y, if flat { "Фон" } else { "Небо" }, mut e.closed, 1) {
         e.scene.sky = clamp_color(vector(mut u, 60, x, y, if flat { "Цвет фона" } else { "Цвет неба" }, e.scene.sky, 0.005))
         y += 56.0
@@ -643,6 +648,7 @@ priv fn Editor.scene_rows(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) n
         // Zero in 2D means a view from above, so it is not reached by dragging.
         e.scene.gravity = row(mut u, 64, x, mut y, "Тяжесть", e.scene.gravity, 0.05, if flat { 0.5 } else { 0.0 }, 60.0)
     }
+    if flat && e.scene.gravity != 0.0 { e.manner_row(mut u, x, mut y) }
     e.scene.pixels = switch(mut u, x, mut y, if e.scene.pixels { "Пиксели: чёткие" } else { "Пиксели: сглажены" }, e.scene.pixels)
     y += 4.0
     let open = part(mut u, x, mut y, "Обработка картинки", mut e.closed, 3)
@@ -1070,16 +1076,17 @@ priv fn Editor.object_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut 
             e.scene.entities[i].rotation = engine.vec3(0.0, 0.0, 0.0)
         } else if !kind.is_device() || kind is .Group {
             e.scene.entities[i].scale = engine.sane_scale(vector(mut u, 30, x, y, "Размер", e.scene.entities[i].scale, 0.02))
+            if kind is .Voxel { e.even_lump(i) }
             y += 50.0
         }
     }
     // Things with a material get their look from it.
     let worn = false
-    if !flat && !kind.is_device() && !(kind is .Tiles | .Land | .Blocks | .Sprite) {
+    if !flat && !kind.is_device() && !(kind is .Tiles | .Land | .Blocks | .Voxel | .Sprite) {
         worn = e.wear_rows(mut u, i, x, mut y)
         if !(e.panel is .Closed) { return }
     }
-    if !worn && !(kind is .Camera | .Speaker | .Empty | .Group | .Blocks) && e.scene.entities[i].effect.is_empty() { e.color_rows(mut u, i, x, mut y) }
+    if !worn && !(kind is .Camera | .Speaker | .Empty | .Group | .Blocks | .Voxel) && e.scene.entities[i].effect.is_empty() { e.color_rows(mut u, i, x, mut y) }
     y += 4.0
     if kind is .Model {
         u.text(x, y + 3.0, "Модель", engine.DIM)
@@ -1095,8 +1102,8 @@ priv fn Editor.object_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut 
     if kind is .Land {
         e.land_rows(mut u, i, x, mut y)
         if e.selected != .Some(i) { return }
-    } else if kind is .Blocks { e.vox_rows(mut u, i, x, mut y) } else if kind is .Tiles { e.tile_rows(mut u, i, x, mut y) } else if worn { } else if !kind.is_device() || (kind is .Particles && e.scene.entities[i].effect.is_empty()) { e.picture_rows(mut u, i, x, mut y) }
-    if !worn && !kind.is_device() && !(kind is .Land | .Blocks) { e.material_rows(mut u, i, x, mut y) }
+    } else if kind is .Blocks { e.vox_rows(mut u, i, x, mut y) } else if kind is .Voxel { e.lump_rows(mut u, i, x, mut y) } else if kind is .Tiles { e.tile_rows(mut u, i, x, mut y) } else if worn { } else if !kind.is_device() || (kind is .Particles && e.scene.entities[i].effect.is_empty()) { e.picture_rows(mut u, i, x, mut y) }
+    if !worn && !kind.is_device() && !(kind is .Land | .Blocks | .Voxel) { e.material_rows(mut u, i, x, mut y) }
     if flat || kind is .Sprite { e.scene.entities[i].order = count_row(mut u, x, mut y, "Слой", e.scene.entities[i].order, -1000, 1000) }
     if kind.is_device() {
         e.device_rows(mut u, i, x, mut y)
@@ -1104,8 +1111,11 @@ priv fn Editor.object_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut 
         e.physics_rows(mut u, i, x, mut y)
         e.sticker_row(mut u, i, x, mut y)
         e.feel_rows(mut u, i, x, mut y)
+        e.air_rows(mut u, i, x, mut y)
         e.grass_rows(mut u, i, x, mut y)
-        if !(kind is .Tiles | .Land) { e.hitbox_rows(mut u, i, x, mut y) }
+        e.crumble_rows(mut u, i, x, mut y)
+        if e.selected != .Some(i) || e.scene.entities[i].shape != kind { return }
+        if !(kind is .Tiles | .Land | .Voxel) { e.hitbox_rows(mut u, i, x, mut y) }
         if kind is .Sprite { e.scene.entities[i].round = switch(mut u, x, mut y, if e.scene.entities[i].round { "Касается как круг" } else { "Касается как коробка" }, e.scene.entities[i].round) }
         let seen = e.scene.entities[i].visible
         e.scene.entities[i].visible = switch(mut u, x, mut y, if seen { "Видно в игре" } else { "В игре не видно" }, seen)
@@ -1335,6 +1345,10 @@ priv fn Editor.status(mut e: Editor, mut u: engine.Ui, dt: f32) {
         u.text(10.0, y + 3.0, "Левая кнопка: кисть   Shift: копать   Ctrl: взять блок из мира   Правая кнопка + WASD: полёт   B: закончить", engine.DIM)
         return
     }
+    if e.brush && e.on_lump() {
+        u.text(10.0, y + 3.0, "Левая кнопка: кисть   Shift: убирать   Ctrl: взять цвет   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить", engine.DIM)
+        return
+    }
     if e.brush && e.on_land() {
         u.text(10.0, y + 3.0, "Левая кнопка: кисть   Shift: наоборот   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить", engine.DIM)
         return
@@ -1384,6 +1398,10 @@ priv fn Editor.shortcuts(mut e: Editor, keys: engine.Keys) needs { std.sys.Fs } 
     if keys.hit(gles.KEY_R) { e.pick_tool(.Scale) }
     if keys.hit(gles.KEY_B) { e.toggle_brush() }
     // The brackets change the size of the brush.
+    if e.on_lump() {
+        if keys.hit(gles.Key.from_vk(0xDB)) { e.lump_pad.size = std.num.max(e.lump_pad.size - 1, 1) }
+        if keys.hit(gles.Key.from_vk(0xDD)) { e.lump_pad.size = std.num.min(e.lump_pad.size + 1, 32) }
+    }
     if keys.hit(gles.Key.from_vk(0xDB)) { e.land_pad.radius = std.f32.max(e.land_pad.radius / 1.25, 0.3) }
     if keys.hit(gles.Key.from_vk(0xDD)) { e.land_pad.radius = std.f32.min(e.land_pad.radius * 1.25, 200.0) }
     if keys.hit(gles.KEY_F) { e.focus() }
@@ -1532,6 +1550,7 @@ pub fn Editor.frame(
     }
     e.land_pad.step = dt
     e.live_vox(dt)
+    if e.selected is .Some(k) { if k < e.scene.entities.len() { if e.scene.entities[k].open_vox() { e.fit = .None } } }
     if e.on_blocks() {
         e.vox_pad.pictures = []
         if e.selected is .Some(i) { for k in e.scene.entities[i].vox.kinds { e.vox_pad.pictures.push(if k.side.is_empty() { .None } else { assets.texture(k.side) }) } }
@@ -1589,6 +1608,7 @@ pub fn Editor.frame(
     e.preview = if e.reel_on() { [e.filmed()] } else if e.desk_on() { [e.posed()] } else { [] }
     if u.released {
         if e.vox_index() is .Some(k) { e.finish_vox(k) }
+        if e.on_lump() { e.finish_lump(e.selected ?? 0) }
         let before = std.mem.replace(mut e.before, .None)
         match move before {
             .Some(old) => e.commit(move old)

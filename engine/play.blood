@@ -171,6 +171,17 @@ pub struct Game {
     /// Newest last: output of Debug.Log and script errors.
     pub log: Vec<LogLine>
     pub sounds: Vec<str>
+    /// The air, and flags and curtains in it.
+    pub outdoors: Outdoors = Outdoors {}
+    pub sheets: Vec<Sheet> = []
+    /// How things are stretched, in a cartoon.
+    pub jelly: Vec<Jelly> = []
+    /// Holes in things made of small cubes: for scripts, and for other computers.
+    pub holes: Vec<Hole> = []
+    pub dig_news: Vec<(u64, Vec3, f32)> = []
+    pub dig_log: Vec<(u64, Vec3, f32)> = []
+    pub taking: bool = false
+    pub crumbs: u64 = 0
     pub random: u32 = 2463534242
     /// Arrays and lists of scripts, and places in `piles` that are free again.
     pub piles: Vec<Pile> = []
@@ -302,10 +313,18 @@ pub fn Game.update(mut g: Game, c: Controls, dt: f32) {
     g.turn_views(dt)
     g.live_blocks(dt)
     g.world.refresh()
+    g.breathe(dt)
     g.world.step(dt)
     g.walk(dt)
+    g.crush()
+    g.wobble(dt)
     g.follow()
     g.show_wheels()
+    if !g.world.flat { 
+        let sheets = std.mem.replace(mut g.sheets, [])
+        hang_sheets(mut sheets, g.scene, g.world, true, g.gone, g.gale(), g.eye_place(), g.time, dt)
+        g.sheets = move sheets
+    }
     g.move_cameras(dt)
     g.blow(dt)
     g.draw_tails()
@@ -590,6 +609,9 @@ pub fn Game.mood(g: Game) -> Mood {
     m
 }
 
+/// Where the camera stands, before its shaking.
+pub fn Game.eye_place(g: Game) -> Vec3 { if g.camera_index() is .Some(c) { g.world.colliders[c].position } else { vec3(0.0, 0.0, 0.0) } }
+
 /// The object whose eyes the camera uses; it is not drawn.
 priv fn Game.eyes(g: Game) -> Option<u64> {
     if !(g.film.camera is .None) { return .None }
@@ -680,8 +702,9 @@ pub fn Game.items(g: Game, mut assets: Assets) -> Vec<Item> {
         model.m[12] += s.x
         model.m[13] += s.y
         model.m[14] += s.z
+        if i < g.jelly.len() { g.jelly[i].bend(mut model) }
         let moves = if g.scene.entities[i].shape is .Model { g.moves_of(i) } else { Moves {} }
-        assets.put(g.scene.entities[i], model, g.time, moves, mut out)
+        if !g.world.colliders[i].lump.is_empty() { assets.show_lump(g.scene.entities[i], g.world.colliders[i].lump[0].stamp, model, g.time, mut out) } else { assets.put(g.scene.entities[i], model, g.time, moves, mut out) }
         // Those whose eyes we use see only their shadow.
         if eyes == .Some(i) { for k in first..out.len() { out[k].hidden = true } }
     }

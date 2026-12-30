@@ -326,3 +326,21 @@ test "a world of blocks is the same for all players" {
         assert g.world.colliders[k].vox[0].get(9, 63, 9) == 1
     }
 }
+
+test "holes are the same for all players" {
+    let scene = party_scene()
+    scene.entities.push(lump_thing("Стена", full(20, 20, 4, 0.1), vec3(6.0, 1.0, 6.0), .Static))
+    let k = scene.entities.len() - 1
+    let lib = Library { scripts: [parse_script("me.js", "function Update() {}"), parse_script("coin.js", "function Update() {}")] }
+    let p = Party { games: [start_game(scene.clone(), "a.json", [], lib), start_game(scene.clone(), "a.json", [], lib)], lib }
+    p.games[0].net_open()
+    p.run(3)
+    let _ = p.games[0].dig(k, vec3(6.0, 1.5, 6.1), 0.3, vec3(0.0, 0.0, 0.0))
+    p.run(20)
+    p.join(1)
+    p.run(120)
+    let _ = p.games[1].dig(k, vec3(5.5, 0.7, 6.1), 0.3, vec3(0.0, 0.0, 0.0))
+    p.run(120)
+    assert p.games[0].world.colliders[k].lump[0].count < 1580
+    assert p.games[0].world.colliders[k].lump[0].cells == p.games[1].world.colliders[k].lump[0].cells
+}

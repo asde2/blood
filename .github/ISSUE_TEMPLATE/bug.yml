@@ -20,7 +20,7 @@ body:
     id: version
     attributes:
       label: Version of the engine / Версия движка
-      placeholder: 0.5.0
+      placeholder: 0.6.0
   - type: input
     id: card
     attributes:

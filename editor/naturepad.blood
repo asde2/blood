@@ -1,0 +1,136 @@
+/// Nature in the editor: the wind and the weather of the scene, cloth, and what things are made of.
+namespace editor
+
+/// How the air moves while a scene is being edited, and which weather one looks at.
+pub struct AirPad {
+    pub gone: f32 = 0.0
+    /// 0 as it is, 1 rain, 2 snow. Only for looking, the scene does not keep it.
+    pub peek: u64 = 0
+    pub wet: f32 = 0.0
+    pub snow: f32 = 0.0
+    pub sheets: Vec<engine.Sheet> = []
+}
+
+/// The part «Реализм» of the settings of a scene.
+pub fn Editor.nature_rows(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) {
+    if e.scene.flat() || !part(mut u, x, mut y, "Реализм", mut e.shut, 6) { return }
+    e.manner_row(mut u, x, mut y)
+    let n = e.scene.nature
+    let w = u.half()
+    if u.button(x, y, w, "Как в жизни", n == engine.Nature.lifelike()) { n = engine.Nature.lifelike() }
+    if u.button(x + w + 4.0, y, w, "Выключить", n == engine.Nature.none()) { n = engine.Nature.none() }
+    y += 34.0
+    n.wind = row(mut u, 7200, x, mut y, "Ветер, м/с", n.wind, 0.05, 0.0, 60.0)
+    n.way = row(mut u, 7201, x, mut y, "Куда дует, °", n.way, 1.0, -360.0, 360.0)
+    n.gusts = row(mut u, 7202, x, mut y, "Порывы", n.gusts, 0.005, 0.0, 1.0)
+    n.air = row(mut u, 7203, x, mut y, "Сила воздуха", n.air, 0.01, 0.0, 10.0)
+    n.haze = row(mut u, 7204, x, mut y, "Небо как настоящее", n.haze, 0.005, 0.0, 1.0)
+    n.shade = row(mut u, 7205, x, mut y, "Тени от облаков", n.shade, 0.005, 0.0, 1.0)
+    n.eyes = row(mut u, 7206, x, mut y, "Привыкание глаз", n.eyes, 0.005, 0.0, 1.0)
+    n.sounds = row(mut u, 7207, x, mut y, "Звуки природы", n.sounds, 0.005, 0.0, 1.0)
+    n.wet = switch(mut u, x, mut y, if n.wet { "Дождь мочит, снег ложится: да" } else { "Дождь мочит, снег ложится: нет" }, n.wet)
+    e.scene.nature = n
+    u.text(x, y + 3.0, "Сейчас", engine.DIM)
+    let names: [str; 3] = ["Сухо", "Мокро", "Снег"]
+    let b = (u.wide - 70.0) / 3.0
+    for k in 0..3 { if u.button(x + 62.0 + k.to_f32() * (b + 4.0), y, b, names[k], e.air_pad.peek == k) { e.air_pad.peek = k } }
+    y += 34.0
+}
+
+/// Moves the wind, the flags and the weather that is looked at.
+pub fn Editor.live_air(mut e: Editor, w: engine.World, dt: f32) {
+    e.air_pad.gone += e.scene.nature.wind * dt
+    let k = std.f32.min(dt * 1.6, 1.0)
+    e.air_pad.wet += ((if e.air_pad.peek == 1 { 1.0 } else { 0.0 }) - e.air_pad.wet) * k
+    e.air_pad.snow += ((if e.air_pad.peek == 2 { 0.85 } else { 0.0 }) - e.air_pad.snow) * k
+    let gale = e.scene.nature.gale(1.0, e.air_pad.gone)
+    e.dust.gale = if e.scene.flat() { engine.Gale {} } else { gale }
+    let sheets = std.mem.replace(mut e.air_pad.sheets, [])
+    engine.hang_sheets(mut sheets, e.scene, w, false, [], gale, e.camera.position, e.clock, dt)
+    e.air_pad.sheets = move sheets
+}
+
+/// The scene as this weather makes it.
+pub fn Editor.air_mood(e: Editor, mut m: engine.Mood) {
+    if m.flat { return }
+    m.gale.gone = e.air_pad.gone
+    m.wet = e.air_pad.wet
+    m.snow = e.air_pad.snow
+    // The one who builds must see everything.
+    m.eyes = 0.0
+}
+
+/// Cloth, and bending in the wind.
+pub fn Editor.air_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    if e.scene.flat() { return }
+    let kind = e.scene.entities[i].shape
+    if kind is .Model {
+        let auto = e.scene.entities[i].sway < 0.0
+        let now = e.scene.entities[i].sways()
+        let next = row(mut u, 7220, x, mut y, if auto { "Гнётся на ветру (само)" } else { "Гнётся на ветру" }, now, 0.01, 0.0, 2.0)
+        if next != now { e.scene.entities[i].sway = next }
+    }
+    if !(kind is .Cube | .Sprite) || !part(mut u, x, mut y, "Ткань", mut e.shut, 7) { return }
+    let c = e.scene.entities[i].cloth
+    let was = c.on
+    c.on = switch(mut u, x, mut y, if c.on { "Это ткань: да" } else { "Это ткань: нет" }, c.on)
+    if c.on && !was { e.say("Ткань качается на ветру прямо в редакторе. Тяни размер: ширина и высота полотна") }
+    if c.on {
+        let holds: [str; 4] = ["Край слева", "Край сверху", "Два угла", "Четыре угла"]
+        let w = u.half()
+        for k in 0..4 { if u.button(x + (k % 2).to_f32() * (w + 4.0), y + (k / 2).to_f32() * 30.0, w, holds[k], c.hold == k.to_i32()) { c.hold = k.to_i32() } }
+        y += 64.0
+        c.thin = row(mut u, 7221, x, mut y, "Вес метра, кг", c.thin, 0.002, 0.02, 5.0)
+        c.stiff = row(mut u, 7222, x, mut y, "Жёсткость", c.stiff, 0.005, 0.0, 1.0)
+    }
+    e.scene.entities[i].cloth = c
+}
+
+/// What it is made of: weight, grip, bounce and sound at once.
+pub fn Editor.stuff_row(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    let names: Vec<str> = []
+    for k in 0..engine.STUFF_COUNT { names.push(engine.stuff_line(k).title.clone()) }
+    let at = e.scene.entities[i].feel.stuff.index()
+    let to = pick_row(mut u, x, mut y, "Из чего", names, at)
+    if to == at { return }
+    let l = engine.stuff_line(to)
+    e.scene.entities[i].feel.stuff = l.kind
+    e.scene.entities[i].feel.grip = l.grip
+    e.scene.entities[i].feel.bounce = l.bounce
+    e.scene.entities[i].feel.mass = 0.0
+}
+
+test "a flag is made and its wind is seen in the editor" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new(engine.Scene.new_3d())
+        assert e.scene.nature == engine.Nature.lifelike()
+        e.add_ready(12)
+        let i = e.selected ?? 0
+        assert e.scene.entities[i].cloth.on && e.scene.entities[i].cloth.hold == 0
+        let w = engine.World.new(engine.Scene.new())
+        for _k in 0..5 { e.live_air(w, 0.05) }
+        assert e.air_pad.sheets.len() == 1 && e.air_pad.gone > 0.5
+        e.air_pad.peek = 2
+        for _k in 0..40 { e.live_air(w, 0.05) }
+        let m = e.scene.still_mood()
+        e.air_mood(mut m)
+        assert m.snow > 0.7 && m.wet < 0.1
+    }
+}
+
+/// Which physics the scene has.
+pub fn Editor.manner_row(mut e: Editor, mut u: engine.Ui, x: f32, mut y: f32) {
+    let names: Vec<str> = []
+    for m in engine.MANNERS { names.push(m.title().clone()) }
+    let was = e.scene.manner
+    let to = pick_row(mut u, x, mut y, "Физика", names, was.index())
+    if to == was.index() { return }
+    e.scene.manner = engine.MANNERS[to]
+    // The weight one has set by hand stays.
+    if std.f32.abs(e.scene.gravity - was.gravity()) < 0.01 { e.scene.gravity = e.scene.manner.gravity() }
+    e.say(match e.scene.manner {
+        .Game => "Игровая: персонаж слушается сразу, прыжок резкий, падает быстро"
+        .Life => "Как в жизни: настоящая тяжесть и вес материалов, воздух тормозит, персонаж разгоняется и тормозит не сразу"
+        .Toon => "Мультяшная: всё прыгает, тянется и сплющивается, взрывы сильнее"
+    })
+}

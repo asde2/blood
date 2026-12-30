@@ -158,6 +158,7 @@ priv fn Game.thing_now(g: Game, i: u64) -> Entity {
     e.rotation = angles(g.world.colliders[i].axes)
     e.scale = g.sizes[i]
     if e.shape is .Blocks { e.vox.edits = g.saved_blocks(i) }
+    if e.shape is .Voxel { e.grain = g.saved_grain(i) }
     e
 }
 

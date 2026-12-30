@@ -21,6 +21,11 @@ pub struct Audio {
     priv extra: Vec<Extra>
     priv effects: Vec<i32>
     priv music: i32 = -1
+    /// Wind, rain, thunder, steps and knocks, made when they are first needed.
+    priv nature: Vec<(str, i32)> = []
+    /// Voices of the wind and of the rain.
+    priv howl: i32 = -1
+    priv patter: i32 = -1
     /// Sounds of the scene that go round and round.
     priv loops: Vec<Loop>
     priv trying: i32 = -1
@@ -184,7 +189,41 @@ priv fn Audio.find(a: Audio, name: str) -> Option<i32> {
         if x.name == name { return .Some(x.id) }
     }
     for x in a.extra { if same_name(x.name, name) { return .Some(x.id) } }
+    for x in a.nature { if x.0 == name { return .Some(x.1) } }
     .None
+}
+
+/// Makes a sound of nature if there is no file with its name.
+priv fn Audio.want(mut a: Audio, name: str) needs { sound.Mixer } {
+    if a.effects.is_empty() || !(a.find(name) is .None) { return }
+    for n in NATURE_SOUNDS { if n == name { a.nature.push((name.clone(), sound.Mixer.load(to_samples(nature_sound(name, RATE.to_f32())), 1, RATE.to_i32()))) } }
+}
+
+/// The wind and the rain around the one who hears.
+priv fn Audio.hear_nature(mut a: Audio, g: Game) needs { sound.Mixer } {
+
+    let v = g.outdoors.howl * a.effect_volume
+    if v > 0.004 {
+        a.want("wind")
+        if a.howl < 0 { if a.find("wind") is .Some(id) { a.howl = sound.Mixer.play(id, 0.0, 1) } }
+        if a.howl >= 0 {
+            sound.Mixer.volume(a.howl, std.f32.min(v, 1.0))
+            // The stronger it blows, the higher it howls.
+            sound.Mixer.pitch(a.howl, 0.75 + 0.55 * std.f32.clamp(g.outdoors.speed / 26.0, 0.0, 1.0))
+        }
+    } else if a.howl >= 0 {
+        sound.Mixer.stop(a.howl)
+        a.howl = -1
+    }
+    let r = g.outdoors.patter * a.effect_volume
+    if r > 0.004 {
+        a.want("rain")
+        if a.patter < 0 { if a.find("rain") is .Some(id) { a.patter = sound.Mixer.play(id, 0.0, 1) } }
+        if a.patter >= 0 { sound.Mixer.volume(a.patter, std.f32.min(r, 1.0)) }
+    } else if a.patter >= 0 {
+        sound.Mixer.stop(a.patter)
+        a.patter = -1
+    }
 }
 
 /// Loads sounds that came into the folder since the start; answers all names.
@@ -307,6 +346,7 @@ pub fn Audio.hear(mut a: Audio, mut g: Game) needs { sound.Mixer } {
     g.sounds.clear()
     for s in shouts {
         if s.sound.is_empty() || a.effects.is_empty() { continue }
+        a.want(s.sound)
         if a.find(s.sound) is .Some(id) {
             let v = a.effect_volume * loudness(s.power, s.range, distance_to(g.world.flat, ear, s.place))
             if v > 0.0 {
@@ -345,6 +385,7 @@ pub fn Audio.hear(mut a: Audio, mut g: Game) needs { sound.Mixer } {
         if !stays { sound.Mixer.stop(l.voice) }
     }
     a.loops = move kept
+    a.hear_nature(g)
     a.hear_tune(mut g)
 }
 
@@ -409,6 +450,10 @@ priv fn distance_to(flat: bool, ear: Vec3, p: Vec3) -> f32 {
 pub fn Audio.quiet(mut a: Audio) needs { sound.Mixer } {
     for l in a.loops { sound.Mixer.stop(l.voice) }
     a.loops.clear()
+    if a.howl >= 0 { sound.Mixer.stop(a.howl) }
+    if a.patter >= 0 { sound.Mixer.stop(a.patter) }
+    a.howl = -1
+    a.patter = -1
     // Music goes on unheard, so it does not begin again.
     if a.tune_voice >= 0 { sound.Mixer.volume(a.tune_voice, 0.0) }
     if a.old_voice >= 0 { sound.Mixer.volume(a.old_voice, 0.0) }

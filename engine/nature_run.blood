@@ -1,0 +1,347 @@
+/// Nature while a game runs: the wind of the weather, wet and snow, thunder, and the sounds of steps and knocks.
+namespace engine
+
+/// What goes on in the air of a level, and what is not kept in saved games.
+pub struct Outdoors {
+    /// How far the air has gone, and its speed now.
+    pub gone: f32 = 0.0
+    pub speed: f32 = 0.0
+    pub uneven: f32 = 0.0
+    /// Seconds until thunder is heard, and from how far.
+    thunder: Vec<(f32, f32)> = []
+    /// Metres since the last step of everyone who walks, and whether he stood.
+    paces: Vec<(u64, f32, bool, f32)> = []
+    /// Objects that have just sounded, and until when they are quiet.
+    hushed: Vec<(u64, f32)> = []
+    /// How loud the wind and the rain are for the one who hears.
+    pub howl: f32 = 0.0
+    pub patter: f32 = 0.0
+    /// Whether the ear is under a roof or behind walls.
+    inside: f32 = 0.0
+    look: f32 = 0.0
+}
+
+/// How the weather changes the wind, and how much it rains and snows.
+priv fn Weather.blows(w: Weather, p: f32) -> (f32, f32, f32) {
+    match w {
+        .Clear => (1.0, 0.0, 0.0)
+        .Clouds => (1.0 + 0.2 * p, 0.0, 0.0)
+        .Rain => (1.0 + 0.6 * p, p, 0.0)
+        .Storm => (1.0 + 2.6 * p, 1.4 * p, 0.0)
+        .Snow => (1.0 + 0.2 * p, 0.0, p)
+        .Fog => (1.0 - 0.6 * std.f32.min(p, 1.0), 0.0, 0.0)
+    }
+}
+
+/// The wind of the scene as the weather makes it, how hard it rains, and how hard it snows.
+pub fn Game.outside(g: Game) -> (f32, f32, f32) {
+    let s = g.more.sky
+    let a = s.old.blows(s.old_power)
+    let b = s.kind.blows(s.power)
+    let k = s.now * s.now * (3.0 - 2.0 * s.now)
+    ((a.0 + (b.0 - a.0) * k) * s.wind, a.1 + (b.1 - a.1) * k, a.2 + (b.2 - a.2) * k)
+}
+
+/// The air of this moment.
+pub fn Game.gale(g: Game) -> Gale {
+    let f = g.scene.nature.gale(1.0, g.outdoors.gone)
+    f.speed = g.outdoors.speed
+    f.gusts = g.outdoors.uneven
+    f
+}
+
+/// Moves the air, and everything it does.
+pub fn Game.breathe(mut g: Game, dt: f32) {
+    let n = g.scene.nature
+    let (factor, rain, snow) = g.outside()
+    // A storm in a windy scene stays a storm, not the end of the world.
+    g.outdoors.speed = std.f32.min(n.wind * factor, std.f32.max(n.wind, 28.0))
+    g.outdoors.uneven = std.f32.clamp(n.gusts * (1.0 + 0.25 * std.f32.max(factor - 1.0, 0.0)), 0.0, 1.0)
+    g.outdoors.gone += g.outdoors.speed * dt
+    let gale = g.gale()
+    g.world.breath = Breath { power: if g.world.flat { 0.0 } else { g.world.manner.air(n.air) }, gale }
+    g.dust.gale = if g.world.flat { Gale {} } else { gale }
+    // Things get wet fast and dry slowly; snow needs longer.
+    let s = g.more.sky
+    if n.wet && !g.world.flat {
+        let warm = snow < 0.05
+        let to = std.f32.min(rain * 1.15, 1.0)
+        s.wet = if to > s.wet { std.f32.min(s.wet + dt * (0.02 + 0.09 * rain), to) } else { std.f32.max(s.wet - dt * (if rain > 0.0 { 0.0 } else { 0.016 }), 0.0) }
+        s.snow = if snow > 0.05 { std.f32.min(s.snow + dt * 0.022 * snow, 1.0) } else { std.f32.max(s.snow - dt * (0.006 + 0.03 * rain), 0.0) }
+        // What melts makes wet.
+        if warm && s.snow > 0.02 { s.wet = std.f32.max(s.wet, 0.35) }
+    }
+    g.more.sky = s
+    g.sound_outside(dt, rain)
+}
+
+/// Adds the air to how the scene looks.
+pub fn Game.look_outside(g: Game, mut m: Mood) {
+    if m.flat { return }
+    let (_, rain, _) = g.outside()
+    m.gale = g.gale()
+    m.rain = std.f32.clamp(rain, 0.0, 1.0)
+    m.wet = if g.scene.nature.wet { g.more.sky.wet } else { 0.0 }
+    m.snow = if g.scene.nature.wet { g.more.sky.snow } else { 0.0 }
+}
+
+// --- Sounds --------------------------------------------------------------------------
+
+/// A bolt has struck so many metres away.
+pub fn Game.roll_thunder(mut g: Game, far: f32) { if g.scene.nature.sounds > 0.0 && g.outdoors.thunder.len() < 4 { g.outdoors.thunder.push((far / 340.0, far)) } }
+
+priv fn Game.sound_outside(mut g: Game, dt: f32, rain: f32) {
+    let loud = g.scene.nature.sounds
+    let thunder = std.mem.replace(mut g.outdoors.thunder, [])
+    for t in thunder {
+        if t.0 > dt { g.outdoors.thunder.push((t.0 - dt, t.1)); continue }
+        if g.shouts.len() < 24 { g.shouts.push(Shout { sound: "thunder", place: vec3(0.0, 0.0, 0.0), range: 0.0, power: loud * std.f32.clamp(1.15 - t.1 / 3200.0, 0.15, 1.0), pitch: 0.8 + 0.3 * g.dice() }) }
+    }
+    for h in mut g.outdoors.hushed { h.1 -= dt }
+    g.outdoors.hushed.retain { h => h.1 > 0.0 }
+    if loud <= 0.0 || g.world.flat {
+        g.outdoors.howl = 0.0
+        g.outdoors.patter = 0.0
+        return
+    }
+    let c = g.camera()
+    g.outdoors.look -= dt
+    if g.outdoors.look <= 0.0 {
+        g.outdoors.look = 0.4
+        // Six ways around and one up: how many of them are closed.
+        let closed: f32 = 0.0
+        for k in 0..6 {
+            let (z, x) = std.f32.sin_cos(k.to_f32() * std.f32.TAU / 6.0)
+            if g.world.clear_path(c.position, c.position.add(vec3(x * 9.0, 0.6, z * 9.0)), 0.05, g.eye_now()) < 0.999 { closed += 1.0 / 9.0 }
+        }
+        if g.world.clear_path(c.position, c.position.add(vec3(0.0, 14.0, 0.0)), 0.05, g.eye_now()) < 0.999 { closed += 1.0 / 3.0 }
+        g.outdoors.inside = closed
+    }
+    let open = 1.0 - 0.82 * g.outdoors.inside
+    let v = g.gale().at(c.position).length()
+    let follow = std.f32.min(dt * 2.0, 1.0)
+    let howl = loud * open * std.f32.clamp((v - 1.0) / 17.0, 0.0, 1.0)
+    let patter = loud * (1.0 - 0.6 * g.outdoors.inside) * std.f32.clamp(rain, 0.0, 1.0) * 0.8
+    g.outdoors.howl += (howl - g.outdoors.howl) * follow
+    g.outdoors.patter += (patter - g.outdoors.patter) * follow
+    g.sound_steps(dt, loud)
+}
+
+/// What an object is made of now.
+pub fn Game.stuff_of(g: Game, i: u64) -> Stuff { if g.world.colliders[i].lump.is_empty() { g.scene.entities[i].made_of() } else { g.world.colliders[i].lump[0].main } }
+
+/// What lies under the feet of somebody who walks.
+pub fn Game.ground_of(g: Game, k: u64) -> Stuff {
+    let p = g.legs[k].body.position
+    let (_, _, snowing) = g.outside()
+    let under = match g.legs[k].body.ground {
+        .Some(n) => {
+            if n >= g.scene.entities.len() { Stuff.Auto } else if !g.world.colliders[n].vox.is_empty() {
+                let q = p.sub(g.world.colliders[n].position).add(vec3(0.0, -0.3, 0.0))
+                let b = g.world.colliders[n].vox[0].get(g.world.colliders[n].vox[0].cell(q.x), std.f32.floor(std.f32.clamp(q.y / g.world.colliders[n].vox[0].size, -1.0, 1000.0)).to_i32(), g.world.colliders[n].vox[0].cell(q.z))
+                stuff_by_name(g.world.colliders[n].vox[0].plan.kinds[b.to_u64()].key)
+            } else if g.scene.entities[n].shape is .Land && g.scene.entities[n].feel.stuff is .Auto { g.scene.entities[n].land_stuff(p) } else { g.stuff_of(n) }
+        }
+        .None => Stuff.Auto
+    }
+    if (g.more.sky.snow > 0.45 || snowing > 0.8) && g.outdoors.inside < 0.5 { .Snow } else { under }
+}
+
+/// The ground of a land at a place, by the name of its picture.
+priv fn Entity.land_stuff(e: Entity, p: Vec3) -> Stuff {
+    if e.land.grounds.is_empty() { return e.made_of() }
+    let n = e.land.side.to_f32()
+    let x = ((p.x - e.position.x) / e.scale.x + 0.5) * n
+    let z = ((p.z - e.position.z) / e.scale.z + 0.5) * n
+    if x < 0.0 || z < 0.0 || x > n || z > n { return .Auto }
+    let s = e.land.shares(e.land.at((x + 0.5).to_i32(), (z + 0.5).to_i32()))
+    let best: u64 = 0
+    for k in 0..6 { if s[k] > s[best] { best = k } }
+    if best >= e.land.grounds.len() { return .Soil }
+    let out = stuff_by_name(e.land.grounds[best])
+    if out is .Auto { .Soil } else { out }
+}
+
+priv fn Game.sound_steps(mut g: Game, dt: f32, loud: f32) {
+    while g.outdoors.paces.len() < g.legs.len() { g.outdoors.paces.push((0, 0.0, true, 0.0)) }
+    for k in 0..g.legs.len() {
+        let i = g.legs[k].index
+        if i >= g.gone.len() { continue }
+        if g.gone[i] { continue }
+        let b = g.legs[k].body.velocity
+        let speed = std.f32.hypot(b.x, b.z)
+        let stands = g.legs[k].body.grounded
+        let was = g.outdoors.paces[k]
+        // Another one may have taken this place.
+        if was.0 != i { was = (i, 0.0, true, 0.0) }
+        let step = was.1 + if stands { speed * dt } else { 0.0 }
+        let landed = stands && !was.2 && was.3 < -5.0
+        // The faster, the longer the steps.
+        if landed || step > 1.1 + speed * 0.17 {
+            step = 0.0
+            let word = g.ground_of(k).line().step
+            if g.shouts.len() < 20 && (landed || speed > 0.8) {
+                let wet = g.more.sky.wet > 0.6 && word != "snow" && g.outdoors.inside < 0.5
+                g.shouts.push(Shout { sound: if wet { "step_wet" } else if word.is_empty() { "step_soil" } else { "step_$word" }, place: g.legs[k].body.position, range: 22.0, power: loud * (if landed { 0.9 } else { std.f32.clamp(0.22 + speed * 0.055, 0.0, 0.75) }), pitch: 0.9 + 0.2 * g.dice() })
+            }
+        }
+        g.outdoors.paces[k] = (i, step, stands, b.y)
+    }
+}
+
+/// Two things have knocked against each other.
+pub fn Game.sound_knock(mut g: Game, a: u64, b: u64, speed: f32) {
+    let loud = g.scene.nature.sounds
+    if loud <= 0.0 || speed < 1.2 || a >= g.scene.entities.len() || b >= g.scene.entities.len() || g.shouts.len() >= 20 { return }
+    for h in g.outdoors.hushed { if h.0 == a || h.0 == b { return } }
+    let word = g.stuff_of(a).line().knock
+    if word.is_empty() { word = g.stuff_of(b).line().knock }
+    if word.is_empty() { word = "soft" }
+    let size = g.world.colliders[a].radius()
+    g.outdoors.hushed.push((a, 0.12))
+    // Large things sound deeper.
+    g.shouts.push(Shout { sound: "knock_$word", place: g.world.colliders[a].position, range: 18.0 + 14.0 * std.f32.min(size, 3.0), power: loud * std.f32.clamp(speed * 0.085, 0.08, 1.0), pitch: std.f32.clamp(1.25 / std.f32.pow(std.f32.max(size, 0.1) * 1.4, 0.4), 0.45, 2.2) * (0.94 + 0.12 * g.dice()) })
+}
+
+// --- How they sound -------------------------------------------------------------------
+
+pub const NATURE_SOUNDS: [str; 16] = ["wind", "rain", "thunder", "step_grass", "step_soil", "step_wood", "step_stone", "step_metal", "step_sand", "step_snow", "step_wet", "knock_wood", "knock_stone", "knock_metal", "knock_glass", "knock_soft"]
+
+priv struct Hiss { seed: u32, low: f32, band: f32, slow: f32 }
+
+priv fn Hiss.raw(mut h: Hiss) -> f32 {
+    h.seed = (h.seed ^ (h.seed << 13)) & 0xFFFF_FFFF
+    h.seed = h.seed ^ (h.seed >> 17)
+    h.seed = (h.seed ^ (h.seed << 5)) & 0xFFFF_FFFF
+    (h.seed % 65_521).to_f32() / 32_760.0 - 1.0
+}
+
+/// Noise around a pitch. `sharp` near 0 rings, near 1 is a wide hiss.
+priv fn Hiss.around(mut h: Hiss, hertz: f32, sharp: f32, rate: f32) -> f32 {
+    let f = std.f32.min(2.0 * std.f32.sin(std.f32.PI * hertz / rate), 0.9)
+    h.low += f * h.band
+    let high = h.raw() - h.low - sharp * h.band
+    h.band += f * high
+    h.band * sharp
+}
+
+/// The end goes over into the beginning, so that the loop is not heard.
+priv fn looped(w: Vec<f32>, over: u64) -> Vec<f32> {
+    let n = w.len() - over
+    let out: Vec<f32> = w[0..n].to_vec()
+    for i in 0..over {
+        let k = i.to_f32() / over.to_f32()
+        out[i] = w[i] * std.f32.sqrt(k) + w[n + i] * std.f32.sqrt(1.0 - k)
+    }
+    out
+}
+
+/// Short tones that fade: pitch, loudness, seconds.
+priv fn ringing(mut w: Vec<f32>, tones: Vec<(f32, f32, f32)>, rate: f32) {
+    for t in tones {
+        for i in 0..w.len() {
+            let s = i.to_f32() / rate
+            w[i] += std.f32.sin(s * t.0 * std.f32.TAU) * t.1 * std.f32.exp(-s / t.2 * 4.0)
+        }
+    }
+}
+
+/// One of `NATURE_SOUNDS`, made from noise and tones.
+pub fn nature_sound(name: str, rate: f32) -> Vec<f32> {
+    let h = Hiss { seed: 2_463_534, low: 0.0, band: 0.0, slow: 0.0 }
+    let w: Vec<f32> = []
+    if name == "wind" {
+        let count = (rate * 9.0).to_u64()
+        for i in 0..count {
+            let s = i.to_f32() / rate
+            // The pitch rises and falls with the gusts.
+            let gust = 0.5 + 0.5 * std.f32.sin(s * 0.93) * std.f32.sin(s * 0.41 + 1.0)
+            let deep = h.around(170.0 + 260.0 * gust + 60.0 * std.f32.sin(s * 2.3), 0.5, rate)
+            h.slow += (h.raw() - h.slow) * 0.08
+            w.push((deep * 1.1 + h.slow * 0.5) * (0.35 + 0.65 * gust))
+        }
+        return looped(w, (rate * 1.5).to_u64())
+    }
+    if name == "rain" {
+        let count = (rate * 5.0).to_u64()
+        let drop: f32 = 0.0
+        let pitch: f32 = 1000.0
+        let turn: f32 = 0.0
+        for _i in 0..count {
+            let hiss = h.around(3200.0, 1.2, rate) * 0.42
+            // Single drops nearby.
+            if h.raw() > 0.9975 {
+                drop = 0.10 + 0.22 * std.f32.abs(h.raw())
+                pitch = 900.0 + 1500.0 * std.f32.abs(h.raw())
+            }
+            drop = drop * 0.9965
+            turn += pitch / rate
+            turn -= std.f32.floor(turn)
+            w.push(hiss + std.f32.sin(turn * std.f32.TAU) * drop * 0.5)
+        }
+        return looped(w, (rate * 0.8).to_u64())
+    }
+    if name == "thunder" {
+        let count = (rate * 5.5).to_u64()
+        for i in 0..count {
+            let s = i.to_f32() / rate
+            h.slow += (h.raw() - h.slow) * (0.012 + 0.10 * std.f32.exp(-s * 2.2))
+            let crack = h.raw() * std.f32.exp(-s * 9.0) * 0.55 * std.f32.min(s * 200.0, 1.0)
+            let roll = 0.55 + 0.45 * std.f32.sin(s * 5.3) * std.f32.sin(s * 2.1 + 0.6)
+            w.push(std.f32.clamp(h.slow * 5.2 * roll * std.f32.min(s * 12.0, 1.0) * std.f32.exp(-s * 0.75) + crack, -1.0, 1.0))
+        }
+        return w
+    }
+    if name.starts_with("step_") {
+        // Pitch of the noise, how wide it is, seconds, loudness, crumbs, and a low thump.
+        let v: [f32; 6] = if name == "step_grass" { [2600.0, 1.3, 0.16, 0.5, 0.6, 0.15] } else if name == "step_soil" { [700.0, 1.2, 0.12, 0.7, 0.3, 0.4] } else if name == "step_wood" { [420.0, 0.5, 0.11, 0.8, 0.0, 0.7] } else if name == "step_stone" { [1700.0, 0.9, 0.07, 0.7, 0.1, 0.35] } else if name == "step_metal" { [1300.0, 0.4, 0.09, 0.5, 0.0, 0.3] } else if name == "step_sand" { [2100.0, 1.4, 0.20, 0.45, 0.8, 0.15] } else if name == "step_snow" { [1500.0, 1.1, 0.24, 0.6, 1.0, 0.1] } else { [1100.0, 0.8, 0.22, 0.7, 0.4, 0.25] }
+        let count = (rate * (v[2] * 1.5 + 0.05)).to_u64()
+        let grain: f32 = 1.0
+        for i in 0..count {
+            let s = i.to_f32() / rate
+            if i % 90 == 0 { grain = 1.0 - v[4] * std.f32.abs(h.raw()) }
+            // The heel, and a little later the toes.
+            let k = s / v[2]
+            let shape = std.f32.min(s * 260.0, 1.0) * (std.f32.exp(-k * 5.0) + 0.55 * std.f32.exp(-(k - 0.55) * (k - 0.55) * 22.0))
+            let bubble = if name == "step_wet" { 1.0 + 0.8 * std.f32.sin(s * 90.0) } else { 1.0 }
+            w.push(h.around(v[0] * bubble, v[1], rate) * v[3] * shape * grain + std.f32.sin(s * std.f32.TAU * (95.0 - 120.0 * s)) * v[5] * std.f32.exp(-s * 42.0) * 0.6)
+        }
+        if name == "step_metal" { ringing(mut w, [(820.0, 0.10, 0.12), (1730.0, 0.06, 0.09)], rate) }
+        return w
+    }
+    // Knocks: a click of noise and the tones of the thing itself.
+    let long = if name == "knock_metal" { 1.1 } else if name == "knock_glass" { 0.6 } else { 0.3 }
+    let count = (rate * long).to_u64()
+    for i in 0..count {
+        let s = i.to_f32() / rate
+        let hit = if name == "knock_soft" { h.around(260.0, 1.0, rate) * std.f32.exp(-s * 26.0) } else if name == "knock_stone" { h.around(1500.0, 0.9, rate) * std.f32.exp(-s * 48.0) * 1.1 } else { h.around(2200.0, 1.0, rate) * std.f32.exp(-s * 90.0) * 0.7 }
+        w.push(hit * std.f32.min(s * 900.0, 1.0))
+    }
+    let tones: Vec<(f32, f32, f32)> = if name == "knock_wood" { [(185.0, 0.55, 0.12), (410.0, 0.30, 0.07), (780.0, 0.14, 0.05)] } else if name == "knock_stone" { [(150.0, 0.45, 0.07), (930.0, 0.14, 0.04)] } else if name == "knock_metal" { [(310.0, 0.24, 0.9), (853.0, 0.20, 0.7), (1671.0, 0.14, 0.5), (2762.0, 0.08, 0.3)] } else if name == "knock_glass" { [(2093.0, 0.24, 0.4), (3345.0, 0.18, 0.3), (5210.0, 0.10, 0.2)] } else { [(90.0, 0.6, 0.10)] }
+    ringing(mut w, tones, rate)
+    w
+}
+
+test "sounds of nature are heard and never too loud" {
+    for name in NATURE_SOUNDS {
+        let w = nature_sound(name, 22050.0)
+        let top: f32 = 0.0
+        for v in w { top = std.f32.max(top, std.f32.abs(v)); assert std.f32.is_finite(v) }
+        assert w.len() > 1000 && top > 0.1 && top < 2.5
+    }
+}
+
+test "rain makes the world wet, snow covers it, and both go away" {
+    let s = Scene.sample()
+    s.nature = Nature.lifelike()
+    let g = Game.new(move s)
+    let _ = g.set_weather("rain", 1.0, 0.0)
+    for _k in 0..200 { g.update(Controls {}, 0.05) }
+    assert g.more.sky.wet > 0.7 && g.mood().wet > 0.7 && g.mood().rain == 1.0 && g.mood().gale.speed > 4.0
+    let _ = g.set_weather("snow", 1.0, 0.0)
+    for _k in 0..1000 { g.update(Controls {}, 0.05) }
+    assert g.more.sky.snow > 0.9 && g.more.sky.wet < 0.5
+    let _ = g.set_weather("clear", 1.0, 0.0)
+    for _k in 0..5000 { g.update(Controls {}, 0.05) }
+    assert g.more.sky.snow == 0.0 && g.more.sky.wet < 0.01
+}

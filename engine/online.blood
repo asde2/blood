@@ -179,6 +179,8 @@ const SAY_RULES: u8 = 23
 /// Changed blocks, and whole columns for those who have just come.
 const SAY_BLOCKS: u8 = 24
 const SAY_COLUMN: u8 = 25
+/// Holes in things made of small cubes.
+const SAY_HOLES: u8 = 26
 
 // --- Bytes ---------------------------------------------------------------------
 
@@ -704,6 +706,7 @@ priv fn Game.tell_all(mut g: Game, l: Library, player: u32) {
     }
     g.say_to(player, state)
     for p in g.vox_columns(SAY_COLUMN) { g.say_to(player, p) }
+    if g.dig_parcel(SAY_HOLES, true) is .Some(p) { g.say_to(player, p) }
 }
 
 // --- What scripts do -----------------------------------------------------------------
@@ -1340,9 +1343,18 @@ pub fn Game.hear(mut g: Game, l: Library, input: Input, socket: i32, bytes: Vec<
             g.pass_on(from, bytes)
             return
         }
+        if kind == SAY_HOLES {
+            g.take_holes(mut r)
+            g.pass_on(from, bytes)
+            return
+        }
     } else {
         if kind == SAY_BLOCKS {
             g.take_blocks(mut r)
+            return
+        }
+        if kind == SAY_HOLES {
+            g.take_holes(mut r)
             return
         }
         if kind == SAY_COLUMN {
@@ -1715,6 +1727,8 @@ pub fn Game.net_write(mut g: Game, l: Library, dt: f32) {
     g.net.beat = 1.0 / g.net.rules.rate.to_f32()
     if g.net.links.is_empty() {
         g.vox_news.clear()
+        // Nobody hears it, but those who come later must know.
+        let _ = g.dig_parcel(SAY_HOLES, false)
         return
     }
     if g.vox_fresh {
@@ -1722,5 +1736,6 @@ pub fn Game.net_write(mut g: Game, l: Library, dt: f32) {
         for p in g.vox_columns(SAY_COLUMN) { g.tell(p) }
     }
     if g.vox_parcel(SAY_BLOCKS) is .Some(p) { g.tell(p) }
+    if g.dig_parcel(SAY_HOLES, false) is .Some(p) { g.tell(p) }
     g.tell_changes(l)
 }

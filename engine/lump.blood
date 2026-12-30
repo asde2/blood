@@ -1,0 +1,804 @@
+/// Things made of small cubes: what they are made of, their skin for physics, and how they fall apart.
+namespace engine
+
+/// One kind of small cube.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Dab {
+    pub color: Vec3 = Vec3 { x: 0.7, y: 0.7, z: 0.7 }
+    pub stuff: Stuff = .Auto
+    pub glow: f32 = 0.0
+    pub alpha: f32 = 1.0
+}
+
+/// What keeps a thing in its place.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Stay {
+    /// Whatever it touches: what has lost its support falls.
+    Touch
+    /// The largest part always stays, also in the air.
+    Whole
+}
+
+/// The plan of a thing made of cubes, as a scene keeps it.
+@derive(Eq, Show, std.Json)
+pub struct Grain {
+    pub nx: i32 = 0
+    pub ny: i32 = 0
+    pub nz: i32 = 0
+    /// Runs: how many, and two letters of the paint; `AA` is nothing.
+    pub cells: str = ""
+    pub paints: Vec<Dab> = []
+    /// How hard it is to break; 0 is never.
+    pub tough: f32 = 1.0
+    pub hold: Stay = .Touch
+    /// Changes with every edit.
+    pub mark: u32 = 0
+}
+
+pub const LUMP_SIDE: i32 = 128
+pub const LUMP_CELLS: i32 = 400_000
+/// How far the skin is felt, in thirds of a cube.
+const REACH: i32 = 18
+
+/// The same thing while it lives.
+pub struct Lump {
+    pub nx: i32
+    pub ny: i32
+    pub nz: i32
+    pub cells: Vec<u8>
+    pub paints: Vec<Dab>
+    /// The side of one cube in metres.
+    pub size: f32
+    pub count: u64 = 0
+    pub tough: f32 = 1.0
+    pub hold: Stay = .Touch
+    /// Another number after every change.
+    pub stamp: u64 = 0
+    /// It is not as in the scene any more.
+    pub changed: bool = false
+    /// Thirds of a cube to the skin: above 0 outside, below 0 inside.
+    field: Vec<i8> = []
+    /// Cubes that stick out, for touching others.
+    points: Vec<Vec3> = []
+    pub heart: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// What most of it is made of.
+    pub main: Stuff = .Auto
+    /// Weight, and how hard it is to turn, for a weight of 1.
+    pub weight: f32 = 0.0
+    pub turn: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// Where it touches others: the cube, and who; -1 is something that never falls.
+    pub grips: Vec<(u32, i32)> = []
+    pub hangs: bool = false
+    pub looked: bool = false
+}
+
+const LETTERS: [str; 16] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P"]
+
+/// The first colors of a new thing.
+pub fn starter_dabs() -> Vec<Dab> {
+    let all: [(f32, f32, f32, Stuff); 12] = [
+        (0.62, 0.60, 0.57, .Stone), (0.55, 0.36, 0.20, .Wood), (0.62, 0.25, 0.18, .Stone), (0.33, 0.55, 0.22, .Grass)
+        (0.42, 0.29, 0.19, .Soil), (0.86, 0.77, 0.55, .Sand), (0.72, 0.74, 0.78, .Metal), (0.93, 0.94, 0.96, .Snow)
+        (0.16, 0.16, 0.18, .Rubber), (0.80, 0.20, 0.16, .Plastic), (0.20, 0.42, 0.78, .Plastic), (0.95, 0.76, 0.18, .Plastic)
+    ]
+    let out: Vec<Dab> = []
+    for a in all { out.push(Dab { color: vec3(a.0, a.1, a.2), stuff: a.3 }) }
+    out.push(Dab { color: vec3(0.70, 0.88, 0.95), stuff: .Glass, alpha: 0.4 })
+    out.push(Dab { color: vec3(1.0, 0.80, 0.45), glow: 1.6 })
+    out
+}
+
+pub fn Grain.is_empty(g: Grain) -> bool { g.nx <= 0 || g.cells.is_empty() }
+
+/// The stamp of a thing nobody has changed yet.
+pub fn grain_stamp(g: Grain) -> u64 { (g.mark.to_u64() << 20) ^ (g.cells.len() * 977) ^ (g.nx * g.ny * g.nz).to_u64() }
+
+pub fn Grain.mend(mut g: Grain) {
+    if g.nx < 0 || g.ny < 0 || g.nz < 0 || g.nx > LUMP_SIDE || g.ny > LUMP_SIDE || g.nz > LUMP_SIDE || g.nx * g.ny * g.nz > LUMP_CELLS {
+        g.nx = 0
+        g.ny = 0
+        g.nz = 0
+        g.cells = ""
+    }
+    g.paints.truncate(255)
+    g.tough = std.f32.clamp(g.tough, 0.0, 1000.0)
+}
+
+pub fn Lump.new(nx: i32, ny: i32, nz: i32, size: f32, paints: Vec<Dab>) -> Lump {
+    let l = Lump { nx, ny, nz, cells: [], paints: paints.clone(), size }
+    let all = (nx * ny * nz).to_u64()
+    l.cells = Vec.with_capacity(all)
+    for _i in 0..all { l.cells.push(0) }
+    l
+}
+
+/// The cubes of a plan; `wide` is the width of the object.
+pub fn Lump.of(g: Grain, wide: f32) -> Lump {
+    if g.cells.starts_with("@") {
+        // One of the ready things, by its number.
+        let l = ready_lump(std.num.parse_u64(g.cells[1..g.cells.len()]) ?? 0)
+        l.tough = g.tough
+        l.hold = g.hold
+        l.resize(wide)
+        l.stamp = grain_stamp(g)
+        return l
+    }
+    let l = Lump { nx: std.num.max(g.nx, 1), ny: std.num.max(g.ny, 1), nz: std.num.max(g.nz, 1), cells: [], paints: g.paints.clone(), size: 1.0, tough: g.tough, hold: g.hold }
+    l.size = std.f32.max(wide, 0.0001) / l.nx.to_f32()
+    let all = (l.nx * l.ny * l.nz).to_u64()
+    l.cells = Vec.with_capacity(all)
+    let n: u64 = 0
+    let some = false
+    let i: u64 = 0
+    while i + 1 < g.cells.len() && l.cells.len() < all {
+        let c = g.cells.byte(i)
+        if c >= 48 && c <= 57 {
+            n = std.num.min(n * 10 + (c - 48).to_u64(), 10_000_000)
+            some = true
+            i += 1
+            continue
+        }
+        let k = (std.num.clamp(c, 65, 80) - 65) * 16 + (std.num.clamp(g.cells.byte(i + 1), 65, 80) - 65)
+        i += 2
+        let count = if some { n } else { 1 }
+        n = 0
+        some = false
+        for _r in 0..std.num.min(count, all - l.cells.len()) { l.cells.push(k) }
+    }
+    while l.cells.len() < all { l.cells.push(0) }
+    l.stamp = grain_stamp(g)
+    l.learn()
+    l
+}
+
+/// The plan of what is left of it.
+pub fn Lump.plan(l: Lump) -> Grain {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let mark: u32 = 2_166_136_261
+    while i < l.cells.len() {
+        let k = l.cells[i]
+        let n: u64 = 1
+        while i + n < l.cells.len() && l.cells[i + n] == k { n += 1 }
+        i += n
+        if n > 1 { out.push_str("$n") }
+        out.push_str(LETTERS[(k >> 4).to_u64()])
+        out.push_str(LETTERS[(k & 15).to_u64()])
+        mark = std.u32.wrapping_mul(mark ^ (k.to_u32() + 1), 16_777_619)
+        mark = std.u32.wrapping_mul(mark ^ n.to_u32(), 16_777_619)
+    }
+    for p in l.paints {
+        for v in [p.color.x, p.color.y, p.color.z, p.glow, p.alpha] { mark = std.u32.wrapping_mul(mark ^ (std.f32.clamp(v, 0.0, 100.0) * 1000.0).to_u32(), 16_777_619) }
+        mark = std.u32.wrapping_mul(mark ^ p.stuff.index().to_u32(), 16_777_619)
+    }
+    Grain { nx: l.nx, ny: l.ny, nz: l.nz, cells: out.to_str() ?? "", paints: l.paints.clone(), tough: l.tough, hold: l.hold, mark: mark & 0x7FFF_FFFF }
+}
+
+pub fn Lump.at(l: Lump, x: i32, y: i32, z: i32) -> u64 { ((y * l.nz + z) * l.nx + x).to_u64() }
+
+pub fn Lump.get(l: Lump, x: i32, y: i32, z: i32) -> u8 {
+    if x < 0 || y < 0 || z < 0 || x >= l.nx || y >= l.ny || z >= l.nz { 0 } else { l.cells[l.at(x, y, z)] }
+}
+
+/// Puts a cube without looking at the skin; `learn` or `relearn` must follow.
+pub fn Lump.put(mut l: Lump, x: i32, y: i32, z: i32, k: u8) {
+    if x < 0 || y < 0 || z < 0 || x >= l.nx || y >= l.ny || z >= l.nz { return }
+    let i = l.at(x, y, z)
+    l.cells[i] = k
+}
+
+pub fn Lump.wide(l: Lump) -> Vec3 { vec3(l.nx.to_f32(), l.ny.to_f32(), l.nz.to_f32()).scale(l.size) }
+
+/// The place of the middle of a cube, seen from the object.
+pub fn Lump.middle(l: Lump, x: i32, y: i32, z: i32) -> Vec3 {
+    vec3(x.to_f32() + 0.5 - l.nx.to_f32() * 0.5, y.to_f32() + 0.5 - l.ny.to_f32() * 0.5, z.to_f32() + 0.5 - l.nz.to_f32() * 0.5).scale(l.size)
+}
+
+priv fn lump_cell(v: f32, n: i32) -> i32 { std.f32.floor(std.f32.clamp(v + n.to_f32() * 0.5, -10_000.0, 10_000.0)).to_i32() }
+
+/// The cube a place is in.
+pub fn Lump.cell(l: Lump, p: Vec3) -> (i32, i32, i32) {
+    (lump_cell(p.x / l.size, l.nx), lump_cell(p.y / l.size, l.ny), lump_cell(p.z / l.size, l.nz))
+}
+
+/// The paint like this one; makes a new one when there is room.
+pub fn Lump.paint(mut l: Lump, p: Dab) -> u8 {
+    for i in 0..l.paints.len() { if l.paints[i] == p { return (i + 1).to_u8() } }
+    if l.paints.len() < 255 {
+        l.paints.push(p)
+        return l.paints.len().to_u8()
+    }
+    let best: u64 = 0
+    let near: f32 = 1.0e9
+    for i in 0..l.paints.len() {
+        let d = l.paints[i].color.sub(p.color).length() + std.f32.abs(l.paints[i].glow - p.glow) + std.f32.abs(l.paints[i].alpha - p.alpha)
+        if d < near {
+            near = d
+            best = i
+        }
+    }
+    (best + 1).to_u8()
+}
+
+pub fn Lump.stir(mut l: Lump, by: u64) { l.stamp = (std.u64.wrapping_mul(l.stamp ^ (by + 0x9E37), 6_364_136_223_846_793_005)) ^ (l.stamp >> 29) }
+
+/// Makes it as wide as this.
+pub fn Lump.resize(mut l: Lump, wide: f32) {
+    let size = std.f32.max(wide, 0.0001) / l.nx.to_f32()
+    if size == l.size { return }
+    l.size = size
+    l.weigh()
+}
+
+/// Finds the skin and the weight anew.
+pub fn Lump.learn(mut l: Lump) {
+    l.field.clear()
+    l.field = Vec.with_capacity(l.cells.len())
+    for _i in 0..l.cells.len() { l.field.push(0) }
+    l.skin(0, 0, 0, l.nx, l.ny, l.nz)
+    l.weigh()
+}
+
+/// The same after a change between two corners.
+pub fn Lump.relearn(mut l: Lump, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) {
+    let r = REACH / 3 + 1
+    l.skin(std.num.max(x0 - r, 0), std.num.max(y0 - r, 0), std.num.max(z0 - r, 0), std.num.min(x1 + r + 1, l.nx), std.num.min(y1 + r + 1, l.ny), std.num.min(z1 + r + 1, l.nz))
+    l.weigh()
+}
+
+priv const BEFORE: [(i32, i32, i32, i32); 13] = [
+    (-1, 0, 0, 3), (0, 0, -1, 3), (0, -1, 0, 3)
+    (-1, 0, -1, 4), (1, 0, -1, 4), (-1, -1, 0, 4), (1, -1, 0, 4), (0, -1, -1, 4), (0, -1, 1, 4)
+    (-1, -1, -1, 5), (1, -1, -1, 5), (-1, -1, 1, 5), (1, -1, 1, 5)
+]
+
+/// Distances to the other kind of cubes, in two walks through a part of the thing.
+priv fn Lump.skin(mut l: Lump, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) {
+    let field = std.mem.replace(mut l.field, [])
+    for y in y0..y1 { for z in z0..z1 { for x in x0..x1 {
+        let i = l.at(x, y, z)
+        field[i] = if l.cells[i] == 0 { REACH.to_i8() } else { -REACH.to_i8() }
+    } } }
+    for walk in 0..2 {
+        let back = walk == 1
+        for ya in y0..y1 {
+            let y = if back { y0 + y1 - 1 - ya } else { ya }
+            for za in z0..z1 {
+                let z = if back { z0 + z1 - 1 - za } else { za }
+                for xa in x0..x1 {
+                    let x = if back { x0 + x1 - 1 - xa } else { xa }
+                    let i = l.at(x, y, z)
+                    let full = l.cells[i] != 0
+                    let best = if full { -(field[i].to_i32()) } else { field[i].to_i32() }
+                    if best <= 3 { continue }
+                    for b in BEFORE {
+                        let u = if back { x - b.0 } else { x + b.0 }
+                        let v = if back { y - b.1 } else { y + b.1 }
+                        let w = if back { z - b.2 } else { z + b.2 }
+                        if u < 0 || v < 0 || w < 0 || u >= l.nx || v >= l.ny || w >= l.nz {
+                            if full { best = std.num.min(best, b.3) }
+                            continue
+                        }
+                        let o = field[l.at(u, v, w)].to_i32()
+                        let far = if full { if o > 0 { b.3 } else { b.3 - o } } else { if o < 0 { b.3 } else { b.3 + o } }
+                        best = std.num.min(best, far)
+                    }
+                    field[i] = if full { (-best).to_i8() } else { best.to_i8() }
+                }
+            }
+        }
+    }
+    l.field = move field
+}
+
+/// Weight, balance, and the cubes that stick out.
+priv fn Lump.weigh(mut l: Lump) {
+    let heavy: Vec<f32> = [0.0]
+    for p in l.paints { heavy.push(if p.stuff is .Auto { 1.0 } else { p.stuff.weight() }) }
+    while heavy.len() < 256 { heavy.push(1.0) }
+    let one = l.size * l.size * l.size
+    let all: f32 = 0.0
+    let sum = vec3(0.0, 0.0, 0.0)
+    let square = vec3(0.0, 0.0, 0.0)
+    let count: u64 = 0
+    let many: [u32; 256] = [0; 256]
+    let outer: Vec<Vec3> = []
+    let i: u64 = 0
+    for y in 0..l.ny { for z in 0..l.nz {
+        let row = vec3(0.0, 0.0, 0.0)
+        for x in 0..l.nx {
+            let k = l.cells[i]
+            let near = l.field[i] > -4
+            i += 1
+            if k == 0 { continue }
+            count += 1
+            many[k.to_u64()] += 1
+            let m = heavy[k.to_u64()]
+            let fx = x.to_f32() + 0.5
+            row.x += m
+            row.y += m * fx
+            row.z += m * fx * fx
+            if near && (l.get(x - 1, y, z) == 0 || l.get(x + 1, y, z) == 0) && (l.get(x, y - 1, z) == 0 || l.get(x, y + 1, z) == 0) && (l.get(x, y, z - 1) == 0 || l.get(x, y, z + 1) == 0) { outer.push(l.middle(x, y, z)) }
+        }
+        let fy = y.to_f32() + 0.5
+        let fz = z.to_f32() + 0.5
+        all += row.x
+        sum = sum.add(vec3(row.y, row.x * fy, row.x * fz))
+        square = square.add(vec3(row.z, row.x * fy * fy, row.x * fz * fz))
+    } }
+    l.count = count
+    let best: u64 = 0
+    for k in 0..l.paints.len() { if many[k + 1] > many[best + 1] { best = k } }
+    l.main = if l.paints.is_empty() { .Auto } else { l.paints[best].stuff }
+    l.weight = all * one
+    if all <= 0.0 {
+        l.heart = vec3(0.0, 0.0, 0.0)
+        l.points = []
+        return
+    }
+    let c = sum.scale(1.0 / all)
+    // The spread along every axis, with that of one cube itself.
+    let spread = vec3(square.x / all - c.x * c.x + 0.0834, square.y / all - c.y * c.y + 0.0834, square.z / all - c.z * c.z + 0.0834).scale(l.size * l.size)
+    l.turn = vec3(spread.y + spread.z, spread.x + spread.z, spread.x + spread.y)
+    l.heart = vec3(c.x - l.nx.to_f32() * 0.5, c.y - l.ny.to_f32() * 0.5, c.z - l.nz.to_f32() * 0.5).scale(l.size)
+    l.points = few_of(outer, l.heart)
+}
+
+/// At most 44 points: the farthest in every direction first.
+priv fn few_of(all: Vec<Vec3>, heart: Vec3) -> Vec<Vec3> {
+    if all.len() <= 8 { return all.clone() }
+    let out: Vec<Vec3> = []
+    let taken: Vec<bool> = []
+    for _p in all { taken.push(false) }
+    for round in 0..3 {
+        for z in -1i32..2 { for y in -1i32..2 { for x in -1i32..2 {
+            let axes: i32 = (if x == 0 { 0 } else { 1 }) + (if y == 0 { 0 } else { 1 }) + (if z == 0 { 0 } else { 1 })
+            // Corners tell most, then sides, then edges.
+            if axes != (if round == 0 { 3 } else if round == 1 { 1 } else { 2 }) { continue }
+            let d = vec3(x.to_f32(), y.to_f32(), z.to_f32())
+            let best: f32 = -1.0e9
+            let who: u64 = 0
+            for i in 0..all.len() {
+                let far = all[i].sub(heart).dot(d)
+                if far > best {
+                    best = far
+                    who = i
+                }
+            }
+            if !taken[who] {
+                taken[who] = true
+                out.push(all[who])
+            }
+        } } }
+    }
+    let step = std.num.max(all.len() / std.num.max(44 - out.len(), 1), 1)
+    let i = step / 2
+    while i < all.len() && out.len() < 44 {
+        if !taken[i] { out.push(all[i]) }
+        i += step
+    }
+    out
+}
+
+// --- Touching ----------------------------------------------------------------
+
+/// Cubes to the skin from the middle of a cube, also from outside of the thing.
+priv fn Lump.deep(l: Lump, x: i32, y: i32, z: i32) -> f32 {
+    let cx = std.num.clamp(x, 0, l.nx - 1)
+    let cy = std.num.clamp(y, 0, l.ny - 1)
+    let cz = std.num.clamp(z, 0, l.nz - 1)
+    let v = l.field[l.at(cx, cy, cz)].to_f32()
+    let near = if v > 0.0 { (v - 1.5) / 3.0 } else { (v + 1.5) / 3.0 }
+    if cx == x && cy == y && cz == z { return near }
+    let dx = (x - cx).to_f32()
+    let dy = (y - cy).to_f32()
+    let dz = (z - cz).to_f32()
+    let far = std.f32.sqrt(dx * dx + dy * dy + dz * dz)
+    if v < 0.0 { far - 0.5 } else { std.f32.max(far - 0.5, near + far * 0.8) }
+}
+
+pub fn Lump.surface(l: Lump, p: Vec3) -> Surface {
+    let f = 1.0 / l.size
+    let q = vec3(p.x * f + l.nx.to_f32() * 0.5 - 0.5, p.y * f + l.ny.to_f32() * 0.5 - 0.5, p.z * f + l.nz.to_f32() * 0.5 - 0.5)
+    let far = std.f32.max(std.f32.max(std.f32.max(-q.x, q.x - l.nx.to_f32()), std.f32.max(-q.y, q.y - l.ny.to_f32())), std.f32.max(-q.z, q.z - l.nz.to_f32()))
+    if far > 24.0 || l.count == 0 {
+        let d = p.length()
+        return Surface { distance: if l.count == 0 { 1.0e6 } else { far * l.size }, normal: if d > 0.0001 { p.scale(1.0 / d) } else { vec3(0.0, 1.0, 0.0) } }
+    }
+    let bx = std.f32.floor(q.x)
+    let by = std.f32.floor(q.y)
+    let bz = std.f32.floor(q.z)
+    let u = q.x - bx
+    let v = q.y - by
+    let w = q.z - bz
+    let x = bx.to_i32()
+    let y = by.to_i32()
+    let z = bz.to_i32()
+    let a000 = l.deep(x, y, z)
+    let a100 = l.deep(x + 1, y, z)
+    let a010 = l.deep(x, y + 1, z)
+    let a110 = l.deep(x + 1, y + 1, z)
+    let a001 = l.deep(x, y, z + 1)
+    let a101 = l.deep(x + 1, y, z + 1)
+    let a011 = l.deep(x, y + 1, z + 1)
+    let a111 = l.deep(x + 1, y + 1, z + 1)
+    let b00 = a000 + (a100 - a000) * u
+    let b10 = a010 + (a110 - a010) * u
+    let b01 = a001 + (a101 - a001) * u
+    let b11 = a011 + (a111 - a011) * u
+    let c0 = b00 + (b10 - b00) * v
+    let c1 = b01 + (b11 - b01) * v
+    let gz = c1 - c0
+    let gy = (b10 - b00) * (1.0 - w) + (b11 - b01) * w
+    let gx = ((a100 - a000) * (1.0 - v) + (a110 - a010) * v) * (1.0 - w) + ((a101 - a001) * (1.0 - v) + (a111 - a011) * v) * w
+    let g = vec3(gx, gy, gz)
+    let long = g.length()
+    let n = if long > 0.05 { g.scale(1.0 / long) } else {
+        // Nothing around shows the way: out from the middle.
+        let d = p.sub(l.heart)
+        let far = d.length()
+        if far > 0.0001 { d.scale(1.0 / far) } else { vec3(0.0, 1.0, 0.0) }
+    }
+    Surface { distance: (c0 + gz * w) * l.size, normal: n }
+}
+
+/// Where a ray meets it: the cube, the side it came through, and how far that is.
+@derive(Copy)
+pub struct LumpHit {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub side: Vec3
+    pub distance: f32
+}
+
+pub fn Lump.ray(l: Lump, from: Vec3, dir: Vec3) -> Option<LumpHit> {
+    let h = l.wide().scale(0.5)
+    let enter: f32 = 0.0
+    let leave: f32 = 1.0e9
+    let side = dir.scale(-1.0)
+    let o: [f32; 3] = [from.x, from.y, from.z]
+    let d: [f32; 3] = [dir.x, dir.y, dir.z]
+    let hs: [f32; 3] = [h.x, h.y, h.z]
+    for a in 0..3 {
+        if std.f32.abs(d[a]) < 1.0e-9 {
+            if std.f32.abs(o[a]) > hs[a] { return .None }
+            continue
+        }
+        let t0 = (-hs[a] - o[a]) / d[a]
+        let t1 = (hs[a] - o[a]) / d[a]
+        let near = std.f32.min(t0, t1)
+        if near > enter {
+            enter = near
+            let s: f32 = if d[a] > 0.0 { -1.0 } else { 1.0 }
+            side = vec3(if a == 0 { s } else { 0.0 }, if a == 1 { s } else { 0.0 }, if a == 2 { s } else { 0.0 })
+        }
+        leave = std.f32.min(leave, std.f32.max(t0, t1))
+    }
+    if enter > leave { return .None }
+    let p = from.add(dir.scale(enter)).add(h).scale(1.0 / l.size)
+    let x = std.num.clamp(std.f32.floor(p.x).to_i32(), 0, l.nx - 1)
+    let y = std.num.clamp(std.f32.floor(p.y).to_i32(), 0, l.ny - 1)
+    let z = std.num.clamp(std.f32.floor(p.z).to_i32(), 0, l.nz - 1)
+    let step: (i32, i32, i32) = (if dir.x > 0.0 { 1 } else { -1 }, if dir.y > 0.0 { 1 } else { -1 }, if dir.z > 0.0 { 1 } else { -1 })
+    let each = vec3(l.size / std.f32.max(std.f32.abs(dir.x), 1.0e-9), l.size / std.f32.max(std.f32.abs(dir.y), 1.0e-9), l.size / std.f32.max(std.f32.abs(dir.z), 1.0e-9))
+    let next = vec3((if dir.x > 0.0 { x.to_f32() + 1.0 - p.x } else { p.x - x.to_f32() }) * each.x, (if dir.y > 0.0 { y.to_f32() + 1.0 - p.y } else { p.y - y.to_f32() }) * each.y, (if dir.z > 0.0 { z.to_f32() + 1.0 - p.z } else { p.z - z.to_f32() }) * each.z)
+    let t: f32 = 0.0
+    while x >= 0 && y >= 0 && z >= 0 && x < l.nx && y < l.ny && z < l.nz {
+        if l.cells[l.at(x, y, z)] != 0 { return .Some(LumpHit { x, y, z, side, distance: enter + t }) }
+        if next.x < next.y && next.x < next.z {
+            t = next.x
+            next.x += each.x
+            x += step.0
+            side = vec3(-step.0.to_f32(), 0.0, 0.0)
+        } else if next.y < next.z {
+            t = next.y
+            next.y += each.y
+            y += step.1
+            side = vec3(0.0, -step.1.to_f32(), 0.0)
+        } else {
+            t = next.z
+            next.z += each.z
+            z += step.2
+            side = vec3(0.0, 0.0, -step.2.to_f32())
+        }
+    }
+    .None
+}
+
+// --- Falling apart -----------------------------------------------------------
+
+/// How much a stuff stands: 1 is a painted cube nobody described.
+pub fn Stuff.tough(s: Stuff) -> f32 {
+    match s {
+        .Auto => 1.0, .Wood => 1.2, .Stone => 1.7, .Metal => 3.5, .Glass => 0.45, .Rubber => 2.4, .Plastic => 1.2, .Ice => 0.8
+        .Card => 0.6, .Foam => 0.5, .Soil => 0.7, .Grass => 0.6, .Sand => 0.45, .Snow => 0.4, .Cloth => 0.8
+    }
+}
+
+/// Takes away cubes around a place with a ragged edge. Answers the places and paints of what is gone.
+pub fn Lump.dig(mut l: Lump, p: Vec3, radius: f32) -> Vec<(Vec3, u8)> {
+    let out: Vec<(Vec3, u8)> = []
+    if l.tough <= 0.0 || l.count == 0 { return out }
+    let r = radius / l.size + 0.5
+    let (cx, cy, cz) = l.cell(p)
+    let n = std.f32.ceil(std.f32.min(r / 0.4, 200.0)).to_i32()
+    let x0 = std.num.max(cx - n, 0)
+    let y0 = std.num.max(cy - n, 0)
+    let z0 = std.num.max(cz - n, 0)
+    let x1 = std.num.min(cx + n, l.nx - 1)
+    let y1 = std.num.min(cy + n, l.ny - 1)
+    let z1 = std.num.min(cz + n, l.nz - 1)
+    let far: Vec<f32> = [0.0]
+    for q in l.paints { far.push(r / std.f32.max(std.f32.sqrt(q.stuff.tough() * l.tough), 0.1)) }
+    while far.len() < 256 { far.push(r) }
+    let low = (l.nx, l.ny, l.nz)
+    let high: (i32, i32, i32) = (-1, -1, -1)
+    let salt = (l.stamp & 0xFFFF).to_i32()
+    for y in y0..y1 + 1 { for z in z0..z1 + 1 { for x in x0..x1 + 1 {
+        let i = l.at(x, y, z)
+        let k = l.cells[i]
+        if k == 0 { continue }
+        let c = l.middle(x, y, z)
+        let d = c.sub(p).length() / l.size
+        let edge = far[k.to_u64()]
+        if d > edge * (0.72 + 0.42 * vox_chance(x, y, z, salt)) && d > 0.6 { continue }
+        l.cells[i] = 0
+        out.push((c, k))
+        low = (std.num.min(low.0, x), std.num.min(low.1, y), std.num.min(low.2, z))
+        high = (std.num.max(high.0, x), std.num.max(high.1, y), std.num.max(high.2, z))
+    } } }
+    if out.is_empty() { return out }
+    l.changed = true
+    l.stir(out.len() * 31 + (cx * 7 + cy * 13 + cz * 17 + 100_000).to_u64())
+    l.relearn(low.0, low.1, low.2, high.0, high.1, high.2)
+    out
+}
+
+/// Which connected part every cube belongs to, from 1, and how many cubes the parts have.
+pub fn Lump.parts(l: Lump) -> (Vec<u32>, Vec<u64>) {
+    let mark: Vec<u32> = Vec.with_capacity(l.cells.len())
+    for _i in 0..l.cells.len() { mark.push(0) }
+    let sizes: Vec<u64> = []
+    let left: Vec<u32> = []
+    let (nx, nz) = (l.nx.to_u64(), l.nz.to_u64())
+    let floor = nx * nz
+    for start in 0..l.cells.len() {
+        if l.cells[start] == 0 || mark[start] != 0 { continue }
+        let me = (sizes.len() + 1).to_u32()
+        let count: u64 = 0
+        mark[start] = me
+        left.push(start.to_u32())
+        while !left.is_empty() {
+            let i = (left.pop() catch { NotFound { .. } => 0 }).to_u64()
+            count += 1
+            let x = i % nx
+            let z = i / nx % nz
+            let near: [(bool, u64); 6] = [
+                (x > 0, if x > 0 { i - 1 } else { i }), (x + 1 < nx, i + 1), (z > 0, if z > 0 { i - nx } else { i })
+                (z + 1 < nz, i + nx), (i >= floor, if i >= floor { i - floor } else { i }), (i + floor < l.cells.len(), i + floor)
+            ]
+            for o in near {
+                if !o.0 || mark[o.1] != 0 || l.cells[o.1] == 0 { continue }
+                mark[o.1] = me
+                left.push(o.1.to_u32())
+            }
+        }
+        sizes.push(count)
+    }
+    (mark, sizes)
+}
+
+/// Takes some parts out of it: every one becomes a thing of its own with the place of its middle.
+pub fn Lump.split(mut l: Lump, mark: Vec<u32>, gone: Vec<bool>) -> Vec<(Lump, Vec3)> {
+    let n = gone.len()
+    let low: Vec<[i32; 3]> = []
+    let high: Vec<[i32; 3]> = []
+    for _k in 0..n {
+        low.push([1_000_000, 1_000_000, 1_000_000])
+        high.push([-1, -1, -1])
+    }
+    let i: u64 = 0
+    for y in 0..l.ny { for z in 0..l.nz { for x in 0..l.nx {
+        let m = mark[i].to_u64()
+        i += 1
+        if m == 0 || !gone[m - 1] { continue }
+        let at: [i32; 3] = [x, y, z]
+        for a in 0..3 {
+            low[m - 1][a] = std.num.min(low[m - 1][a], at[a])
+            high[m - 1][a] = std.num.max(high[m - 1][a], at[a])
+        }
+    } } }
+    let out: Vec<(Lump, Vec3)> = []
+    let place: Vec<u64> = []
+    for k in 0..n {
+        place.push(out.len())
+        if !gone[k] || high[k][0] < 0 { continue }
+        let piece = Lump.new(high[k][0] - low[k][0] + 1, high[k][1] - low[k][1] + 1, high[k][2] - low[k][2] + 1, l.size, l.paints)
+        piece.tough = l.tough
+        piece.hold = l.hold
+        piece.changed = true
+        piece.stamp = l.stamp
+        piece.stir(k * 7919 + 17)
+        let a = l.middle(low[k][0], low[k][1], low[k][2])
+        let b = l.middle(high[k][0], high[k][1], high[k][2])
+        out.push((move piece, a.add(b).scale(0.5)))
+    }
+    i = 0
+    let lo = (l.nx, l.ny, l.nz)
+    let hi: (i32, i32, i32) = (-1, -1, -1)
+    for y in 0..l.ny { for z in 0..l.nz { for x in 0..l.nx {
+        let m = mark[i].to_u64()
+        let at = i
+        i += 1
+        if m == 0 || !gone[m - 1] { continue }
+        let k = m - 1
+        out[place[k]].0.put(x - low[k][0], y - low[k][1], z - low[k][2], l.cells[at])
+        l.cells[at] = 0
+        lo = (std.num.min(lo.0, x), std.num.min(lo.1, y), std.num.min(lo.2, z))
+        hi = (std.num.max(hi.0, x), std.num.max(hi.1, y), std.num.max(hi.2, z))
+    } } }
+    if out.is_empty() { return out }
+    for p in mut out { p.0.learn() }
+    l.changed = true
+    l.stir(out.len() + 5)
+    l.relearn(lo.0, lo.1, lo.2, hi.0, hi.1, hi.2)
+    out
+}
+
+// --- The picture -------------------------------------------------------------
+
+/// What one mesh of a thing looks like.
+@derive(Copy, Eq)
+pub struct LumpLook {
+    pub glow: f32 = 0.0
+    pub alpha: f32 = 1.0
+    pub metal: f32 = 0.0
+    pub shine: f32 = -1.0
+}
+
+pub fn Dab.look(p: Dab) -> LumpLook {
+    LumpLook {
+        glow: p.glow, alpha: p.alpha
+        metal: if p.stuff is .Metal { 0.3 } else { 0.0 }
+        shine: match p.stuff { .Metal => 0.55, .Glass => 0.9, .Ice => 0.85, .Plastic => 0.5, _ => -1.0 }
+    }
+}
+
+const DARK: [f32; 4] = [0.50, 0.68, 0.85, 1.0]
+
+/// Meshes in the unit box, one for every look. Equal faces that lie together become one.
+pub fn Lump.meshes(l: Lump) -> Vec<(LumpLook, MeshData)> {
+    let out: Vec<(LumpLook, MeshData)> = []
+    if l.count == 0 { return out }
+    let place: Vec<u64> = [0]
+    let clear: Vec<bool> = [true]
+    for p in l.paints {
+        let k = p.look()
+        let at = out.len()
+        for i in 0..out.len() { if out[i].0 == k { at = i } }
+        if at == out.len() { out.push((k, MeshData { vertices: [], indices: [] })) }
+        place.push(at)
+        clear.push(p.alpha < 0.99)
+    }
+    while place.len() < 256 {
+        place.push(0)
+        clear.push(false)
+    }
+    if out.is_empty() { out.push((LumpLook {}, MeshData { vertices: [], indices: [] })) }
+    let n: [i32; 3] = [l.nx, l.ny, l.nz]
+    let mask: Vec<u32> = []
+    for a in 0..3 {
+        let ua = (a + 1) % 3
+        let va = (a + 2) % 3
+        let nu = n[ua].to_u64()
+        let nv = n[va].to_u64()
+        for sign in 0..2 {
+            let ahead: i32 = if sign == 0 { 1 } else { -1 }
+            for s in 0..n[a] {
+                mask.clear()
+                let some = false
+                let c: [i32; 3] = [0, 0, 0]
+                c[a] = s
+                for v in 0..n[va] {
+                    c[va] = v
+                    for u in 0..n[ua] {
+                        c[ua] = u
+                        let k = l.cells[l.at(c[0], c[1], c[2])]
+                        if k == 0 {
+                            mask.push(0)
+                            continue
+                        }
+                        let f = c
+                        f[a] = s + ahead
+                        let over = l.get(f[0], f[1], f[2])
+                        // Glass shows what is behind it, but not its own insides.
+                        if over != 0 && (!clear[over.to_u64()] || over == k || clear[k.to_u64()]) {
+                            mask.push(0)
+                            continue
+                        }
+                        some = true
+                        mask.push((k.to_u32() << 8) | l.corners(f, ua, va))
+                    }
+                }
+                if !some { continue }
+                for v in 0..nv {
+                    let u: u64 = 0
+                    while u < nu {
+                        let m = mask[v * nu + u]
+                        if m == 0 {
+                            u += 1
+                            continue
+                        }
+                        let wide: u64 = 1
+                        let tall: u64 = 1
+                        let shade = m & 255
+                        if shade == 0 || shade == 85 || shade == 170 || shade == 255 {
+                            while u + wide < nu && mask[v * nu + u + wide] == m { wide += 1 }
+                            let more = true
+                            while more && v + tall < nv {
+                                for q in 0..wide { if mask[(v + tall) * nu + u + q] != m { more = false } }
+                                if more { tall += 1 }
+                            }
+                        }
+                        for q in 0..tall { for r in 0..wide { mask[(v + q) * nu + u + r] = 0 } }
+                        let paint = l.paints[std.num.min(((m >> 8) - 1).to_u64(), l.paints.len() - 1)]
+                        push_quad(mut out[place[(m >> 8).to_u64()]].1, n, a, ua, va, s + (if sign == 0 { 1 } else { 0 }), u.to_i32(), v.to_i32(), wide.to_i32(), tall.to_i32(), sign == 0, paint.color, shade)
+                        u += wide
+                    }
+                }
+            }
+        }
+    }
+    out.retain { o => !o.1.indices.is_empty() }
+    out
+}
+
+/// How open the four corners of a face are, two bits each; `c` is the empty cell before it.
+priv fn Lump.corners(l: Lump, c: [i32; 3], ua: u64, va: u64) -> u32 {
+    let out: u32 = 0
+    for k in 0..4 {
+        let du: i32 = if k == 1 || k == 2 { 1 } else { -1 }
+        let dv: i32 = if k >= 2 { 1 } else { -1 }
+        let a = c
+        a[ua] += du
+        let b = c
+        b[va] += dv
+        let d = a
+        d[va] += dv
+        let one = l.get(a[0], a[1], a[2]) != 0
+        let two = l.get(b[0], b[1], b[2]) != 0
+        let three = l.get(d[0], d[1], d[2]) != 0
+        let open: u32 = if one && two { 0 } else { 3 - (if one { 1 } else { 0 }) - (if two { 1 } else { 0 }) - (if three { 1 } else { 0 }) }
+        out |= open << (k * 2).to_u32()
+    }
+    out
+}
+
+priv fn push_quad(mut d: MeshData, n: [i32; 3], a: u64, ua: u64, va: u64, s: i32, u: i32, v: i32, wide: i32, tall: i32, front: bool, color: Vec3, shade: u32) {
+    let base = (d.vertices.len() / VERTEX_FLOATS).to_u32()
+    let way: f32 = if front { 1.0 } else { -1.0 }
+    let normal = vec3(if a == 0 { way } else { 0.0 }, if a == 1 { way } else { 0.0 }, if a == 2 { way } else { 0.0 })
+    for k in 0..4 {
+        let p: [f32; 3] = [0.0, 0.0, 0.0]
+        let pu = u + (if k == 1 || k == 2 { wide } else { 0 })
+        let pv = v + (if k >= 2 { tall } else { 0 })
+        p[a] = s.to_f32() / n[a].to_f32() - 0.5
+        p[ua] = pu.to_f32() / n[ua].to_f32() - 0.5
+        p[va] = pv.to_f32() / n[va].to_f32() - 0.5
+        let open = DARK[((shade >> (k * 2).to_u32()) & 3).to_u64()]
+        push_full_vertex(mut d, vec3(p[0], p[1], p[2]), normal, pu.to_f32(), pv.to_f32(), color.scale(open))
+    }
+    // The cut goes between the lighter corners, or the shadow gets a crease.
+    let c0 = shade & 3
+    let c1 = (shade >> 2) & 3
+    let c2 = (shade >> 4) & 3
+    let c3 = (shade >> 6) & 3
+    let order: [u32; 6] = if c0 + c2 >= c1 + c3 { [0, 1, 2, 0, 2, 3] } else { [1, 2, 3, 1, 3, 0] }
+    for t in 0..2 {
+        let i = t * 3
+        d.indices.push(base + order[i])
+        d.indices.push(base + order[if front { i + 1 } else { i + 2 }])
+        d.indices.push(base + order[if front { i + 2 } else { i + 1 }])
+    }
+}

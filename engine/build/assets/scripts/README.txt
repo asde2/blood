@@ -97,6 +97,11 @@
   gameObject.Drive(газ, руль)     машина, готовый скрипт: CarDrive.js. В 2D едет и на A, D
   Готовое: Barrel.js, Mine.js, ThrowGrenade.js, Breakable.js, GrabThings.js, Grapple.js, Magnet.js, FloatBoat.js
 
+ВОКСЕЛИ, ВЕТЕР И ПОГОДА
+  gameObject.Dig(точка, 0.4)     выбить кубики     gameObject.Crumble(2)     рассыпать на куски
+  World.windSpeed = 8     ветер     World.physics = "life"     вид физики: "game", "life", "cartoon"
+  Готовое: VoxelGun.js, WeatherKeys.js
+
 ДЛЯ ИГРЫ
   BagWindow.js инвентарь, QuestGiver.js задания, MiniMap.js карта, Health.js здоровье, Checkpoint.js точка сохранения,
   WaveSpawner.js волны врагов, Turret.js пушка, RaceTimer.js гонка, DayNight.js день и ночь, WeatherChange.js погода

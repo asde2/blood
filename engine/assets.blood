@@ -71,12 +71,25 @@ pub struct Assets {
     priv maps: Vec<MapMesh>
     /// Worlds of blocks.
     pub shelf: VoxShelf = VoxShelf {}
+    /// Meshes of flags and curtains.
+    pub drapes: Vec<Mesh> = []
+    /// Meshes of things made of small cubes.
+    lumps: Vec<LumpMesh> = []
+    /// Cloth is drawn like a board, for small pictures of objects.
+    pub stiff: bool = false
 }
 
 priv struct MapMesh {
     stamp: u64
     picture: str
     mesh: Mesh
+    used: bool
+}
+
+/// A thing made of small cubes on the graphics card.
+priv struct LumpMesh {
+    stamp: u64
+    parts: Vec<(LumpLook, Mesh)>
     used: bool
 }
 
@@ -131,6 +144,7 @@ pub fn Assets.create() -> Assets needs { gles.Gles, gles.Shim } {
 
 pub fn Assets.destroy(mut a: Assets) needs { gles.Gles } {
     a.shelf.destroy()
+    for m in a.drapes { m.destroy() }
     a.blob.destroy()
     for m in a.maps { m.mesh.destroy() }
     a.blank.destroy()
@@ -151,6 +165,7 @@ pub fn Assets.destroy(mut a: Assets) needs { gles.Gles } {
 pub fn Assets.prepare(mut a: Assets, scene: Scene) needs { gles.Gles, gles.Shim, std.sys.Fs } {
     a.bones.clear()
     a.shelf.tidy()
+    a.tidy_lumps()
     // Maps nobody asked for since the last frame go away.
     let kept: Vec<MapMesh> = []
     for m in move std.mem.replace(mut a.maps, []) {
@@ -200,6 +215,63 @@ pub fn Assets.prepare_one(mut a: Assets, e: Entity) needs { gles.Gles, gles.Shim
     if !e.texture.is_empty() && a.picture_index(e.texture) is .None { a.load_picture(e.texture) }
     if e.shape is .Model && !e.model.is_empty() && a.model_index(e.model) is .None { a.load_model(e.model) }
     for k in e.knobs { a.prepare_knob(k) }
+    if e.shape is .Voxel && !a.knows_lump(grain_stamp(e.grain)) { a.take_lump(Lump.of(e.grain, e.scale.x)) }
+}
+
+/// Meshes of small cubes nobody has drawn for a while go away.
+priv fn Assets.tidy_lumps(mut a: Assets) needs { gles.Gles } {
+    if a.lumps.len() < 4 { return }
+    let kept: Vec<LumpMesh> = []
+    for m in move std.mem.replace(mut a.lumps, []) {
+        if m.used { kept.push(LumpMesh { stamp: m.stamp, parts: m.parts.clone(), used: false }) } else { for p in m.parts { p.1.destroy() } }
+    }
+    a.lumps = move kept
+}
+
+priv fn Assets.knows_lump(mut a: Assets, stamp: u64) -> bool {
+    for m in mut a.lumps {
+        if m.stamp == stamp {
+            m.used = true
+            return true
+        }
+    }
+    false
+}
+
+priv fn Assets.take_lump(mut a: Assets, l: Lump) needs { gles.Gles, gles.Shim } {
+    let parts: Vec<(LumpLook, Mesh)> = []
+    for m in l.meshes() { parts.push((m.0, Mesh.upload(m.1))) }
+    a.lumps.push(LumpMesh { stamp: l.stamp, parts, used: true })
+}
+
+/// Meshes of all small cubes of a running level.
+pub fn Assets.feed_lumps(mut a: Assets, w: World, gone: Vec<bool>) needs { gles.Gles, gles.Shim } {
+    for i in 0..w.colliders.len() {
+        if w.colliders[i].lump.is_empty() || (i < gone.len() && gone[i]) { continue }
+        if !a.knows_lump(w.colliders[i].lump[0].stamp) { a.take_lump(w.colliders[i].lump[0]) }
+    }
+}
+
+/// Puts what it is made of where its place is.
+pub fn Assets.show_lump(a: Assets, e: Entity, stamp: u64, model: Mat4, time: f32, mut out: Vec<Item>) {
+    for m in a.lumps {
+        if m.stamp != stamp { continue }
+        for p in m.parts {
+            let i = a.item(e, model, time)
+            i.mesh = p.1
+            i.texture = .None
+            i.alone = true
+            i.light = std.f32.max(i.light, p.0.glow)
+            i.metal = std.f32.max(i.metal, p.0.metal)
+            if p.0.shine >= 0.0 { i.shine = p.0.shine }
+            if p.0.alpha < 0.99 {
+                i.alpha *= p.0.alpha
+                i.blend = true
+            }
+            out.push(move i)
+        }
+        return
+    }
 }
 
 /// Loads the pictures of effects.

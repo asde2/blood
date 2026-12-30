@@ -93,7 +93,7 @@ pub fn goods_of(g: Goods) -> Vec<str> needs { std.sys.Fs } {
     let dir = g.folder()
     let files = match g {
         .Picture => engine.files_in(dir, TEXTURE_KINDS)
-        .Model => engine.files_in(dir, [".glb", ".gltf", ".obj"])
+        .Model => engine.files_in(dir, [".glb", ".gltf", ".obj", ".vox"])
         .Script => engine.files_in(dir, engine.SCRIPT_ENDINGS)
         .Shader => engine.files_in(dir, [".glsl"])
         .Scene => engine.level_files()

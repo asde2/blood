@@ -2496,3 +2496,119 @@ on_trigger_enter, onTriggerEnter, _on_body_entered в GDScript	on_trigger_enter,
 имена всех блоков	the names of all blocks
 создать мир заново	make the world anew
 Построенное попадает в `Save.Game` вместе со всей игрой. По сети мир у всех одинаковый: кто поставил блок, у того он появится, и у остальных тоже. Кто вошёл позже, получит всё построенное.	What was built goes into `Save.Game` with the whole game. Over the network the world is the same for everybody: when someone places a block, all the others get it too. Those who join later receive everything that was built.
+#= Реализм, воксели
+У ландшафта копает яму, а с минусом насыпает холм. У вокселей выбивает дырку, третьим можно дать толчок для осколков.	On a land it digs a pit, with a minus it piles up a hill. On voxels it knocks out a hole; the third value can be a push for the fragments.
+Из чего объект: "wood", "stone", "metal", "glass", "rubber", "plastic", "ice", "cardboard", "foam", "soil", "grass", "sand", "snow", "cloth" или "auto". Меняет вес, трение, прыгучесть и звук.	What the object is made of: "wood", "stone", "metal", "glass", "rubber", "plastic", "ice", "cardboard", "foam", "soil", "grass", "sand", "snow", "cloth" or "auto". Changes weight, friction, bounce and sound.
+По чему идёт тот, кто ходит: "grass", "wood", "stone" и другие. Пусто, если он в воздухе.	What the walking one steps on: "grass", "wood", "stone" and others. Empty when it is in the air.
+Как сильно объект гнётся на ветру: 0 никак, 1 как дерево.	How much the object bends in the wind: 0 not at all, 1 like a tree.
+Сделан ли объект из вокселей.	Whether the object is made of voxels.
+Сколько в объекте кубиков.	How many cubes the object has.
+Сторона одного кубика, в метрах.	The side of one cube, in metres.
+Прочность вокселей: 1 обычная, больше крепче, 0 не ломается.	Strength of the voxels: 1 is usual, more is harder, 0 is unbreakable.
+Из чего кубик в этом месте: "stone", "wood" и другие. Пусто, если кубика нет.	What the cube at this place is made of: "stone", "wood" and others. Empty when there is no cube.
+Достраивает шар из кубиков. Объект сам становится больше. Отвечает: сколько добавлено.	Adds a ball of cubes. The object grows by itself. Answers: how many were added.
+`material`: из чего, можно не писать	`material`: what it is made of, may be left out
+Красит кубики рядом с местом. Отвечает: сколько покрашено.	Paints the cubes near a place. Answers: how many were painted.
+Превращает куб, шар, цилиндр или конус в воксели прямо в игре.	Turns a cube, sphere, cylinder or cone into voxels right in the game.
+`count`: сколько кубиков в длину, обычно 16	`count`: how many cubes along, usually 16
+Воксели рассыпаются на куски.	The voxels fall apart into chunks.
+`power`: как сильно разлетаются, обычно 2	`power`: how hard they fly apart, usually 2
+Возвращает воксели, какими они были в сцене.	Brings the voxels back as they were in the scene.
+Ткань ли это: качается на ветру.	Whether it is cloth: moves in the wind.
+Из этого объекта выбили кубики.	Cubes were knocked out of this object.
+Во сколько раз ветер сильнее обычного для этой сцены: 1 как в настройках, 0 тихо.	How many times stronger the wind is than usual for this scene: 1 as in the settings, 0 is calm.
+Какая физика: "game" игровая, "life" как в жизни, "cartoon" мультяшная.	Which physics: "game", "life" like in life, "cartoon".
+Ветер сцены в метрах в секунду: 2 лёгкий, 8 сильный, 20 буря.	The wind of the scene in metres per second: 2 is light, 8 is strong, 20 is a storm.
+Куда дует ветер. Можно задать и числом: градусы.	Where the wind blows to. A number works too: degrees.
+Порывы ветра, от 0 до 1.	Gusts of wind, from 0 to 1.
+Как сильно воздух тормозит и толкает предметы: 0 никак, 1 как в жизни.	How strongly the air slows and pushes things: 0 not at all, 1 like in life.
+Насколько всё мокрое, от 0 до 1. Дождь мочит сам.	How wet everything is, from 0 to 1. Rain wets by itself.
+Сколько снега лежит, от 0 до 1. В снегопад растёт само.	How much snow lies, from 0 to 1. Grows by itself when it snows.
+Тени от облаков на земле, от 0 до 1.	Shadows of clouds on the ground, from 0 to 1.
+Как сильно глаза привыкают к темноте и свету, от 0 до 1.	How much the eyes get used to dark and light, from 0 to 1.
+Небо как настоящее, с красным закатом, от 0 до 1.	A realistic sky with a red sunset, from 0 to 1.
+Громкость ветра, дождя, грома, шагов и ударов, от 0 до 1.	Loudness of wind, rain, thunder, steps and knocks, from 0 to 1.
+Ветер в этом месте прямо сейчас, в метрах в секунду.	The wind at this place right now, in metres per second.
+Ветер, погода, ткань, материалы и виды физики	Wind, weather, cloth, materials and kinds of physics
+Виды физики	Kinds of physics
+Из чего предмет	What a thing is made of
+Дождь и снег	Rain and snow
+Небо и глаза	Sky and eyes
+Щёлкни по пустому месту сцены: справа откроются её настройки.	Click an empty place of the scene: its settings open on the right.
+Раскрой «Реализм» и нажми «Как в жизни».	Open “Realism” and press “Like in life”.
+Строка «Физика» выбирает, как всё двигается.	The row “Physics” chooses how everything moves.
+«Выключить» убирает всё сразу. Внешний вид и физика выбираются отдельно: можно взять красивую погоду и игровую физику.	“Turn off” removes everything at once. The look and the physics are chosen separately: you can have beautiful weather and game physics.
+Как это ощущается	How it feels
+`Игровая`	`Game`
+персонаж слушается сразу, прыжок резкий, предметы падают быстро	the character obeys at once, the jump is sharp, things fall fast
+`Как в жизни`	`Like in life`
+настоящая тяжесть 9.81, вес по материалу, воздух тормозит, персонаж разгоняется и тормозит не сразу, а тяжёлый камень плечом не сдвинет	real gravity 9.81, weight by material, air slows things, the character needs time to speed up and stop, and a heavy rock cannot be pushed with a shoulder
+`Мультяшная`	`Cartoon`
+всё прыгает, тянется и сплющивается, взрывы сильнее	everything bounces, stretches and squashes, explosions are stronger
+Тяжесть меняется вместе с видом физики. Если ты поставил свою, она останется.	Gravity changes together with the kind of physics. If you have set your own, it stays.
+У каждого объекта в разделе «Вес и трение» есть строка «Из чего». Она сразу задаёт вес, трение, прыгучесть и звук. Пенопласт уносит ветром, металл тонет, лёд скользит, резина прыгает.	Every object has a row “Made of” in the section “Weight and friction”. It sets weight, friction, bounce and sound at once. Foam is blown away by the wind, metal sinks, ice slides, rubber bounces.
+Если стоит «По картинке», движок догадывается сам: кирпич звучит как камень, доски как дерево.	With “By its picture” the engine guesses by itself: brick sounds like stone, planks sound like wood.
+Ветер один на всю сцену. Он гнёт траву и деревья, несёт дым, искры, дождь и снег, качает ткань и верёвки, гонит облака. Скорость в метрах в секунду: 3 лёгкий, 8 сильный, 20 буря.	There is one wind for the whole scene. It bends grass and trees, carries smoke, sparks, rain and snow, moves cloth and ropes, drives the clouds. Its speed is in metres per second: 3 is light, 8 is strong, 20 is a storm.
+**Порывы**: ветер то сильнее, то слабее.	**Gusts**: the wind gets stronger and weaker.
+**Сила воздуха**: ветер толкает предметы, а падающий картон планирует. За стеной тихо.	**Air force**: the wind pushes things, and falling cardboard glides. Behind a wall it is calm.
+Модель, в имени которой есть tree, дерево или куст, гнётся сама. У любой другой есть строка «Гнётся на ветру».	A model with tree or bush in its name bends by itself. Any other model has a row “Bends in the wind”.
+Кнопка «+ Добавить» ставит готовые флаг, штору и навес. Любой куб или спрайт тоже можно сделать тканью: раздел «Ткань» справа.	The button “+ Add” puts a ready flag, curtain and canopy. Any cube or sprite can become cloth too: section “Cloth” on the right.
+Держится за край слева, край сверху, два угла или четыре угла.	It is held by the left edge, the top edge, two corners or four corners.
+Вес и жёсткость меняют складки.	Weight and stiffness change the folds.
+Игрок и предметы раздвигают ткань.	The player and things push the cloth aside.
+Под дождём вещи темнеют и блестят, на ровном месте собираются лужи с кругами от капель. Снег ложится сверху. Под крышей сухо. Когда погода кончится, всё высохнет и растает.	In the rain things get dark and shiny, on flat ground puddles gather with rings from the drops. Snow settles on top. Under a roof it is dry. When the weather is over, everything dries and melts.
+Кнопки «Сухо», «Мокро», «Снег» показывают это прямо в редакторе, сцену они не меняют.	The buttons “Dry”, “Wet”, “Snow” show it right in the editor, they do not change the scene.
+**Небо как настоящее**: у горизонта светлее, закат краснеет, даль тонет в дымке.	**Realistic sky**: lighter at the horizon, a red sunset, distant things sink into haze.
+**Тени от облаков** едут по земле вместе с ветром.	**Cloud shadows** move over the ground together with the wind.
+**Привыкание глаз**: вышел из тёмного дома, и первую секунду всё слепит.	**Eye adaptation**: leave a dark house, and for the first second everything is blinding.
+**Звуки природы**: ветер, дождь, гром, шаги по разной земле и удары предметов.	**Nature sounds**: wind, rain, thunder, steps on different ground and knocks of things.
+"Скользко! Ветер "	"Slippery! Wind "
+вид физики: "game", "life", "cartoon"	kind of physics: "game", "life", "cartoon"
+ветер сцены, м/с	wind of the scene, m/s
+куда дует: направление или градусы	where it blows to: a direction or degrees
+порывы от 0 до 1	gusts from 0 to 1
+как сильно воздух давит на предметы	how strongly the air pushes things
+ветер в этом месте	the wind at this place
+насколько всё мокрое, от 0 до 1	how wet everything is, from 0 to 1
+сколько лежит снега, от 0 до 1	how much snow lies, from 0 to 1
+из чего объект	what the object is made of
+по чему идёт персонаж	what the character walks on
+Готовый пример: сцена `demo19`.	A ready example: scene `demo19`.
+Вещи из маленьких кубиков, которые ломаются где угодно	Things made of small cubes that break anywhere
+Цвета и материалы	Colors and materials
+Превратить в воксели	Turn into voxels
+Как это ломается	How it breaks
+Нажми «+ Добавить» и выбери «Воксели».	Press “+ Add” and choose “Voxels”.
+Справа в строке «Форма» возьми готовое: стену, домик, дерево, башню, мост, ящик или камень.	On the right, in the row “Shape”, take a ready one: a wall, house, tree, tower, bridge, crate or rock.
+Нажми **F5**. Урони на него что-нибудь тяжёлое или взорви бочку рядом.	Press **F5**. Drop something heavy on it or blow up a barrel nearby.
+Это не то же самое, что «Мир из блоков». Там огромный мир из больших блоков. Здесь отдельная вещь из мелких кубиков, её можно двигать, вращать и ронять.	This is not the same as “Block world”. That is a huge world of large blocks. This is a separate thing made of small cubes: you can move, turn and drop it.
+«Строить», «Убирать», «Красить» работают левой кнопкой мыши. «Залить» перекрашивает всё одного цвета.	“Build”, “Remove” and “Paint” work with the left mouse button. “Fill” repaints everything of one color.
+**Shift** убирает, **Ctrl** берёт цвет с объекта.	**Shift** removes, **Ctrl** picks a color from the object.
+**[** и **]** меняют размер кисти, она бывает кубом и шаром.	**[** and **]** change the brush size; it can be a cube or a ball.
+«Зеркало» X и Z повторяет мазок с другой стороны.	“Mirror” X and Z repeats the stroke on the other side.
+Объект растёт сам, когда строишь за его край.	The object grows by itself when you build beyond its edge.
+У каждого цвета есть строка «Из чего». От неё зависят вес и прочность: стекло бьётся легко, металл держится долго. Цвет может светиться и быть прозрачным.	Every color has a row “Made of”. Weight and strength depend on it: glass breaks easily, metal holds long. A color can glow and be see-through.
+У куба, шара, цилиндра, конуса и любой модели справа есть раздел «Воксели». Выбери, сколько кубиков будет в длину, и нажми «Сделать вокселями». Цвета возьмутся с картинки. Скрипты и место останутся.	A cube, sphere, cylinder, cone and any model has a section “Voxels” on the right. Choose how many cubes along and press “Turn into voxels”. Colors are taken from the picture. Scripts and place stay.
+Файлы `.vox` из MagicaVoxel можно просто перетащить в окно движка.	`.vox` files from MagicaVoxel can simply be dragged into the engine window.
+«Мельче» делит каждый кубик на восемь, «Крупнее» делает наоборот. В одном объекте помещается до 128 кубиков в сторону и до 400 тысяч всего.	“Finer” splits every cube into eight, “Coarser” does the opposite. One object holds up to 128 cubes on a side and up to 400 thousand in all.
+Удар, взрыв или скрипт выбивает кубики там, куда попали. Чем сильнее удар, тем больше дырка.	A hit, an explosion or a script knocks cubes out where it lands. The harder the hit, the bigger the hole.
+Кусок, который больше ни за что не держится, отваливается и падает целиком со своим весом.	A part that nothing holds any more comes off and falls as a whole, with its own weight.
+Тяжёлое и быстрое ядро пробивает стену насквозь и летит дальше.	A heavy and fast ball breaks through a wall and flies on.
+Мелкие крошки через несколько секунд исчезают, большие куски остаются.	Small crumbs disappear after some seconds, large chunks stay.
+То, что стоит, держится за всё, чего касается. Подрежь столб, и верх упадёт. Убери обе стены, и упадёт крыша. Если объект должен висеть в воздухе, нажми «Стоит на том, чего касается», она сменится на «Висит сам».	What stands holds on to everything it touches. Cut a pillar, and its top falls. Remove both walls, and the roof falls. If an object must hang in the air, press “Stands on what it touches”, it changes to “Hangs by itself”.
+«Прочность» 2 делает объект вдвое крепче, 0 запрещает ломать.	“Strength” 2 makes the object twice as hard, 0 forbids breaking.
+Выстрел, который выбивает кубики:	A shot that knocks out cubes:
+Счётчик разрушений. Скрипт вешается на сам объект:	A counter of destruction. The script goes on the object itself:
+"Выбито кубиков: "	"Cubes knocked out: "
+выбить дырку, ответит сколько кубиков пропало	knock out a hole, answers how many cubes are gone
+достроить	build on
+покрасить	paint
+из чего кубик в этом месте	what the cube at this place is made of
+превратить фигуру в воксели во время игры	turn a shape into voxels during the game
+рассыпать на куски	break into chunks
+вернуть как было	bring back as it was
+сколько кубиков осталось	how many cubes are left
+прочность, 0 не ломается	strength, 0 is unbreakable
+взрыв, воксели он тоже ломает	an explosion, it breaks voxels too
+Готовый скрипт: `VoxelGun.js` стреляет, бросает ядра и бомбы, строит. Готовый пример: сцена `demo20`.	A ready script: `VoxelGun.js` shoots, throws balls and bombs, builds. A ready example: scene `demo20`.
+Дырки попадают в `Save.Game`. По сети дырка появляется у всех игроков, и у тех, кто вошёл позже. Мелкие обломки у каждого свои, они только для красоты.	Holes are kept in `Save.Game`. Over the network a hole appears for all players, also for those who join later. Small fragments are different on every computer, they are only for beauty.

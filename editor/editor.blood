@@ -111,7 +111,7 @@ pub struct Editor {
     pub bake: bool = false
     pub fine: u64 = 1
     /// The same for parts of physics, which begin folded.
-    pub shut: Vec<bool> = [true, true, true, true]
+    pub shut: Vec<bool> = [true, true, true, true, false, false, false, true, true]
     /// The chosen layer of an effect, whether its file must be written, and its name while it is typed.
     pub layer: u64 = 0
     pub effect_dirty: bool = false
@@ -137,6 +137,8 @@ pub struct Editor {
     pub stock: Stock = Stock {}
     pub land_pad: LandPad = LandPad {}
     pub vox_pad: VoxPad = VoxPad {}
+    pub lump_pad: LumpPad = LumpPad {}
+    pub air_pad: AirPad = AirPad {}
     pub lab: Lab
     /// Prefabs of the project, and the object whose look is given to others.
     pub prefabs: Vec<str> = []
@@ -190,7 +192,7 @@ const TEXTURE_KINDS: [str; 6] = [".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif
 /// Looks for pictures and models again.
 pub fn Editor.refresh_files(mut e: Editor) needs { std.sys.Fs } {
     e.textures = engine.files_in(engine.TEXTURE_DIR, TEXTURE_KINDS)
-    e.models = engine.files_in(engine.MODEL_DIR, [".glb", ".gltf", ".obj"])
+    e.models = engine.files_in(engine.MODEL_DIR, [".glb", ".gltf", ".obj", ".vox"])
     e.script_files = engine.files_in(engine.SCRIPT_DIR, engine.SCRIPT_ENDINGS)
     e.shader_files = engine.files_in(engine.SHADER_DIR, [".glsl"])
     e.prefabs = engine.prefab_names()

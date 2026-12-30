@@ -29,6 +29,8 @@ pub enum Shape {
     Land
     /// An endless world made of cubes.
     Blocks
+    /// A thing made of small cubes, which can be broken anywhere.
+    Voxel
 }
 
 /// Whether an object is a device and has no body of its own.
@@ -40,6 +42,7 @@ pub fn Shape.title(s: Shape) -> str {
     match s {
         .Tiles => "Карта плиток"
         .Blocks => "Мир из блоков"
+        .Voxel => "Воксели"
         .Land => "Ландшафт"
         .Cube => "Куб"
         .Sphere => "Шар"
@@ -205,6 +208,8 @@ pub struct Entity {
     pub land: Land = Land {}
     /// The plan and the changes, for `Shape.Blocks`.
     pub vox: Vox = Vox {}
+    /// The small cubes, for `Shape.Voxel`.
+    pub grain: Grain = Grain {}
     /// The name of a file in assets/materials that decides its look; empty for its own.
     pub material: str = ""
     /// 1 is solid, 0 cannot be seen.
@@ -230,6 +235,9 @@ pub struct Entity {
     pub car: Car = Car {}
     /// Grass on a land or on the top of a box.
     pub grass: Grass = Grass {}
+    pub cloth: Cloth = Cloth {}
+    /// How much the wind bends it; below 0 the engine decides: trees do, the rest does not.
+    pub sway: f32 = -1.0
     /// A sprite that lies down on the surface behind it when the game starts.
     pub sticker: bool = false
     /// Its shadow, and whether shadows of others fall on it.
@@ -310,6 +318,15 @@ pub fn Entity.fresh(name: str, shape: Shape, position: Vec3, flat: bool) -> Enti
             e.color = vec3(1.0, 1.0, 1.0)
             e.vox = Vox.new()
             e.position = vec3(0.0, -(e.vox.sea.to_f32() + 2.0), 0.0)
+        }
+        .Voxel => {
+            // A small block to begin with: 16 cubes of 10 centimetres.
+            e.color = vec3(1.0, 1.0, 1.0)
+            let l = Lump.new(16, 16, 16, 0.1, starter_dabs())
+            for y in 0i32..16 { for z in 0i32..16 { for x in 0i32..16 { l.put(x, y, z, 1) } } }
+            e.scale = l.wide()
+            e.grain = l.plan()
+            e.position = position.add(vec3(0.0, 0.3, 0.0))
         }
         _ => {}
     }
@@ -395,6 +412,9 @@ pub struct Scene {
     pub screen_knobs: Vec<Setting> = []
     /// Light worked out beforehand.
     pub baked: Baked = Baked {}
+    pub nature: Nature = Nature {}
+    /// The kind of physics.
+    pub manner: Manner = .Game
     pub entities: Vec<Entity>
 }
 
@@ -411,6 +431,7 @@ pub fn Scene.new_3d() -> Scene {
     s.entities.push(Entity.fresh("Солнце", .Sun, vec3(4.0, 7.0, 4.0), false))
     s.wear(0)
     s.shadow_live = true
+    s.nature = Nature.lifelike()
     s
 }
 
@@ -454,7 +475,9 @@ pub fn Scene.from_text(text: str) -> Scene fails { std.json.Bad } {
         e.rows = std.num.max(e.rows, 1)
         if e.shape is .Land { e.land.mend() }
         if e.shape is .Blocks { e.vox.mend() }
+        if e.shape is .Voxel { e.grain.mend() }
     }
+    s.nature.mend()
     s.mend_family()
     s
 }

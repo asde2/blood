@@ -141,6 +141,11 @@ priv fn stage(g: Goods, name: str, mut assets: engine.Assets, looks: Vec<engine.
         let e = engine.Entity.new("Образец", if g is .Model { .Model } else { .Sphere }, engine.vec3(0.0, 0.0, 0.0))
         if g is .Model {
             e.model = name.clone()
+            if e.open_vox() {
+                e.scale = e.scale.scale(1.0 / std.f32.max(e.scale.x, std.f32.max(e.scale.y, e.scale.z)))
+                s.entities.push(move e)
+                return .Some(framed(move s))
+            }
             assets.want_model(name)
             e.scale = engine.sane_scale(assets.model(e).proportions)
             e.color = if engine.is_glb(name) { engine.vec3(1.0, 1.0, 1.0) } else { engine.vec3(0.8, 0.8, 0.8) }
@@ -149,6 +154,12 @@ priv fn stage(g: Goods, name: str, mut assets: engine.Assets, looks: Vec<engine.
         } else { e.shader = name.clone() }
         s.entities.push(move e)
     }
+    if s.entities.len() < 2 { return .None }
+    .Some(framed(move s))
+}
+
+/// A camera that sees all of it.
+priv fn framed(move s: engine.Scene) -> (engine.Scene, engine.Camera) {
     let least = engine.vec3(1.0e9, 1.0e9, 1.0e9)
     let most = engine.vec3(-1.0e9, -1.0e9, -1.0e9)
     for i in 1..s.entities.len() {
@@ -158,11 +169,11 @@ priv fn stage(g: Goods, name: str, mut assets: engine.Assets, looks: Vec<engine.
         least = engine.vec3(std.f32.min(least.x, p.x - r), std.f32.min(least.y, p.y - r), std.f32.min(least.z, p.z - r))
         most = engine.vec3(std.f32.max(most.x, p.x + r), std.f32.max(most.y, p.y + r), std.f32.max(most.z, p.z + r))
     }
-    if most.x < least.x { return .None }
+    if most.x < least.x { least = most }
     let round = std.f32.max(most.x - least.x, std.f32.max(most.y - least.y, most.z - least.z)) * 0.5
     let c = engine.Camera { position: engine.vec3(0.0, 0.0, 0.0), yaw: -0.6, pitch: -0.38, fov: 32.0 }
     c.position = least.add(most).scale(0.5).sub(c.forward().scale(round / 0.27))
-    .Some((s, c))
+    (s, c)
 }
 
 /// Makes one of the wanted pictures. The window is drawn over afterwards, so nobody sees it.

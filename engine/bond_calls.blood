@@ -34,6 +34,10 @@ pub fn Game.read_feel(g: Game, i: u64, name: str) -> Option<Value> {
         "impact" => .Some(.Number(g.impact(i)))
         "zone" => .Some(.Text(g.world.colliders[i].spell.word()))
         "zonePower" => .Some(.Number(g.world.colliders[i].power))
+        "madeOf" => .Some(.Text(g.stuff_of(i).line().key))
+        "standsOn" => .Some(.Text(if g.legs_of(i) is .Some(k) { if g.legs[k].body.grounded { g.ground_of(k).line().key } else { "" } } else { "" }))
+        "sway" => .Some(.Number(g.scene.entities[i].sways()))
+        "cloth" => .Some(.Flag(g.scene.entities[i].cloth.on))
         "ground" => .Some(if g.legs_of(i) is .Some(k) { if g.legs[k].body.grounded { if g.legs[k].body.ground is .Some(o) { .Object(g.real(o)) } else { .Null } } else { .Null } } else { .Null })
         "wheelSlip" => {
             let most: f32 = 0.0
@@ -95,6 +99,26 @@ pub fn Game.write_feel(mut g: Game, i: u64, name: str, v: Value, f: Frame) -> bo
                 g.world.bodies[b].spin = s
                 g.world.bodies[b].quiet = 0.0
             }
+            return true
+        }
+        "madeOf" => {
+            let word = as_text(v, f)?
+            let .Some(s) = stuff_named(word) else {
+                let all = ""
+                for k in 0..STUFF_COUNT { all = if all.is_empty() { stuff_line(k).key } else { "$all, ${stuff_line(k).key}" } }
+                fail wrong(f, "нет материала $word. Есть: $all")
+            }
+            feel.stuff = s
+            feel.grip = s.line().grip
+            feel.bounce = s.line().bounce
+            feel.mass = 0.0
+        }
+        "sway" => {
+            g.scene.entities[i].sway = std.f32.clamp(as_number(v, f)?, 0.0, 2.0)
+            return true
+        }
+        "cloth" => {
+            g.scene.entities[i].cloth.on = as_flag(v, f)?
             return true
         }
         "zonePower" => {
@@ -299,7 +323,8 @@ pub fn Game.call_more_physics(mut g: Game, l: Library, input: Input, m: u64, nam
             need_count(args, 3, 4, f, name)?
             let p = finite(as_vector(args[0], f)?, f)?
             let radius = std.f32.clamp(as_number(args[1], f)?, 0.01, 1000.0)
-            let power = std.f32.clamp(as_number(args[2], f)?, 0.0, 200.0)
+            let power = std.f32.clamp(as_number(args[2], f)?, 0.0, 200.0) * g.world.manner.punch()
+            g.blast_lumps(p, radius, power)
             let hit = g.world.blast(p, radius, power)
             let out: Vec<Value> = []
             for k in 0..g.legs.len() {

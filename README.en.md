@@ -22,6 +22,14 @@ Ready builds are on the [releases page](https://github.com/asde2/blood/releases/
 
 <table>
 <tr>
+<td width="50%"><img src="docs/screenshots/voxels.jpg" alt="Voxels break where they are hit"><br><sub>Voxels break where they are hit</sub></td>
+<td width="50%"><img src="docs/screenshots/voxels-editor.jpg" alt="Voxels in the editor: brush and colors"><br><sub>Voxels in the editor: brush and colors</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/rain.jpg" alt="Rain, wind and cloth"><br><sub>Rain, wind and cloth</sub></td>
+<td width="50%"><img src="docs/screenshots/snow.jpg" alt="Snow settles on top"><br><sub>Snow settles on top</sub></td>
+</tr>
+<tr>
 <td width="50%"><img src="docs/screenshots/blocks.jpg" alt="Block world: a house, a bag and torches"><br><sub>Block world: a house, a bag and torches</sub></td>
 <td width="50%"><img src="docs/screenshots/blocks-cave.jpg" alt="A cave with crystals"><br><sub>A cave with crystals</sub></td>
 </tr>
@@ -68,17 +76,17 @@ Ready builds are on the [releases page](https://github.com/asde2/blood/releases/
 
 | Item | Count |
 |---|---|
-| Engine core (`engine`, version 0.5.0) | 146 `.blood` files, about 66,000 lines |
-| Editor (`editor`, version 0.5.0) | 53 `.blood` files, about 22,000 lines |
-| All workspace packages | about 116,000 source lines (Blood, C, JS, Python, Swift, Java) |
-| Automated tests in code | 362 `test` blocks (274 in `engine`, 67 in `editor`, the rest in supporting packages) |
+| Engine core (`engine`, version 0.6.0) | 155 `.blood` files, about 70,000 lines |
+| Editor (`editor`, version 0.6.0) | 55 `.blood` files, about 22,000 lines |
+| All workspace packages | about 121,000 source lines (Blood, C, JS, Python, Swift, Java) |
+| Automated tests in code | 385 `test` blocks (294 in `engine`, 70 in `editor`, the rest in supporting packages) |
 | Game scripting languages | 21 |
 | Languages of the editor | 8, and your own can be added inside the editor |
-| Demo project | 18 scenes, 105 scripts, 84 textures, 15 models, 17 effects, 13 shaders, 10 materials, 5 animations, 3 screens, 2 cutscenes, 1 dialogue |
-| Built-in documentation | 34 HTML pages in `engine/build/docs/` |
+| Demo project | 20 scenes, 107 scripts, 84 textures, 15 models, 17 effects, 13 shaders, 10 materials, 5 animations, 3 screens, 2 cutscenes, 1 dialogue |
+| Built-in documentation | 36 HTML pages in `engine/build/docs/` |
 | Starter scripts and templates | about 100 files, including examples for all 21 languages |
 
-The engine and editor are early versions (0.5), and the API is still changing. The Blood 0.0.25 compiler is pre-alpha; its README has separate warnings about cryptography/TLS and about changes without backward compatibility.
+The engine and editor are early versions (0.6), and the API is still changing. The Blood 0.0.25 compiler is pre-alpha; its README has separate warnings about cryptography/TLS and about changes without backward compatibility.
 
 ## Features
 
@@ -140,6 +148,23 @@ The engine and editor are early versions (0.5), and the API is still changing. T
 - Explosions with a shock wave, breakable objects, thrown projectiles, carrying things by hand.
 - Four-wheel cars with suspension, drifting and a handbrake; side-view 2D cars too.
 - Ragdolls for models with bones: a character falls, can be pushed and gets up again. Hands reach for objects and feet stand on steps (inverse kinematics).
+
+### Realism
+
+- One wind for the whole scene: it bends grass and trees, carries smoke, rain and snow, moves cloth and ropes, pushes light things. Behind a wall it is calm.
+- Rain wets surfaces and leaves puddles with rings, snow settles on top, under a roof it stays dry.
+- Cloth: flags, curtains and canopies that the player and things push aside.
+- 14 materials with their own weight, friction, bounce and sound. Steps sound different on grass, wood and stone.
+- A sky with a red sunset and haze, cloud shadows, eyes that adapt to light.
+- Three kinds of physics to choose from: game, like in life and cartoon. They can change while the game runs.
+
+### Voxels
+
+- A separate object type made of small cubes, up to 400 thousand in one object. It can be moved, turned and dropped.
+- A brush in the editor: build, remove, paint, fill, mirror along two axes. Eight ready shapes.
+- A cube, a sphere, a `.glb` or `.obj` model turns into voxels with one button, colors included. `.vox` files from MagicaVoxel open directly.
+- Destruction: hits, explosions and scripts knock cubes out where they land. A part without support comes off and falls with its own weight.
+- Script commands: `Dig`, `AddVoxels`, `PaintVoxels`, `MakeVoxels`, `Crumble` and the event `OnVoxelsBroken`. Holes are kept in saved games and seen by everybody over the network.
 
 ### Block worlds
 
@@ -283,7 +308,7 @@ Items in the "Project" menu open separate fullscreen or large editor windows; th
 | **Build game** | Windows, Linux/Steam Deck, browser, Android, Mac, iPhone and server. |
 | **Open project folder** | Opens Windows Explorer at the project folder. |
 
-The "Help" menu opens local HTML pages from `engine/build/docs/` (34 topics: scripts, commands, objects, materials, sound, graphics, networking, builds, shaders and more). F1 opens "How to write scripts".
+The "Help" menu opens local HTML pages from `engine/build/docs/` (36 topics: scripts, commands, objects, materials, sound, graphics, networking, builds, shaders and more). F1 opens "How to write scripts".
 
 ### 4. Working in the scene view
 
@@ -433,11 +458,11 @@ The Git repository excludes only the Blood compiler (`blood-0.0.25-windows-x86_6
 - **Audio.** `sound/` provides the low-level mixer and decoders; `engine/audio.blood` handles in-game playback; `dsp.blood`/`synth.blood`/`song.blood` handle processing, synthesis and the tracker; `rack/` handles plugins and MIDI.
 - **Networking.** `net/wire.c` provides non-blocking TCP/UDP sockets and LAN discovery; `engine/online.blood` implements ownership, synchronization, RPCs and messages; `net_rules.blood` holds the toggleable automatic rules; `serve.blood` is the dedicated server. Transport and game logic are separate, so two `Game` instances can be tested in one process.
 - **Game builds.** `engine/platforms.blood`, `engine/phone.blood` and `engine/apple.blood` assemble the output folders: they copy `game.exe`/`server.exe`, libraries, assets and projects; for Linux they pack a tar.gz, for the browser a page and zip, for Android a signed APK, for Apple an Xcode project/archive.
-- **Tests.** 362 `test` blocks cover scenes, physics, networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
+- **Tests.** 385 `test` blocks cover scenes, physics, networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
 
 ## Limitations and things to know
 
-- Early stage: version 0.5, and the API and data formats may change. The Blood 0.0.25 compiler is pre-alpha; its cryptography/TLS warnings do not concern the game features, but they show the maturity of the wider ecosystem.
+- Early stage: version 0.6, and the API and data formats may change. The Blood 0.0.25 compiler is pre-alpha; its cryptography/TLS warnings do not concern the game features, but they show the maturity of the wider ecosystem.
 - There is no built-in code editor; "Versions (Git)" needs Git installed, and LSP hints require Zed and a running `blood-lsp.exe`.
 - Physics is simplified: collision tests sample SDF shapes, so two crossing edges may interpenetrate slightly, and very fast bodies can tunnel; a walking character is always a capsule. This is not PhysX/Bullet and not a replacement for an industrial physics engine.
 - Network games are not saved and do not have automatic anti-cheat; checks live on the host side through `Allow*`. There is no online play on the web or iPhone (local two-player is possible). Synchronization rate and delay are configurable.

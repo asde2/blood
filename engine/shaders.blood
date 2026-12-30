@@ -38,6 +38,22 @@ float clouds(vec2 p) {
     }
     return sum;
 }
+// Where the wind blows, its metres in a second, and how uneven it is.
+uniform vec4 u_wind;
+// How far the air has gone, how wet things are, how much snow lies, and how dark the clouds make the ground.
+uniform vec4 u_air;
+// How hard it rains now, how much the air colors the sky, whether roofs are known.
+uniform vec4 u_rain;
+// The wind at a place, in metres in a second.
+vec3 wind_at(vec3 p) {
+    if (u_wind.z <= 0.0) return vec3(0.0);
+    vec2 q = p.xz - u_wind.xy * u_air.x;
+    float g = noise(q * 0.045) * 0.65 + noise(q * 0.16 + 5.0) * 0.35;
+    float side = (noise(q * 0.07 + 31.0) - 0.5) * u_wind.w * 1.2;
+    float power = u_wind.z * max(1.0 + u_wind.w * (g - 0.5) * 3.2, 0.05);
+    vec2 way = (u_wind.xy + vec2(-u_wind.y, u_wind.x) * side) * power;
+    return vec3(way.x, 0.0, way.y);
+}
 """
 
 /// The sky in every direction: a gradient with clouds and stars, or a picture of the user.
@@ -78,9 +94,25 @@ vec3 sky_picture(vec3 dir, float blur) {
     }
     return textureLod(u_panorama, uv, blur).rgb;
 }
+// Light that the air scatters: blue above, pale at the horizon, red towards a low sun.
+vec3 air_light(vec3 dir) {
+    float up = max(dir.y, 0.0);
+    vec3 thin = vec3(0.055, 0.130, 0.300);
+    vec3 way = thin / (up + 0.10 + 0.10 * exp(-up * 9.0));
+    vec3 left = exp(-thin * 1.15 / (max(SUN.y, 0.0) + 0.075));
+    float near = max(dot(dir, SUN), 0.0);
+    vec3 blue = (1.0 - exp(-way * 5.0)) * mix(vec3(0.95, 0.86, 0.92), vec3(1.05), smoothstep(0.0, 0.35, up)) * mix(left, vec3(1.0), 0.35 + 0.5 * up) * (0.95 + 0.20 * near * near);
+    // Dust around the sun.
+    vec3 dust = left * (0.10 * pow(near, 5.0) + 0.24 * pow(near, 48.0)) * (1.0 - 0.55 * up);
+    float bright = max(dot(u_sky, vec3(0.30, 0.45, 0.25)), 0.0);
+    return (blue + dust * 1.7) * bright * 1.45;
+}
+// How thick the clouds are at a place of their layer.
+float cloud_at(vec2 at) { return smoothstep(1.02 - u_clouds * 0.72, 1.10 - u_clouds * 0.40, clouds(at) + 0.12); }
 vec3 sky_base(vec3 dir, float blur) {
     if (u_sky_kind > 0) return sky_picture(dir, blur) * u_sky_power;
     vec3 high = mix(u_sky, u_sky * vec3(0.50, 0.66, 0.92), smoothstep(0.0, 0.7, dir.y));
+    if (u_rain.y > 0.0) high = mix(high, air_light(dir), u_rain.y);
     if (u_stars > 0.0 && dir.y > 0.0 && blur < 1.0) {
         // One star in some cells of a grid around us.
         vec3 g = dir * 90.0;
@@ -92,8 +124,8 @@ vec3 sky_base(vec3 dir, float blur) {
         high += vec3(0.9, 0.95, 1.0) * star * u_stars * smoothstep(0.0, 0.25, dir.y) * 1.6;
     }
     if (u_clouds > 0.0 && dir.y > 0.01) {
-        vec2 at = dir.xz / (dir.y + 0.12) * 1.3 + TIME * vec2(0.006, 0.003);
-        float body = smoothstep(1.02 - u_clouds * 0.72, 1.10 - u_clouds * 0.40, clouds(at) + 0.12);
+        vec2 at = dir.xz / (dir.y + 0.12) * 1.3 - u_wind.xy * u_air.x * 0.0026;
+        float body = cloud_at(at);
         float light = clouds(at + SUN.xz * 0.18);
         vec3 bright = u_sky * 0.35 + vec3(0.40) * max(dot(u_sky, vec3(0.333)), 0.04) + u_sun * 0.55;
         vec3 dark = u_sky * 0.62 + u_sun * 0.22;
@@ -295,6 +327,23 @@ vec3 place_before(vec3 p, vec3 carried, vec3 world) {
 }
 """
 
+/// Trees and bushes in the wind: the trunk leans, the leaves tremble.
+const BEND: str = """
+void wind_bends(inout vec3 world, vec3 local, float sway) {
+    if (sway <= 0.0 || u_wind.z <= 0.0) return;
+    float t = clamp(local.y + 0.5, 0.0, 1.0);
+    float tall = length(vec3(i_row0.y, i_row1.y, i_row2.y));
+    vec3 root = vec3(i_row0.w, i_row1.w, i_row2.w);
+    vec3 w = wind_at(root);
+    float power = length(w);
+    float lean = power / (power + 13.0) * sway;
+    float swing = 0.72 + 0.28 * sin(TIME * 1.25 + root.x * 0.7 + root.z * 1.1);
+    world.xz += w.xz / max(power, 0.01) * lean * swing * t * t * tall * 0.27;
+    float leaf = t * smoothstep(0.06, 0.35, length(local.xz));
+    world += sin(TIME * vec3(4.3, 5.1, 3.9) + world.zxy * vec3(2.3, 1.9, 2.7) + u_air.x * 0.35) * lean * leaf * min(tall, 6.0) * 0.026;
+}
+"""
+
 const VERTEX_MAIN: str = """
 out vec3 v_world;
 out vec3 v_normal;
@@ -323,6 +372,7 @@ void main() {
     v.normal = normalize(m * (normal / scale2));
     v.uv = i_frame.xy + vec2(a_uv.x, 1.0 - a_uv.y) * i_frame.zw;
     v.local = place;
+    wind_bends(v.position, place, (i_more.z - step(0.5, i_more.z)) * 5.0);
     USER_VERTEX
     v_world = v.position;
     v_normal = v.normal;
@@ -354,6 +404,7 @@ void main() {
     v.normal = normal;
     v.uv = a_uv;
     v.local = place;
+    wind_bends(v.position, place, (i_more.z - step(0.5, i_more.z)) * 5.0);
     USER_VERTEX
     v_uv = i_more.y > 0.0 ? a_uv * i_more.y : i_frame.xy + vec2(a_uv.x, 1.0 - a_uv.y) * i_frame.zw;
     gl_Position = u_light_matrix * vec4(v.position, 1.0);
@@ -448,6 +499,9 @@ struct Surface {
     vec3 sheen;
 };
 vec4 picture(vec2 uv) { return v_more.x > 0.5 ? texture(u_texture, uv, u_bias) : vec4(1.0); }
+// What lies above, as rain sees it.
+uniform sampler2DShadow u_roof;
+uniform mat4 u_roof_view;
 """
 
 const FRAGMENT_MAIN: str = """
@@ -672,6 +726,74 @@ vec3 bumped(vec3 n, vec2 uv, float power) {
     return normalize(n - (t * size * dx + w * size * dy) * power * near * 4.0);
 }
 
+// Whether rain and snow come here: 0 under a roof.
+float rain_open(vec3 p, vec3 n) {
+    if (u_rain.z < 0.5) return 1.0;
+    vec3 q = (u_roof_view * vec4(p + n * 0.10 + vec3(0.0, 0.16, 0.0), 1.0)).xyz * 0.5 + 0.5;
+    vec2 away = abs(q.xy * 2.0 - 1.0);
+    float edge = max(away.x, away.y);
+    if (edge > 0.98 || q.z > 1.0) return 1.0;
+    float one = 1.7 / float(textureSize(u_roof, 0).x);
+    float turn = 6.2831853 * random(gl_FragCoord.xy * 0.37);
+    float open = 0.0;
+    for (int i = 0; i < 5; i++) {
+        float a = float(i) * 2.3999632 + turn;
+        open += texture(u_roof, vec3(q.xy + vec2(cos(a), sin(a)) * one * sqrt(float(i) + 0.4), q.z));
+    }
+    return mix(open * 0.2, 1.0, smoothstep(0.85, 0.98, edge));
+}
+// Rings of drops on a puddle: how much they tilt the water.
+vec2 rings(vec2 p) {
+    vec2 sum = vec2(0.0);
+    for (int k = 0; k < 2; k++) {
+        vec2 q = p * (k == 0 ? 2.3 : 3.7) + float(k) * 17.0;
+        vec2 cell = floor(q);
+        float born = random(cell + float(k) * 3.7);
+        float age = fract(TIME * 0.9 + born);
+        vec2 at = vec2(random(cell + floor(TIME * 0.9 + born)), random(cell + 9.1 + floor(TIME * 0.9 + born))) * 0.5 + 0.25;
+        vec2 d = fract(q) - at;
+        float r = length(d);
+        float wave = sin((r - age * 0.5) * 42.0) * smoothstep(0.10, 0.0, abs(r - age * 0.5)) * (1.0 - age);
+        sum += d / max(r, 0.001) * wave;
+    }
+    return sum;
+}
+// Rain makes things dark and shiny and leaves puddles; snow lies on what looks up.
+void weathered(inout Surface s, vec3 g) {
+    float open = rain_open(s.position, g);
+    if (open < 0.01) return;
+    float near = clamp(1.0 - length(EYE - s.position) / 60.0, 0.0, 1.0);
+    if (u_air.y > 0.01) {
+        float w = u_air.y * open * mix(0.45, 1.0, smoothstep(-0.2, 0.6, g.y));
+        float pores = (1.0 - s.metal) * (1.0 - 0.75 * s.shine);
+        s.color *= mix(1.0, 0.70, w * pores);
+        s.shine = mix(s.shine, max(s.shine, 0.70), w);
+        float low = smoothstep(0.965, 0.995, g.y) * open;
+        if (low > 0.0) {
+            float deep = clouds(s.position.xz * 0.33 + 3.0);
+            float pool = smoothstep(0.80 - u_air.y * 0.36, 0.90 - u_air.y * 0.36, deep) * low;
+            if (pool > 0.0) {
+                vec2 ring = u_rain.x > 0.01 && near > 0.0 ? rings(s.position.xz) * u_rain.x * near : vec2(0.0);
+                s.normal = normalize(mix(s.normal, normalize(g + vec3(ring.x, 0.0, ring.y) * 0.30), pool));
+                s.shine = mix(s.shine, 0.96, pool);
+                s.color *= mix(1.0, 0.72, pool);
+                s.metal *= 1.0 - pool;
+            }
+        }
+    }
+    if (u_air.z > 0.01) {
+        float rough = noise(s.local * 1.9) * 0.6 + noise(s.local * 7.0) * 0.4;
+        float up = smoothstep(0.25, 0.85, s.normal.y * 0.4 + g.y * 0.6) * (0.55 + 0.9 * rough);
+        float c = smoothstep(1.02 - u_air.z, 1.22 - u_air.z, up) * open * smoothstep(0.12, 0.35, g.y);
+        s.color = mix(s.color, vec3(0.95, 0.98, 1.03) * (0.94 + 0.08 * rough), c);
+        s.shine = mix(s.shine, 0.28, c);
+        s.metal *= 1.0 - c;
+        s.glow *= 1.0 - c;
+        s.normal = normalize(mix(s.normal, g + (vec3(noise(s.local * 5.0), 0.5, noise(s.local * 5.0 + 9.0)) - 0.5) * 0.35 * near, c));
+        s.coat *= 1.0 - c;
+    }
+}
+
 void main() {
     // 0 lit, 1 not lit, 2 lit like a flat picture, 3 the grid of the editor.
     float mode = v_tint.w;
@@ -720,6 +842,7 @@ void main() {
     s.sheen = vec3(0.0);
     USER_SURFACE
     if (s.alpha < (u_blend > 0.5 ? 0.01 : 0.5)) discard;
+    if (mode < 0.5 && u_blend < 0.5 && u_air.y + u_air.z > 0.01) weathered(s, normalize(v_normal));
 
     vec3 base = s.color;
     vec3 color = base;
@@ -738,6 +861,7 @@ void main() {
         float diffuse = max(dot(n, SUN), 0.0);
         float spark = diffuse > 0.0 ? pow(max(dot(n, normalize(SUN + eye)), 0.0), sharp) : 0.0;
         float lit = diffuse > 0.0 ? sunlit(normalize(v_normal), diffuse) * s.sun : 0.0;
+        if (u_air.w > 0.0 && u_clouds > 0.0 && lit > 0.0 && u_sky_kind == 0) lit *= 1.0 - 0.8 * u_air.w * cloud_at(SUN.xz / (max(SUN.y, 0.0) + 0.12) * 1.3 + s.position.xz * 0.0085 - u_wind.xy * u_air.x * 0.0026);
         vec3 ambient = mix(vec3(0.27, 0.27, 0.30), vec3(0.40, 0.44, 0.50), n.y * 0.5 + 0.5) * u_ambient * s.open;
         vec4 baked = baked_light(s.position, n);
         float open_sky = baked.a > 0.0 ? mix(1.0, clamp(dot(baked.rgb, vec3(0.4)) / max(dot(ambient, vec3(0.33)), 0.001), 0.0, 1.0), baked.a) : 1.0;
@@ -785,7 +909,10 @@ void main() {
     color += s.glow;
     float fog = 1.0 - exp(-0.0006 * u_fog * dot(to_eye, to_eye));
     if (u_fog_end > 0.0) fog = max(fog, smoothstep(0.45, 0.94, length(to_eye.xz) / u_fog_end));
-    o_color = vec4(mix(color, u_fog_color, fog), u_blend > 0.5 ? s.alpha : 1.0);
+    vec3 far_air = u_fog_color;
+    // Far things sink into the same air that the sky has behind them.
+    if (u_rain.y > 0.0) far_air = mix(far_air, air_light(normalize(vec3(-to_eye.x, 0.015 * length(to_eye), -to_eye.z))), u_rain.y);
+    o_color = vec4(mix(color, far_air, fog), u_blend > 0.5 ? s.alpha : 1.0);
     o_move = v_was.z > 0.001 ? (v_was.xy / v_was.z - v_now.xy / max(v_now.z, 0.001)) * 0.5 : vec2(0.0);
 }
 """
@@ -824,7 +951,9 @@ void main() {
     vec3 dir = normalize(u_ahead + u_right * p.x + u_up * p.y);
     vec3 high = sky_base(dir, 0.0);
     // Far mist lies on the horizon.
-    high = mix(high, u_fog_color, clamp(max(u_fog, u_fog_end > 0.0 ? 1.0 : 0.0) * exp(-max(dir.y, 0.0) * 9.0), 0.0, 1.0));
+    vec3 far_air = u_fog_color;
+    if (u_rain.y > 0.0) far_air = mix(far_air, air_light(normalize(vec3(dir.x, 0.015, dir.z))), u_rain.y);
+    high = mix(high, far_air, clamp(max(u_fog, u_fog_end > 0.0 ? 1.0 : 0.0) * exp(-max(dir.y, 0.0) * 9.0), 0.0, 1.0));
     float near_sun = max(dot(dir, SUN), 0.0);
     // A picture has a sun of its own.
     float disc = u_sky_kind > 0 ? 0.0 : 1.0;
@@ -854,6 +983,29 @@ void main() {
         c = min(c, vec3(12.0));
     }
     o_color = vec4(c, 1.0);
+}
+"""
+
+/// How bright the whole picture is, as one point that changes slowly.
+const EYE_FRAGMENT: str = """
+#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 o_color;
+uniform sampler2D u_picture;
+uniform float u_part;
+void main() {
+    float sum = 0.0;
+    float all = 0.0;
+    for (int y = 0; y < 9; y++) for (int x = 0; x < 12; x++) {
+        vec2 at = (vec2(float(x), float(y)) + 0.5) / vec2(12.0, 9.0);
+        // The middle counts more, and the lower half more than the sky.
+        float k = (1.3 - length(at - vec2(0.5, 0.45))) * (at.y > 0.65 ? 0.6 : 1.0);
+        vec3 c = min(textureLod(u_picture, at, 0.0).rgb, vec3(4.0));
+        sum += log(dot(c, vec3(0.299, 0.587, 0.114)) + 0.012) * k;
+        all += k;
+    }
+    o_color = vec4(vec3(exp(sum / all)), u_part);
 }
 """
 
@@ -961,6 +1113,9 @@ uniform float u_corner_power;
 uniform vec3 u_ray_color;
 uniform vec3 u_tint;
 uniform float u_film;
+// What the eyes are used to, and how much they get used to it.
+uniform sampler2D u_eye;
+uniform float u_eyes;
 uniform vec2 RESOLUTION;
 vec4 picture(vec2 uv) { return texture(u_picture, clamp(uv, 0.0, 1.0)); }
 """
@@ -979,6 +1134,7 @@ void main() {
     c += texture(u_rays, v_uv).r * u_ray_color;
     c += texture(u_bloom, v_uv).rgb * u_bloom_power;
     c *= u_exposure * u_tint;
+    if (u_eyes > 0.0) c *= mix(1.0, clamp(pow(0.34 / max(texelFetch(u_eye, ivec2(0), 0).r, 0.01), 0.55), 0.62, 2.1), u_eyes);
     if (u_film > 0.0) {
         // The soft curve of film: deep darks, and brightness that does not burn out.
         vec3 x = c * 0.85;
@@ -1185,20 +1341,20 @@ priv fn joined(parts: [str]) -> str {
 pub fn object_program(user: Option<ShaderText>) -> (str, str) {
     let .Some(u) = user else {
         return (
-            joined([VERTEX_IN, SHARED, VERTEX_MAIN.replace("USER_VERTEX", "")]),
+            joined([VERTEX_IN, SHARED, BEND, VERTEX_MAIN.replace("USER_VERTEX", "")]),
             joined([FRAGMENT_IN, SHARED, SKY_SHARED, FRAGMENT_MAIN.replace("USER_SURFACE", "")])
         )
     }
     let vertex = if u.has_vertex {
-        joined([VERTEX_IN, SHARED, tools_for(u.vertex, false), user_part(u.vertex), VERTEX_MAIN.replace("USER_VERTEX", "vertex(v);")])
-    } else { joined([VERTEX_IN, SHARED, VERTEX_MAIN.replace("USER_VERTEX", "")]) }
+        joined([VERTEX_IN, SHARED, BEND, tools_for(u.vertex, false), user_part(u.vertex), VERTEX_MAIN.replace("USER_VERTEX", "vertex(v);")])
+    } else { joined([VERTEX_IN, SHARED, BEND, VERTEX_MAIN.replace("USER_VERTEX", "")]) }
     let fragment = if u.has_surface {
         joined([FRAGMENT_IN, SHARED, SKY_SHARED, tools_for(u.fragment, true), user_part(blanked(u.fragment, function_range(u.fragment, "vec3 screen("))), FRAGMENT_MAIN.replace("USER_SURFACE", "surface(s);")])
     } else { joined([FRAGMENT_IN, SHARED, SKY_SHARED, FRAGMENT_MAIN.replace("USER_SURFACE", "")]) }
     (vertex, fragment)
 }
 
-pub fn holes_program() -> (str, str) { (joined([VERTEX_IN, SHARED, SHADOW_MAIN.replace("USER_VERTEX", "")]), HOLES_FRAGMENT.trim().clone()) }
+pub fn holes_program() -> (str, str) { (joined([VERTEX_IN, SHARED, BEND, SHADOW_MAIN.replace("USER_VERTEX", "")]), HOLES_FRAGMENT.trim().clone()) }
 
 pub fn shadow_program(user: Option<ShaderText>) -> (str, str) {
     let call = ""
@@ -1209,7 +1365,7 @@ pub fn shadow_program(user: Option<ShaderText>) -> (str, str) {
             own = "${tools_for(u.vertex, false)}\n${user_part(u.vertex)}"
         }
     }
-    (joined([VERTEX_IN, SHARED, own, SHADOW_MAIN.replace("USER_VERTEX", call)]), SHADOW_FRAGMENT.trim().clone())
+    (joined([VERTEX_IN, SHARED, BEND, own, SHADOW_MAIN.replace("USER_VERTEX", call)]), SHADOW_FRAGMENT.trim().clone())
 }
 
 pub fn final_program(user: Option<ShaderText>) -> (str, str) {

@@ -26,6 +26,8 @@ pub struct Feel {
     /// Breaks into pieces when it is hit at such a speed; 0 is never.
     pub fragile: f32 = 0.0
     pub pieces: i32 = 12
+    /// What it is made of: decides its weight and how it sounds.
+    pub stuff: Stuff = .Auto
 }
 
 pub fn Feel.usual(f: Feel) -> bool { f == Feel {} }

@@ -44,6 +44,7 @@ priv fn roots(a: f32, b: f32, c: f32) -> Option<(f32, f32)> {
 
 /// How far along the ray the shape begins; `None` when the ray misses it or starts inside.
 pub fn Collider.meets(c: Collider, from: Vec3, dir: Vec3) -> Option<f32> {
+    if !c.lump.is_empty() { return if c.lump[0].ray(c.to_local(from.sub(c.position)), c.to_local(dir)) is .Some(hit) { .Some(hit.distance) } else { .None } }
     if !c.parts.is_empty() {
         let near: Option<f32> = .None
         for f in c.parts {

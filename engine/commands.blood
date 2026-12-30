@@ -156,7 +156,7 @@ object|void SetColor(string name, Color value)|Меняет цвет в шейд
 object|void SetTexture(string name, string file)|Меняет картинку в шейдере объекта.|name=имя uniform в кавычках;file=имя файла из assets/textures
 object|void SetMaterial(string name)|Надевает на объект материал проекта.|name=имя материала из окна «Материалы»
 object|float GetHeight(Vector3 point)|Только у ландшафта. Отвечает: высоту земли под точкой или null, если точка за краем.|point=где мерить, высота самой точки не важна
-object|void Dig(Vector3 point, float radius, float depth)|Только у ландшафта. Копает яму, а с минусом насыпает холм.|point=середина ямы;radius=как широко;depth=как глубоко, меньше нуля вверх
+object|void Dig(Vector3 point, float radius, float depth)|У ландшафта копает яму, а с минусом насыпает холм. У вокселей выбивает дырку, третьим можно дать толчок для осколков.|point=середина ямы;radius=как широко;depth=как глубоко, меньше нуля вверх
 object|void PaintGround(Vector3 point, float radius, int ground)|Только у ландшафта. Красит землю.|point=где красить;radius=как широко;ground=номер слоя земли, от 1 до 6
 object|int GetGround(Vector3 point)|Только у ландшафта. Отвечает: номер слоя земли под точкой или null за краем. Для звука шагов, скорости, следов.|point=где смотреть
 object|void SetGround(int ground, string picture, float repeat)|Только у ландшафта. Меняет картинку слоя земли, а номер на один больше последнего добавляет новый слой.|ground=номер слоя, от 1 до 6;picture=картинка из assets/textures;repeat=сколько раз повторяется на единицу, можно не писать
@@ -617,6 +617,21 @@ object|*Vector3 angularVelocity|Скорость вращения, градус�
 object|*float fragile|При ударе с такой скоростью объект разобьётся. 0 никогда.
 object|float impact|Самый сильный удар за этот кадр, скорость. 0 если не было.
 object|bool isSleeping|Тело лежит спокойно и не считается.
+object|*string madeOf|Из чего объект: "wood", "stone", "metal", "glass", "rubber", "plastic", "ice", "cardboard", "foam", "soil", "grass", "sand", "snow", "cloth" или "auto". Меняет вес, трение, прыгучесть и звук.
+object|string standsOn|По чему идёт тот, кто ходит: "grass", "wood", "stone" и другие. Пусто, если он в воздухе.
+object|*float sway|Как сильно объект гнётся на ветру: 0 никак, 1 как дерево.
+object|bool isVoxels|Сделан ли объект из вокселей.
+object|int voxelCount|Сколько в объекте кубиков.
+object|float voxelSize|Сторона одного кубика, в метрах.
+object|*float voxelStrength|Прочность вокселей: 1 обычная, больше крепче, 0 не ломается.
+object|string VoxelAt(Vector3 point)|Из чего кубик в этом месте: "stone", "wood" и другие. Пусто, если кубика нет.|point=место в сцене
+object|int AddVoxels(Vector3 point, float radius, Color color, string material)|Достраивает шар из кубиков. Объект сам становится больше. Отвечает: сколько добавлено.|point=середина;radius=как широко;color=цвет;material=из чего, можно не писать
+object|int PaintVoxels(Vector3 point, float radius, Color color, string material)|Красит кубики рядом с местом. Отвечает: сколько покрашено.|point=середина;radius=как широко;color=цвет;material=из чего, можно не писать
+object|bool MakeVoxels(int count)|Превращает куб, шар, цилиндр или конус в воксели прямо в игре.|count=сколько кубиков в длину, обычно 16
+object|void Crumble(float power)|Воксели рассыпаются на куски.|power=как сильно разлетаются, обычно 2
+object|void RepairVoxels()|Возвращает воксели, какими они были в сцене.
+event|void OnVoxelsBroken(int count, Vector3 point)|Из этого объекта выбили кубики.|count=сколько;point=где
+object|*bool cloth|Ткань ли это: качается на ветру.
 object|bool inWater|Объект в воде. У того, кто ходит, значит плывёт.
 object|float underWater|Какая часть объекта под водой, от 0 до 1.
 object|bool isClimbing|Лезет ли по лестнице.
@@ -696,7 +711,19 @@ World|*float hour|Час дня от 0 до 24: солнце, небо и звё
 World|*float dayLength|Сколько секунд длится весь день. 0: время стоит.
 World|bool isNight|Ночь ли сейчас.
 World|*string weather|Погода: "clear", "clouds", "rain", "storm", "snow", "fog". Меняется плавно.
-World|*float wind|Ветер в траве: 1 обычно, 0 нет.
+World|*float wind|Во сколько раз ветер сильнее обычного для этой сцены: 1 как в настройках, 0 тихо.
+World|*string physics|Какая физика: "game" игровая, "life" как в жизни, "cartoon" мультяшная.
+World|*float windSpeed|Ветер сцены в метрах в секунду: 2 лёгкий, 8 сильный, 20 буря.
+World|*Vector3 windDirection|Куда дует ветер. Можно задать и числом: градусы.
+World|*float gusts|Порывы ветра, от 0 до 1.
+World|*float airForce|Как сильно воздух тормозит и толкает предметы: 0 никак, 1 как в жизни.
+World|*float wetness|Насколько всё мокрое, от 0 до 1. Дождь мочит сам.
+World|*float snowCover|Сколько снега лежит, от 0 до 1. В снегопад растёт само.
+World|*float cloudShadows|Тени от облаков на земле, от 0 до 1.
+World|*float eyeAdaptation|Как сильно глаза привыкают к темноте и свету, от 0 до 1.
+World|*float atmosphere|Небо как настоящее, с красным закатом, от 0 до 1.
+World|*float natureSounds|Громкость ветра, дождя, грома, шагов и ударов, от 0 до 1.
+World|Vector3 WindAt(Vector3 place)|Ветер в этом месте прямо сейчас, в метрах в секунду.|place=место или объект
 World|void SetWeather(string kind, float power, float seconds)|Меняет погоду.|kind="clear", "clouds", "rain", "storm", "snow" или "fog";power=от 0 до 1, насколько сильно;seconds=за сколько
 Screen|void Shake(float power, float seconds)|Трясёт картинку.|power=сила, 1 заметно;seconds=сколько
 Application|void OpenURL(string link)|Открывает страницу в браузере.|link=ссылка, начинается с https://

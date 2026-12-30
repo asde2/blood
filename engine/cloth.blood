@@ -1,0 +1,283 @@
+/// Cloth: flags, curtains, linen. A net of points that the wind, the weight and solid things move.
+namespace engine
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Cloth {
+    pub on: bool = false
+    /// What holds it: 0 the left edge, 1 the upper edge, 2 the upper corners, 3 all corners.
+    pub hold: i32 = 0
+    /// Kilograms of a square metre: silk is 0.05, a flag 0.15, a carpet 1.
+    pub thin: f32 = 0.15
+    /// How it keeps its shape, from 0 to 1.
+    pub stiff: f32 = 0.3
+}
+
+/// A piece of cloth while it moves.
+pub struct Sheet {
+    pub owner: u64
+    cols: u64
+    rows: u64
+    points: Vec<Vec3>
+    old: Vec<Vec3>
+    normals: Vec<Vec3>
+    /// Size and hold it was made with.
+    wide: f32
+    tall: f32
+    hold: i32
+    middle: Vec3
+    /// Whether the wind comes here, and seconds until this is looked at again.
+    open: f32 = 1.0
+    look: f32 = 0.0
+    used: bool = true
+    left: f32 = 0.0
+}
+
+const SHEET_STEP: f32 = 0.0111
+
+priv fn place_on(p: Vec3, axes: [Vec3; 3], wide: f32, tall: f32, u: f32, v: f32) -> Vec3 {
+    p.add(axes[0].scale((u - 0.5) * wide)).add(axes[1].scale((0.5 - v) * tall))
+}
+
+priv fn Sheet.new(owner: u64, p: Vec3, axes: [Vec3; 3], wide: f32, tall: f32, c: Cloth) -> Sheet {
+    let cell = std.f32.max(std.f32.max(wide, tall) / 20.0, 0.04)
+    let cols = std.f32.clamp(std.f32.ceil(wide / cell), 3.0, 20.0).to_u64() + 1
+    let rows = std.f32.clamp(std.f32.ceil(tall / cell), 3.0, 20.0).to_u64() + 1
+    let points: Vec<Vec3> = []
+    let normals: Vec<Vec3> = []
+    for r in 0..rows { for k in 0..cols {
+        points.push(place_on(p, axes, wide, tall, k.to_f32() / (cols - 1).to_f32(), r.to_f32() / (rows - 1).to_f32()))
+        normals.push(axes[2])
+    } }
+    Sheet { owner, cols, rows, old: points.clone(), points, normals, wide, tall, hold: c.hold, middle: p }
+}
+
+priv fn Sheet.held(s: Sheet, k: u64, r: u64) -> bool {
+    match s.hold {
+        0 => k == 0
+        1 => r == 0
+        2 => r == 0 && (k == 0 || k + 1 == s.cols)
+        _ => (r == 0 || r + 1 == s.rows) && (k == 0 || k + 1 == s.cols)
+    }
+}
+
+/// Brings two points to their distance. `a_held` and `b_held` stay where they are.
+priv fn Sheet.pull(mut s: Sheet, a: u64, b: u64, far: f32, k: f32, a_held: bool, b_held: bool) {
+    if a_held && b_held { return }
+    let d = s.points[b].sub(s.points[a])
+    let long = d.length()
+    if long < 0.00001 { return }
+    let more = d.scale((long - far) / long * k)
+    if a_held { s.points[b] = s.points[b].sub(more) } else if b_held { s.points[a] = s.points[a].add(more) } else {
+        s.points[a] = s.points[a].add(more.scale(0.5))
+        s.points[b] = s.points[b].sub(more.scale(0.5))
+    }
+}
+
+priv fn Sheet.find_normals(mut s: Sheet) {
+    for r in 0..s.rows { for k in 0..s.cols {
+        let left = s.points[r * s.cols + (if k == 0 { 0 } else { k - 1 })]
+        let right = s.points[r * s.cols + (if k + 1 == s.cols { k } else { k + 1 })]
+        let up = s.points[(if r == 0 { 0 } else { r - 1 }) * s.cols + k]
+        let down = s.points[(if r + 1 == s.rows { r } else { r + 1 }) * s.cols + k]
+        let n = right.sub(left).cross(up.sub(down))
+        let long = n.length()
+        if long > 0.0000001 { s.normals[r * s.cols + k] = n.scale(1.0 / long) }
+    } }
+}
+
+/// One small step.
+priv fn Sheet.go(mut s: Sheet, p: Vec3, axes: [Vec3; 3], c: Cloth, weight: f32, flow: Gale, near: Vec<Collider>, clock: f32) {
+    let dt = SHEET_STEP
+    s.find_normals()
+    let hard = 0.5 * 1.2 * 1.2 / std.f32.max(c.thin, 0.02)
+    let wind = flow.at(s.middle).scale(s.open)
+    let speed = wind.length()
+    for r in 0..s.rows { for k in 0..s.cols {
+        let i = r * s.cols + k
+        if s.held(k, r) {
+            s.points[i] = place_on(p, axes, s.wide, s.tall, k.to_f32() / (s.cols - 1).to_f32(), r.to_f32() / (s.rows - 1).to_f32())
+            s.old[i] = s.points[i]
+            continue
+        }
+        let v = s.points[i].sub(s.old[i]).scale(1.0 / dt)
+        let q = s.points[i]
+        // Small whirls run along the cloth, so it flaps instead of hanging in the wind like a board.
+        let x = (q.x + q.y * 0.4) * 1.1 - flow.x * flow.gone * 1.1
+        let z = (q.z - q.y * 0.3) * 1.1 - flow.z * flow.gone * 1.1
+        let shake = (noise_at(x, z + clock * 0.7) - 0.5) * speed * 1.1
+        let here = wind.add(vec3(-flow.z * shake, (noise_at(x + 9.0, z) - 0.5) * speed * 0.5, flow.x * shake))
+        let against = here.sub(v)
+        let n = s.normals[i]
+        let head = against.dot(n)
+        let push = n.scale(head * std.f32.abs(head) * hard).add(against.scale(0.02 * against.length() * hard))
+        // The net must not be torn apart by one step.
+        push = limited(push, 260.0)
+        let a = push.add(vec3(0.0, -weight, 0.0))
+        s.old[i] = q
+        s.points[i] = q.add(v.scale(dt * 0.988)).add(a.scale(dt * dt))
+    } }
+    let w = s.wide / (s.cols - 1).to_f32()
+    let h = s.tall / (s.rows - 1).to_f32()
+    let slope = std.f32.hypot(w, h)
+    for round in 0..7 {
+        for r in 0..s.rows { for k in 0..s.cols {
+            let i = r * s.cols + k
+            let me = s.held(k, r)
+            if k + 1 < s.cols { s.pull(i, i + 1, w, 1.0, me, s.held(k + 1, r)) }
+            if r + 1 < s.rows { s.pull(i, i + s.cols, h, 1.0, me, s.held(k, r + 1)) }
+            if round % 2 == 0 && k + 1 < s.cols && r + 1 < s.rows {
+                s.pull(i, i + s.cols + 1, slope, 0.10, me, s.held(k + 1, r + 1))
+                s.pull(i + 1, i + s.cols, slope, 0.10, s.held(k + 1, r), s.held(k, r + 1))
+            }
+            if round == 0 && c.stiff > 0.0 {
+                if k + 2 < s.cols { s.pull(i, i + 2, w * 2.0, c.stiff * 0.22, me, s.held(k + 2, r)) }
+                if r + 2 < s.rows { s.pull(i, i + s.cols * 2, h * 2.0, c.stiff * 0.22, me, s.held(k, r + 2)) }
+            }
+        } }
+    }
+    for r in 0..s.rows { for k in 0..s.cols {
+        if s.held(k, r) { continue }
+        let i = r * s.cols + k
+        for n in near {
+            let f = n.surface(s.points[i])
+            if f.distance < 0.03 && f.distance > -0.6 {
+                s.points[i] = s.points[i].add(f.normal.scale(0.03 - f.distance))
+                // It clings a little to what it touches.
+                s.old[i] = s.old[i].add(s.points[i].sub(s.old[i]).scale(0.4))
+            }
+        }
+    } }
+}
+
+/// Moves all cloth of a scene. `place` tells where an object stands and how it is turned; `real` says that `w` is the world of a running game.
+pub fn hang_sheets(mut sheets: Vec<Sheet>, scene: Scene, w: World, real: bool, gone: Vec<bool>, flow: Gale, eye: Vec3, clock: f32, dt: f32) {
+    for s in mut sheets { s.used = false }
+    if !scene.flat() {
+        for i in 0..scene.entities.len() {
+            let c = scene.entities[i].cloth
+            if !c.on || !scene.shown(i) || scene.entities[i].prefab { continue }
+            if i < gone.len() { if gone[i] { continue } }
+            let o = scene.entities[i].orientation()
+            let axes: [Vec3; 3] = [o.axis(0), o.axis(1), o.axis(2)]
+            let p = scene.entities[i].position
+            if real {
+                p = w.colliders[i].position
+                axes = w.colliders[i].axes
+            }
+            let wide = scene.entities[i].scale.x
+            let tall = scene.entities[i].scale.y
+            let at = sheets.len()
+            for k in 0..sheets.len() { if sheets[k].owner == i { at = k } }
+            let fresh = at == sheets.len()
+            if !fresh { fresh = sheets[at].hold != c.hold || sheets[at].wide != wide || sheets[at].tall != tall || sheets[at].middle.sub(p).length() > 4.0 || !std.f32.is_finite(sheets[at].points[sheets[at].points.len() - 1].x) }
+            if fresh {
+                let s = Sheet.new(i, p, axes, wide, tall, c)
+                if at == sheets.len() { sheets.push(move s) } else { sheets[at] = move s }
+            }
+            sheets[at].used = true
+            sheets[at].middle = p
+            // Far away nobody sees it move.
+            if !fresh && p.sub(eye).length() > 70.0 + wide { continue }
+            let near: Vec<Collider> = []
+            if real {
+                for k in w.near(p, std.f32.hypot(wide, tall) * 0.6 + 0.3) {
+                    let n = k.to_u64()
+                    if n == i || !w.colliders[n].solid || near.len() >= 6 { continue }
+                    near.push(w.colliders[n].clone())
+                }
+                sheets[at].look -= dt
+                if sheets[at].look <= 0.0 {
+                    sheets[at].look = 0.7
+                    let wind = flow.at(p)
+                    let from = p.sub(wind.scale(7.0 / std.f32.max(wind.length(), 0.01)))
+                    sheets[at].open = if w.clear_path(p, from, 0.05, .Some(i)) < 0.999 { 0.15 } else { 1.0 }
+                }
+            }
+            let weight = std.f32.min(scene.gravity, 9.8)
+            // A new one is shown after it has hung for a while.
+            sheets[at].left = if fresh { 0.6 } else { std.f32.min(sheets[at].left + dt, SHEET_STEP * 4.0) }
+            while sheets[at].left >= SHEET_STEP {
+                sheets[at].left -= SHEET_STEP
+                sheets[at].go(p, axes, c, weight, flow, near, clock)
+            }
+            sheets[at].find_normals()
+        }
+    }
+    sheets.retain { s => s.used }
+}
+
+/// Both sides of it as a mesh around its middle.
+pub fn Sheet.data(s: Sheet) -> MeshData {
+    let d = MeshData { vertices: [], indices: [] }
+    let white = vec3(1.0, 1.0, 1.0)
+    for side in 0..2 {
+        for r in 0..s.rows { for k in 0..s.cols {
+            let i = r * s.cols + k
+            let n = if side == 0 { s.normals[i] } else { s.normals[i].scale(-1.0) }
+            push_full_vertex(mut d, s.points[i].sub(s.middle).add(n.scale(0.002)), n, k.to_f32() / (s.cols - 1).to_f32(), 1.0 - r.to_f32() / (s.rows - 1).to_f32(), white)
+        } }
+        let base = (side * s.rows * s.cols).to_u32()
+        for r in 0..s.rows - 1 { for k in 0..s.cols - 1 {
+            let a = base + (r * s.cols + k).to_u32()
+            let b = a + 1
+            let c = a + s.cols.to_u32()
+            let e = c + 1
+            for q in (if side == 0 { [a, c, b, b, c, e] } else { [a, b, c, b, e, c] }) { d.indices.push(q) }
+        } }
+    }
+    d
+}
+
+/// Puts all cloth into the picture.
+pub fn Assets.show_sheets(mut a: Assets, sheets: Vec<Sheet>, scene: Scene, time: f32, mut items: Vec<Item>) needs { gles.Gles, gles.Shim } {
+    let used: u64 = 0
+    for s in sheets {
+        if s.owner >= scene.entities.len() { continue }
+        let data = s.data()
+        if used == a.drapes.len() { a.drapes.push(Mesh.upload(data)) } else { a.drapes[used].refill(data) }
+        let e = scene.entities[s.owner].clone()
+        e.shape = .Cube
+        let i = a.item(e, Mat4.translation(s.middle), time)
+        i.mesh = a.drapes[used]
+        i.tile = 0.0
+        i.sprite = false
+        i.both_sides = false
+        i.blend = e.alpha < 0.999
+        i.holes = a.has_holes(e.texture)
+        i.endless = true
+        i.alone = true
+        items.push(move i)
+        used += 1
+    }
+}
+
+test "a flag hangs without wind and stretches in it" {
+    let s = Scene.new()
+    let e = Entity.new("Флаг", .Cube, vec3(0.0, 5.0, 0.0))
+    e.scale = vec3(2.0, 1.2, 0.02)
+    e.body = .Ghost
+    e.cloth = Cloth { on: true }
+    s.entities.push(move e)
+    let sheets: Vec<Sheet> = []
+    let nothing = World.new(Scene.new())
+    let eye = vec3(0.0, 0.0, 0.0)
+    for k in 0..240 { hang_sheets(mut sheets, s, nothing, false, [], Gale {}, eye, k.to_f32() / 60.0, 1.0 / 60.0) }
+    assert sheets.len() == 1
+    let last = sheets[0].cols - 1
+    let end = sheets[0].points[last]
+    // The free upper corner has fallen down along the pole.
+    assert end.y < 5.0 && std.f32.abs(end.x + 1.0) < 1.35
+    let flow = Nature { wind: 11.0, way: 0.0, gusts: 0.3 }.gale(1.0, 0.0)
+    for k in 0..240 {
+        flow.gone += 11.0 / 60.0
+        hang_sheets(mut sheets, s, nothing, false, [], flow, eye, k.to_f32() / 60.0, 1.0 / 60.0)
+    }
+    end = sheets[0].points[last]
+    assert end.x > 0.4 && end.y > 4.3
+    // Nothing is torn.
+    let w = sheets[0].wide / last.to_f32()
+    for r in 0..sheets[0].rows { for k in 0..last { let i = r * sheets[0].cols + k; assert sheets[0].points[i].sub(sheets[0].points[i + 1]).length() < w * 1.6 } }
+    s.entities[0].cloth.on = false
+    hang_sheets(mut sheets, s, nothing, false, [], flow, eye, 0.0, 0.016)
+    assert sheets.is_empty()
+}

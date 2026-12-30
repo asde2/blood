@@ -2309,3 +2309,85 @@ Ctrl+E: разрезать по линии	Ctrl+E: cortar na linha
 Выбери справа вид мира. Блок в списке справа: строить им левой кнопкой, Shift копает, B: закончить	Escolha à direita o tipo de mundo. Pegue um bloco e construa com o botão esquerdo, Shift cava, B: terminar
 Размер блока	Tamanho do bloco
 Левая кнопка: кисть   Shift: копать   Ctrl: взять блок из мира   Правая кнопка + WASD: полёт   B: закончить	Esquerdo: pincel   Shift: cavar   Ctrl: pegar um bloco   Direito + WASD: voar   B: terminar
+Кисть и цвета	Pincel e cores
+Убирать	Remover
+Залить	Preencher
+Кубики	Cubos
+кубиков	cubos
+Размер кубика, м	Tamanho do cubo, m
+Прочность	Resistência
+0: не ломается	0: não quebra
+Висит сам, даже в воздухе	Fica sozinho, até no ar
+Стоит на том, чего касается	Apoia-se no que toca
+Мельче	Mais fino
+Крупнее	Mais grosso
+Обрезать пустое	Aparar o vazio
+не менять	não mudar
++ Свой цвет	+ Cor própria
+Из чего	Feito de
+Больше кубиков в один объект не влезет	Não cabem mais cubos num objeto
+Воксели	Voxels
+Кубиков в длину	Cubos no comprimento
+Сделать вокселями	Transformar em voxels
+Этот объект в воксели не превращается	Este objeto não pode virar voxels
+Готово, кубиков	Pronto, cubos
+Ctrl+Z вернёт как было	Ctrl+Z desfaz
+Реализм	Realismo
+Как в жизни	Como na vida
+Выключить	Desligar
+Ветер, м/с	Vento, m/s
+Куда дует, °	Direção, °
+Порывы	Rajadas
+Сила воздуха	Força do ar
+Небо как настоящее	Céu realista
+Тени от облаков	Sombras das nuvens
+Привыкание глаз	Adaptação dos olhos
+Звуки природы	Sons da natureza
+Дождь мочит, снег ложится: да	Chuva molha, neve assenta: sim
+Дождь мочит, снег ложится: нет	Chuva molha, neve assenta: não
+Сейчас	Agora
+Сухо	Seco
+Мокро	Molhado
+Гнётся на ветру (само)	Dobra ao vento (auto)
+Гнётся на ветру	Dobra ao vento
+Ткань	Tecido
+Это ткань: да	É tecido: sim
+Это ткань: нет	É tecido: não
+Ткань качается на ветру прямо в редакторе. Тяни размер: ширина и высота полотна	O tecido se move ao vento no próprio editor. Arraste o tamanho: largura e altura
+Край слева	Borda esquerda
+Край сверху	Borda superior
+Два угла	Dois cantos
+Четыре угла	Quatro cantos
+Вес метра, кг	Peso por m², kg
+Игровая: персонаж слушается сразу, прыжок резкий, падает быстро	De jogo: o personagem obedece na hora, pula forte e cai rápido
+Как в жизни: настоящая тяжесть и вес материалов, воздух тормозит, персонаж разгоняется и тормозит не сразу	Como na vida: gravidade e pesos reais, o ar freia, o personagem demora a acelerar e parar
+Мультяшная: всё прыгает, тянется и сплющивается, взрывы сильнее	De desenho: tudo quica, estica e achata, as explosões são mais fortes
+Игровая	De jogo
+Мультяшная	De desenho
+Флаг	Bandeira
+Штора	Cortina
+Навес	Toldo
+Древко	Mastro
+Ветер настраивается в сцене: раздел «Реализм»	O vento se ajusta na cena: seção “Realismo”
+Раздвигается, когда сквозь неё идёшь	Abre quando você passa
+Прикрывает от дождя и снега	Protege da chuva e da neve
+Вес (0: сам)	Peso (0: auto)
+Реализм: ветер, погода, ткань, виды физики	Realismo: vento, clima, tecido, tipos de física
+Воксели: строить и ломать	Voxels: construir e quebrar
+Стена	Parede
+Домик	Casinha
+Башня	Torre
+Мост	Ponte
+Ящик	Caixote
+voxelStrength есть только у вокселей	só voxels têm voxelStrength
+модель превращают в воксели в редакторе: кнопка «Сделать вокселями»	modelos viram voxels no editor: botão “Transformar em voxels”
+{1} работает только у вокселей. Обычную фигуру сначала превращает MakeVoxels()	{1} só funciona com voxels. MakeVoxels() transforma antes uma forma comum
+нет материала {1}	não há material {1}
+нет материала {1}. Есть: {2}	não há material {1}. Há: {2}
+Крошки	Migalhas
+Кусок	Pedaço
+По картинке	Pela imagem
+Картон	Papelão
+Пенопласт	Isopor
+физика бывает "game", "life", "cartoon"	a física pode ser "game", "life", "cartoon"
+Левая кнопка: кисть   Shift: убирать   Ctrl: взять цвет   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить	Botão esquerdo: pincel   Shift: remover   Ctrl: pegar cor   [ e ]: tamanho   Botão direito + WASD: voar   B: terminar

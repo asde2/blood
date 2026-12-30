@@ -1,0 +1,207 @@
+/// Things made of small cubes: plans, skin, physics, falling apart, scripts and several players.
+namespace engine
+
+fn lump_thing(name: str, l: Lump, at: Vec3, body: Body) -> Entity {
+    let e = Entity.new(name, .Voxel, at)
+    e.color = vec3(1.0, 1.0, 1.0)
+    e.scale = l.wide()
+    e.grain = l.plan()
+    e.body = body
+    e
+}
+
+fn full(nx: i32, ny: i32, nz: i32, size: f32) -> Lump {
+    let l = Lump.new(nx, ny, nz, size, starter_dabs())
+    l.box(0, 0, 0, nx, ny, nz, 1)
+    l.learn()
+    l
+}
+
+priv fn lump_game(all: Vec<Entity>, code: str) -> (Game, Library) {
+    let s = floor()
+    s.gravity = 9.81
+    for e in all { s.entities.push(e.clone()) }
+    let e = Entity.new("Главный", .Empty, vec3(0.0, 0.0, 0.0))
+    e.script = "main.js"
+    s.entities.push(move e)
+    s.entities.push(Entity.new("Камера", .Camera, vec3(0.0, 3.0, 9.0)))
+    let l = Library { scripts: [parse_script("main.js", if code.is_empty() { "function Update() {}" } else { code })] }
+    (start_game(s, "a.json", [], l), l)
+}
+
+priv fn Game.pass(mut g: Game, l: Library, seconds: f32) {
+    for _k in 0..(seconds / 0.02).to_u64() {
+        g.update(STAY, 0.02)
+        g.think(l, Input.none(), 0.02)
+    }
+}
+
+test "a plan of small cubes comes back the same" {
+    let l = ready_lump(2)
+    let g = l.plan()
+    let back = Lump.of(g, l.wide().x)
+    assert back.cells == l.cells && back.count == l.count && back.count > 5000
+    assert g.cells.len() < 60_000
+    assert std.f32.abs(back.size - 0.1) < 0.0001
+    for k in 0..LUMP_KINDS.len() { assert ready_lump(k).count > 100 }
+}
+
+test "the skin of small cubes is where it should be" {
+    let l = full(10, 10, 10, 0.1)
+    let s = l.surface(vec3(0.1, 0.8, 0.05))
+    assert std.f32.abs(s.distance - 0.3) < 0.01 && s.normal.y > 0.99
+    assert std.f32.abs(l.surface(vec3(0.0, 0.45, 0.0)).distance + 0.05) < 0.01
+    assert std.f32.abs(l.surface(vec3(0.62, 0.0, 0.0)).distance - 0.12) < 0.01
+    // The same after digging as when it is found from the start.
+    let gone = l.dig(vec3(0.5, 0.5, 0.0), 0.25)
+    assert gone.len() > 5
+    let fresh = Lump.of(l.plan(), 1.0)
+    let far: f32 = 0.0
+    for k in 0..l.field.len() { far = std.f32.max(far, std.f32.abs((l.field[k] - fresh.field[k]).to_f32())) }
+    assert far == 0.0
+    let hit = l.ray(vec3(-3.0, 0.02, 0.01), vec3(1.0, 0.0, 0.0))
+    assert hit is .Some(_)
+    if hit is .Some(h) { assert std.f32.abs(h.distance - 2.5) < 0.001 && h.side.x == -1.0 && h.x == 0 }
+}
+
+test "faces that lie together become one" {
+    let m = full(10, 10, 10, 0.1).meshes()
+    assert m.len() == 1 && m[0].1.indices.len() == 36
+    let two = full(4, 4, 4, 0.1)
+    two.box(0, 0, 0, 1, 1, 1, 14)
+    two.learn()
+    assert two.meshes().len() == 2
+}
+
+test "a thing of small cubes lies still on the ground" {
+    let (g, l) = lump_game([lump_thing("Куб", full(8, 8, 8, 0.1), vec3(0.0, 1.0, 0.0), .Dynamic)], "")
+    g.pass(l, 2.5)
+    let y = g.world.colliders[1].position.y
+    assert std.f32.abs(y - 0.4) < 0.03
+    assert g.world.colliders[1].axes[1].y > 0.99
+    let v = g.world.speed_of(1) ?? vec3(9.0, 9.0, 9.0)
+    assert v.length() < 0.1
+}
+
+test "what is cut off falls, what stands stays" {
+    // A pillar with a wide top, cut in the middle.
+    let p = Lump.new(12, 30, 12, 0.1, starter_dabs())
+    p.box(4, 0, 4, 8, 22, 8, 1)
+    p.box(0, 22, 0, 12, 30, 12, 2)
+    p.learn()
+    let (g, l) = lump_game([lump_thing("Столб", p, vec3(0.0, 1.5, 0.0), .Static)], "")
+    g.pass(l, 0.1)
+    assert g.world.body_of(1) is .None
+    let before = g.scene.entities.len()
+    assert g.dig(1, vec3(0.0, 1.0, 0.0), 0.5, vec3(0.0, 0.0, 0.0)) > 20
+    assert g.world.body_of(1) is .None
+    let most: u64 = 0
+    let who: u64 = 0
+    for i in before..g.scene.entities.len() {
+        if g.is_lump(i) { if g.world.colliders[i].lump[0].count > most {
+            most = g.world.colliders[i].lump[0].count
+            who = i
+        } }
+    }
+    assert most > 1100
+    let high = g.world.colliders[who].position.y
+    g.pass(l, 1.5)
+    assert g.world.colliders[who].position.y < high - 0.5
+}
+
+test "a roof falls when its walls are gone" {
+    let wall = full(4, 20, 20, 0.1)
+    let (g, l) = lump_game([
+        lump_thing("Левая", wall, vec3(-1.0, 1.0, 0.0), .Static)
+        lump_thing("Правая", wall, vec3(1.0, 1.0, 0.0), .Static)
+        lump_thing("Крыша", full(26, 3, 20, 0.1), vec3(0.0, 2.15, 0.0), .Static)
+        lump_thing("Облако", full(6, 6, 6, 0.1), vec3(0.0, 9.0, 0.0), .Static)
+    ], "")
+    g.pass(l, 0.1)
+    for n in 0..20 { let _ = g.dig(1, vec3(-1.0, 0.1 + n.to_f32() * 0.1, -0.8 + (n % 5).to_f32() * 0.4), 1.2, vec3(0.0, 0.0, 0.0)) }
+    // One wall is enough.
+    assert g.world.body_of(3) is .None
+    for n in 0..20 { let _ = g.dig(2, vec3(1.0, 0.1 + n.to_f32() * 0.1, -0.8 + (n % 5).to_f32() * 0.4), 1.2, vec3(0.0, 0.0, 0.0)) }
+    assert !(g.world.body_of(3) is .None)
+    // What was hung in the air from the start hangs on.
+    assert g.world.body_of(4) is .None
+    g.pass(l, 1.0)
+    assert g.world.colliders[3].position.y < 1.8
+}
+
+test "a heavy ball breaks a wall of small cubes" {
+    let ball = thing(.Sphere, vec3(-3.0, 1.5, 0.0), vec3(0.7, 0.7, 0.7), .Dynamic)
+    ball.feel.stuff = .Metal
+    let (g, l) = lump_game([move ball, lump_thing("Стена", full(3, 30, 40, 0.1), vec3(0.0, 1.5, 0.0), .Static)], "")
+    g.pass(l, 0.04)
+    let was = g.world.colliders[2].lump[0].count
+    let _ = g.world.set_speed(1, vec3(22.0, 0.0, 0.0))
+    g.pass(l, 0.6)
+    assert g.world.colliders[2].lump[0].count + 25 < was
+    // A soft touch leaves it whole.
+    let again = g.world.colliders[2].lump[0].count
+    let _ = g.world.set_speed(1, vec3(1.0, 0.0, 0.0))
+    g.pass(l, 0.4)
+    assert g.world.colliders[2].lump[0].count + 3 >= again
+}
+
+test "scripts dig, build and paint" {
+    let (g, l) = lump_game([lump_thing("Стена", full(20, 20, 4, 0.1), vec3(0.0, 1.0, 0.0), .Static), thing(.Cube, vec3(4.0, 0.5, 0.0), vec3(1.0, 1.0, 1.0), .Dynamic)], """
+        let broken = 0;
+        function Ok(yes, what) { if (!yes) console.log("не так: " + what); }
+        function Start() {
+            const w = GameObject.Find("Стена");
+            Ok(w.isVoxels && w.voxelCount == 1600 && Mathf.Abs(w.voxelSize - 0.1) < 0.001, "count");
+            const p = new Vector3(0, 1.5, 0.15);
+            Ok(w.VoxelAt(p) == "stone", "VoxelAt");
+            const n = w.Dig(p, 0.3);
+            Ok(n > 10 && w.VoxelAt(p) == "" && w.voxelCount <= 1600 - n, "Dig");
+            Ok(w.AddVoxels(p, 0.2, new Color(1, 0, 0), "metal") > 3 && w.VoxelAt(p) == "metal", "AddVoxels");
+            Ok(w.AddVoxels(new Vector3(1.3, 1, 0), 0.4, Color.white) > 20 && w.voxelCount > 1500, "grow");
+            Ok(w.PaintVoxels(new Vector3(-0.5, 0.5, 0), 0.2, new Color(0, 1, 0), "grass") > 3 && w.VoxelAt(new Vector3(-0.5, 0.5, 0.05)) == "grass", "PaintVoxels");
+            const c = GameObject.Find("Предмет");
+            Ok(!c.isVoxels && c.MakeVoxels(10) && c.isVoxels && c.voxelCount == 1000, "MakeVoxels");
+            w.voxelStrength = 0;
+            Ok(w.Dig(new Vector3(0, 0.5, 0), 0.5) == 0, "strength");
+            w.RepairVoxels();
+            Ok(w.voxelCount == 1600, "Repair");
+            c.Crumble(2);
+        }
+        """)
+    for e in mut g.scene.entities { if e.shape is .Cube && e.position.x == 4.0 { e.name = "Предмет" } }
+    g.pass(l, 0.3)
+    assert (if g.log.is_empty() { "" } else { g.log[0].text.clone() }) == ""
+    assert g.gone[2]
+    let pieces: u64 = 0
+    for i in g.first_count..g.scene.entities.len() { if g.is_lump(i) { pieces += 1 } }
+    assert pieces > 8
+}
+
+test "holes are in the saved game" {
+    let (g, l) = lump_game([lump_thing("Стена", full(20, 20, 4, 0.1), vec3(0.0, 1.0, 0.0), .Static)], "")
+    g.pass(l, 0.1)
+    let _ = g.dig(1, vec3(0.0, 1.5, 0.1), 0.4, vec3(0.0, 0.0, 0.0))
+    let left = g.world.colliders[1].lump[0].count
+    let plan = g.saved_grain(1)
+    assert Lump.of(plan, 2.0).count == left && left < 1600
+}
+
+test "models become small cubes with their insides" {
+    let ball = lump_of_skins([Skin { data: sphere_data() }], vec3(2.0, 2.0, 2.0), 20, vec3(0.9, 0.2, 0.1), 0.0, .Wood, 0.0, 1.0)
+    let all = ball.count.to_f32() / 8000.0
+    assert ball.nx == 20 && all > 0.48 && all < 0.64
+    assert ball.get(10, 10, 10) != 0 && ball.get(0, 0, 0) == 0
+    let flag = Sheet3 { w: 2, h: 1, pixels: [255, 0, 0, 255, 0, 0, 255, 255] }
+    let box = lump_of_skins([Skin { data: cube_data(), sheet: .Some(flag) }], vec3(1.0, 1.0, 1.0), 8, vec3(1.0, 1.0, 1.0), 0.0, .Auto, 0.0, 1.0)
+    assert box.count == 512 && box.paints.len() >= 2
+}
+
+test "a file of MagicaVoxel is read" {
+    let b: Vec<u8> = [86, 79, 88, 32, 150, 0, 0, 0, 77, 65, 73, 78, 0, 0, 0, 0, 52, 0, 0, 0]
+    for v in [83u8, 73, 90, 69, 12, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 0, 0] { b.push(v) }
+    for v in [88u8, 89, 90, 73, 12, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 1, 2, 1, 3, 1] { b.push(v) }
+    for v in [82u8, 71, 66, 65, 4, 0, 0, 0, 0, 0, 0, 0, 255, 128, 0, 255] { b.push(v) }
+    let l = read_vox(b, 0.1)
+    assert l is .Some(_)
+    if l is .Some(m) { assert m.count == 2 && m.nx == 3 && m.ny == 4 && m.nz == 2 && m.paints[0].color.x == 1.0 }
+}

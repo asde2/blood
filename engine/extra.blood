@@ -44,6 +44,9 @@ pub struct Sky {
     pub old: Weather = .Clear
     pub old_power: f32 = 0.0
     pub wind: f32 = 1.0
+    /// How wet things are, and how much snow lies on them.
+    pub wet: f32 = 0.0
+    pub snow: f32 = 0.0
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -80,8 +83,8 @@ pub struct Sundries {
     pub zoom: Option<(u64, f32, f32, f32, f32)> = .None
 }
 
-const RAIN: str = "{\"version\":1,\"time\":2,\"loops\":true,\"layers\":[{\"name\":\"rain\",\"source\":\"Box\",\"area\":{\"x\":28,\"y\":0.5,\"z\":28},\"rate\":900,\"life\":1.2,\"mess\":0.15,\"speed\":-17,\"spread\":2,\"size\":0.03,\"last_size\":0.03,\"color\":{\"x\":0.72,\"y\":0.8,\"z\":0.9},\"last_color\":{\"x\":0.72,\"y\":0.8,\"z\":0.9},\"clear\":0.5,\"stretch\":0.6,\"rise\":0}]}"
-const SNOWFALL: str = "{\"version\":1,\"time\":2,\"loops\":true,\"layers\":[{\"name\":\"snow\",\"source\":\"Box\",\"area\":{\"x\":28,\"y\":0.5,\"z\":28},\"rate\":520,\"life\":5,\"mess\":0.6,\"speed\":-2.6,\"spread\":18,\"size\":0.11,\"last_size\":0.11,\"color\":{\"x\":1,\"y\":1,\"z\":1},\"last_color\":{\"x\":1,\"y\":1,\"z\":1},\"clear\":0.9,\"rise\":0}]}"
+const RAIN: str = "{\"version\":1,\"time\":2,\"loops\":true,\"layers\":[{\"name\":\"rain\",\"source\":\"Box\",\"area\":{\"x\":28,\"y\":0.5,\"z\":28},\"carry\":1,\"rate\":900,\"life\":1.2,\"mess\":0.15,\"speed\":-17,\"spread\":2,\"size\":0.03,\"last_size\":0.03,\"color\":{\"x\":0.72,\"y\":0.8,\"z\":0.9},\"last_color\":{\"x\":0.72,\"y\":0.8,\"z\":0.9},\"clear\":0.5,\"stretch\":0.6,\"rise\":0}]}"
+const SNOWFALL: str = "{\"version\":1,\"time\":2,\"loops\":true,\"layers\":[{\"name\":\"snow\",\"source\":\"Box\",\"area\":{\"x\":28,\"y\":0.5,\"z\":28},\"carry\":0.9,\"rate\":520,\"life\":5,\"mess\":0.6,\"speed\":-2.6,\"spread\":18,\"size\":0.11,\"last_size\":0.11,\"color\":{\"x\":1,\"y\":1,\"z\":1},\"last_color\":{\"x\":1,\"y\":1,\"z\":1},\"clear\":0.9,\"rise\":0}]}"
 
 // --- Time and weather -------------------------------------------------------------
 
@@ -119,7 +122,9 @@ pub fn Game.more_step(mut g: Game, dt: f32) {
     }
     if g.more.falling is .Some(x) {
         let f = c.forward()
-        g.dust.put(x.0, c.position.add(vec3(f.x * 7.0, if x.1 == "#rain" { 11.0 } else { 8.0 }, f.z * 7.0)))
+        // It comes from where the wind comes from.
+        let drift = g.gale().at(c.position).scale(if x.1 == "#rain" { -0.45 } else { -1.6 })
+        g.dust.put(x.0, c.position.add(vec3(f.x * 7.0 + drift.x, if x.1 == "#rain" { 11.0 } else { 8.0 }, f.z * 7.0 + drift.z)))
     }
     g.more.lightning = std.f32.max(g.more.lightning - dt * 4.0, 0.0)
     if s.kind is .Storm && s.now > 0.5 {
@@ -127,6 +132,8 @@ pub fn Game.more_step(mut g: Game, dt: f32) {
         if g.more.next_bolt <= 0.0 {
             g.more.next_bolt = 3.0 + g.dice() * 9.0
             g.more.lightning = 1.0
+            let far = 250.0 + g.dice() * 2300.0
+            g.roll_thunder(far)
         }
     }
     if g.more.zoom is .Some(z) {
@@ -213,6 +220,7 @@ pub fn Game.skies(g: Game, mut m: Mood) {
         m.sky = mix(m.sky, vec3(tone, tone, tone * 1.06), v[5])
         m.fog_color = mix(m.fog_color, vec3(tone, tone, tone * 1.06), v[5])
     }
+    g.look_outside(mut m)
     if g.more.lightning > 0.0 { m.exposure = m.exposure * (1.0 + g.more.lightning * 1.6) }
 }
 
@@ -242,7 +250,21 @@ pub fn Game.read_sky(g: Game, name: str) -> Option<Value> {
     if name == "isNight" { return .Some(.Flag(g.more.sky.hour >= 0.0 && (g.more.sky.hour < 5.7 || g.more.sky.hour > 18.3))) }
     if name == "weather" { return .Some(.Text(g.more.sky.kind.word())) }
     if name == "wind" { return .Some(.Number(g.more.sky.wind)) }
-    .None
+    let n = g.scene.nature
+    match name {
+        "physics" => .Some(.Text(g.world.manner.word()))
+        "windSpeed" => .Some(.Number(n.wind))
+        "windDirection" => .Some(.Vector(vec3(n.gale(1.0, 0.0).x, 0.0, n.gale(1.0, 0.0).z)))
+        "gusts" => .Some(.Number(n.gusts))
+        "airForce" => .Some(.Number(n.air))
+        "wetness" => .Some(.Number(g.more.sky.wet))
+        "snowCover" => .Some(.Number(g.more.sky.snow))
+        "cloudShadows" => .Some(.Number(n.shade))
+        "eyeAdaptation" => .Some(.Number(n.eyes))
+        "atmosphere" => .Some(.Number(n.haze))
+        "natureSounds" => .Some(.Number(n.sounds))
+        _ => .None
+    }
 }
 
 pub fn Game.write_sky(mut g: Game, name: str, v: Value, f: Frame) -> bool fails { ScriptError } {
@@ -254,6 +276,31 @@ pub fn Game.write_sky(mut g: Game, name: str, v: Value, f: Frame) -> bool fails 
         if g.more.sky.hour < 0.0 && g.more.sky.day > 0.0 { g.more.sky.hour = 9.0 }
     } else if name == "wind" {
         g.more.sky.wind = std.f32.clamp(as_number(v, f)?, 0.0, 5.0)
+    } else if name == "physics" {
+        let .Some(m) = manner_named(as_text(v, f)?) else { fail wrong(f, "физика бывает \"game\", \"life\", \"cartoon\"") }
+        g.set_manner(m)
+    } else if name == "windSpeed" {
+        g.scene.nature.wind = std.f32.clamp(as_number(v, f)?, 0.0, 60.0)
+    } else if name == "windDirection" {
+        // A direction, or degrees.
+        let d = if v is .Number(a) { vec3(std.f32.cos(radians(a)), 0.0, -std.f32.sin(radians(a))) } else { finite(as_vector(v, f)?, f)? }
+        if std.f32.hypot(d.x, d.z) > 0.0001 { g.scene.nature.way = std.f32.atan2(-d.z, d.x) * 180.0 / std.f32.PI }
+    } else if name == "gusts" {
+        g.scene.nature.gusts = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+    } else if name == "airForce" {
+        g.scene.nature.air = std.f32.clamp(as_number(v, f)?, 0.0, 10.0)
+    } else if name == "wetness" {
+        g.more.sky.wet = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+    } else if name == "snowCover" {
+        g.more.sky.snow = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+    } else if name == "cloudShadows" {
+        g.scene.nature.shade = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+    } else if name == "eyeAdaptation" {
+        g.scene.nature.eyes = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+    } else if name == "atmosphere" {
+        g.scene.nature.haze = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
+    } else if name == "natureSounds" {
+        g.scene.nature.sounds = std.f32.clamp(as_number(v, f)?, 0.0, 1.0)
     } else if name == "weather" {
         let w = as_text(v, f)?
         if !g.set_weather(w, 1.0, 4.0) { fail wrong(f, "погода бывает \"clear\", \"clouds\", \"rain\", \"storm\", \"snow\", \"fog\"") }
@@ -719,6 +766,10 @@ pub fn Game.call_more(mut g: Game, m: u64, owner: str, name: str, args: Vec<Valu
             let n: f32 = 0.0
             for i in 0..g.scene.entities.len() { if !g.gone[i] && g.scene.entities[i].tag == tag { n += 1.0 } }
             .Some(.Number(n))
+        }
+        "World.WindAt" => {
+            need_count(args, 1, 1, f, name)?
+            .Some(.Vector(g.gale().at(finite(if args[0] is .Object(o) { g.world.colliders[o].position } else { as_vector(args[0], f)? }, f)?)))
         }
         "World.SetWeather" => {
             need_count(args, 1, 3, f, name)?

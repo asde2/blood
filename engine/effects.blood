@@ -45,6 +45,8 @@ pub struct Layer {
     /// They fly away from the middle instead of up.
     pub outward: bool = false
     pub weight: f32 = 0.0
+    /// How much the wind of the scene carries them: 0 not at all, 1 fully, below 0 by their weight.
+    pub carry: f32 = -1.0
     /// Air that slows them down, and wind that shakes them.
     pub drag: f32 = 0.0
     pub wind: f32 = 0.0
@@ -142,6 +144,8 @@ priv struct Speck {
     effect: u64
     layer: u64
     run: u64
+    /// How the wind carries it now.
+    blown: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
 }
 
 /// One effect at work.
@@ -164,6 +168,9 @@ priv struct Run {
     over: bool = false
     seen: bool = true
     moved: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// How much wind comes here, and seconds until this is looked at again.
+    open: f32 = 1.0
+    look: f32 = 0.0
 }
 
 /// A shake or a sound an effect asks for when it starts.
@@ -183,6 +190,8 @@ pub struct Dust {
     priv seed: u32 = 88172645
     priv last_id: u64 = 0
     priv time: f32 = 0.0
+    /// The wind that carries smoke, sparks and snow.
+    pub gale: Gale = Gale {}
 }
 
 const MOST_SPECKS: u64 = 12000
@@ -408,6 +417,22 @@ pub fn Dust.move_on(mut d: Dust, w: World, flat: bool, dt: f32) {
     }
     let checks: u64 = 0
     let now = d.time
+    let gale = d.gale
+    let shelter: Vec<(u64, f32)> = []
+    if gale.speed > 0.0 {
+        for r in mut d.runs {
+            r.look -= dt
+            if r.look <= 0.0 {
+                r.look = 0.8
+                // Behind a wall and in a house the smoke rises straight.
+                let wind = gale.at(r.position)
+                let from = r.position.sub(wind.scale(6.0 / std.f32.max(wind.length(), 0.01)))
+                let skip = if r.on is .Some(_) { r.on } else { r.device }
+                r.open = if w.clear_path(r.position.add(vec3(0.0, 0.3, 0.0)), from.add(vec3(0.0, 0.3, 0.0)), 0.02, skip) < 0.999 { 0.1 } else { 1.0 }
+            }
+            shelter.push((r.id, r.open))
+        }
+    }
     let list = std.mem.replace(mut d.specks, [])
     for s in mut list {
         s.age += dt
@@ -426,10 +451,20 @@ pub fn Dust.move_on(mut d: Dust, w: World, flat: bool, dt: f32) {
             let push = vec3(std.f32.sin(p.y * 1.7 + now * 1.3 + s.seed), std.f32.sin(p.x * 1.9 + now * 1.1 + s.seed * 1.7) * 0.6, std.f32.sin(p.x * 1.5 + now * 0.9 + s.seed * 2.3))
             s.velocity = s.velocity.add(push.scale(wind * dt))
         }
+        if gale.speed > 0.0 {
+            let c = d.book[e].effect.layers[l].carry
+            // Heavy drops and fast sparks fly on, smoke and flakes go with the air.
+            if c < 0.0 { c = if d.book[e].effect.layers[l].stick { 0.0 } else { std.f32.clamp(1.0 - std.f32.abs(d.book[e].effect.layers[l].weight) / 9.0, 0.0, 1.0) * 0.55 } }
+            if c > 0.0 {
+                let open: f32 = 1.0
+                for q in shelter { if q.0 == s.run { open = q.1; break } }
+                s.blown = gale.at(s.position).scale(c * open * std.f32.min(s.age * 1.6 + 0.15, 1.0))
+            }
+        }
         if flat { s.velocity.z = 0.0 }
         s.turn += s.spin * dt
         if d.book[e].effect.layers[l].stick { for m in moves { if m.0 == s.run { s.position = s.position.add(m.1) } } }
-        let to = s.position.add(s.velocity.scale(dt))
+        let to = s.position.add(s.velocity.add(s.blown).scale(dt))
         if d.book[e].effect.layers[l].bounce && checks < 1500 {
             checks += 1
             // From the old place it is clear which side it comes from, even with a thin floor.
@@ -516,7 +551,8 @@ pub fn Dust.picture(d: Dust, effect: u64, layer: u64, origin: Vec3, camera: Came
         }
         let long = size
         if l.stretch > 0.0 {
-            let v = s.velocity.sub(f.scale(s.velocity.dot(f)))
+            let fly = s.velocity.add(s.blown)
+            let v = fly.sub(f.scale(fly.dot(f)))
             let fast = v.length()
             if fast > 0.01 {
                 u = v.scale(1.0 / fast)

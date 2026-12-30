@@ -2309,3 +2309,85 @@ Ctrl+E: разрезать по линии	Ctrl+E : couper à la ligne
 Выбери справа вид мира. Блок в списке справа: строить им левой кнопкой, Shift копает, B: закончить	Choisis à droite le type de monde. Prends un bloc et bâtis au clic gauche, Maj creuse, B : finir
 Размер блока	Taille de bloc
 Левая кнопка: кисть   Shift: копать   Ctrl: взять блок из мира   Правая кнопка + WASD: полёт   B: закончить	Gauche : pinceau   Maj : creuser   Ctrl : prendre un bloc   Droit + WASD : voler   B : finir
+Кисть и цвета	Pinceau et couleurs
+Убирать	Retirer
+Залить	Remplir
+Кубики	Cubes
+кубиков	cubes
+Размер кубика, м	Taille du cube, m
+Прочность	Solidité
+0: не ломается	0 : incassable
+Висит сам, даже в воздухе	Tient tout seul, même en l'air
+Стоит на том, чего касается	Repose sur ce qu'il touche
+Мельче	Plus fin
+Крупнее	Plus gros
+Обрезать пустое	Rogner le vide
+не менять	ne pas changer
++ Свой цвет	+ Couleur perso
+Из чего	Fait de
+Больше кубиков в один объект не влезет	Un objet ne peut pas contenir plus de cubes
+Воксели	Voxels
+Кубиков в длину	Cubes en longueur
+Сделать вокселями	Transformer en voxels
+Этот объект в воксели не превращается	Cet objet ne peut pas devenir des voxels
+Готово, кубиков	Terminé, cubes
+Ctrl+Z вернёт как было	Ctrl+Z revient en arrière
+Реализм	Réalisme
+Как в жизни	Comme en vrai
+Выключить	Désactiver
+Ветер, м/с	Vent, m/s
+Куда дует, °	Direction, °
+Порывы	Rafales
+Сила воздуха	Force de l'air
+Небо как настоящее	Ciel réaliste
+Тени от облаков	Ombres des nuages
+Привыкание глаз	Adaptation des yeux
+Звуки природы	Sons de la nature
+Дождь мочит, снег ложится: да	Pluie mouille, neige tient : oui
+Дождь мочит, снег ложится: нет	Pluie mouille, neige tient : non
+Сейчас	Là
+Сухо	Sec
+Мокро	Mouillé
+Гнётся на ветру (само)	Plie au vent (auto)
+Гнётся на ветру	Plie au vent
+Ткань	Tissu
+Это ткань: да	Tissu : oui
+Это ткань: нет	Tissu : non
+Ткань качается на ветру прямо в редакторе. Тяни размер: ширина и высота полотна	Le tissu bouge au vent dans l'éditeur. Tire la taille : largeur et hauteur
+Край слева	Bord gauche
+Край сверху	Bord supérieur
+Два угла	Deux coins
+Четыре угла	Quatre coins
+Вес метра, кг	Poids au m², kg
+Игровая: персонаж слушается сразу, прыжок резкий, падает быстро	Jeu : le personnage obéit aussitôt, saute sec et tombe vite
+Как в жизни: настоящая тяжесть и вес материалов, воздух тормозит, персонаж разгоняется и тормозит не сразу	Comme en vrai : gravité et poids réels, l'air freine, le personnage met du temps à accélérer et s'arrêter
+Мультяшная: всё прыгает, тянется и сплющивается, взрывы сильнее	Dessin animé : tout rebondit, s'étire et s'écrase, les explosions sont plus fortes
+Игровая	Jeu
+Мультяшная	Dessin animé
+Флаг	Drapeau
+Штора	Rideau
+Навес	Auvent
+Древко	Mât
+Ветер настраивается в сцене: раздел «Реализм»	Le vent se règle dans la scène : section « Réalisme »
+Раздвигается, когда сквозь неё идёшь	S'écarte quand on la traverse
+Прикрывает от дождя и снега	Protège de la pluie et de la neige
+Вес (0: сам)	Poids (0 : auto)
+Реализм: ветер, погода, ткань, виды физики	Réalisme : vent, météo, tissu, types de physique
+Воксели: строить и ломать	Voxels : construire et casser
+Стена	Mur
+Домик	Maisonnette
+Башня	Tour
+Мост	Pont
+Ящик	Caisse
+voxelStrength есть только у вокселей	seuls les voxels ont voxelStrength
+модель превращают в воксели в редакторе: кнопка «Сделать вокселями»	les modèles se transforment en voxels dans l'éditeur : bouton « Transformer en voxels »
+{1} работает только у вокселей. Обычную фигуру сначала превращает MakeVoxels()	{1} ne marche qu'avec des voxels. MakeVoxels() transforme d'abord une forme ordinaire
+нет материала {1}	il n'y a pas de matériau {1}
+нет материала {1}. Есть: {2}	il n'y a pas de matériau {1}. Il y a : {2}
+Крошки	Miettes
+Кусок	Morceau
+По картинке	Selon l'image
+Картон	Carton
+Пенопласт	Polystyrène
+физика бывает "game", "life", "cartoon"	la physique peut être "game", "life", "cartoon"
+Левая кнопка: кисть   Shift: убирать   Ctrl: взять цвет   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить	Bouton gauche : pinceau   Shift : retirer   Ctrl : prendre la couleur   [ et ] : taille   Bouton droit + WASD : voler   B : finir

@@ -4270,3 +4270,85 @@ true, если меньше лучше, как время в гонке	true if 
 Выбери справа вид мира. Блок в списке справа: строить им левой кнопкой, Shift копает, B: закончить	Choose the kind of world on the right. Pick a block there and build with the left button, Shift digs, B: finish
 Размер блока	Block size
 Левая кнопка: кисть   Shift: копать   Ctrl: взять блок из мира   Правая кнопка + WASD: полёт   B: закончить	Left button: brush   Shift: dig   Ctrl: take a block from the world   Right button + WASD: fly   B: finish
+Кисть и цвета	Brush and colors
+Убирать	Remove
+Залить	Fill
+Кубики	Cubes
+кубиков	cubes
+Размер кубика, м	Cube size, m
+Прочность	Strength
+0: не ломается	0: unbreakable
+Висит сам, даже в воздухе	Hangs by itself, even in the air
+Стоит на том, чего касается	Stands on what it touches
+Мельче	Finer
+Крупнее	Coarser
+Обрезать пустое	Trim empty space
+не менять	keep as is
++ Свой цвет	+ Own color
+Из чего	Made of
+Больше кубиков в один объект не влезет	One object cannot hold more cubes
+Воксели	Voxels
+Кубиков в длину	Cubes along
+Сделать вокселями	Turn into voxels
+Этот объект в воксели не превращается	This object cannot become voxels
+Готово, кубиков	Done, cubes
+Ctrl+Z вернёт как было	Ctrl+Z brings it back
+Реализм	Realism
+Как в жизни	Like in life
+Выключить	Turn off
+Ветер, м/с	Wind, m/s
+Куда дует, °	Blows to, °
+Порывы	Gusts
+Сила воздуха	Air force
+Небо как настоящее	Realistic sky
+Тени от облаков	Cloud shadows
+Привыкание глаз	Eye adaptation
+Звуки природы	Nature sounds
+Дождь мочит, снег ложится: да	Rain wets, snow settles: yes
+Дождь мочит, снег ложится: нет	Rain wets, snow settles: no
+Сейчас	Now
+Сухо	Dry
+Мокро	Wet
+Гнётся на ветру (само)	Bends in wind (auto)
+Гнётся на ветру	Bends in the wind
+Ткань	Cloth
+Это ткань: да	Is cloth: yes
+Это ткань: нет	Is cloth: no
+Ткань качается на ветру прямо в редакторе. Тяни размер: ширина и высота полотна	The cloth moves in the wind right in the editor. Drag the size: width and height of the sheet
+Край слева	Left edge
+Край сверху	Top edge
+Два угла	Two corners
+Четыре угла	Four corners
+Вес метра, кг	Weight per m², kg
+Игровая: персонаж слушается сразу, прыжок резкий, падает быстро	Game: the character obeys at once, jumps sharply and falls fast
+Как в жизни: настоящая тяжесть и вес материалов, воздух тормозит, персонаж разгоняется и тормозит не сразу	Like in life: real gravity and weights, air slows things, the character needs time to speed up and stop
+Мультяшная: всё прыгает, тянется и сплющивается, взрывы сильнее	Cartoon: everything bounces, stretches and squashes, explosions are stronger
+Игровая	Game
+Мультяшная	Cartoon
+Флаг	Flag
+Штора	Curtain
+Навес	Canopy
+Древко	Pole
+Ветер настраивается в сцене: раздел «Реализм»	Set the wind in the scene: section “Realism”
+Раздвигается, когда сквозь неё идёшь	Parts when you walk through it
+Прикрывает от дождя и снега	Keeps off rain and snow
+Вес (0: сам)	Weight (0: auto)
+Реализм: ветер, погода, ткань, виды физики	Realism: wind, weather, cloth, kinds of physics
+Воксели: строить и ломать	Voxels: build and break
+Стена	Wall
+Домик	House
+Башня	Tower
+Мост	Bridge
+Ящик	Crate
+voxelStrength есть только у вокселей	only voxels have voxelStrength
+модель превращают в воксели в редакторе: кнопка «Сделать вокселями»	models are turned into voxels in the editor: button “Turn into voxels”
+{1} работает только у вокселей. Обычную фигуру сначала превращает MakeVoxels()	{1} works only for voxels. MakeVoxels() turns an ordinary shape into them first
+нет материала {1}	there is no material {1}
+нет материала {1}. Есть: {2}	there is no material {1}. There are: {2}
+Крошки	Crumbs
+Кусок	Chunk
+По картинке	By its picture
+Картон	Cardboard
+Пенопласт	Foam
+физика бывает "game", "life", "cartoon"	physics can be "game", "life", "cartoon"
+Левая кнопка: кисть   Shift: убирать   Ctrl: взять цвет   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить	Left button: brush   Shift: remove   Ctrl: pick color   [ and ]: brush size   Right button + WASD: fly   B: finish

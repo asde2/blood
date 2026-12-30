@@ -2309,3 +2309,85 @@ Ctrl+E: разрезать по линии	Ctrl+E: an der Linie teilen
 Выбери справа вид мира. Блок в списке справа: строить им левой кнопкой, Shift копает, B: закончить	Rechts die Weltform wählen. Dort einen Block nehmen und links bauen, Shift gräbt, B: fertig
 Размер блока	Blockgröße
 Левая кнопка: кисть   Shift: копать   Ctrl: взять блок из мира   Правая кнопка + WASD: полёт   B: закончить	Links: Pinsel   Shift: graben   Strg: Block aufnehmen   Rechts + WASD: fliegen   B: fertig
+Кисть и цвета	Pinsel und Farben
+Убирать	Entfernen
+Залить	Füllen
+Кубики	Würfel
+кубиков	Würfel
+Размер кубика, м	Würfelgröße, m
+Прочность	Festigkeit
+0: не ломается	0: unzerstörbar
+Висит сам, даже в воздухе	Hängt von selbst, auch in der Luft
+Стоит на том, чего касается	Steht auf dem, was es berührt
+Мельче	Feiner
+Крупнее	Gröber
+Обрезать пустое	Leeres abschneiden
+не менять	nicht ändern
++ Свой цвет	+ Eigene Farbe
+Из чего	Besteht aus
+Больше кубиков в один объект не влезет	Mehr Würfel passen nicht in ein Objekt
+Воксели	Voxel
+Кубиков в длину	Würfel in der Länge
+Сделать вокселями	In Voxel verwandeln
+Этот объект в воксели не превращается	Dieses Objekt lässt sich nicht in Voxel verwandeln
+Готово, кубиков	Fertig, Würfel
+Ctrl+Z вернёт как было	Strg+Z macht es rückgängig
+Реализм	Realismus
+Как в жизни	Wie im Leben
+Выключить	Ausschalten
+Ветер, м/с	Wind, m/s
+Куда дует, °	Windrichtung, °
+Порывы	Böen
+Сила воздуха	Luftkraft
+Небо как настоящее	Echter Himmel
+Тени от облаков	Wolkenschatten
+Привыкание глаз	Augenanpassung
+Звуки природы	Naturgeräusche
+Дождь мочит, снег ложится: да	Regen nässt, Schnee bleibt: ja
+Дождь мочит, снег ложится: нет	Regen nässt, Schnee bleibt: nein
+Сейчас	Jetzt
+Сухо	Trocken
+Мокро	Nass
+Гнётся на ветру (само)	Biegt sich im Wind (auto)
+Гнётся на ветру	Biegt sich im Wind
+Ткань	Stoff
+Это ткань: да	Ist Stoff: ja
+Это ткань: нет	Ist Stoff: nein
+Ткань качается на ветру прямо в редакторе. Тяни размер: ширина и высота полотна	Der Stoff bewegt sich schon im Editor im Wind. Größe ziehen: Breite und Höhe der Bahn
+Край слева	Linker Rand
+Край сверху	Oberer Rand
+Два угла	Zwei Ecken
+Четыре угла	Vier Ecken
+Вес метра, кг	Gewicht pro m², kg
+Игровая: персонаж слушается сразу, прыжок резкий, падает быстро	Spiel: Die Figur gehorcht sofort, springt scharf und fällt schnell
+Как в жизни: настоящая тяжесть и вес материалов, воздух тормозит, персонаж разгоняется и тормозит не сразу	Wie im Leben: echte Schwerkraft und Gewichte, Luft bremst, die Figur braucht Zeit zum Anlaufen und Bremsen
+Мультяшная: всё прыгает, тянется и сплющивается, взрывы сильнее	Cartoon: alles hüpft, dehnt und staucht sich, Explosionen sind stärker
+Игровая	Spiel
+Мультяшная	Cartoon
+Флаг	Flagge
+Штора	Vorhang
+Навес	Sonnensegel
+Древко	Mast
+Ветер настраивается в сцене: раздел «Реализм»	Den Wind stellst du in der Szene ein: Abschnitt „Realismus“
+Раздвигается, когда сквозь неё идёшь	Öffnet sich, wenn du hindurchgehst
+Прикрывает от дождя и снега	Schützt vor Regen und Schnee
+Вес (0: сам)	Gewicht (0: auto)
+Реализм: ветер, погода, ткань, виды физики	Realismus: Wind, Wetter, Stoff, Arten der Physik
+Воксели: строить и ломать	Voxel: bauen und zerstören
+Стена	Wand
+Домик	Häuschen
+Башня	Turm
+Мост	Brücke
+Ящик	Kiste
+voxelStrength есть только у вокселей	voxelStrength gibt es nur bei Voxeln
+модель превращают в воксели в редакторе: кнопка «Сделать вокселями»	Modelle werden im Editor in Voxel verwandelt: Knopf „In Voxel verwandeln“
+{1} работает только у вокселей. Обычную фигуру сначала превращает MakeVoxels()	{1} funktioniert nur bei Voxeln. Eine normale Form verwandelt zuerst MakeVoxels()
+нет материала {1}	es gibt kein Material {1}
+нет материала {1}. Есть: {2}	es gibt kein Material {1}. Es gibt: {2}
+Крошки	Krümel
+Кусок	Brocken
+По картинке	Nach dem Bild
+Картон	Pappe
+Пенопласт	Schaumstoff
+физика бывает "game", "life", "cartoon"	Physik ist "game", "life" oder "cartoon"
+Левая кнопка: кисть   Shift: убирать   Ctrl: взять цвет   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить	Linke Taste: Pinsel   Shift: entfernen   Strg: Farbe nehmen   [ und ]: Pinselgröße   Rechte Taste + WASD: fliegen   B: fertig

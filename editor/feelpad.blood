@@ -1,7 +1,6 @@
 /// The physics of an object in the inspector: weight and grip, what its place does, joints and wheels.
 namespace editor
 
-const FEELS: [(str, f32, f32); 6] = [("Дерево", 0.6, 0.2), ("Камень", 0.7, 0.1), ("Металл", 0.45, 0.15), ("Резина", 1.4, 0.75), ("Лёд", 0.03, 0.05), ("Мяч", 0.8, 0.9)]
 const BOND_TITLES: [str; 6] = ["Склейка", "Петля", "Шарнир", "Пружина", "Верёвка", "Рельс"]
 const SPELL_TITLES: [str; 9] = ["Ничего", "Вода", "Ветер", "Притяжение", "Лестница", "Вязкое место", "Своя тяжесть", "Батут", "Конвейер"]
 const DRIVE_TITLES: [str; 3] = ["Все колёса", "Передние", "Задние"]
@@ -46,18 +45,11 @@ pub fn Editor.feel_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: 
     let flat = e.scene.flat()
     let loose = e.scene.entities[i].body is .Dynamic
     if part(mut u, x, mut y, "Вес и трение", mut e.shut, 0) {
-        let w = (u.wide - 8.0) / 3.0
-        for k in 0..6 {
-            if u.button(x + (k % 3).to_f32() * (w + 4.0), y + (k / 3).to_f32() * 30.0, w, FEELS[k].0, e.scene.entities[i].feel.grip == FEELS[k].1 && e.scene.entities[i].feel.bounce == FEELS[k].2) {
-                e.scene.entities[i].feel.grip = FEELS[k].1
-                e.scene.entities[i].feel.bounce = FEELS[k].2
-            }
-        }
-        y += 64.0
+        e.stuff_row(mut u, i, x, mut y)
         e.scene.entities[i].feel.grip = row(mut u, 7001, x, mut y, "Трение", e.scene.entities[i].feel.grip, 0.005, 0.0, 10.0)
         e.scene.entities[i].feel.bounce = row(mut u, 7002, x, mut y, "Прыгучесть", e.scene.entities[i].feel.bounce, 0.005, 0.0, 1.0)
         if loose {
-            e.scene.entities[i].feel.mass = row(mut u, 7000, x, mut y, "Вес (0: по размеру)", e.scene.entities[i].feel.mass, 0.02, 0.0, 100_000.0)
+            e.scene.entities[i].feel.mass = row(mut u, 7000, x, mut y, "Вес (0: сам)", e.scene.entities[i].feel.mass, 0.02, 0.0, 100_000.0)
             e.scene.entities[i].feel.fall = row(mut u, 7003, x, mut y, "Тяжесть (1: как у всех)", e.scene.entities[i].feel.fall, 0.01, -100.0, 100.0)
             e.scene.entities[i].feel.drag = row(mut u, 7004, x, mut y, "Тормозит воздух", e.scene.entities[i].feel.drag, 0.01, 0.0, 1000.0)
             e.scene.entities[i].feel.turn_drag = row(mut u, 7005, x, mut y, "Тормозит вращение", e.scene.entities[i].feel.turn_drag, 0.01, 0.0, 1000.0)

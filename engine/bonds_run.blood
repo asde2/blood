@@ -357,6 +357,7 @@ pub fn Game.hear_physics(mut g: Game, l: Library, input: Input) {
     }
     let knocks = std.mem.replace(mut g.world.knocks, [])
     for k in knocks {
+        g.sound_knock(k.0, k.1, k.2)
         for side in 0..2 {
             let i = if side == 0 { k.0 } else { k.1 }
             let other = if side == 0 { k.1 } else { k.0 }

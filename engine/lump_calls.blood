@@ -1,0 +1,233 @@
+/// Small cubes in scripts, and the holes in them between computers.
+namespace engine
+
+/// What a script can ask about a thing made of cubes.
+pub fn Game.read_lump(g: Game, i: u64, name: str) -> Option<Value> {
+    if name == "isVoxels" { return .Some(.Flag(!g.world.colliders[i].lump.is_empty())) }
+    if g.world.colliders[i].lump.is_empty() { return if name == "voxelCount" || name == "voxelSize" || name == "voxelStrength" { .Some(.Number(0.0)) } else { .None } }
+    match name {
+        "voxelCount" => .Some(.Number(g.world.colliders[i].lump[0].count.to_f32()))
+        "voxelSize" => .Some(.Number(g.world.colliders[i].lump[0].size))
+        "voxelStrength" => .Some(.Number(g.world.colliders[i].lump[0].tough))
+        _ => .None
+    }
+}
+
+pub fn Game.write_lump(mut g: Game, i: u64, name: str, v: Value, f: Frame) -> bool fails { ScriptError } {
+    if name != "voxelStrength" { return false }
+    if g.world.colliders[i].lump.is_empty() { fail wrong(f, "voxelStrength есть только у вокселей") }
+    g.world.colliders[i].lump[0].tough = std.f32.clamp(as_number(v, f)?, 0.0, 1000.0)
+    g.scene.entities[i].grain.tough = g.world.colliders[i].lump[0].tough
+    true
+}
+
+priv const LUMP_CALLS: [str; 7] = ["Dig", "AddVoxels", "PaintVoxels", "VoxelAt", "MakeVoxels", "Crumble", "RepairVoxels"]
+
+pub fn Game.call_lump(mut g: Game, i: u64, name: str, args: Vec<Value>, f: Frame) -> Option<Value> fails { ScriptError } {
+    let known = false
+    for c in LUMP_CALLS { if c == name { known = true } }
+    // A land has a Dig of its own.
+    if !known || g.scene.entities[i].shape is .Land { return .None }
+    if name == "MakeVoxels" {
+        need_count(args, 0, 1, f, name)?
+        if !g.world.colliders[i].lump.is_empty() { return .Some(.Flag(true)) }
+        let e = g.scene.entities[i].clone()
+        e.scale = g.sizes[i]
+        if e.shape is .Model { fail wrong(f, "модель превращают в воксели в редакторе: кнопка «Сделать вокселями»") }
+        if !(e.shape is .Cube | .Sphere | .Cylinder | .Cone) || !(g.legs_of(i) is .None) { return .Some(.Flag(false)) }
+        let long = if args.is_empty() { 16.0 } else { std.f32.clamp(as_number(args[0], f)?, 2.0, 64.0) }
+        let l = lump_of_skins([Skin { data: shape_data(e.shape) }], e.scale, long.to_i32(), e.color, 0.0, e.made_of(), e.light, e.alpha)
+        e.wear_lump(l)
+        l.changed = true
+        g.scene.entities[i] = move e
+        g.set_lump(i, move l, vec3(0.0, 0.0, 0.0))
+        return .Some(.Flag(true))
+    }
+    if g.world.colliders[i].lump.is_empty() { fail wrong(f, "$name работает только у вокселей. Обычную фигуру сначала превращает MakeVoxels()") }
+    match name {
+        "Dig" => {
+            need_count(args, 2, 3, f, name)?
+            let p = finite(as_vector(args[0], f)?, f)?
+            let r = std.f32.clamp(as_number(args[1], f)?, 0.0, 100.0)
+            let push = if args.len() > 2 { limited(finite(as_vector(args[2], f)?, f)?, 200.0) } else { vec3(0.0, 0.0, 0.0) }
+            .Some(.Number(g.dig(i, p, r, push).to_f32()))
+        }
+        "VoxelAt" => {
+            need_count(args, 1, 1, f, name)?
+            let (x, y, z) = g.cell_under(i, finite(as_vector(args[0], f)?, f)?)
+            let k = g.world.colliders[i].lump[0].get(x, y, z).to_u64()
+            // The paint of an empty cell is nobody's.
+            .Some(.Text(if k == 0 || k > g.world.colliders[i].lump[0].paints.len() { "" } else { g.world.colliders[i].lump[0].paints[k - 1].stuff.line().key }))
+        }
+        "AddVoxels" | "PaintVoxels" => {
+            need_count(args, 3, 4, f, name)?
+            let p = finite(as_vector(args[0], f)?, f)?
+            let r = std.f32.clamp(as_number(args[1], f)?, 0.0, 20.0)
+            let dab = Dab { color: finite(as_vector(args[2], f)?, f)? }
+            if args.len() > 3 {
+                let word = as_text(args[3], f)?
+                let .Some(s) = stuff_named(word) else { fail wrong(f, "нет материала $word") }
+                dab.stuff = s
+            }
+            .Some(.Number(g.lay_dabs(i, p, r, dab, name == "PaintVoxels").to_f32()))
+        }
+        "Crumble" => {
+            // All of it becomes pieces of some cubes.
+            need_count(args, 0, 1, f, name)?
+            let power = if args.is_empty() { 2.0 } else { std.f32.clamp(as_number(args[0], f)?, 0.0, 60.0) }
+            g.crumble(i, power)
+            .Some(.Null)
+        }
+        _ => {
+            need_count(args, 0, 0, f, name)?
+            if !g.scene.entities[i].grain.is_empty() {
+                let l = Lump.of(g.scene.entities[i].grain, g.scene.entities[i].scale.x)
+                g.set_lump(i, move l, vec3(0.0, 0.0, 0.0))
+            }
+            .Some(.Null)
+        }
+    }
+}
+
+priv fn Game.cell_under(g: Game, i: u64, p: Vec3) -> (i32, i32, i32) { g.world.colliders[i].lump[0].cell(g.world.colliders[i].to_local(p.sub(g.world.colliders[i].position))) }
+
+/// Gives an object other cubes; `shift` is how far their middle is from the old one.
+pub fn Game.set_lump(mut g: Game, i: u64, move l: Lump, shift: Vec3) {
+    let size = l.wide()
+    let c = g.world.colliders[i].clone()
+    c.shape = .Voxel
+    c.half = size.scale(0.5)
+    c.shift = vec3(0.0, 0.0, 0.0)
+    c.look = .None
+    c.parts = []
+    c.position = c.position.add(c.to_world(shift))
+    c.lump = [move l]
+    let speed = g.speed_now(i)
+    let loose = !(g.world.body_of(i) is .None)
+    g.sizes[i] = size
+    g.world.renew(i, move c, loose)
+    if loose { let _ = g.world.set_speed(i, speed) }
+}
+
+/// Adds a ball of cubes, or paints those that are there. The box of the thing grows when it is too small.
+pub fn Game.lay_dabs(mut g: Game, i: u64, p: Vec3, radius: f32, dab: Dab, only: bool) -> u64 {
+    let r = radius / g.world.colliders[i].lump[0].size + 0.3
+    let n = std.f32.ceil(r).to_i32()
+    let (cx, cy, cz) = g.cell_under(i, p)
+    let l = g.world.colliders[i].lump[0]
+    let lo = (std.num.min(cx - n, 0), std.num.min(cy - n, 0), std.num.min(cz - n, 0))
+    let hi = (std.num.max(cx + n + 1, l.nx), std.num.max(cy + n + 1, l.ny), std.num.max(cz + n + 1, l.nz))
+    let shift = vec3(0.0, 0.0, 0.0)
+    if !only && (lo.0 < 0 || lo.1 < 0 || lo.2 < 0 || hi.0 > l.nx || hi.1 > l.ny || hi.2 > l.nz) {
+        if hi.0 - lo.0 > LUMP_SIDE || hi.1 - lo.1 > LUMP_SIDE || hi.2 - lo.2 > LUMP_SIDE || (hi.0 - lo.0) * (hi.1 - lo.1) * (hi.2 - lo.2) > LUMP_CELLS { return 0 }
+        let (more, s) = l.recut(lo, hi)
+        g.set_lump(i, move more, s)
+        cx -= lo.0
+        cy -= lo.1
+        cz -= lo.2
+    }
+    let k = g.world.colliders[i].lump[0].paint(dab)
+    let count: u64 = 0
+    for y in cy - n..cy + n + 1 { for z in cz - n..cz + n + 1 { for x in cx - n..cx + n + 1 {
+        let d = vec3((x - cx).to_f32(), (y - cy).to_f32(), (z - cz).to_f32())
+        if d.length() > r { continue }
+        let was = g.world.colliders[i].lump[0].get(x, y, z)
+        if was == k || (only && was == 0) || (!only && was != 0) { continue }
+        g.world.colliders[i].lump[0].put(x, y, z, k)
+        count += 1
+    } } }
+    if count == 0 { return 0 }
+    g.world.colliders[i].lump[0].changed = true
+    g.world.colliders[i].lump[0].looked = false
+    g.world.colliders[i].lump[0].stir(count + 3)
+    g.world.colliders[i].lump[0].relearn(std.num.max(cx - n, 0), std.num.max(cy - n, 0), std.num.max(cz - n, 0), cx + n, cy + n, cz + n)
+    if g.world.body_of(i) is .Some(b) {
+        g.world.weigh(b)
+        g.world.bodies[b].heart = g.world.colliders[i].lump[0].heart
+    }
+    count
+}
+
+/// Cuts everything into lumps of some cubes that fly apart.
+pub fn Game.crumble(mut g: Game, i: u64, power: f32) {
+    if !g.is_lump(i) { return }
+    let l = std.mem.replace(mut g.world.colliders[i].lump, [])
+    // Not more than 60 pieces.
+    let side = std.num.max(std.f32.ceil(std.f32.cbrt(l[0].count.to_f32() / 60.0)).to_i32(), 2)
+    let mark: Vec<u32> = []
+    let gone: Vec<bool> = []
+    let across = (l[0].nx / side + 2, l[0].nz / side + 2)
+    let numbers: std.Map<i32, u32> = std.Map.new()
+    let n: u64 = 0
+    for y in 0..l[0].ny { for z in 0..l[0].nz { for x in 0..l[0].nx {
+        if l[0].cells[n] == 0 { mark.push(0) } else {
+            // Ragged borders between the pieces.
+            let a = x + (vox_chance(x, y, z, 1) * side.to_f32() * 0.4).to_i32()
+            let b = y + (vox_chance(x, y, z, 2) * side.to_f32() * 0.4).to_i32()
+            let c = z + (vox_chance(x, y, z, 3) * side.to_f32() * 0.4).to_i32()
+            let key = ((b / side) * across.1 + c / side) * across.0 + a / side
+            let me = numbers.get(key) ?? 0
+            if me == 0 {
+                gone.push(true)
+                me = gone.len().to_u32()
+                numbers.insert(key, me)
+            }
+            mark.push(me)
+        }
+        n += 1
+    } } }
+    let speed = g.speed_now(i)
+    let place = g.world.colliders[i].position
+    for part in move l[0].split(mark, gone) {
+        if part.0.count < 2 { continue }
+        let at = place.add(g.world.colliders[i].to_world(part.1))
+        let way = at.sub(place)
+        let out = if way.length() > 0.01 { way.normalized() } else { vec3(0.0, 1.0, 0.0) }
+        if g.spawn_lump(i, move part.0, at, speed.add(out.scale(power * (0.5 + 0.5 * g.dice()))), g.any_way(false).scale(power)) is .Some(k) { g.doomed.push((k, 12.0 + 10.0 * g.dice(), false)) }
+    }
+    g.world.colliders[i].lump = move l
+    g.doomed.push((i, 0.0, false))
+}
+
+/// Tells the scripts about holes.
+pub fn Game.tell_holes(mut g: Game, l: Library, input: Input) {
+    if g.holes.is_empty() { return }
+    for h in std.mem.replace(mut g.holes, []) {
+        if g.gone[h.who] { continue }
+        g.report(l, input, g.real(h.who), "OnVoxelsBroken", [.Number(h.count.to_f32()), .Vector(h.place)])
+    }
+}
+
+// --- Between computers -------------------------------------------------------
+
+/// Holes made here since the last time, or all of them for somebody new.
+pub fn Game.dig_parcel(mut g: Game, kind: u8, all: bool) -> Option<Parcel> {
+    let from = if all { g.dig_log.clone() } else { std.mem.replace(mut g.dig_news, []) }
+    if !all { for h in from { if g.dig_log.len() < 4000 { g.dig_log.push(h) } } }
+    if from.is_empty() { return .None }
+    let p = parcel(kind)
+    let n = std.num.min(from.len(), 1500)
+    p.u32(n.to_u32())
+    for k in 0..n {
+        p.u32(from[k].0.to_u32())
+        p.vec(from[k].1)
+        p.f32(from[k].2)
+    }
+    .Some(p)
+}
+
+/// Makes the same holes that were made on another computer.
+pub fn Game.take_holes(mut g: Game, mut r: Opener) {
+    let n = std.num.min(r.u32(), 1500)
+    g.taking = true
+    for _k in 0u32..n {
+        let i = r.u32().to_u64()
+        let p = r.vec()
+        let radius = r.f32()
+        if r.bad { break }
+        if i >= g.first_count || !(radius > 0.0 && radius < 100.0) || !g.is_lump(i) { continue }
+        if g.dig_log.len() < 4000 { g.dig_log.push((i, p, radius)) }
+        let _ = g.dig(i, g.world.colliders[i].position.add(g.world.colliders[i].to_world(p)), radius, vec3(0.0, 0.0, 0.0))
+    }
+    g.taking = false
+}

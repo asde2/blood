@@ -1,0 +1,328 @@
+/// Nature, the same for a whole scene: one wind for the grass, the trees, the clouds, smoke, cloth and bodies;
+/// rain that makes things wet, snow that lies on them; eyes that get used to the light; and what things are made of.
+namespace engine
+
+/// Settings of a scene.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Nature {
+    /// Metres in a second: 2 is a light wind, 8 a strong one, 20 a storm.
+    pub wind: f32 = 2.5
+    /// Degrees; at 0 it blows to the right, at 90 away from the viewer.
+    pub way: f32 = 28.0
+    /// How uneven it is, from 0 to 1.
+    pub gusts: f32 = 0.5
+    /// How the air holds and pushes bodies: 0 not at all, 1 as in life.
+    pub air: f32 = 0.0
+    /// Rain makes things wet, and snow lies on them.
+    pub wet: bool = true
+    /// Shadows of the clouds on the ground.
+    pub shade: f32 = 0.0
+    /// Eyes get used to the dark and to the light.
+    pub eyes: f32 = 0.0
+    /// The sky colored by the air, with a red evening.
+    pub haze: f32 = 0.0
+    /// Wind, rain, thunder, steps and knocks are heard.
+    pub sounds: f32 = 0.0
+}
+
+/// Everything as in life.
+pub fn Nature.lifelike() -> Nature { Nature { wind: 3.0, gusts: 0.6, air: 1.0, shade: 0.7, eyes: 0.6, haze: 0.7, sounds: 0.8 } }
+
+/// Nothing of it, for games that are drawn like cartoons.
+pub fn Nature.none() -> Nature { Nature { wind: 0.0, gusts: 0.0, wet: false } }
+
+/// A file made by hand must not stop the program.
+pub fn Nature.mend(mut n: Nature) {
+    n.wind = std.f32.clamp(n.wind, 0.0, 60.0)
+    n.gusts = std.f32.clamp(n.gusts, 0.0, 1.0)
+    n.air = std.f32.clamp(n.air, 0.0, 10.0)
+    n.shade = std.f32.clamp(n.shade, 0.0, 1.0)
+    n.eyes = std.f32.clamp(n.eyes, 0.0, 1.0)
+    n.haze = std.f32.clamp(n.haze, 0.0, 1.0)
+    n.sounds = std.f32.clamp(n.sounds, 0.0, 1.0)
+}
+
+/// The air at this moment.
+@derive(Copy, Eq, Show)
+pub struct Gale {
+    pub speed: f32 = 0.0
+    /// Where it goes along x and z; the length is 1.
+    pub x: f32 = 1.0
+    pub z: f32 = 0.0
+    pub gusts: f32 = 0.0
+    /// How far the air has gone since the start. Waves run with it, so nothing jumps when the speed changes.
+    pub gone: f32 = 0.0
+}
+
+pub fn Nature.gale(n: Nature, factor: f32, gone: f32) -> Gale {
+    let (s, c) = std.f32.sin_cos(radians(n.way))
+    Gale { speed: std.f32.clamp(n.wind * factor, 0.0, 80.0), x: c, z: -s, gusts: n.gusts, gone }
+}
+
+priv fn chance_at(x: f32, z: f32) -> f32 {
+    let v = std.f32.sin(x * 127.1 + z * 311.7) * 43758.547
+    v - std.f32.floor(v)
+}
+
+/// The same soft noise that shaders have.
+pub fn noise_at(x: f32, z: f32) -> f32 {
+    let ix = std.f32.floor(x)
+    let iz = std.f32.floor(z)
+    let fx = x - ix
+    let fz = z - iz
+    fx = fx * fx * (3.0 - 2.0 * fx)
+    fz = fz * fz * (3.0 - 2.0 * fz)
+    let a = chance_at(ix, iz) * (1.0 - fx) + chance_at(ix + 1.0, iz) * fx
+    let b = chance_at(ix, iz + 1.0) * (1.0 - fx) + chance_at(ix + 1.0, iz + 1.0) * fx
+    a * (1.0 - fz) + b * fz
+}
+
+/// The wind at a place, in metres in a second. `wind_at` in shaders does the same.
+pub fn Gale.at(f: Gale, p: Vec3) -> Vec3 {
+    if f.speed <= 0.0 { return vec3(0.0, 0.0, 0.0) }
+    let x = p.x - f.x * f.gone
+    let z = p.z - f.z * f.gone
+    let g = noise_at(x * 0.045, z * 0.045) * 0.65 + noise_at(x * 0.16 + 5.0, z * 0.16 + 5.0) * 0.35
+    let side = (noise_at(x * 0.07 + 31.0, z * 0.07 + 31.0) - 0.5) * f.gusts * 1.2
+    let power = f.speed * std.f32.max(1.0 + f.gusts * (g - 0.5) * 3.2, 0.05)
+    vec3((f.x - f.z * side) * power, 0.0, (f.z + f.x * side) * power)
+}
+
+/// For shaders: `u_wind`.
+pub fn Gale.numbers(f: Gale) -> [f32; 4] { [f.x, f.z, f.speed, f.gusts] }
+
+// --- What things are made of -----------------------------------------------------------
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Stuff {
+    /// By the name of its picture for the sounds; its weight is by its size.
+    Auto
+    Wood
+    Stone
+    Metal
+    Glass
+    Rubber
+    Plastic
+    Ice
+    Card
+    Foam
+    Soil
+    Grass
+    Sand
+    Snow
+    Cloth
+}
+
+pub struct StuffLine {
+    pub kind: Stuff
+    /// In scripts and in names of sounds.
+    pub key: str
+    pub title: str
+    /// Weight of a cube 1 by 1 by 1, where water is 1.
+    pub weight: f32
+    pub grip: f32
+    pub bounce: f32
+    /// Which step and which knock it sounds like.
+    pub step: str
+    pub knock: str
+}
+
+pub const STUFF_COUNT: u64 = 15
+
+pub fn stuff_line(k: u64) -> StuffLine {
+    let rows: [(Stuff, str, str, f32, f32, f32, str, str); 15] = [
+        (.Auto, "auto", "По картинке", 1.0, 0.6, 0.2, "", ""),
+        (.Wood, "wood", "Дерево", 0.6, 0.6, 0.25, "wood", "wood"),
+        (.Stone, "stone", "Камень", 2.5, 0.75, 0.1, "stone", "stone"),
+        (.Metal, "metal", "Металл", 7.8, 0.45, 0.2, "metal", "metal"),
+        (.Glass, "glass", "Стекло", 2.5, 0.4, 0.15, "stone", "glass"),
+        (.Rubber, "rubber", "Резина", 1.1, 1.2, 0.75, "soil", "soft"),
+        (.Plastic, "plastic", "Пластик", 0.95, 0.45, 0.35, "wood", "plastic"),
+        (.Ice, "ice", "Лёд", 0.92, 0.04, 0.1, "stone", "glass"),
+        (.Card, "cardboard", "Картон", 0.06, 0.5, 0.1, "wood", "soft"),
+        (.Foam, "foam", "Пенопласт", 0.03, 0.5, 0.3, "soil", "soft"),
+        (.Soil, "soil", "Земля", 1.5, 0.9, 0.0, "soil", "soft"),
+        (.Grass, "grass", "Трава", 1.2, 0.8, 0.0, "grass", "soft"),
+        (.Sand, "sand", "Песок", 1.6, 0.85, 0.0, "sand", "soft"),
+        (.Snow, "snow", "Снег", 0.3, 0.3, 0.0, "snow", "soft"),
+        (.Cloth, "cloth", "Ткань", 0.25, 0.8, 0.0, "soil", "soft"),
+    ]
+    let r = rows[std.num.min(k, STUFF_COUNT - 1)]
+    StuffLine { kind: r.0, key: r.1.clone(), title: r.2.clone(), weight: r.3, grip: r.4, bounce: r.5, step: r.6.clone(), knock: r.7.clone() }
+}
+
+pub fn Stuff.index(s: Stuff) -> u64 {
+    for k in 0..STUFF_COUNT { if stuff_line(k).kind == s { return k } }
+    0
+}
+
+pub fn Stuff.line(s: Stuff) -> StuffLine { stuff_line(s.index()) }
+
+pub fn stuff_named(word: str) -> Option<Stuff> {
+    for k in 0..STUFF_COUNT { if stuff_line(k).key == word { return .Some(stuff_line(k).kind) } }
+    .None
+}
+
+/// How heavy a cube 1 by 1 by 1 is.
+pub fn Stuff.weight(s: Stuff) -> f32 { if s is .Auto { 1.0 } else { s.line().weight } }
+
+const STUFF_WORDS: [(Stuff, str); 11] = [
+    (.Grass, " grass meadow lawn leaves moss трава луг tuft needles "), (.Wood, " wood plank planks log crate bark door shelf bench дерев доск ящик бревн ")
+    (.Snow, " snow снег "), (.Sand, " sand песок песч "), (.Ice, " ice лёд лед "), (.Glass, " glass window стекл lantern ")
+    (.Metal, " metal iron steel gold copper rust chrome robot car furnace железо метал сталь золот ржав "), (.Soil, " dirt soil mud ground clay земл гряз ")
+    (.Stone, " stone rock brick bricks cobble concrete tile marble wall floor road asphalt gravel камен кирпич скал бетон плитк coal obsidian "), (.Cloth, " cloth wool carpet fabric flag ткан шерст ковёр ковер ")
+    (.Plastic, " plastic пластик ")
+]
+
+/// What something is by the name of its picture, material or model.
+pub fn stuff_by_name(name: str) -> Stuff {
+    let low = recased(name, false)
+    if low.is_empty() { return .Auto }
+    for k in 0..11 { for w in STUFF_WORDS[k].1.split(" ") { if w.len() > 2 && low.contains(w) { return STUFF_WORDS[k].0 } } }
+    .Auto
+}
+
+/// What an object is made of, as the ear takes it.
+pub fn Entity.made_of(e: Entity) -> Stuff {
+    if !(e.feel.stuff is .Auto) { return e.feel.stuff }
+    if e.cloth.on { return .Cloth }
+    for n in [e.material.clone(), e.texture.clone(), e.model.clone()] {
+        let s = stuff_by_name(n)
+        if !(s is .Auto) { return s }
+    }
+    if e.shape is .Land { return if e.grass.on { .Grass } else { .Soil } }
+    if e.metal > 0.5 { .Metal } else { .Auto }
+}
+
+/// How much the wind bends it; trees and bushes do it by themselves.
+pub fn Entity.sways(e: Entity) -> f32 {
+    if e.sway >= 0.0 { return e.sway }
+    if !(e.shape is .Model) || !(e.body is .Static | .Ghost) { return 0.0 }
+    let low = recased(e.model, false)
+    for w in ["tree", "bush", "palm", "plant", "flower", "grass", "дерев", "куст", "пальм", "цвет", "ёлк", "елк"] { if low.contains(w) { return 1.0 } }
+    0.0
+}
+
+// --- The air and bodies ------------------------------------------------------------------
+
+/// What pushes bodies in the world of physics.
+@derive(Copy, Eq, Show)
+pub struct Breath {
+    pub power: f32 = 0.0
+    pub gale: Gale = Gale {}
+}
+
+/// Weight of the air, where water is 1.
+const AIR_WEIGHT: f32 = 0.0012
+
+/// How fast the air changes the speed of a body: for metres in a second of the air against it.
+/// Where things weigh more than on Earth the air is as much stronger, so that leaves fall like leaves everywhere.
+priv fn World.air_push(w: World, b: u64, against: Vec3) -> f32 {
+    let c = w.bodies[b].index
+    let fast = against.length()
+    if fast < 0.01 { return 0.0 }
+    let d = against.scale(1.0 / fast)
+    let h = w.colliders[c].half
+    let round = w.colliders[c].shape is .Sphere
+    // The shadow it throws along the air.
+    let area = if round { std.f32.PI * h.x * h.x } else {
+        4.0 * (std.f32.abs(d.dot(w.colliders[c].axes[0])) * h.y * h.z + std.f32.abs(d.dot(w.colliders[c].axes[1])) * h.x * h.z + std.f32.abs(d.dot(w.colliders[c].axes[2])) * h.x * h.y)
+    }
+    0.5 * AIR_WEIGHT * (if round { 0.47 } else { 1.05 }) * area * fast * fast * w.bodies[b].inverse_mass * w.breath.power * (if w.gravity > 1.0 { w.gravity / 9.81 } else { 1.0 })
+}
+
+/// The air holds and pushes everything that is awake.
+pub fn World.blow_bodies(mut w: World) {
+    if w.breath.power <= 0.0 || w.flat { return }
+    for b in 0..w.bodies.len() {
+        if w.bodies[b].asleep() || w.bodies[b].wet > 0.6 { continue }
+        let c = w.bodies[b].index
+        let wind = w.breath.gale.at(w.colliders[c].position).scale(w.bodies[b].open)
+        let against = wind.sub(w.bodies[b].velocity)
+        let fast = against.length()
+        let more = w.air_push(b, against) * w.part
+        if more < 0.00001 { continue }
+        // The air never makes a body faster than itself.
+        let push = against.scale(std.f32.min(more / fast, 0.9))
+        w.bodies[b].velocity = w.bodies[b].velocity.add(push)
+        // Light things roll and tumble.
+        let small = std.f32.max(w.colliders[c].radius(), 0.05)
+        w.bodies[b].spin = w.bodies[b].spin.add(vec3(push.z, 0.0, -push.x).scale(0.35 / small))
+    }
+}
+
+/// Once a frame: who stands in the lee of a wall, and whom the wind wakes.
+pub fn World.feel_wind(mut w: World) {
+    if w.breath.power <= 0.0 || w.flat || w.breath.gale.speed < 0.5 || w.bodies.is_empty() { return }
+    // A few in every frame are enough.
+    let count = std.num.min(w.bodies.len(), 12)
+    for _k in 0..count {
+        w.windy = (w.windy + 1) % w.bodies.len()
+        let b = w.windy
+        let c = w.bodies[b].index
+        let p = w.colliders[c].position
+        let wind = w.breath.gale.at(p)
+        let from = p.sub(wind.scale(7.0 / std.f32.max(wind.length(), 0.01)))
+        w.bodies[b].open = if w.clear_path(p, from, 0.05, .Some(c)) < 0.999 { 0.12 } else { 1.0 }
+        if w.bodies[b].asleep() && w.air_push(b, wind.scale(w.bodies[b].open)) > std.f32.max(w.gravity, 1.0) * w.bodies[b].feel.grip * 0.5 { w.bodies[b].quiet = 0.0 }
+    }
+}
+
+test "the wind is the same for everybody and blows where it is told" {
+    let f = Nature { wind: 6.0, way: 0.0, gusts: 0.0 }.gale(1.0, 3.0)
+    assert f.at(vec3(5.0, 1.0, 2.0)).sub(vec3(6.0, 0.0, 0.0)).length() < 0.001
+    let g = Nature { wind: 6.0, way: 90.0, gusts: 1.0 }.gale(1.0, 0.0)
+    let low: f32 = 100.0
+    let high: f32 = 0.0
+    for k in 0..200 {
+        let v = g.at(vec3(k.to_f32() * 1.7, 0.0, k.to_f32() * 0.9)).length()
+        low = std.f32.min(low, v)
+        high = std.f32.max(high, v)
+    }
+    assert low < 4.0 && high > 8.0 && g.at(vec3(0.0, 0.0, 0.0)).z < 0.0
+}
+
+priv fn add_block(mut s: Scene, x: f32, z: f32, stuff: Stuff) {
+    let e = Entity.new("Куб", .Cube, vec3(x, 0.26, z))
+    e.scale = vec3(0.5, 0.5, 0.5)
+    e.body = .Dynamic
+    e.feel.stuff = stuff
+    s.entities.push(move e)
+}
+
+test "light things fly away, heavy ones stay, and a wall gives shelter" {
+    let s = Scene.new()
+    let floor = Entity.new("Пол", .Cube, vec3(0.0, -0.5, 0.0))
+    floor.scale = vec3(200.0, 1.0, 200.0)
+    floor.body = .Static
+    s.entities.push(move floor)
+    add_block(mut s, 0.0, 0.0, .Card)
+    add_block(mut s, 0.0, 5.0, .Stone)
+    add_block(mut s, 0.0, 12.0, .Card)
+    let wall = Entity.new("Стена", .Cube, vec3(-2.0, 2.0, 12.0))
+    wall.scale = vec3(0.3, 4.0, 6.0)
+    wall.body = .Static
+    s.entities.push(move wall)
+    let w = World.new(s)
+    w.breath = Breath { power: 1.0, gale: Nature { wind: 25.0, way: 0.0, gusts: 0.1 }.gale(1.0, 0.0) }
+    for _k in 0..180 { w.step(1.0 / 60.0) }
+    assert w.colliders[1].position.x > 4.0
+    assert std.f32.abs(w.colliders[2].position.x) < 0.1
+    assert w.colliders[3].position.x < 1.0
+}
+
+test "a sheet falls slower than a stone, and weight is by what it is made of" {
+    let s = Scene.new()
+    for k in 0..2 {
+        let e = Entity.new("Куб", .Cube, vec3(k.to_f32() * 5.0, 100.0, 0.0))
+        e.scale = vec3(1.0, 0.05, 1.0)
+        e.body = .Dynamic
+        e.feel.stuff = if k == 0 { .Card } else { .Metal }
+        s.entities.push(move e)
+    }
+    let w = World.new(s)
+    w.breath = Breath { power: 1.0 }
+    for _k in 0..120 { w.step(1.0 / 60.0) }
+    assert w.colliders[0].position.y > w.colliders[1].position.y + 5.0
+    assert stuff_by_name("block_planks.png") is .Wood && stuff_by_name("Снег.png") is .Snow && stuff_by_name("cat.png") is .Auto
+}

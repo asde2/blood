@@ -1,0 +1,442 @@
+/// Building things out of small cubes: brush, colors, ready forms, and turning other things into cubes.
+namespace editor
+
+@derive(Copy, Eq)
+pub enum LumpTool {
+    Add
+    Cut
+    Paint
+    Pour
+}
+
+pub struct LumpPad {
+    pub dab: u64 = 0
+    pub tool: LumpTool = .Add
+    pub size: i32 = 1
+    pub round: bool = false
+    pub mirror_x: bool = false
+    pub mirror_z: bool = false
+    /// How many cubes the longest side of a thing gets when it is turned into cubes.
+    pub long: i32 = 20
+    /// The cubes one works on now, and the mark of the plan they were made from.
+    pub live: Vec<engine.Lump> = []
+    pub known: u32 = 0
+    pub worked: bool = false
+    last: (i32, i32, i32) = nowhere()
+    side: engine.Vec3 = engine.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    level: (i32, i32, i32) = nowhere()
+}
+
+priv fn nowhere() -> (i32, i32, i32) { (0, -10_000, 0) }
+
+/// Whether a thing made of small cubes is chosen.
+pub fn Editor.on_lump(e: Editor) -> bool { if e.selected is .Some(i) { i < e.scene.entities.len() && e.scene.entities[i].shape is .Voxel } else { false } }
+
+/// Keeps the cubes at hand like those of the chosen object.
+priv fn Editor.live_lump(mut e: Editor, i: u64) {
+    let g = e.scene.entities[i].grain
+    if !e.lump_pad.live.is_empty() && e.lump_pad.known == g.mark && e.lump_pad.live[0].nx == g.nx && e.lump_pad.live[0].ny == g.ny && e.lump_pad.live[0].nz == g.nz {
+        if e.lump_pad.live[0].wide().x != e.scene.entities[i].scale.x { e.lump_pad.live[0].resize(e.scene.entities[i].scale.x) }
+        e.lump_pad.live[0].tough = g.tough
+        e.lump_pad.live[0].hold = g.hold
+        return
+    }
+    e.lump_pad.live = [engine.Lump.of(g, e.scene.entities[i].scale.x)]
+    e.lump_pad.known = g.mark
+    // A ready thing knows its colors only by its number.
+    if g.paints.is_empty() { e.scene.entities[i].grain.paints = e.lump_pad.live[0].paints.clone() }
+}
+
+/// Gives the cubes at hand back to the object; `shift` is how far their middle has moved.
+priv fn Editor.keep_lump(mut e: Editor, i: u64, shift: engine.Vec3) {
+    let o = e.scene.entities[i].orientation()
+    e.scene.entities[i].grain = e.lump_pad.live[0].plan()
+    e.scene.entities[i].scale = e.lump_pad.live[0].wide()
+    e.scene.entities[i].position = e.scene.entities[i].position.add(o.axis(0).scale(shift.x)).add(o.axis(1).scale(shift.y)).add(o.axis(2).scale(shift.z))
+    e.lump_pad.known = e.scene.entities[i].grain.mark
+}
+
+priv fn alike(p: f32, q: f32) -> bool { std.f32.abs(p - q) < 0.0005 * std.f32.max(p, q) }
+
+/// Cubes stay cubes: when one side is pulled, all go with it.
+pub fn Editor.even_lump(mut e: Editor, i: u64) {
+    let g = e.scene.entities[i].grain
+    if g.is_empty() { return }
+    let s = e.scene.entities[i].scale
+    let a = s.x / g.nx.to_f32()
+    let b = s.y / g.ny.to_f32()
+    let c = s.z / g.nz.to_f32()
+    if alike(a, b) && alike(b, c) { return }
+    let one = if alike(a, b) { c } else if alike(a, c) { b } else { a }
+    e.scene.entities[i].scale = engine.vec3(g.nx.to_f32(), g.ny.to_f32(), g.nz.to_f32()).scale(std.f32.clamp(one, 0.005, 20.0))
+}
+
+/// The panel of a thing made of small cubes.
+pub fn Editor.lump_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    e.live_lump(i)
+    if part(mut u, x, mut y, "Кисть и цвета", mut e.closed, 26) {
+        let tools: [(LumpTool, str); 4] = [(.Add, "Строить"), (.Cut, "Убирать"), (.Paint, "Красить"), (.Pour, "Залить")]
+        for k in 0..4 {
+            if u.button(x + (k % 2).to_f32() * (u.half() + 4.0), y + (k / 2).to_f32() * 30.0, u.half(), tools[k].1, e.brush && e.lump_pad.tool == tools[k].0) {
+                e.brush = !(e.brush && e.lump_pad.tool == tools[k].0)
+                e.lump_pad.tool = tools[k].0
+            }
+        }
+        y += 66.0
+        e.lump_pad.size = std.f32.round(row(mut u, 1340, x, mut y, "Размер кисти", e.lump_pad.size.to_f32(), 0.05, 1.0, 32.0)).to_i32()
+        e.lump_pad.round = switch(mut u, x, mut y, if e.lump_pad.round { "Кисть: шар" } else { "Кисть: куб" }, e.lump_pad.round)
+        u.text(x, y + 3.0, "Зеркало", engine.DIM)
+        if u.button(x + 88.0, y, 60.0, "X", e.lump_pad.mirror_x) { e.lump_pad.mirror_x = !e.lump_pad.mirror_x }
+        if u.button(x + 152.0, y, 60.0, "Z", e.lump_pad.mirror_z) { e.lump_pad.mirror_z = !e.lump_pad.mirror_z }
+        y += 36.0
+        e.dab_rows(mut u, i, x, mut y)
+    }
+    if part(mut u, x, mut y, "Кубики", mut e.closed, 27) {
+        let g = e.lump_pad.live[0]
+        u.text(x, y, "${g.nx} x ${g.ny} x ${g.nz}, ${e.word("кубиков")}: ${g.count}", engine.gray(0.55))
+        y += 24.0
+        let one = row(mut u, 1341, x, mut y, "Размер кубика, м", g.size, 0.001, 0.01, 5.0)
+        if one != g.size { e.scene.entities[i].scale = engine.vec3(g.nx.to_f32(), g.ny.to_f32(), g.nz.to_f32()).scale(one) }
+        let tough = row(mut u, 1342, x, mut y, "Прочность", e.scene.entities[i].grain.tough, 0.01, 0.0, 1000.0)
+        e.scene.entities[i].grain.tough = tough
+        if tough == 0.0 {
+            u.text(x, y, "0: не ломается", engine.gray(0.45))
+            y += 22.0
+        }
+        let whole = e.scene.entities[i].grain.hold is .Whole
+        if switch(mut u, x, mut y, if whole { "Висит сам, даже в воздухе" } else { "Стоит на том, чего касается" }, whole) { e.scene.entities[i].grain.hold = .Whole } else { e.scene.entities[i].grain.hold = .Touch }
+        y += 4.0
+        if u.button(x, y, u.half(), "Мельче", false) { e.refine(i, true) }
+        if u.button(x + u.half() + 4.0, y, u.half(), "Крупнее", false) { e.refine(i, false) }
+        y += 32.0
+        if u.button(x, y, u.wide, "Обрезать пустое", false) {
+            let (l, shift) = e.lump_pad.live[0].trimmed()
+            e.lump_pad.live = [move l]
+            e.keep_lump(i, shift)
+        }
+        y += 34.0
+        let names: Vec<str> = [e.word("не менять")]
+        for n in engine.LUMP_KINDS { names.push(n.clone()) }
+        let to = pick_row(mut u, x, mut y, "Форма", names, 0)
+        if to > 0 {
+            let low = e.scene.entities[i].position.y - e.scene.entities[i].scale.y * 0.5
+            let size = e.lump_pad.live[0].size
+            let l = engine.ready_lump(to - 1)
+            l.resize(l.nx.to_f32() * size)
+            e.lump_pad.live = [move l]
+            e.keep_lump(i, engine.vec3(0.0, 0.0, 0.0))
+            // It stands where the old one stood.
+            e.scene.entities[i].position.y = low + e.scene.entities[i].scale.y * 0.5
+        }
+        y += 4.0
+    }
+}
+
+/// Colors of the cubes, and what the chosen one is.
+priv fn Editor.dab_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) {
+    let count = e.scene.entities[i].grain.paints.len()
+    if e.lump_pad.dab >= count { e.lump_pad.dab = 0 }
+    let row_of: u64 = std.num.max((u.wide / 27.0).to_u64(), 1)
+    for k in 0..count {
+        let px = x + (k % row_of).to_f32() * 27.0
+        let py = y + (k / row_of).to_f32() * 27.0
+        let d = e.scene.entities[i].grain.paints[k]
+        u.box(px, py, 24.0, 24.0, 4.0, engine.Rgba { r: d.color.x, g: d.color.y, b: d.color.z, a: std.f32.max(d.alpha, 0.35) }, if e.lump_pad.dab == k { engine.gray(0.95) } else { engine.EDGE })
+        if u.pressed && u.active == 0 && u.over(px, py, 24.0, 24.0) {
+            u.active = 1
+            e.lump_pad.dab = k
+            if e.lump_pad.tool is .Cut { e.lump_pad.tool = .Add }
+            e.brush = true
+        }
+    }
+    y += ((count + row_of - 1) / row_of).to_f32() * 27.0 + 6.0
+    if count < 255 && u.button(x, y, u.wide, "+ Свой цвет", false) {
+        let d = if count > 0 { e.scene.entities[i].grain.paints[e.lump_pad.dab] } else { engine.Dab {} }
+        // A little lighter, so that it is not the same.
+        d.color = clamp_color(d.color.scale(1.15))
+        e.lump_pad.live[0].paints.push(d)
+        e.keep_lump(i, engine.vec3(0.0, 0.0, 0.0))
+        e.lump_pad.dab = count
+        count += 1
+    }
+    y += 34.0
+    if count == 0 { return }
+    let k = e.lump_pad.dab
+    let d = e.scene.entities[i].grain.paints[k]
+    d.color = clamp_color(vector(mut u, 1343, x, y, "Цвет", d.color, 0.005))
+    y += 54.0
+    let names: Vec<str> = []
+    for n in 0..engine.STUFF_COUNT { names.push(engine.stuff_line(n).title.clone()) }
+    names[0] = "Обычный"
+    d.stuff = engine.stuff_line(pick_row(mut u, x, mut y, "Из чего", names, d.stuff.index())).kind
+    d.glow = row(mut u, 1346, x, mut y, "Светится", d.glow, 0.01, 0.0, 10.0)
+    d.alpha = row(mut u, 1347, x, mut y, "Непрозрачность", d.alpha, 0.005, 0.05, 1.0)
+    if d != e.scene.entities[i].grain.paints[k] {
+        e.lump_pad.live[0].paints[k] = d
+        e.keep_lump(i, engine.vec3(0.0, 0.0, 0.0))
+    }
+    y += 4.0
+}
+
+/// Twice as many cubes along every side, or half as many.
+pub fn Editor.refine(mut e: Editor, i: u64, more: bool) {
+    e.live_lump(i)
+    let l = e.lump_pad.live[0]
+    let n = if more { (l.nx * 2, l.ny * 2, l.nz * 2) } else { ((l.nx + 1) / 2, (l.ny + 1) / 2, (l.nz + 1) / 2) }
+    if n.0 > engine.LUMP_SIDE || n.1 > engine.LUMP_SIDE || n.2 > engine.LUMP_SIDE || n.0 * n.1 * n.2 > engine.LUMP_CELLS {
+        e.say("Больше кубиков в один объект не влезет")
+        return
+    }
+    let out = engine.Lump.new(n.0, n.1, n.2, if more { l.size * 0.5 } else { l.size * 2.0 }, l.paints)
+    out.tough = l.tough
+    out.hold = l.hold
+    for y in 0..n.1 { for z in 0..n.2 { for x in 0..n.0 {
+        if more {
+            out.put(x, y, z, l.get(x / 2, y / 2, z / 2))
+            continue
+        }
+        // Of eight cubes the first that is there; half of them must be.
+        let best: u8 = 0
+        let some: u64 = 0
+        for c in 0..8i32 {
+            let k = l.get(x * 2 + (c & 1), y * 2 + ((c >> 1) & 1), z * 2 + (c >> 2))
+            if k != 0 {
+                some += 1
+                best = k
+            }
+        }
+        if some >= 4 { out.put(x, y, z, best) }
+    } } }
+    out.learn()
+    e.lump_pad.live = [move out]
+    e.keep_lump(i, engine.vec3(0.0, 0.0, 0.0))
+}
+
+/// The part «Воксели» of an ordinary shape or model.
+pub fn Editor.crumble_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f32) needs { std.sys.Fs } {
+    if e.scene.flat() || !(e.scene.entities[i].shape is .Cube | .Sphere | .Cylinder | .Cone | .Model) || !part(mut u, x, mut y, "Воксели", mut e.shut, 8) { return }
+    e.lump_pad.long = std.f32.round(row(mut u, 1348, x, mut y, "Кубиков в длину", e.lump_pad.long.to_f32(), 0.1, 2.0, 96.0)).to_i32()
+    if u.button(x, y, u.wide, "Сделать вокселями", false) { e.turn_into_cubes(i) }
+    y += 34.0
+}
+
+pub fn Editor.turn_into_cubes(mut e: Editor, i: u64) needs { std.sys.Fs } {
+    let .Some(l) = e.scene.entities[i].crumbled(e.lump_pad.long) else {
+        e.say("Этот объект в воксели не превращается")
+        return
+    }
+    e.scene.entities[i].wear_lump(l)
+    e.say("${e.word("Готово, кубиков")}: ${l.count}. ${e.word("Ctrl+Z вернёт как было")}")
+}
+
+/// Works with the brush. `other` is Shift, `take` is Ctrl.
+pub fn Editor.lump_work(mut e: Editor, mut u: engine.Ui, p: Projector, ray: engine.Ray, i: u64, free: bool, other: bool, take: bool) {
+    if !u.down { e.finish_lump(i) }
+    if !free { return }
+    e.live_lump(i)
+    let o = e.scene.entities[i].orientation()
+    let from = ray.origin.sub(e.scene.entities[i].position)
+    let a = engine.vec3(from.dot(o.axis(0)), from.dot(o.axis(1)), from.dot(o.axis(2)))
+    let d = engine.vec3(ray.dir.dot(o.axis(0)), ray.dir.dot(o.axis(1)), ray.dir.dot(o.axis(2)))
+    let tool = if other { LumpTool.Cut } else { e.lump_pad.tool }
+    let builds = tool is .Add && !take
+    let size = e.lump_pad.live[0].size
+    let hit = e.lump_pad.live[0].ray(a, d)
+    let cell: (i32, i32, i32) = (0, -10_000, 0)
+    if hit is .Some(h) {
+        cell = (h.x, h.y, h.z)
+        if builds { cell = (h.x + h.side.x.to_i32(), h.y + h.side.y.to_i32(), h.z + h.side.z.to_i32()) }
+        if u.pressed {
+            e.lump_pad.side = h.side
+            e.lump_pad.level = cell
+        }
+    }
+    if u.down && u.active == 0 && !u.pressed && builds {
+        // The stroke stays in the layer where it began.
+        let n = e.lump_pad.side
+        let q = e.lump_pad.live[0].middle(e.lump_pad.level.0, e.lump_pad.level.1, e.lump_pad.level.2)
+        let down = d.dot(n)
+        if std.f32.abs(down) > 0.02 {
+            let t = q.sub(a).dot(n) / down
+            if t > 0.0 && t < 400.0 { cell = e.lump_pad.live[0].cell(a.add(d.scale(t))) }
+        }
+    }
+    if cell.1 < -5000 { return }
+    let n = e.lump_pad.size
+    let low = (cell.0 - (n - 1) / 2, cell.1 - (n - 1) / 2, cell.2 - (n - 1) / 2)
+    if builds {
+        // A large brush stands on the side it was pointed at.
+        let s = e.lump_pad.side
+        if hit is .Some(h) { if !u.down || u.pressed { s = h.side } }
+        if s.x > 0.5 { low.0 = cell.0 } else if s.x < -0.5 { low.0 = cell.0 - n + 1 }
+        if s.y > 0.5 { low.1 = cell.1 } else if s.y < -0.5 { low.1 = cell.1 - n + 1 }
+        if s.z > 0.5 { low.2 = cell.2 } else if s.z < -0.5 { low.2 = cell.2 - n + 1 }
+    }
+    let middle = e.lump_pad.live[0].middle(low.0, low.1, low.2).add(engine.vec3(1.0, 1.0, 1.0).scale((n - 1).to_f32() * 0.5 * size))
+    let frame = engine.Entity.new("", .Cube, e.scene.entities[i].position.add(o.axis(0).scale(middle.x)).add(o.axis(1).scale(middle.y)).add(o.axis(2).scale(middle.z)))
+    frame.rotation = e.scene.entities[i].rotation
+    let wide = n.to_f32() * size * 1.01
+    frame.scale = engine.vec3(wide, wide, wide)
+    outline(mut u, p, frame, match tool { .Add => engine.Rgba { r: 0.55, g: 1.0, b: 0.55, a: 0.95 }, .Cut => engine.Rgba { r: 1.0, g: 0.45, b: 0.35, a: 0.95 }, _ => engine.Rgba { r: 0.55, g: 0.80, b: 1.0, a: 0.95 } })
+    if !u.down || u.active != 0 { return }
+    if take || tool is .Pour {
+        if hit is .Some(h) {
+            if !u.pressed { return }
+            let k = e.lump_pad.live[0].get(h.x, h.y, h.z)
+            if take { e.lump_pad.dab = std.num.max(k.to_u64(), 1) - 1 } else {
+                e.pour(k, (h.x, h.y, h.z))
+                e.keep_lump(i, engine.vec3(0.0, 0.0, 0.0))
+            }
+        }
+        return
+    }
+    let was = e.lump_pad.last
+    if !u.pressed && was == cell { return }
+    // One layer at a time.
+    if tool is .Cut && !u.pressed && n == 1 {
+        let s = e.lump_pad.side
+        let l = e.lump_pad.level
+        if (std.f32.abs(s.x) > 0.5 && cell.0 != l.0) || (std.f32.abs(s.y) > 0.5 && cell.1 != l.1) || (std.f32.abs(s.z) > 0.5 && cell.2 != l.2) { return }
+    }
+    e.lump_pad.last = cell
+    let shift = engine.vec3(0.0, 0.0, 0.0)
+    if !u.pressed && was.1 > -5000 {
+        let step = (cell.0 - was.0, cell.1 - was.1, cell.2 - was.2)
+        let many = std.num.max(std.num.max(std.num.max(step.0, -step.0), std.num.max(step.1, -step.1)), std.num.max(step.2, -step.2))
+        if many > 1 && many < 80 {
+            for k in 1..many {
+                let f = k.to_f32() / many.to_f32() - 1.0
+                shift = shift.add(e.stamp_lump(tool, (low.0 + std.f32.round(step.0.to_f32() * f).to_i32(), low.1 + std.f32.round(step.1.to_f32() * f).to_i32(), low.2 + std.f32.round(step.2.to_f32() * f).to_i32()), mut low))
+            }
+        }
+    }
+    let own = low
+    shift = shift.add(e.stamp_lump(tool, own, mut low))
+    e.lump_pad.live[0].learn()
+    e.lump_pad.worked = true
+    e.keep_lump(i, shift)
+}
+
+/// Lays the brush and its mirror images. The box grows when one builds beyond it: `low` and the marks of the stroke move along.
+pub fn Editor.stamp_lump(mut e: Editor, tool: LumpTool, at: (i32, i32, i32), mut low: (i32, i32, i32)) -> engine.Vec3 {
+    let n = e.lump_pad.size
+    let shift = engine.vec3(0.0, 0.0, 0.0)
+    let l = e.lump_pad.live[0]
+    let spots: Vec<(i32, i32, i32)> = [at]
+    if e.lump_pad.mirror_x { spots.push((l.nx - at.0 - n, at.1, at.2)) }
+    if e.lump_pad.mirror_z { for k in 0..spots.len() { spots.push((spots[k].0, spots[k].1, l.nz - spots[k].2 - n)) } }
+    if tool is .Add {
+        let lo: (i32, i32, i32) = (0, 0, 0)
+        let hi = (l.nx, l.ny, l.nz)
+        for s in spots {
+            lo = (std.num.min(lo.0, s.0), std.num.min(lo.1, s.1), std.num.min(lo.2, s.2))
+            hi = (std.num.max(hi.0, s.0 + n), std.num.max(hi.1, s.1 + n), std.num.max(hi.2, s.2 + n))
+        }
+        if lo != (0, 0, 0) || hi != (l.nx, l.ny, l.nz) {
+            let (a, b, c) = (hi.0 - lo.0, hi.1 - lo.1, hi.2 - lo.2)
+            if a > engine.LUMP_SIDE || b > engine.LUMP_SIDE || c > engine.LUMP_SIDE || a * b * c > engine.LUMP_CELLS {
+                e.say("Больше кубиков в один объект не влезет")
+                return shift
+            }
+            let (next, moved) = l.recut(lo, hi)
+            e.lump_pad.live = [move next]
+            shift = moved
+            for s in mut spots { s = (s.0 - lo.0, s.1 - lo.1, s.2 - lo.2) }
+            low = (low.0 - lo.0, low.1 - lo.1, low.2 - lo.2)
+            e.lump_pad.last = (e.lump_pad.last.0 - lo.0, e.lump_pad.last.1 - lo.1, e.lump_pad.last.2 - lo.2)
+            e.lump_pad.level = (e.lump_pad.level.0 - lo.0, e.lump_pad.level.1 - lo.1, e.lump_pad.level.2 - lo.2)
+        }
+    }
+    let k = (e.lump_pad.dab + 1).to_u8()
+    let r = n.to_f32() * 0.5
+    for s in spots { for dy in 0..n { for dz in 0..n { for dx in 0..n {
+        let q = engine.vec3(dx.to_f32() + 0.5 - r, dy.to_f32() + 0.5 - r, dz.to_f32() + 0.5 - r)
+        if e.lump_pad.round && n > 2 && q.length() > r + 0.05 { continue }
+        let (x, y, z) = (s.0 + dx, s.1 + dy, s.2 + dz)
+        let there = e.lump_pad.live[0].get(x, y, z)
+        match tool {
+            .Add => { if there == 0 { e.lump_pad.live[0].put(x, y, z, k) } }
+            .Cut => { if there != 0 { e.lump_pad.live[0].put(x, y, z, 0) } }
+            _ => { if there != 0 { e.lump_pad.live[0].put(x, y, z, k) } }
+        }
+    } } } }
+    shift
+}
+
+/// Paints everything of one color that hangs together.
+pub fn Editor.pour(mut e: Editor, from: u8, at: (i32, i32, i32)) {
+    let k = (e.lump_pad.dab + 1).to_u8()
+    if from == 0 || from == k { return }
+    let left: Vec<(i32, i32, i32)> = [at]
+    e.lump_pad.live[0].put(at.0, at.1, at.2, k)
+    while !left.is_empty() {
+        let c = left.pop() catch { NotFound { .. } => nowhere() }
+        for d in [(1i32, 0i32, 0i32), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+            let q = (c.0 + d.0, c.1 + d.1, c.2 + d.2)
+            if e.lump_pad.live[0].get(q.0, q.1, q.2) != from { continue }
+            e.lump_pad.live[0].put(q.0, q.1, q.2, k)
+            left.push(q)
+        }
+    }
+}
+
+/// The stroke is over: an empty border goes away.
+pub fn Editor.finish_lump(mut e: Editor, i: u64) {
+    if !e.lump_pad.worked { return }
+    e.lump_pad.worked = false
+    if e.lump_pad.live.is_empty() || !(e.scene.entities[i].shape is .Voxel) { return }
+    if e.lump_pad.live[0].count == 0 {
+        // The last cube stays, or there would be nothing to build on.
+        e.lump_pad.live[0].put(e.lump_pad.live[0].nx / 2, 0, e.lump_pad.live[0].nz / 2, (e.lump_pad.dab + 1).to_u8())
+        e.lump_pad.live[0].learn()
+    }
+    let (l, shift) = e.lump_pad.live[0].trimmed()
+    e.lump_pad.live = [move l]
+    e.keep_lump(i, shift)
+}
+
+test "small cubes are built, cut, painted and stay where they are" {
+    let e = Editor.new(engine.Scene.new_3d())
+    e.add(.Voxel)
+    let i = e.selected ?? 0
+    e.live_lump(i)
+    assert e.lump_pad.live[0].count == 4096
+    // Where a cube of the thing is in the world.
+    let corner = e.scene.entities[i].position.sub(e.scene.entities[i].scale.scale(0.5))
+    let low: (i32, i32, i32) = (0, 0, 0)
+    e.lump_pad.size = 2
+    let shift = e.stamp_lump(.Add, (-2, 0, 0), mut low)
+    e.lump_pad.live[0].learn()
+    e.lump_pad.worked = true
+    e.keep_lump(i, shift)
+    e.finish_lump(i)
+    assert e.lump_pad.live[0].nx == 18 && e.lump_pad.live[0].count == 4104
+    let now = e.scene.entities[i].position.sub(e.scene.entities[i].scale.scale(0.5))
+    assert std.f32.abs(now.x - corner.x + 0.2) < 0.001 && std.f32.abs(now.y - corner.y) < 0.001
+    e.lump_pad.mirror_z = true
+    let _ = e.stamp_lump(.Cut, (4, 14, 0), mut low)
+    e.lump_pad.live[0].learn()
+    assert e.lump_pad.live[0].count == 4104 - 16
+    e.lump_pad.dab = 5
+    e.pour(1, (10, 5, 5))
+    assert e.lump_pad.live[0].get(0, 0, 0) == 6
+    e.keep_lump(i, engine.vec3(0.0, 0.0, 0.0))
+    e.refine(i, false)
+    assert e.lump_pad.live[0].nx == 9 && std.f32.abs(e.scene.entities[i].scale.x - 1.8) < 0.001
+    e.scene.entities[i].scale.y = 5.0
+    e.even_lump(i)
+    assert std.f32.abs(e.scene.entities[i].scale.y - 5.0) < 0.001 && e.scene.entities[i].scale.x > 5.0
+}
+
+test "a shape becomes small cubes" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new(engine.Scene.new_3d())
+        e.add(.Sphere)
+        let i = e.selected ?? 0
+        let was = e.scene.entities[i].scale
+        e.lump_pad.long = 12
+        e.turn_into_cubes(i)
+        assert e.scene.entities[i].shape is .Voxel && std.f32.abs(e.scene.entities[i].scale.x - was.x) < 0.01
+        assert e.scene.entities[i].grain.nx == 12
+    }
+}

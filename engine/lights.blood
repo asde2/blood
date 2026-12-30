@@ -66,6 +66,14 @@ pub struct Mood {
     pub fog_power: f32
     /// Where everything is gone in the fog, for worlds that have an edge; 0: nowhere.
     pub fog_end: f32
+    /// The wind, and how much rain and snow there is: now, and lying on things.
+    pub gale: Gale
+    pub rain: f32
+    pub wet: f32
+    pub snow: f32
+    pub shade: f32
+    pub eyes: f32
+    pub haze: f32
     pub fog_color: Vec3
     pub shadow_soft: f32
     pub shadow_dark: f32
@@ -91,6 +99,7 @@ pub fn Scene.mood(s: Scene) -> Mood {
     for e in s.entities { if e.shape is .Blocks { end = e.vox.far.to_f32() * 16.0 * e.scale.x } }
     Mood {
         fog_end: end
+        gale: s.nature.gale(1.0, 0.0), rain: 0.0, wet: 0.0, snow: 0.0, shade: s.nature.shade, eyes: s.nature.eyes, haze: s.nature.haze
         sky: s.sky, ambient: s.ambient, fog: s.fog, flat: s.flat(), lights: []
         bloom: s.bloom, exposure: s.exposure, contrast: s.contrast, saturation: s.saturation, vignette: s.vignette
         fog_power: std.f32.max(s.fog_power, 0.0), fog_color: if s.fog_own { s.fog_color } else { s.sky }

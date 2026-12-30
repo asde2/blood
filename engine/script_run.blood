@@ -477,6 +477,7 @@ pub fn Game.think(mut g: Game, l: Library, input: Input, dt: f32) {
         for (i, keep) in due { if keep { g.put_back(l, input, i) } else { g.destroy(l, input, i) } }
     }
     g.hear_physics(l, input)
+    g.tell_holes(l, input)
     g.settle_bones(l, dt)
     for x in mut g.lines { x.left -= dt }
     g.lines.retain { x => x.left > 0.0 }
@@ -1408,6 +1409,7 @@ pub fn Game.read_member(g: Game, of: Value, name: str, f: Frame) -> Value fails 
             if name == "animationSpeed" { return .Number(if g.act_of(i) is .Some(k) { g.acts[k].speed } else { 1.0 }) }
             if g.scene.entities[i].read_part(name) is .Some(v) { return v }
             if g.read_feel(i, name) is .Some(v) { return v }
+            if g.read_lump(i, name) is .Some(v) { return v }
             let all = g.field_names(i)
             for n in names_of("object") { all.push(n.clone()) }
             fail wrong(f, "у объекта «${g.object_name(i)}» нет $name${hinted(name, all)}")
@@ -1745,6 +1747,7 @@ pub fn Game.call(mut g: Game, l: Library, m: u64, mut f: Frame, input: Input, at
     }
     if g.call_clip(l, i, name, args, f)? { return .Null }
     if g.call_feel(l, input, i, name, args, f)? is .Some(v) { return v }
+    if g.call_lump(i, name, args, f)? is .Some(v) { return v }
     if g.call_bones(l, i, name, args, f)? is .Some(v) { return v }
     if g.call_thing(i, name, args, f)? is .Some(v) { return v }
     g.call_on(input, i, name, args, f)?
@@ -1852,6 +1855,7 @@ pub fn Game.call_free(mut g: Game, l: Library, m: u64, mut f: Frame, input: Inpu
     }
     if g.call_clip(l, i, name, args, f)? { return .Null }
     if g.call_feel(l, input, i, name, args, f)? is .Some(v) { return v }
+    if g.call_lump(i, name, args, f)? is .Some(v) { return v }
     if g.call_bones(l, i, name, args, f)? is .Some(v) { return v }
     if g.call_thing(i, name, args, f)? is .Some(v) { return v }
     if name == "CompareTag" || name == "Move" || name == "Jump" || name == "PlayFrames" || name == "Play" || name == "Stop" || name == "MoveTo" || name == "FindPath" || name == "PlayEffect" || name == "StopEffects" || name == "Shake" || name == "SetHitbox" || name == "HitboxTouches" || name == "HitboxPosition" || name == "SetFloat" || name == "SetColor" || name == "SetTexture" || name == "SetMaterial" || name == "AddForce" { return g.call_on(input, i, name, args, f)? }

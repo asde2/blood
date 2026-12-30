@@ -21,7 +21,7 @@ priv fn ends(name: str, with: str) -> bool {
 
 priv fn sort_of(name: str) -> Sort {
     for k in 0..6 { if ends(name, TEXTURE_KINDS[k]) { return .Picture } }
-    if ends(name, ".glb") || ends(name, ".gltf") || ends(name, ".obj") { return .Model }
+    if ends(name, ".glb") || ends(name, ".gltf") || ends(name, ".obj") || ends(name, ".vox") { return .Model }
     if ends(name, ".mtl") || ends(name, ".bin") { return .Part }
     for k in 0..3 { if ends(name, sound.SOUND_ENDS[k]) { return .Sound } }
     if engine.is_script(name) { return .Script }
@@ -196,7 +196,8 @@ pub fn Editor.put_file(mut e: Editor, sort: Sort, name: str, under: Option<u64>,
         }
         .Model => {
             x.model = name.clone()
-            e.fits.push(i)
+            // A .vox file becomes cubes of its own size.
+            if !ends(name, ".vox") { e.fits.push(i) }
         }
         .Sound => { x.sound = name[0..name.len() - 4].clone() }
         _ => {

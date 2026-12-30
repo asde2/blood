@@ -340,7 +340,7 @@ pub fn Game.write_object(mut g: Game, i: u64, name: str, move v: Value, f: Frame
         g.take_hand(i, as_text(v, f)?, f)?
     } else if name == "material" {
         g.wear(i, as_text(v, f)?, f)?
-    } else if g.write_feel(i, name, v, f)? {} else if !g.scene.entities[i].write_part(name, v, f)? {
+    } else if g.write_feel(i, name, v, f)? || g.write_lump(i, name, v, f)? {} else if !g.scene.entities[i].write_part(name, v, f)? {
         let all = g.field_names(i)
         for n in names_of("object") { all.push(n.clone()) }
         fail wrong(f, "у объекта «${g.object_name(i)}» нет $name, который можно менять${hinted(name, all)}")

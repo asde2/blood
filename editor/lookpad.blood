@@ -106,7 +106,7 @@ pub fn Editor.bake_step(mut e: Editor, tones: Vec<engine.Vec3>, points: u64) {
 
 // --- Ready things ----------------------------------------------------------------------
 
-pub const READY: [str; 12] = ["Вода", "Батут", "Лестница", "Поток воздуха", "Конвейер", "Груз на верёвке", "Качели", "Дверь на петлях", "Машина", "Бочка со взрывом", "Стеклянная стена", "Домино"]
+pub const READY: [str; 15] = ["Вода", "Батут", "Лестница", "Поток воздуха", "Конвейер", "Груз на верёвке", "Качели", "Дверь на петлях", "Машина", "Бочка со взрывом", "Стеклянная стена", "Домино", "Флаг", "Штора", "Навес"]
 
 /// Puts something made of several objects in front of the camera.
 pub fn Editor.add_ready(mut e: Editor, k: u64) needs { std.sys.Fs } {
@@ -114,7 +114,7 @@ pub fn Editor.add_ready(mut e: Editor, k: u64) needs { std.sys.Fs } {
     let flat = e.scene.flat()
     let n = e.next_number()
     let first = e.scene.entities.len()
-    let title = "${e.word(READY[std.num.min(k, 11)])} $n"
+    let title = "${e.word(READY[std.num.min(k, 14)])} $n"
     let x = engine.Entity.fresh(title, .Cube, p, flat)
     match k {
         0 => {
@@ -204,6 +204,29 @@ pub fn Editor.add_ready(mut e: Editor, k: u64) needs { std.sys.Fs } {
             x.feel.fragile = 3.0
             x.feel.pieces = 40
         }
+        12 => {
+            // A flag beside its pole.
+            x.position = x.position.add(engine.vec3(0.95, 3.35, 0.0))
+            x.scale = engine.vec3(1.8, 1.1, 0.02)
+            x.body = .Ghost
+            x.color = engine.vec3(0.82, 0.16, 0.14)
+            x.cloth = engine.Cloth { on: true, hold: 0, thin: 0.12 }
+        }
+        13 => {
+            x.position.y += 1.6
+            x.scale = engine.vec3(2.2, 2.4, 0.02)
+            x.body = .Ghost
+            x.color = engine.vec3(0.86, 0.82, 0.70)
+            x.cloth = engine.Cloth { on: true, hold: 1, thin: 0.25 }
+        }
+        14 => {
+            x.position.y += 2.8
+            x.scale = engine.vec3(3.4, 3.4, 0.02)
+            x.rotation = engine.vec3(-90.0, 0.0, 0.0)
+            x.body = .Ghost
+            x.color = engine.vec3(0.90, 0.52, 0.18)
+            x.cloth = engine.Cloth { on: true, hold: 3, thin: 0.3 }
+        }
         _ => {
             x.position.y += 0.75
             x.scale = engine.vec3(0.2, 1.5, 0.7)
@@ -227,6 +250,21 @@ pub fn Editor.add_ready(mut e: Editor, k: u64) needs { std.sys.Fs } {
         e.scene.entities.push(move foot)
     }
     if k == 8 { e.add_wheels(first) }
+    if k == 12 {
+        let pole = engine.Entity.fresh("${e.word("Древко")} $n", .Cylinder, base.position.add(engine.vec3(-0.95, -1.35, 0.0)), flat)
+        pole.scale = engine.vec3(0.07, 4.0, 0.07)
+        pole.color = engine.vec3(0.62, 0.62, 0.66)
+        pole.metal = 0.7
+        e.scene.entities.push(move pole)
+    }
+    if k == 14 {
+        for m in 0..4 {
+            let post = engine.Entity.fresh("${e.word("Опора")} $n.${m + 1}", .Cylinder, engine.vec3(base.position.x + (if m % 2 == 0 { -1.7 } else { 1.7 }), base.position.y - 1.4, base.position.z + (if m / 2 == 0 { -1.7 } else { 1.7 })), flat)
+            post.scale = engine.vec3(0.09, 2.8, 0.09)
+            post.color = engine.vec3(0.45, 0.32, 0.20)
+            e.scene.entities.push(move post)
+        }
+    }
     if k == 11 {
         for m in 1..12 {
             let d = base.clone()
@@ -244,13 +282,14 @@ pub fn Editor.add_ready(mut e: Editor, k: u64) needs { std.sys.Fs } {
         "Сюда можно падать: предметы всплывут, игрок поплывёт", "Подбрасывает всех, кто коснётся", "Подойди и иди вперёд: полезешь вверх", "Дует туда, куда смотрит объект"
         "Везёт туда, куда смотрит объект", "Верёвка сама держит груз, толкни его в игре", "Встань на край, и доска наклонится", "Толкни дверь, она откроется"
         "Ездит на стрелках и WASD, пробел: тормоз", "Взорвётся от сильного удара", "Разобьётся от сильного удара", "Толкни первую"
-    ][std.num.min(k, 11)])
+        "Ветер настраивается в сцене: раздел «Реализм»", "Раздвигается, когда сквозь неё идёшь", "Прикрывает от дождя и снега"
+    ][std.num.min(k, 14)])
 }
 
 test "ready things are whole" {
     provide { std.sys.MemFs } {
         let e = Editor.new(engine.Scene.sample())
-        for k in 0..12 {
+        for k in 0..15 {
             let was = e.scene.entities.len()
             e.add_ready(k)
             assert e.scene.entities.len() > was && e.selected == .Some(was)

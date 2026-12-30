@@ -1,0 +1,197 @@
+/// The kind of physics of a scene: as in games, as in life, or as in a cartoon.
+namespace engine
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Manner {
+    /// Heavy falls, quick legs, everything obeys at once.
+    Game
+    /// Real weight and gravity, air that holds, legs that need time.
+    Life
+    /// Things jump, stretch and flatten.
+    Toon
+}
+
+pub const MANNERS: [Manner; 3] = [.Game, .Life, .Toon]
+
+pub fn Manner.title(m: Manner) -> str { match m { .Game => "Игровая", .Life => "Как в жизни", .Toon => "Мультяшная" } }
+
+pub fn Manner.index(m: Manner) -> u64 { match m { .Game => 0, .Life => 1, .Toon => 2 } }
+
+/// The word scripts know it by.
+pub fn Manner.word(m: Manner) -> str { match m { .Game => "game", .Life => "life", .Toon => "cartoon" } }
+
+pub fn manner_named(t: str) -> Option<Manner> {
+    for m in MANNERS { if m.word() == recased(t, false) { return .Some(m) } }
+    .None
+}
+
+/// The gravity that suits it.
+pub fn Manner.gravity(m: Manner) -> f32 { match m { .Game => 20.0, .Life => 9.81, .Toon => 14.0 } }
+
+/// How fast legs change their speed on the ground and in the air.
+pub fn Manner.legs(m: Manner) -> (f32, f32) { match m { .Game => (70.0, 18.0), .Life => (17.0, 2.5), .Toon => (34.0, 26.0) } }
+
+/// How hard explosions and hits throw.
+pub fn Manner.punch(m: Manner) -> f32 { if m is .Toon { 1.7 } else { 1.0 } }
+
+/// How the air holds loose things.
+pub fn Manner.air(m: Manner, own: f32) -> f32 { match m { .Life => std.f32.max(own, 1.0), .Game => own, .Toon => own * 0.5 } }
+
+/// What a thing feels like in this physics.
+pub fn Manner.suit(m: Manner, mut c: Collider) {
+    let usual = Feel {}
+    if m is .Life {
+        if !(c.feel.stuff is .Auto) || c.feel.mass > 0.0 || c.shape is .Voxel { return }
+        // Nobody said what it is: its picture does, and what is left is wood.
+        c.feel.stuff = if c.guess is .Auto { Stuff.Wood } else { c.guess }
+        let l = stuff_line(c.feel.stuff.index())
+        if c.feel.grip == usual.grip { c.feel.grip = l.grip }
+        if c.feel.bounce == usual.bounce { c.feel.bounce = l.bounce }
+    }
+    if m is .Toon { c.feel.bounce = std.f32.clamp(c.feel.bounce * 0.6 + 0.42, 0.0, 0.92) }
+}
+
+/// The share of its speed one who walks gives to a loose thing: a man does not move a rock.
+pub fn Manner.shove(m: Manner, inverse_mass: f32) -> f32 {
+    if !(m is .Life) { return 1.0 }
+    let k = 0.25 * inverse_mass
+    if k < 0.15 { 0.0 } else { std.f32.min(k, 1.0) }
+}
+
+/// How much a thing is stretched along a direction now.
+@derive(Copy)
+pub struct Jelly {
+    pub size: f32 = 0.0
+    pub pace: f32 = 0.0
+    pub way: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    was: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+fn Jelly.live(mut j: Jelly, v: Vec3, dt: f32) {
+    let hit = v.sub(j.was)
+    j.was = v
+    let far = hit.length()
+    // Gravity changes the speed little by little, a knock at once.
+    if far > 1.6 + 40.0 * dt {
+        j.way = hit.scale(1.0 / far)
+        j.size = -std.f32.min(far * 0.045, 0.5)
+        j.pace = 0.0
+    }
+    let fast = v.length()
+    let to: f32 = 0.0
+    if fast > 3.0 && j.size > -0.02 {
+        let d = v.scale(1.0 / fast)
+        if std.f32.abs(d.dot(j.way)) > 0.9 || std.f32.abs(j.size) < 0.03 {
+            j.way = d
+            to = std.f32.min((fast - 3.0) * 0.016, 0.28)
+        }
+    }
+    let left = std.f32.min(dt, 0.05)
+    while left > 0.0 {
+        let h = std.f32.min(left, 0.006)
+        j.pace += ((to - j.size) * 420.0 - j.pace * 11.0) * h
+        j.size = std.f32.clamp(j.size + j.pace * h, -0.55, 0.55)
+        left -= h
+    }
+}
+
+/// The same place, stretched along one direction and as much thinner across it.
+pub fn Jelly.bend(j: Jelly, mut m: Mat4) {
+    if std.f32.abs(j.size) < 0.004 { return }
+    let along = 1.0 + j.size
+    let across = 1.0 / std.f32.sqrt(along)
+    for k in 0..3 {
+        let c = vec3(m.m[k * 4], m.m[k * 4 + 1], m.m[k * 4 + 2])
+        let d = c.scale(across).add(j.way.scale(c.dot(j.way) * (along - across)))
+        m.m[k * 4] = d.x
+        m.m[k * 4 + 1] = d.y
+        m.m[k * 4 + 2] = d.z
+    }
+}
+
+/// Stretches and flattens all that moves, in a cartoon.
+pub fn Game.wobble(mut g: Game, dt: f32) {
+    if !(g.world.manner is .Toon) {
+        if !g.jelly.is_empty() { g.jelly.clear() }
+        return
+    }
+    while g.jelly.len() < g.scene.entities.len() { g.jelly.push(Jelly {}) }
+    for b in 0..g.world.bodies.len() {
+        let i = g.world.bodies[b].index
+        if i < g.jelly.len() { g.jelly[i].live(g.world.bodies[b].velocity, dt) }
+    }
+    for l in 0..g.legs.len() {
+        let i = g.legs[l].index
+        let v = g.legs[l].body.velocity
+        // Legs change the speed along the ground by themselves.
+        if i < g.jelly.len() { g.jelly[i].live(vec3(0.0, v.y, 0.0), dt) }
+    }
+}
+
+/// Changes the physics while the game runs.
+pub fn Game.set_manner(mut g: Game, m: Manner) {
+    if g.world.manner == m { return }
+    let was = g.world.manner
+    g.world.manner = m
+    g.scene.manner = m
+    if !g.world.from_above() && std.f32.abs(g.world.gravity - was.gravity()) < 0.01 { g.world.gravity = m.gravity() }
+    for i in 0..g.scene.entities.len() {
+        if i >= g.world.colliders.len() || g.gone[i] { continue }
+        let c = g.scene.entities[i].collider()
+        g.world.colliders[i].feel = c.feel
+        g.world.colliders[i].guess = c.guess
+        g.world.suit_at(i)
+        if g.world.body_of(i) is .Some(b) { g.world.weigh(b) }
+    }
+}
+
+test "three kinds of physics feel different" {
+    let heights: Vec<f32> = []
+    let times: Vec<f32> = []
+    for m in MANNERS {
+        let s = Scene.new()
+        s.manner = m
+        s.gravity = m.gravity()
+        let floor = Entity.new("", .Cube, vec3(0.0, -0.5, 0.0))
+        floor.scale = vec3(20.0, 1.0, 20.0)
+        s.entities.push(move floor)
+        let box = Entity.new("", .Cube, vec3(0.0, 4.5, 0.0))
+        box.body = .Dynamic
+        s.entities.push(move box)
+        let w = World.new(s)
+        let time: f32 = 0.0
+        while w.colliders[1].position.y > 0.52 && time < 3.0 {
+            w.step(0.01)
+            time += 0.01
+        }
+        let top: f32 = 0.0
+        for _k in 0..90 {
+            w.step(0.01)
+            top = std.f32.max(top, w.colliders[1].position.y)
+        }
+        times.push(time)
+        heights.push(top)
+    }
+    assert times[1] > times[0] * 1.3
+    assert std.f32.abs(times[1] - 0.9) < 0.06
+    assert heights[2] > heights[0] + 0.4 && heights[2] > heights[1] + 0.4
+    // Wood is lighter than a cube nobody described, stone heavier.
+    let c = Entity.new("", .Cube, vec3(0.0, 0.0, 0.0)).collider()
+    c.guess = .Stone
+    Manner.Life.suit(mut c)
+    assert c.feel.stuff is .Stone && c.feel.grip > 0.7
+    assert Manner.Life.shove(1.0 / 2.5) == 0.0 && Manner.Life.shove(20.0) == 1.0
+}
+
+test "a cartoon thing flattens when it lands and comes back" {
+    let j = Jelly {}
+    j.live(vec3(0.0, -9.0, 0.0), 0.016)
+    j = Jelly { was: vec3(0.0, -9.0, 0.0) }
+    j.live(vec3(0.0, 3.0, 0.0), 0.001)
+    assert j.size < -0.3
+    for _k in 0..100 { j.live(vec3(0.0, 0.0, 0.0), 0.016) }
+    assert std.f32.abs(j.size) < 0.05
+    let m = Entity.new("", .Cube, vec3(0.0, 0.0, 0.0)).model()
+    Jelly { size: -0.36 }.bend(mut m)
+    assert std.f32.abs(m.m[5] - 0.64) < 0.001 && std.f32.abs(m.m[0] - 1.25) < 0.001
+}

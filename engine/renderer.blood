@@ -48,6 +48,8 @@ pub struct Item {
     pub knobs: Vec<Setting>
     /// No other thing has this mesh, so nobody looks for one.
     pub alone: bool = false
+    /// How much the wind bends it.
+    pub sway: f32 = 0.0
 }
 
 /// How much work the video card gets.
@@ -120,6 +122,10 @@ priv struct Paint {
     shift: Option<gles.Uniform>
     bones_was: Option<gles.Uniform>
     bias: Option<gles.Uniform>
+    wind: Option<gles.Uniform>
+    gone: Option<gles.Uniform>
+    rain: Option<gles.Uniform>
+    roof_view: Option<gles.Uniform>
     baked_low: Option<gles.Uniform>
     baked_size: Option<gles.Uniform>
     baked_dark: Option<gles.Uniform>
@@ -149,6 +155,8 @@ pub fn Paint.create(sources: (str, str)) -> Paint needs { gles.Gles, gles.Shim }
     if program.uniform("u_edges") is .Some(slot) { slot.set_sampler(1) }
     if program.uniform("u_area") is .Some(slot) { slot.set_sampler(2) }
     if program.uniform("u_search") is .Some(slot) { slot.set_sampler(3) }
+    if program.uniform("u_roof") is .Some(slot) { slot.set_sampler(16) }
+    if program.uniform("u_eye") is .Some(slot) { slot.set_sampler(17) }
     Paint {
         program
         view_projection: program.uniform("u_view_projection")
@@ -185,6 +193,10 @@ pub fn Paint.create(sources: (str, str)) -> Paint needs { gles.Gles, gles.Shim }
         shift: program.uniform("u_shift")
         bones_was: program.uniform("u_bones_was")
         bias: program.uniform("u_bias")
+        wind: program.uniform("u_wind")
+        gone: program.uniform("u_air")
+        rain: program.uniform("u_rain")
+        roof_view: program.uniform("u_roof_view")
         baked_low: program.uniform("u_baked_low")
         baked_size: program.uniform("u_baked_size")
         baked_dark: program.uniform("u_baked_dark")
@@ -275,6 +287,11 @@ pub struct Renderer {
     priv shadow_size: i32
     /// The same for lamps, made when the first of them throws shadows.
     priv lamp_map: Vec<(gles.Texture, gles.Framebuffer)>
+    /// What rain meets first, made when it rains for the first time.
+    priv roof_map: Vec<(gles.Texture, gles.Framebuffer)>
+    /// One point for each camera: how bright a picture its eyes are used to.
+    priv eyes: Vec<Option<Small>>
+    priv eye: Paint
     priv white: gles.Texture
     priv empty: gles.VertexArray
     /// The matrices of all bones in the frame.
@@ -331,6 +348,7 @@ pub fn Renderer.create() -> Renderer needs { gles.Gles, gles.Shim } fails { gles
     let corners = Paint.create((COVER_VERTEX.trim().clone(), CORNERS_FRAGMENT.trim().clone()))?
     let rays = Paint.create((COVER_VERTEX.trim().clone(), RAYS_FRAGMENT.trim().clone()))?
     let last = Paint.create(final_program(.None))?
+    let eye = Paint.create((COVER_VERTEX.trim().clone(), EYE_FRAGMENT.trim().clone()))?
     let white = gles.Texture.create()
     white.bind(.Texture2D)
     white.upload_2d(0, .Rgba8, 1, 1, .Rgba, .U8, [255, 255, 255, 255])
@@ -359,15 +377,18 @@ pub fn Renderer.create() -> Renderer needs { gles.Gles, gles.Shim } fails { gles
         plain, plain_shadow, holes_shadow, lamp_map: [], sky, dim, corners, rays, last, white, deep_color, most_samples, quality, shadow_map, shadow_frame
         customs: [], targets: [], copies: gles.Buffer.create(), floats: [], shadow_size: quality.shadows
         empty: gles.VertexArray.create(), bones, stats: Stats {}
-        bones_was: 0, tick: 0, before: [], before_rows: rows_picture(), old: [], fresh: true, pages, steps, smaa: [], outer: [], outer_size: (0, 0), kept: [], slot: 0, corner: (0, 0), several: false, at_window: false, refused: false, note: "", step_time: 0.016
+        roof_map: [], eyes: [], eye, bones_was: 0, tick: 0, before: [], before_rows: rows_picture(), old: [], fresh: true, pages, steps, smaa: [], outer: [], outer_size: (0, 0), kept: [], slot: 0, corner: (0, 0), several: false, at_window: false, refused: false, note: "", step_time: 0.016
     }
 }
 
 /// Four areas in the sun, each in a quarter of the picture.
 priv fn atlas(shadows: i32) -> i32 { std.num.min(shadows * 2, 8192) }
 
-priv fn make_shadow(shadows: i32) -> (gles.Texture, gles.Framebuffer) needs { gles.Gles } {
-    let size = atlas(shadows)
+const ROOF_SIZE: i32 = 1024
+
+priv fn make_shadow(shadows: i32) -> (gles.Texture, gles.Framebuffer) needs { gles.Gles } { make_shadow_of(atlas(shadows)) }
+
+priv fn make_shadow_of(size: i32) -> (gles.Texture, gles.Framebuffer) needs { gles.Gles } {
     let map = gles.Texture.create()
     map.bind(.Texture2D)
     map.storage_2d(1, .DepthComponent24, std.num.max(size, 1), std.num.max(size, 1))
@@ -782,6 +803,7 @@ priv struct Air {
     time: f32
     fog: f32
     fog_end: f32
+    flat: bool
     shadows: f32
     lamps: Lamps
     /// The areas in the sun, for the picture; `light` is the one being drawn.
@@ -794,6 +816,9 @@ priv struct Air {
     baked: [f32; 8]
     baked_dark: f32
     sky_kind: i32
+    /// The scene as rain sees it, and whether that was drawn.
+    roof: Mat4
+    roofs: bool
     /// Looks into the shadow map for one point.
     taps: i32
 }
@@ -825,6 +850,11 @@ priv fn Paint.begin(p: Paint, a: Air, mood: Mood) needs { gles.Gles } {
     set_f32(p.sky_turn, radians(mood.sky_turn))
     set_f32(p.sky_power, mood.sky_power)
     set_f32(p.bias, a.bias)
+    let g = mood.gale
+    if p.wind is .Some(slot) { slot.set_vec4(g.x, g.z, if a.flat { 0.0 } else { g.speed }, g.gusts) }
+    if p.gone is .Some(slot) { slot.set_vec4(g.gone, if a.flat { 0.0 } else { mood.wet }, if a.flat { 0.0 } else { mood.snow }, mood.shade) }
+    if p.rain is .Some(slot) { slot.set_vec4(mood.rain, mood.haze, if a.roofs { 1.0 } else { 0.0 }, 0.0) }
+    set_mat4(p.roof_view, a.roof)
     set_f32(p.cloudy, mood.clouds)
     set_f32(p.stars, mood.stars)
     set_f32(p.fog, a.fog)
@@ -842,7 +872,7 @@ priv fn Item.ball(i: Item) -> (Vec3, f32) {
     let m = i.model.m
     let r = std.f32.sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[4] * m[4] + m[5] * m[5] + m[6] * m[6] + m[8] * m[8] + m[9] * m[9] + m[10] * m[10]) * 0.5
     // A user's shader may move the surface.
-    (vec3(m[12], m[13], m[14]), if i.bones > 0 { r * 2.0 } else if i.shader.is_empty() { r } else { r * 1.6 + 0.5 })
+    (vec3(m[12], m[13], m[14]), if i.sway > 0.0 { r * 1.25 + 0.2 } else if i.bones > 0 { r * 2.0 } else if i.shader.is_empty() { r } else { r * 1.6 + 0.5 })
 }
 
 priv fn plane_row(v: Mat4, i: u64) -> (Vec3, f32) { (vec3(v.m[i], v.m[4 + i], v.m[8 + i]), v.m[12 + i]) }
@@ -938,7 +968,7 @@ priv fn write_copy(mut out: Vec<f32>, i: Item, flat: bool, before: u32) {
         m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]
         i.color.x, i.color.y, i.color.z, mode
         i.frame[0], i.frame[1], i.frame[2], i.frame[3]
-        if i.texture is .None { 0.0 } else { 1.0 }, i.tile, if i.blend && i.tile == 0.0 { 1.0 } else { 0.0 }, i.bones.to_f32()
+        if i.texture is .None { 0.0 } else { 1.0 }, i.tile, (if i.blend && i.tile == 0.0 { 1.0 } else { 0.0 }) + std.f32.clamp(i.sway, 0.0, 2.2) * 0.2, i.bones.to_f32()
         i.shine, i.light, i.metal, i.bump
         i.alpha, i.flow_x, i.flow_y, before.to_f32()
     ]
@@ -1007,6 +1037,10 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
     let cascades: Vec<f32> = []
     for v in views { for k in 0..16 { cascades.push(v.m[k]) } }
     let sunny = with_shadows && sun_casts && sunlight.length() > 0.0
+    // What lies above everything, when it rains or snows.
+    let roofs = !flat && r.shadow_size > 0 && (mood.wet > 0.01 || mood.snow > 0.01)
+    let drift = mood.gale.at(camera.position).scale(1.0 / 17.0)
+    let roof = sun_matrix(camera, vec3(-drift.x, 1.0, -drift.z).normalized(), ROOF_SIZE, 42.0)
     let sky_kind: i32 = 0
     let panorama = r.white
     if assets.texture(mood.sky_picture) is .Some(t) {
@@ -1045,6 +1079,7 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
         time: shot.time
         fog: if mood.fog && camera.flat == 0.0 { mood.fog_power } else { 0.0 }
         fog_end: if mood.fog && camera.flat == 0.0 { mood.fog_end } else { 0.0 }
+        flat, roof, roofs
         shadows: if sunny { 1.0 } else { 0.0 }
         lamps, cascades, reaches, sky_kind
         areas: areas.to_f32()
@@ -1058,6 +1093,8 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
     let shaded: Vec<[(Vec3, f32); 6]> = []
     for v in views { shaded.push(planes_of(v)) }
     let casts: Vec<Vec<Batch>> = [[], [], [], []]
+    let above: Vec<Batch> = []
+    let roof_planes = planes_of(roof)
     let lamp_planes: Vec<[(Vec3, f32); 6]> = []
     for v in air.lamps.views {
         lamp_planes.push(planes_of(v.view))
@@ -1083,6 +1120,7 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
                 add_to(mut casts[4 + n], items, k, true)
             }
         }
+        if roofs && !items[k].unlit && !items[k].grid && !items[k].sprite && !items[k].glow && !blend && inside(roof_planes, middle, radius) { add_to(mut above, items, k, true) }
         if items[k].hidden { continue }
         if !items[k].endless && !items[k].grid {
             if !inside(seen, middle, radius) { continue }
@@ -1124,6 +1162,7 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
     let floats = std.mem.replace(mut r.floats, [])
     floats.clear()
     for c in 0..casts.len() { write_batches(mut floats, mut casts[c], items, flat, []) }
+    write_batches(mut floats, mut above, items, flat, [])
     write_batches(mut floats, mut solid, items, flat, moved)
     write_batches(mut floats, mut clear, items, flat, [])
     r.copies.upload_f32(.Array, floats, .StreamDraw)
@@ -1170,6 +1209,19 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
         }
     }
 
+    if roofs {
+        if r.roof_map.is_empty() {
+            gles.Texture.active(16)
+            r.roof_map.push(make_shadow_of(ROOF_SIZE))
+            gles.Texture.active(0)
+        }
+        r.roof_map[0].1.bind()
+        gles.viewport(0, 0, ROOF_SIZE, ROOF_SIZE)
+        gles.clear(gles.GL_DEPTH_BUFFER_BIT)
+        air.light = roof
+        if !above.is_empty() { r.draw_batches(above, items, air, mood, assets, true) }
+    }
+
     let main = r.targets[0].many ?? r.targets[0].frame
     main.bind()
     gles.viewport(0, 0, width, height)
@@ -1182,6 +1234,7 @@ pub fn Renderer.render(mut r: Renderer, shot: Shot, mood: Mood, items: Vec<Item>
     lamp_map.bind_unit(14, .Texture2D)
     panorama.bind_unit(3, .Texture2D)
     (if r.baked.is_empty() { r.white } else { r.baked[0] }).bind_unit(15, .Texture2D)
+    (if r.roof_map.is_empty() { r.shadow_map } else { r.roof_map[0].0 }).bind_unit(16, .Texture2D)
     if back { main.draw_buffers([gles.GL_COLOR_ATTACHMENT0, gles.GL_COLOR_ATTACHMENT0 + 1]) }
     r.draw_batches(solid, items, air, mood, assets, false)
     if !flat { r.draw_sky(camera, air, mood, width, height) }
@@ -1376,6 +1429,8 @@ priv fn Renderer.finish(mut r: Renderer, shot: Shot, air: Air, mood: Mood, asset
     // Earlier frames give what this one has missed.
     let picture = if back { r.gather(shot, air, width, height) } else { r.targets[0].color }
     let (w, h) = if back { (shot.width, shot.height) } else { (width, height) }
+    let used_to = deep && mood.eyes > 0.0 && r.deep_color
+    if used_to { r.look_into(shot.slot, picture) }
     let steps = r.plan_steps(back, w != shot.width || h != shot.height)
     if steps.is_empty() {
         gles.Framebuffer.unbind()
@@ -1408,6 +1463,8 @@ priv fn Renderer.finish(mut r: Renderer, shot: Shot, air: Air, mood: Mood, asset
     set_vec3(paint.program.uniform("u_ray_color"), if with_rays { air.sunlight.scale(mood.rays * 0.6 * std.f32.clamp((sun_ahead - 0.05) * 3.0, 0.0, 1.0)) } else { vec3(0.0, 0.0, 0.0) })
     set_vec3(paint.program.uniform("u_tint"), mood.tint)
     set_f32(paint.program.uniform("u_film"), mood.film)
+    set_f32(paint.program.uniform("u_eyes"), if used_to { mood.eyes } else { 0.0 })
+    if used_to { if r.eyes[shot.slot] is .Some(s) { s.texture.bind_unit(17, .Texture2D) } }
     if with_corners { r.targets[0].corners.texture.bind_unit(2, .Texture2D) } else { r.white.bind_unit(2, .Texture2D) }
     if with_rays { r.targets[0].rays.texture.bind_unit(3, .Texture2D) } else { r.white.bind_unit(3, .Texture2D) }
     if paint.program.uniform("RESOLUTION") is .Some(s) { s.set_vec2(w.to_f32(), h.to_f32()) }
@@ -1418,7 +1475,27 @@ priv fn Renderer.finish(mut r: Renderer, shot: Shot, air: Air, mood: Mood, asset
     if !steps.is_empty() { r.walk_steps(steps, w, h, shot.width, shot.height) }
 }
 
+/// The eyes look at the finished picture and get used to it: to light fast, to darkness slowly.
+priv fn Renderer.look_into(mut r: Renderer, slot: u64, picture: gles.Texture) needs { gles.Gles, gles.Shim } {
+    while r.eyes.len() <= slot { r.eyes.push(.None) }
+    let fresh = r.eyes[slot] is .None
+    if fresh { r.eyes[slot] = .Some(r.small_picture(1, 1)) }
+    let .Some(s) = r.eyes[slot] else { return }
+    s.frame.bind()
+    gles.viewport(0, 0, 1, 1)
+    r.eye.program.use()
+    set_f32(r.eye.program.uniform("u_part"), if fresh { 1.0 } else { 1.0 - std.f32.exp(-std.f32.clamp(r.step_time, 0.0, 0.25) * 1.4) })
+    picture.bind_unit(0, .Texture2D)
+    gles.blend(true)
+    gles.blend_func(.SrcAlpha, .OneMinusSrcAlpha)
+    r.cover()
+    gles.blend(false)
+}
+
 pub fn Renderer.destroy(mut r: Renderer) needs { gles.Gles, gles.Shim } {
+    for m in r.roof_map { m.0.destroy(); m.1.destroy() }
+    for k in 0..r.eyes.len() { if r.eyes[k] is .Some(s) { s.frame.destroy(); s.texture.destroy() } }
+    r.eye.program.destroy()
     r.drop_targets()
     gles.close_upscaler()
     for c in r.customs { c.forget() }
@@ -1467,7 +1544,7 @@ pub fn Assets.item(a: Assets, e: Entity, model: Mat4, time: f32) -> Item {
         texture: a.texture(e.texture)
         tile: if e.shape is .Model | .Sprite { 0.0 } else { e.tile }
         both_sides: e.shape is .Model || picture || thin
-        shine: e.shine, light: e.light, metal: e.metal, bump: e.bump
+        shine: e.shine, light: e.light, metal: e.metal, bump: e.bump, sway: e.sways()
         shader: e.shader.clone(), knobs: e.knobs.clone()
     }
 }
@@ -1503,6 +1580,12 @@ priv fn Assets.put_plain(mut a: Assets, e: Entity, model: Mat4, time: f32, moves
     }
     // Its parts are put by their shelf.
     if e.shape is .Blocks { return }
+    if e.shape is .Voxel {
+        a.show_lump(e, grain_stamp(e.grain), model, time, mut out)
+        return
+    }
+    // Flags hang in a net of their own.
+    if e.cloth.on && !a.stiff { return }
     if e.shape is .Land {
         let i = a.item(e, model, time)
         let .Some(mesh) = a.land_mesh(e) else { return }

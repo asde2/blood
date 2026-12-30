@@ -635,10 +635,13 @@ priv fn project_window(mut t: Tools, name: str) -> bool needs {
             }
             if e.preview.is_empty() { e.show_vox(mut assets, mut items) }
             if e.preview.is_empty() && e.panel is .Closed { lawn.show(e.scene, [], camera, .None, 1.0, mut items) }
+            e.live_air(nothing, dt)
+            if e.preview.is_empty() && e.panel is .Closed { assets.show_sheets(e.air_pad.sheets, e.scene, e.clock, mut items) }
             e.dust.live(e.scene, nothing, dt)
             clouds.show(e.dust, assets, camera, mut items)
             mood = e.scene.still_mood()
             if !e.preview.is_empty() { mood = e.preview[0].still_mood() }
+            e.air_mood(mut mood)
             e.dust.lights(mut mood.lights)
             if e.prefs.layout.grid { items.push(engine.grid_item(assets, e.camera)) }
             // An open window hides the scene, so it is not drawn.

@@ -281,12 +281,14 @@ pub fn Game.draw(mut g: Game, mut r: Renderer, mut assets: Assets, mut clouds: C
             let origin = g.world.colliders[w].position
             let _ = assets.shelf.feed(mut g.world.colliders[w].vox[0], camera.position.sub(origin), if g.time < 0.5 { 120 } else { 6 + (std.f32.clamp(g.last_step, 0.0, 0.1) * 200.0).to_u64() })
         }
+        assets.feed_lumps(g.world, g.gone)
         let items = g.items(mut assets)
         g.show_marks(assets, mut items)
         clouds.show(g.dust, assets, camera, mut items)
         ribbons.show(g, camera, mut items)
         g.show_stickers(assets, camera, mut ribbons.stuck, mut items)
-        lawn.show(g.scene, g.gone, camera, g.treader(), g.more.sky.wind, mut items)
+        assets.show_sheets(g.sheets, g.scene, g.time, mut items)
+        lawn.show(g.scene, g.gone, camera, g.treader(), 1.0, mut items)
         // The window counts from below.
         r.render(Shot { camera, width: std.num.max(area[2], 8), height: std.num.max(area[3], 8), time: g.time, left: area[0], low: height - area[1] - area[3], slot: n, several: count > 1 }, g.mood(), items, assets)
         stats.calls += r.stats.calls
