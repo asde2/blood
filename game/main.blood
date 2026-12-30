@@ -1,0 +1,7 @@
+/// The program that plays a game made in the editor.
+namespace game
+
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
+    provide { gles.Win, gles.Egl, gles.Gles, gles.Shim, sound.Mixer, sound.Decoder, net.Wire } { engine.play() }
+}

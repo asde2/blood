@@ -120,6 +120,7 @@ pub fn Editor.vox_rows(mut e: Editor, mut u: engine.Ui, i: u64, x: f32, mut y: f
         v.edge = std.f32.round(row(mut u, 1306, x, mut y, "Край мира (0: нет)", v.edge.to_f32(), 0.1, 0.0, 1800.0)).to_i32()
         v.caves = switch(mut u, x, mut y, if v.caves { "Пещеры есть" } else { "Пещер нет" }, v.caves)
         v.ores = switch(mut u, x, mut y, if v.ores { "Руда есть" } else { "Руды нет" }, v.ores)
+        v.tumble = switch(mut u, x, mut y, if v.tumble { "Блоки без опоры падают" } else { "Блоки без опоры висят" }, v.tumble)
         if !v.edits.is_empty() {
             u.text(x, y, "Изменено столбцов: ${v.edits.len()}", engine.gray(0.40))
             y += 24.0

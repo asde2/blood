@@ -521,6 +521,7 @@ Blocks|void Outline(Vector3 place)|Рамка вокруг блока на эт�
 Blocks|void Crack(Vector3 place, float share)|Трещины на блоке на этот кадр.|place=место;share=насколько сломан, от 0 до 1
 Blocks|bool Ready(Vector3 place)|Создан ли уже мир в этом месте.|place=место
 Blocks|int Seed()|Номер мира: одинаковый номер даёт одинаковый мир.
+Blocks|bool Falling(bool on)|Падают ли блоки, которые больше ни за что не держатся. Без значения только спрашивает.|on=true падают, false висят
 Blocks|void Restart(int seed, string form)|Создаёт мир заново, всё построенное пропадает.|seed=номер мира, без него случайный;form=вид: "mixed", "plain", "mountains", "islands", "sky" или "empty"
 Physics|Hit Raycast(Vector3 from, Vector3 direction, float distance, string tag)|Пускает луч и отвечает, во что он попал, или null. Свой объект луч не видит, сквозные пролетает. С меткой видит и сквозные с этой меткой, а стены его останавливают.|from=откуда;direction=куда, длина не важна;distance=как далеко, можно не писать;tag=метка, которую ищем, можно не писать, а true вместо неё показывает и сквозные
 Physics|Hit[] RaycastAll(Vector3 from, Vector3 direction, float distance, string tag)|Отвечает: список всего, что на пути, от ближнего к дальнему.|from=откуда;direction=куда;distance=как далеко, можно не писать;tag=метка или true, чтобы видеть и сквозные, можно не писать

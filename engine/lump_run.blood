@@ -186,9 +186,13 @@ pub fn Game.spawn_lump(mut g: Game, of: u64, move l: Lump, at: Vec3, speed: Vec3
     e.online = .Local
     e.feel.mass = 0.0
     e.feel.fragile = 0.0
+    g.spawn_dabs(move e, g.world.colliders[of].axes, move l, at, speed, spin)
+}
+
+/// The same for any object that is to be made of these cubes.
+pub fn Game.spawn_dabs(mut g: Game, move e: Entity, axes: [Vec3; 3], move l: Lump, at: Vec3, speed: Vec3, spin: Vec3) -> Option<u64> {
     e.scale = l.wide()
     e.grain = Grain {}
-    let axes = g.world.colliders[of].axes
     let k = g.spawn_copy(e, at)
     g.fates[k].from = -1
     g.world.colliders[k].axes = axes

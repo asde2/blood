@@ -51,6 +51,8 @@ pub struct Lump {
     pub size: f32
     pub count: u64 = 0
     pub tough: f32 = 1.0
+    /// Numbers of paints that are soft, like leaves.
+    pub soft: Vec<u8> = []
     pub hold: Stay = .Touch
     /// Another number after every change.
     pub stamp: u64 = 0
@@ -296,6 +298,16 @@ priv fn Lump.weigh(mut l: Lump) {
     let heavy: Vec<f32> = [0.0]
     for p in l.paints { heavy.push(if p.stuff is .Auto { 1.0 } else { p.stuff.weight() }) }
     while heavy.len() < 256 { heavy.push(1.0) }
+    // Leaves weigh next to nothing, and nothing rests on them.
+    for k in l.soft { heavy[k.to_u64()] *= 0.12 }
+    let bends: [bool; 256] = [false; 256]
+    for k in l.soft { bends[k.to_u64()] = true }
+    let hard = false
+    if !l.soft.is_empty() { for k in l.cells { if k != 0 && !bends[k.to_u64()] { hard = true } } }
+    // What does not touch anything: no cube at all, and leaves around wood.
+    let none: [bool; 256] = [false; 256]
+    if hard { none = bends }
+    none[0] = true
     let one = l.size * l.size * l.size
     let all: f32 = 0.0
     let sum = vec3(0.0, 0.0, 0.0)
@@ -318,7 +330,8 @@ priv fn Lump.weigh(mut l: Lump) {
             row.x += m
             row.y += m * fx
             row.z += m * fx * fx
-            if near && (l.get(x - 1, y, z) == 0 || l.get(x + 1, y, z) == 0) && (l.get(x, y - 1, z) == 0 || l.get(x, y + 1, z) == 0) && (l.get(x, y, z - 1) == 0 || l.get(x, y, z + 1) == 0) { outer.push(l.middle(x, y, z)) }
+            if none[k.to_u64()] || !near && l.soft.is_empty() { continue }
+            if (none[l.get(x - 1, y, z).to_u64()] || none[l.get(x + 1, y, z).to_u64()]) && (none[l.get(x, y - 1, z).to_u64()] || none[l.get(x, y + 1, z).to_u64()]) && (none[l.get(x, y, z - 1).to_u64()] || none[l.get(x, y, z + 1).to_u64()]) { outer.push(l.middle(x, y, z)) }
         }
         let fy = y.to_f32() + 0.5
         let fz = z.to_f32() + 0.5
@@ -328,7 +341,7 @@ priv fn Lump.weigh(mut l: Lump) {
     } }
     l.count = count
     let best: u64 = 0
-    for k in 0..l.paints.len() { if many[k + 1] > many[best + 1] { best = k } }
+    for k in 0..l.paints.len() { if many[k + 1] > many[best + 1] && !none[k + 1] || none[best + 1] { best = k } }
     l.main = if l.paints.is_empty() { .Auto } else { l.paints[best].stuff }
     l.weight = all * one
     if all <= 0.0 {
@@ -616,6 +629,7 @@ pub fn Lump.split(mut l: Lump, mark: Vec<u32>, gone: Vec<bool>) -> Vec<(Lump, Ve
         if !gone[k] || high[k][0] < 0 { continue }
         let piece = Lump.new(high[k][0] - low[k][0] + 1, high[k][1] - low[k][1] + 1, high[k][2] - low[k][2] + 1, l.size, l.paints)
         piece.tough = l.tough
+        piece.soft = l.soft.clone()
         piece.hold = l.hold
         piece.changed = true
         piece.stamp = l.stamp

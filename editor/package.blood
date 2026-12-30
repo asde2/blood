@@ -1,7 +1,7 @@
 /// `editor`: the scene editor for `engine`.
 Package {
     name: "editor"
-    version: "0.6.0"
+    version: "0.7.0"
     entry: "editor.main"
     deps: [
         Dep { name: "gles", source: .Path { path: "../gles" }, allow_ffi: true }
@@ -9,5 +9,6 @@ Package {
         Dep { name: "net", source: .Path { path: "../net" }, allow_ffi: true }
         Dep { name: "rack", source: .Path { path: "../rack" }, allow_ffi: true }
         Dep { name: "engine", source: .Path { path: "../engine" }, allow_ffi: true }
+        Dep { name: "image", source: .Blood, caps: [] }
     ]
 }

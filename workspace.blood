@@ -1,1 +1,1 @@
-Workspace { members: ["gles", "sound", "net", "rack", "engine", "editor", "lsp", "web", "server"] }
+Workspace { members: ["gles", "sound", "net", "rack", "engine", "game", "editor", "lsp", "web", "server"] }

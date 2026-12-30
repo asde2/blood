@@ -1,0 +1,54 @@
+/// Blocks without support.
+namespace engine
+
+test "a cut tree falls, a cliff stays, and the tree lies as blocks again" {
+    let s = Scene.new()
+    s.gravity = 20.0
+    let e = Entity.new("Мир", .Blocks, vec3(0.0, 0.0, 0.0))
+    e.vox = Vox.new()
+    e.vox.form = .Empty
+    e.vox.tumble = true
+    e.vox.sea = 0
+    s.entities.push(move e)
+    let l = Library { scripts: [] }
+    let g = start_game(s, "a.json", [], l)
+    let w = g.vox_at() ?? 0
+    for z in -12i32..12 { for x in -12i32..12 { for y in 0i32..3 { let _ = g.world.colliders[w].vox[0].set(x, y, z, V_STONE) } } }
+    // A tree and a rock that leans out from a wall.
+    for y in 3i32..9 { let _ = g.world.colliders[w].vox[0].set(0, y, 0, V_LOG) }
+    for z in -1i32..2 { for x in -1i32..2 { for y in 7i32..10 { let _ = g.world.colliders[w].vox[0].set(x, y, z, if x == 0 && z == 0 && y < 9 { V_LOG } else { V_LEAVES }) } } }
+    for y in 3i32..8 { let _ = g.world.colliders[w].vox[0].set(8, y, 0, V_STONE) }
+    let _ = g.world.colliders[w].vox[0].set(7, 7, 0, V_STONE)
+    let _ = g.world.colliders[w].vox[0].set(6, 7, 0, V_STONE)
+    // The next tree touches the first one with its leaves.
+    for y in 3i32..9 { let _ = g.world.colliders[w].vox[0].set(-4, y, 0, V_LOG) }
+    for x in -3i32..-1 { let _ = g.world.colliders[w].vox[0].set(x, 8, 0, V_LEAVES) }
+    g.update(STAY, 0.02)
+    g.live_blocks(0.02)
+    assert g.fallen.is_empty()
+    let _ = g.world.colliders[w].vox[0].set(7, 7, 0, V_AIR)
+    g.live_blocks(0.02)
+    // The end of the ledge falls, the wall stands.
+    assert g.fallen.len() == 1
+    assert g.world.colliders[w].vox[0].get(8, 7, 0) == V_STONE && g.world.colliders[w].vox[0].get(6, 7, 0) == V_AIR
+    let _ = g.world.colliders[w].vox[0].set(0, 3, 0, V_AIR)
+    g.live_blocks(0.02)
+    assert g.fallen.len() == 2
+    assert g.world.colliders[w].vox[0].get(0, 6, 0) == V_AIR
+    assert g.world.colliders[w].vox[0].get(-4, 6, 0) == V_LOG && g.world.colliders[w].vox[0].get(-3, 8, 0) == V_LEAVES
+    for _k in 0..500 {
+        g.update(STAY, 0.02)
+        g.live_blocks(0.02)
+    }
+    assert g.fallen.is_empty()
+    let logs: u64 = 0
+    let high: i32 = 0
+    for z in -12i32..12 { for x in -12i32..12 { for y in 3i32..12 { if g.world.colliders[w].vox[0].get(x, y, z) == V_LOG {
+        if x == -4 { continue }
+        logs += 1
+        high = std.num.max(high, y)
+    } } } }
+    assert logs >= 3 && logs <= 8
+    // It lies.
+    assert high < 7
+}

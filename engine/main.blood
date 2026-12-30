@@ -291,10 +291,6 @@ priv fn report(reason: str) -> u8 needs { gles.Win } {
     1
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
-    provide { gles.Win, gles.Egl, gles.Gles, gles.Shim, sound.Mixer, sound.Decoder, net.Wire } { play() }
-}
-
 /// The whole game, wherever its files and its time come from.
 pub fn play() -> u8 needs { gles.Win, gles.Egl, gles.Gles, gles.Shim, sound.Mixer, sound.Decoder, net.Wire, std.sys.Clock, std.sys.Fs } {
     try {

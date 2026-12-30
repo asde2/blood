@@ -2391,3 +2391,6 @@ voxelStrength есть только у вокселей	só voxels têm voxelStr
 Пенопласт	Isopor
 физика бывает "game", "life", "cartoon"	a física pode ser "game", "life", "cartoon"
 Левая кнопка: кисть   Shift: убирать   Ctrl: взять цвет   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить	Botão esquerdo: pincel   Shift: remover   Ctrl: pegar cor   [ e ]: tamanho   Botão direito + WASD: voar   B: terminar
+Блоки без опоры падают	Blocos sem apoio caem
+Блоки без опоры висят	Blocos sem apoio flutuam
+Обвал	Desabamento

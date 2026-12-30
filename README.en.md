@@ -4,7 +4,7 @@
 
 A self-contained 2D/3D game engine and editor written in [Blood](https://github.com/anomalyco/blood). Rendering, physics, animation, audio, networking, the scripting runtime and the editor are its own code; the external pieces are the Blood compiler, ANGLE/OpenGL ES, and third-party libraries/SDKs (DLSS, FidelityFX, Vulkan loader, etc.).
 
-> This is **not** the Blood language. Blood is a separate MIT-licensed project, and this engine is a large program written in it. A full local distribution ships the `blood-0.0.25-windows-x86_64/` compiler next to the engine; it is needed only for building, not for running the prebuilt `.exe` files.
+> This is **not** the Blood language. Blood is a separate MIT-licensed project, and this engine is a large program written in it. A full local distribution ships the `blood-0.0.27-windows-x86_64/` compiler next to the engine; it is needed only for building, not for running the prebuilt `.exe` files.
 
 ## Download
 
@@ -21,6 +21,9 @@ Ready builds are on the [releases page](https://github.com/asde2/blood/releases/
 ## Screenshots
 
 <table>
+<tr>
+<td colspan="2"><img src="docs/screenshots/falling-tree.jpg" alt="A cut tree falls and becomes blocks again"><br><sub>A cut tree falls and becomes blocks again</sub></td>
+</tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/voxels.jpg" alt="Voxels break where they are hit"><br><sub>Voxels break where they are hit</sub></td>
 <td width="50%"><img src="docs/screenshots/voxels-editor.jpg" alt="Voxels in the editor: brush and colors"><br><sub>Voxels in the editor: brush and colors</sub></td>
@@ -76,17 +79,17 @@ Ready builds are on the [releases page](https://github.com/asde2/blood/releases/
 
 | Item | Count |
 |---|---|
-| Engine core (`engine`, version 0.6.0) | 155 `.blood` files, about 70,000 lines |
-| Editor (`editor`, version 0.6.0) | 55 `.blood` files, about 22,000 lines |
+| Engine core (`engine`, version 0.7.0) | 157 `.blood` files, about 70,000 lines |
+| Editor (`editor`, version 0.7.0) | 55 `.blood` files, about 22,000 lines |
 | All workspace packages | about 121,000 source lines (Blood, C, JS, Python, Swift, Java) |
-| Automated tests in code | 385 `test` blocks (294 in `engine`, 70 in `editor`, the rest in supporting packages) |
+| Automated tests in code | 386 `test` blocks (295 in `engine`, 70 in `editor`, the rest in supporting packages) |
 | Game scripting languages | 21 |
 | Languages of the editor | 8, and your own can be added inside the editor |
 | Demo project | 20 scenes, 107 scripts, 84 textures, 15 models, 17 effects, 13 shaders, 10 materials, 5 animations, 3 screens, 2 cutscenes, 1 dialogue |
 | Built-in documentation | 36 HTML pages in `engine/build/docs/` |
 | Starter scripts and templates | about 100 files, including examples for all 21 languages |
 
-The engine and editor are early versions (0.6), and the API is still changing. The Blood 0.0.25 compiler is pre-alpha; its README has separate warnings about cryptography/TLS and about changes without backward compatibility.
+The engine and editor are early versions (0.7), and the API is still changing. The Blood 0.0.27 compiler is pre-alpha; its README has separate warnings about cryptography/TLS and about changes without backward compatibility.
 
 ## Features
 
@@ -174,7 +177,8 @@ The engine and editor are early versions (0.6), and the API is still changing. T
 - Light of the sun and of torches goes into caves and fades with distance. Sand falls, water runs into pits, explosions tear holes.
 - In the editor the world is built with a brush: place, dig, replace, pick a block from the world, undo.
 - A ready game in one click: a player with a pickaxe, a bag, 16 recipes, four pickaxes, explosives, day and night, enemies in the dark.
-- 20 script commands: `Blocks.Get`, `Set`, `Break`, `Fill`, `Ray`, `Explode`, `Light` and others. Whatever is built goes into saved games and is seen by everybody over the network.
+- Blocks without support fall: cut a tree at the bottom, it topples over and then becomes blocks again. One button turns this on.
+- 21 script commands: `Blocks.Get`, `Set`, `Break`, `Fill`, `Ray`, `Explode`, `Light` and others. Whatever is built goes into saved games and is seen by everybody over the network.
 
 ### Terrain and tiles
 
@@ -268,7 +272,7 @@ This is the first window. On the left is the project list (most recent first) wi
 - a "Multiplayer: yes/no" toggle;
 - a "Create" button.
 
-The sample project receives every starter script, 18 demo scenes, animations, effects, models, shaders and materials. A newly created project opens immediately.
+The sample project receives every starter script, 20 demo scenes, animations, effects, models, shaders and materials. A newly created project opens immediately.
 
 ### 2. Main project window
 
@@ -419,21 +423,22 @@ To run a copy downloaded from GitHub:
 
 1. On the repository page, choose **Code → Download ZIP** (or clone the repository) and extract the whole archive.
 2. Open the `engine/build` folder and run `editor.exe`.
-3. In the start window, choose the "My Project" demo project and press "Open". It contains 18 demo scenes; the "Play F5" button runs the current one.
+3. In the start window, choose the "My Project" demo project and press "Open". It contains 20 demo scenes; the "Play F5" button runs the current one.
 
 Do not copy `editor.exe` on its own: the rest of `engine/build` must stay next to it — the DLLs and the `assets`, `projects`, `levels` and `docs` folders. The Blood compiler is not needed to run the prebuilt game or editor.
 
-The Blood 0.0.25 compiler is not in the repository. A full local distribution keeps it at `blood-0.0.25-windows-x86_64/bin/blood.exe`; it is only needed for rebuilding.
+The Blood 0.0.27 compiler is not in the repository. A full local distribution keeps it at `blood-0.0.27-windows-x86_64/bin/blood.exe`; it is only needed for rebuilding.
 
-To rebuild the engine from source you need the Blood 0.0.25 toolchain and the usual Blood Windows requirements: Clang 16+, `lld-link`, MSVC C++ Build Tools and the Windows SDK. The prebuilt binaries in `engine/build/` are compiled for Windows x64. Packages are declared in `workspace.blood`; entry points are `engine.main`, `editor.main`, `server.main` and `web.main`. Tests are run with `blood test` from the workspace root (324 test blocks are declared in the code; some replace the filesystem, time and network through `provide`).
+To rebuild the engine from source you need the Blood 0.0.27 toolchain and the usual Blood Windows requirements: Clang 16+, `lld-link`, MSVC C++ Build Tools and the Windows SDK. The prebuilt binaries in `engine/build/` are compiled for Windows x64. Packages are declared in `workspace.blood`; entry points are `game.main`, `editor.main`, `server.main` and `web.main`. Tests are run with `blood test` from the workspace root (386 test blocks are declared in the code; some replace the filesystem, time and network through `provide`).
 
-The Git repository excludes only the Blood compiler (`blood-0.0.25-windows-x86_64/`) and `.pack` files. Prebuilt Windows executables, the Linux player/server builds and third-party SDKs are included: ANGLE lives in `gles/angle/` (DLLs, import libraries, `.def` files), Linux libraries in `gles/linux/`, and DLSS, FidelityFX, the Vulkan loader, `libEGL.dll`, `libGLESv2.dll` and `blood_upscale.dll` in `engine/build/`.
+The Git repository excludes only the Blood compiler (`blood-0.0.27-windows-x86_64/`) and `.pack` files. Prebuilt Windows executables, the Linux player/server builds and third-party SDKs are included: ANGLE lives in `gles/angle/` (DLLs, import libraries, `.def` files), Linux libraries in `gles/linux/`, and DLSS, FidelityFX, the Vulkan loader, `libEGL.dll`, `libGLESv2.dll` and `blood_upscale.dll` in `engine/build/`.
 
 ## Workspace layout
 
 | Path | Contents |
 |---|---|
-| `engine/` | Engine core and game runtime: scenes, rendering, physics, audio, scripts, networking, UI, animation, effects, terrain, tiles, saves and builds. Entry point `engine.main`; 127 `.blood` files. |
+| `engine/` | Engine core and game runtime: scenes, rendering, physics, audio, scripts, networking, UI, animation, effects, terrain, tiles, saves and builds. 157 `.blood` files. |
+| `game/` | The program that plays a game: entry point `game.main`, all logic is in `engine/`. Build with `blood build game --release`. |
 | `editor/` | Scene editor: project window, viewport, inspector, material/interface/dialogue/cutscene/audio/animation/build panels, Git and LSP integration. Entry point `editor.main`; 48 files. |
 | `gles/` | Raw and typed OpenGL ES 3.2 and EGL 1.5 bindings, Win32/macOS/Linux windowing, context, shaders, textures, buffers, FBO/query/fence, upscaler; ANGLE and build headers. |
 | `sound/` | C mixer and WAV/MP3/OGG decoders; playback of many 16-bit samples; Blood wrapper. |
@@ -446,23 +451,23 @@ The Git repository excludes only the Blood compiler (`blood-0.0.25-windows-x86_6
 | `engine/build/` | Runtime working folder: prebuilt executables (Windows, Linux and the macOS player), SDK libraries for DLSS/FSR/ANGLE/Vulkan, assets, demo scenes, projects and documentation. |
 | `engine/build/docs/` | 29 pages of built-in documentation in Russian; the editor translates them to English (`languages/en.help.txt`). |
 | `engine/build/projects/Мой проект/` | Demo project: 15 scenes, 68 scripts, animations, cutscenes, dialogues, screens, effects, shaders, materials and models. |
-| `blood-0.0.25-windows-x86_64/` | Blood 0.0.25 compiler and standard library; third-party toolchain, not part of the engine and not in the repository. |
+| `blood-0.0.27-windows-x86_64/` | Blood 0.0.27 compiler and standard library; third-party toolchain, not part of the engine and not in the repository. |
 | `workspace.blood`, `package.lock` | Workspace definition and pinned Blood dependencies. |
 
 ### How it fits together
 
-- **One runtime for editor, game and server.** `engine`, `editor`, `server` and `web` are separate Blood packages, but the editor and the game share the `engine` code: scenes, rendering, physics, scripts, audio and saves behave identically. The compiled `game.exe` is `engine.main`; the server is `server.main`; the web version is `web.main`.
+- **One runtime for editor, game and server.** `engine`, `editor`, `server` and `web` are separate Blood packages, but the editor and the game share the `engine` code: scenes, rendering, physics, scripts, audio and saves behave identically. The compiled `game.exe` is `game.main`; the server is `server.main`; the web version is `web.main`.
 - **Graphics.** `engine` works through `gles` (ANGLE/EGL + OpenGL ES). `renderer.blood` builds the object list, batches identical objects, draws the sun and lamps with shadow maps, then runs post-processing and upscaling. Shaders and materials are compiled/built on the fly; shader errors do not crash the program and are shown in the inspector.
 - **Scripts.** Files in all supported languages are parsed into one common tree (`script.blood` and the per-language parsers) and executed by one interpreter (`script_run.blood`, `js_run.blood`). The command catalogue (`commands.blood`) powers hints, documentation and the LSP.
 - **Physics.** Custom: SDF shapes, point sampling, a spatial grid, a contact solver and a capsule character controller. Navigation is computed against the current colliders, without baking.
 - **Audio.** `sound/` provides the low-level mixer and decoders; `engine/audio.blood` handles in-game playback; `dsp.blood`/`synth.blood`/`song.blood` handle processing, synthesis and the tracker; `rack/` handles plugins and MIDI.
 - **Networking.** `net/wire.c` provides non-blocking TCP/UDP sockets and LAN discovery; `engine/online.blood` implements ownership, synchronization, RPCs and messages; `net_rules.blood` holds the toggleable automatic rules; `serve.blood` is the dedicated server. Transport and game logic are separate, so two `Game` instances can be tested in one process.
 - **Game builds.** `engine/platforms.blood`, `engine/phone.blood` and `engine/apple.blood` assemble the output folders: they copy `game.exe`/`server.exe`, libraries, assets and projects; for Linux they pack a tar.gz, for the browser a page and zip, for Android a signed APK, for Apple an Xcode project/archive.
-- **Tests.** 385 `test` blocks cover scenes, physics, networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
+- **Tests.** 386 `test` blocks cover scenes, physics, networking (8+5+…), rendering, scripts (24 parser/runtime tests), languages (12+18), the editor and more. Tests make heavy use of replaceable services (`provide { std.sys.MemFs }`, deterministic clocks/tasks), so they exercise logic without real files or sockets.
 
 ## Limitations and things to know
 
-- Early stage: version 0.6, and the API and data formats may change. The Blood 0.0.25 compiler is pre-alpha; its cryptography/TLS warnings do not concern the game features, but they show the maturity of the wider ecosystem.
+- Early stage: version 0.7, and the API and data formats may change. The Blood 0.0.27 compiler is pre-alpha; its cryptography/TLS warnings do not concern the game features, but they show the maturity of the wider ecosystem.
 - There is no built-in code editor; "Versions (Git)" needs Git installed, and LSP hints require Zed and a running `blood-lsp.exe`.
 - Physics is simplified: collision tests sample SDF shapes, so two crossing edges may interpenetrate slightly, and very fast bodies can tunnel; a walking character is always a capsule. This is not PhysX/Bullet and not a replacement for an industrial physics engine.
 - Network games are not saved and do not have automatic anti-cheat; checks live on the host side through `Allow*`. There is no online play on the web or iPhone (local two-player is possible). Synchronization rate and delay are configurable.

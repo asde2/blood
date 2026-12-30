@@ -88,6 +88,8 @@ pub struct Vox {
     pub far: i32 = 7
     /// Columns from the middle to the edge; 0 is endless.
     pub edge: i32 = 0
+    /// Blocks that nothing holds fall.
+    pub tumble: bool = false
     pub kinds: Vec<VoxKind> = []
     pub edits: Vec<VoxEdit> = []
 }
@@ -390,6 +392,13 @@ pub struct Voxels {
     /// Places where something was changed: what lies there must wake up.
     pub moved: Vec<Vec3> = []
     pub ready: bool = false
+    /// Places where something solid has gone since the last look.
+    pub cuts: Vec<(i32, i32, i32)> = []
+    /// Blocks are taken and put by a fall itself.
+    pub laying: bool = false
+    /// Small pictures of all sides, 4 by 4 colors each, and which of them every kind has.
+    pub tones: Vec<[Vec3; 16]> = []
+    pub faces: Vec<[u64; 3]> = []
 }
 
 priv fn cube_at(x: i32, y: i32, z: i32) -> u64 { ((y << 8) | ((z & 15) << 4) | (x & 15)).to_u64() }
@@ -612,6 +621,7 @@ pub fn Voxels.set(mut w: Voxels, x: i32, y: i32, z: i32, kind: u8) -> bool {
     w.diffs[d].cells[i] = kind
     w.spoil(x, y, z)
     if w.listens { w.news.push((x, y, z, kind)) }
+    if w.plan.tumble && !w.quiet && !w.laying && w.solid[old.to_u64()] && !w.solid[kind.to_u64()] && w.cuts.len() < 1000 { w.cuts.push((x, y, z)) }
     if w.moved.len() < 64 { w.moved.push(vec3(x.to_f32() + 0.5, y.to_f32() + 0.5, z.to_f32() + 0.5).scale(w.size)) }
     // Light: first what has gone, then what comes.
     let a = old.to_u64()

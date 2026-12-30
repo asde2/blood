@@ -4352,3 +4352,6 @@ voxelStrength есть только у вокселей	only voxels have voxelSt
 Пенопласт	Foam
 физика бывает "game", "life", "cartoon"	physics can be "game", "life", "cartoon"
 Левая кнопка: кисть   Shift: убирать   Ctrl: взять цвет   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить	Left button: brush   Shift: remove   Ctrl: pick color   [ and ]: brush size   Right button + WASD: fly   B: finish
+Блоки без опоры падают	Unsupported blocks fall
+Блоки без опоры висят	Unsupported blocks hang
+Обвал	Collapse

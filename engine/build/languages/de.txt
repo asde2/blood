@@ -2391,3 +2391,6 @@ voxelStrength есть только у вокселей	voxelStrength gibt es nu
 Пенопласт	Schaumstoff
 физика бывает "game", "life", "cartoon"	Physik ist "game", "life" oder "cartoon"
 Левая кнопка: кисть   Shift: убирать   Ctrl: взять цвет   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить	Linke Taste: Pinsel   Shift: entfernen   Strg: Farbe nehmen   [ und ]: Pinselgröße   Rechte Taste + WASD: fliegen   B: fertig
+Блоки без опоры падают	Blöcke ohne Halt fallen
+Блоки без опоры висят	Blöcke ohne Halt schweben
+Обвал	Einsturz

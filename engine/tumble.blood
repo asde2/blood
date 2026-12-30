@@ -1,0 +1,342 @@
+/// Worlds of blocks where nothing hangs in the air: what has lost its support falls, and then lies as blocks again.
+namespace engine
+
+/// A piece of a world of blocks on its way down.
+pub struct Fallen {
+    pub who: u64
+    /// Its blocks, as they stood in the world.
+    pub nx: i32
+    pub ny: i32
+    pub nz: i32
+    pub cells: Vec<u8>
+    /// How many small cubes one side of a block has.
+    pub fine: i32
+    pub calm: f32 = 0.0
+    pub age: f32 = 0.0
+    /// The way a tall piece turns until it is well on its way down.
+    pub lean: Vec3 = vec3(0.0, 0.0, 0.0)
+    /// Where it stood, and the light of the sky and of lamps there: it is drawn like the blocks around it.
+    pub from: [i32; 3] = [0; 3]
+    pub light: [f32; 2] = [1.0, 0.0]
+    /// Its mesh, and for which state of the piece it was made.
+    pub shelf: u32 = 0
+    pub drawn: u64 = 0
+}
+
+/// The blocks that have not lost half of themselves on the way.
+pub fn Fallen.whole(f: Fallen, l: Lump) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in 0..f.ny { for z in 0..f.nz { for x in 0..f.nx {
+        let k = f.cells[((y * f.nz + z) * f.nx + x).to_u64()]
+        let left: i32 = 0
+        if k != V_AIR { for cy in 0..f.fine { for cz in 0..f.fine { for cx in 0..f.fine { if l.get(x * f.fine + cx, y * f.fine + cy, z * f.fine + cz) != 0 { left += 1 } } } } }
+        out.push(if left * 2 < f.fine * f.fine * f.fine || left == 0 { V_AIR } else { k })
+    } } }
+    out
+}
+
+/// Larger pieces hold themselves, like a cliff.
+const MOST_LOOSE: u64 = 900
+
+/// Blocks around a hole that nothing holds, one list for every piece.
+pub fn Voxels.loose_parts(w: Voxels, cuts: Vec<(i32, i32, i32)>) -> Vec<Vec<(i32, i32, i32, u8)>> {
+    let out: Vec<Vec<(i32, i32, i32, u8)>> = []
+    // 1 is held, 2 is looked at or falls.
+    let seen: std.Map<u64, u8> = std.Map.new()
+    for c in cuts {
+        for s in SIX {
+            let from = (c.0 + s.0, c.1 + s.1, c.2 + s.2)
+            if from.1 < 0 || from.1 >= VOX_TALL || !w.bears(w.get(from.0, from.1, from.2)) || (seen.get(packed(from.0, from.1, from.2)) ?? 0) != 0 { continue }
+            let part: Vec<(i32, i32, i32, u8)> = []
+            let left: Vec<(i32, i32, i32)> = [from]
+            let held = false
+            seen.insert(packed(from.0, from.1, from.2), 2)
+            while !left.is_empty() && !held {
+                let p = left.pop() catch { NotFound { .. } => from }
+                let k = w.get(p.0, p.1, p.2)
+                part.push((p.0, p.1, p.2, k))
+                // The bottom, unbreakable blocks and what is not built yet hold everything.
+                if p.1 == 0 || part.len() > MOST_LOOSE || w.plan.kinds[k.to_u64()].hard < 0.0 || w.find(p.0 >> 4, p.2 >> 4) is .None {
+                    held = true
+                    break
+                }
+                // Down last, so that it is looked at first: there the ground is found soonest.
+                for t in [(0i32, 1i32, 0i32), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)] {
+                    let q = (p.0 + t.0, p.1 + t.1, p.2 + t.2)
+                    if q.1 < 0 || q.1 >= VOX_TALL { continue }
+                    if w.find(q.0 >> 4, q.2 >> 4) is .None {
+                        held = true
+                        break
+                    }
+                    if !w.bears(w.get(q.0, q.1, q.2)) { continue }
+                    let was = seen.get(packed(q.0, q.1, q.2)) ?? 0
+                    if was == 1 { held = true }
+                    if was != 0 { continue }
+                    seen.insert(packed(q.0, q.1, q.2), 2)
+                    left.push(q)
+                }
+            }
+            if held {
+                for p in part { seen.insert(packed(p.0, p.1, p.2), 1) }
+                for p in left { seen.insert(packed(p.0, p.1, p.2), 1) }
+            } else {
+                w.add_leaves(mut part)
+                out.push(move part)
+            }
+        }
+    }
+    out
+}
+
+/// Leaves hold nothing: in a forest the crowns touch, and every tree would hang on the next one.
+priv fn Voxels.bears(w: Voxels, kind: u8) -> bool { w.solid[kind.to_u64()] && !(w.looks[kind.to_u64()] is .Holes) }
+
+/// How far from its wood a leaf may grow.
+const LEAF_REACH: i32 = 6
+
+/// Leaves go with the wood that is nearest to them.
+priv fn Voxels.add_leaves(w: Voxels, mut part: Vec<(i32, i32, i32, u8)>) {
+    let mine: std.Map<u64, i32> = std.Map.new()
+    for p in part { mine.insert(packed(p.0, p.1, p.2), 0) }
+    let leaves: Vec<(i32, i32, i32, i32)> = []
+    let others: Vec<(i32, i32, i32, i32)> = []
+    let met: std.Map<u64, i32> = std.Map.new()
+    let line: Vec<(i32, i32, i32, i32)> = []
+    for p in part { line.push((p.0, p.1, p.2, 0)) }
+    let at: u64 = 0
+    while at < line.len() && leaves.len() < MOST_LOOSE * 2 {
+        let p = line[at]
+        at += 1
+        for s in SIX {
+            let q = (p.0 + s.0, p.1 + s.1, p.2 + s.2)
+            if q.1 < 0 || q.1 >= VOX_TALL { continue }
+            let key = packed(q.0, q.1, q.2)
+            if (mine.get(key) ?? -1i32) >= 0 { continue }
+            let k = w.get(q.0, q.1, q.2)
+            if !w.solid[k.to_u64()] { continue }
+            if w.bears(k) {
+                // Somebody else's wood or a hill, as seen from a leaf.
+                if p.3 > 0 && (met.get(key) ?? -1i32) < 0 {
+                    met.insert(key, 0)
+                    others.push((q.0, q.1, q.2, 0))
+                }
+                continue
+            }
+            if p.3 >= LEAF_REACH { continue }
+            mine.insert(key, p.3 + 1)
+            line.push((q.0, q.1, q.2, p.3 + 1))
+            leaves.push((q.0, q.1, q.2, p.3 + 1))
+        }
+    }
+    at = 0
+    while at < others.len() {
+        let p = others[at]
+        at += 1
+        if p.3 >= LEAF_REACH { continue }
+        for s in SIX {
+            let q = (p.0 + s.0, p.1 + s.1, p.2 + s.2)
+            let key = packed(q.0, q.1, q.2)
+            if (mine.get(key) ?? 0) <= 0 || (met.get(key) ?? -1i32) >= 0 { continue }
+            met.insert(key, p.3 + 1)
+            others.push((q.0, q.1, q.2, p.3 + 1))
+        }
+    }
+    for l in leaves {
+        let theirs = met.get(packed(l.0, l.1, l.2)) ?? 99
+        if l.3 <= theirs && part.len() < MOST_LOOSE + 600 { part.push((l.0, l.1, l.2, w.get(l.0, l.1, l.2))) }
+    }
+}
+
+/// A falling piece goes through leaves and breaks them.
+priv fn Game.crush_leaves(mut g: Game, w: u64, i: u64) {
+    let who = g.fallen[i].who
+    let b = g.world.body_of(who) ?? return
+    let v = g.world.bodies[b].velocity
+    let turn = g.world.bodies[b].spin
+    if v.length() + turn.length() < 0.4 { return }
+    let c = g.world.colliders[who].clone()
+    let size = g.world.colliders[w].vox[0].size
+    let at = c.position.sub(g.world.colliders[w].position)
+    let (nx, ny, nz) = (g.fallen[i].nx, g.fallen[i].ny, g.fallen[i].nz)
+    g.world.colliders[w].vox[0].laying = true
+    for y in 0..ny { for z in 0..nz { for x in 0..nx {
+        if g.fallen[i].cells[((y * nz + z) * nx + x).to_u64()] == V_AIR { continue }
+        let q = vec3(x.to_f32() + 0.5 - nx.to_f32() * 0.5, y.to_f32() + 0.5 - ny.to_f32() * 0.5, z.to_f32() + 0.5 - nz.to_f32() * 0.5).scale(size)
+        let arm = c.axes[0].scale(q.x).add(c.axes[1].scale(q.y)).add(c.axes[2].scale(q.z))
+        let go = v.add(turn.cross(arm))
+        let fast = go.length()
+        if fast < 0.3 { continue }
+        let p = at.add(arm).add(go.scale(0.85 * size / fast))
+        let (bx, by, bz) = (std.f32.floor(p.x / size).to_i32(), std.f32.floor(p.y / size).to_i32(), std.f32.floor(p.z / size).to_i32())
+        if by < 0 || by >= VOX_TALL { continue }
+        let k = g.world.colliders[w].vox[0].get(bx, by, bz)
+        if g.world.colliders[w].vox[0].looks[k.to_u64()] is .Holes { let _ = g.world.colliders[w].vox[0].set(bx, by, bz, V_AIR) }
+    } } }
+    g.world.colliders[w].vox[0].laying = false
+}
+
+/// Takes loose blocks out of the world and lets them fall.
+pub fn Game.tumble_blocks(mut g: Game, w: u64) {
+    if g.world.colliders[w].vox[0].cuts.is_empty() { return }
+    let cuts = std.mem.replace(mut g.world.colliders[w].vox[0].cuts, [])
+    let parts = g.world.colliders[w].vox[0].loose_parts(cuts)
+    let from = vec3(cuts[0].0.to_f32() + 0.5, cuts[0].1.to_f32() + 0.5, cuts[0].2.to_f32() + 0.5).scale(g.world.colliders[w].vox[0].size)
+    for p in move parts { g.drop_blocks(w, p, from) }
+}
+
+priv fn Game.drop_blocks(mut g: Game, w: u64, part: Vec<(i32, i32, i32, u8)>, from: Vec3) {
+    let lo = (part[0].0, part[0].1, part[0].2)
+    let hi = lo
+    for p in part {
+        lo = (std.num.min(lo.0, p.0), std.num.min(lo.1, p.1), std.num.min(lo.2, p.2))
+        hi = (std.num.max(hi.0, p.0), std.num.max(hi.1, p.1), std.num.max(hi.2, p.2))
+    }
+    let (nx, ny, nz) = (hi.0 - lo.0 + 1, hi.1 - lo.1 + 1, hi.2 - lo.2 + 1)
+    if nx > LUMP_SIDE || ny > LUMP_SIDE || nz > LUMP_SIDE { return }
+    let fine: i32 = if nx * ny * nz <= 1500 && std.num.max(nx, std.num.max(ny, nz)) <= 30 { 4 } else if nx * ny * nz <= 12_000 && std.num.max(nx, std.num.max(ny, nz)) <= 60 { 2 } else { 1 }
+    if nx * ny * nz * fine * fine * fine > LUMP_CELLS { return }
+    let size = g.world.colliders[w].vox[0].size
+    let l = Lump.new(nx * fine, ny * fine, nz * fine, size / fine.to_f32(), [])
+    // Blocks are large and hard next to small cubes.
+    l.tough = 4.0
+    let cells: Vec<u8> = []
+    for _i in 0..nx * ny * nz { cells.push(0) }
+    g.world.colliders[w].vox[0].laying = true
+    let sky: f32 = 0.0
+    let lamp: f32 = 0.0
+    for p in part {
+        for s in SIX {
+            let q = g.world.colliders[w].vox[0].light_at(p.0 + s.0, p.1 + s.1, p.2 + s.2)
+            sky = std.f32.max(sky, q.0.to_f32())
+            lamp = std.f32.max(lamp, q.1.to_f32())
+        }
+    }
+    for p in part {
+        let (x, y, z) = (p.0 - lo.0, p.1 - lo.1, p.2 - lo.2)
+        cells[((y * nz + z) * nx + x).to_u64()] = p.3
+        let stuff = stuff_by_name(g.world.colliders[w].vox[0].plan.kinds[p.3.to_u64()].key)
+        let glow = g.world.colliders[w].vox[0].plan.kinds[p.3.to_u64()].glow.to_f32() * 0.1
+        let leafy = g.world.colliders[w].vox[0].looks[p.3.to_u64()] is .Holes
+        for cy in 0..fine { for cz in 0..fine { for cx in 0..fine {
+            // The picture of the side that is nearest, 4 by 4.
+            let (u, v, face): (i32, i32, u64) = if cy == fine - 1 { (cx, cz, 1) } else if cx == 0 || cx == fine - 1 { (cz, fine - 1 - cy, 0) } else { (cx, fine - 1 - cy, 0) }
+            let mix = std.i32.wrapping_mul(p.0 * 7 + cx + 3, 73_856_093) ^ std.i32.wrapping_mul(p.1 * 11 + cy + 5, 19_349_663) ^ std.i32.wrapping_mul(p.2 * 13 + cz + 1, 83_492_791)
+            let r = ((mix >> 7) ^ (mix >> 15)) & 15
+            // Leaves have no pattern, bark and planks keep theirs.
+            let c = if leafy { g.world.colliders[w].vox[0].tone(p.3, face, r & 3, r >> 2).scale(0.8 + 0.1 * (r % 3).to_f32()) } else { g.world.colliders[w].vox[0].tone(p.3, face, u * 4 / fine, (v * 4 / fine + (r >> 3)) & 3) }
+            // A few steps of color, or there would be too many paints.
+            let k = l.paint(Dab { color: vec3(std.f32.round(c.x * 20.0) / 20.0, std.f32.round(c.y * 20.0) / 20.0, std.f32.round(c.z * 20.0) / 20.0), stuff, glow })
+            if leafy && !l.soft.contains(k) { l.soft.push(k) }
+            l.put(x * fine + cx, y * fine + cy, z * fine + cz, k)
+        } } }
+        let _ = g.world.colliders[w].vox[0].set(p.0, p.1, p.2, V_AIR)
+    }
+    g.world.colliders[w].vox[0].laying = false
+    l.stamp = part.len() * 7919
+    l.stir((g.dice() * 1.0e9).to_u64())
+    l.changed = true
+    l.learn()
+    let middle = vec3((lo.0 + hi.0 + 1).to_f32(), (lo.1 + hi.1 + 1).to_f32(), (lo.2 + hi.2 + 1).to_f32()).scale(0.5 * size)
+    let e = Entity.new("Обвал", .Voxel, vec3(0.0, 0.0, 0.0))
+    e.color = vec3(1.0, 1.0, 1.0)
+    e.tag = "Piece"
+    e.body = .Dynamic
+    // A tall thing falls away from the one who has cut it.
+    let away = from.add(g.world.colliders[w].position).sub(g.camera().position)
+    let flat = std.f32.hypot(away.x, away.z)
+    let foot: u64 = 0
+    for p in part { if p.1 == lo.1 { foot += 1 } }
+    // On a thin trunk, or simply high.
+    let tall = (ny >= 3 && foot <= 4) || ny.to_f32() >= 1.4 * std.num.max(std.num.min(nx, nz), 1).to_f32()
+    let lean = if tall && flat > 0.01 { vec3(away.z / flat, 0.0, -away.x / flat) } else { vec3(0.0, 0.0, 0.0) }
+    let spin = if tall && flat > 0.01 { lean.scale(0.5) } else { g.any_way(false).scale(0.15) }
+    let axes: [Vec3; 3] = [vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0)]
+    if g.spawn_dabs(move e, axes, move l, g.world.colliders[w].position.add(middle), vec3(0.0, 0.0, 0.0), spin) is .Some(k) {
+        g.fallen.push(Fallen { who: k, nx, ny, nz, cells, fine, lean, from: [lo.0, lo.1, lo.2], light: [sky / 15.0, lamp / 15.0] })
+    }
+}
+
+/// One of 16 colors of a side of a block.
+pub fn Voxels.tone(w: Voxels, kind: u8, face: u64, u: i32, v: i32) -> Vec3 {
+    let k = kind.to_u64()
+    if k < w.faces.len() {
+        let t = w.faces[k][face]
+        if t < w.tones.len() { return w.tones[t][(std.num.clamp(v, 0, 3) * 4 + std.num.clamp(u, 0, 3)).to_u64()] }
+    }
+    w.plan.kinds[k].color.scale(0.6)
+}
+
+/// Pieces that lie still become blocks again.
+pub fn Game.lay_fallen(mut g: Game, w: u64, dt: f32) {
+    let i: u64 = 0
+    while i < g.fallen.len() {
+        let who = g.fallen[i].who
+        if !g.is_lump(who) {
+            g.forget_fallen(i)
+            continue
+        }
+        g.fallen[i].age += dt
+        g.push_over(i)
+        // The crown is crumpled and does not let it roll.
+        if g.fallen[i].age > 1.2 { if g.world.body_of(who) is .Some(b) { g.world.bodies[b].spin = g.world.bodies[b].spin.scale(std.f32.max(1.0 - 3.0 * dt, 0.0)) } }
+        g.crush_leaves(w, i)
+        let still = if g.world.body_of(who) is .Some(b) { g.world.bodies[b].velocity.length() < 0.35 && g.world.bodies[b].spin.length() < 0.35 } else { true }
+        g.fallen[i].calm = if still { g.fallen[i].calm + dt } else { 0.0 }
+        if g.fallen[i].calm < 0.5 && g.fallen[i].age < 25.0 {
+            i += 1
+            continue
+        }
+        let all = std.mem.replace(mut g.fallen, [])
+        g.lay_blocks(w, all[i])
+        g.fallen = move all
+        g.forget_fallen(i)
+        g.doomed.push((who, 0.0, false))
+    }
+}
+
+/// A trunk is wide and flat below and would just stand on its stump.
+priv fn Game.push_over(mut g: Game, i: u64) {
+    let f = g.fallen[i]
+    if f.age > 4.0 || f.lean.length() < 0.5 || g.world.colliders[f.who].axes[1].y < 0.8 { return }
+    let b = g.world.body_of(f.who) ?? return
+    let now = g.world.bodies[b].spin.dot(f.lean)
+    let want = std.f32.min(0.35 + f.age * 0.6, 1.3)
+    if now < want { g.world.bodies[b].spin = g.world.bodies[b].spin.add(f.lean.scale(want - now)) }
+}
+
+priv fn Game.forget_fallen(mut g: Game, i: u64) {
+    if g.vox_at() is .Some(w) { if g.fallen[i].shelf != 0 { g.world.colliders[w].vox[0].trash.push(g.fallen[i].shelf) } }
+    let last = g.fallen.len() - 1
+    if i < last { g.fallen.swap(i, last) }
+    g.fallen.truncate(last)
+}
+
+priv fn Game.lay_blocks(mut g: Game, w: u64, f: Fallen) {
+    let c = g.world.colliders[f.who].clone()
+    let whole = f.whole(c.lump[0])
+    let size = g.world.colliders[w].vox[0].size
+    let origin = g.world.colliders[w].position
+    let r = c.radius()
+    let at = c.position.sub(origin)
+    let (x0, x1) = (g.world.colliders[w].vox[0].cell(at.x - r), g.world.colliders[w].vox[0].cell(at.x + r))
+    let (y0, y1) = (std.num.max(g.world.colliders[w].vox[0].cell(at.y - r), 0), std.num.min(g.world.colliders[w].vox[0].cell(at.y + r), VOX_TALL - 1))
+    let (z0, z1) = (g.world.colliders[w].vox[0].cell(at.z - r), g.world.colliders[w].vox[0].cell(at.z + r))
+    g.world.colliders[w].vox[0].laying = true
+    for y in y0..=y1 { for z in z0..=z1 { for x in x0..=x1 {
+        let p = vec3(x.to_f32() + 0.5, y.to_f32() + 0.5, z.to_f32() + 0.5).scale(size)
+        let q = c.to_local(p.sub(at)).scale(1.0 / size)
+        let (bx, by, bz) = (std.f32.floor(q.x + f.nx.to_f32() * 0.5).to_i32(), std.f32.floor(q.y + f.ny.to_f32() * 0.5).to_i32(), std.f32.floor(q.z + f.nz.to_f32() * 0.5).to_i32())
+        if bx < 0 || by < 0 || bz < 0 || bx >= f.nx || by >= f.ny || bz >= f.nz { continue }
+        let kind = whole[((by * f.nz + bz) * f.nx + bx).to_u64()]
+        if kind == V_AIR || g.world.colliders[w].vox[0].is_solid(g.world.colliders[w].vox[0].get(x, y, z)) { continue }
+        // Nobody gets walled in.
+        let there = p.add(origin)
+        let taken = false
+        for k in g.legs {
+            let d = k.body.position.sub(there)
+            if !g.gone[k.index] && std.f32.abs(d.x) < size * 0.95 && std.f32.abs(d.z) < size * 0.95 && std.f32.abs(d.y) < size * 0.5 + 1.0 { taken = true }
+        }
+        if !taken { let _ = g.world.colliders[w].vox[0].set(x, y, z, kind) }
+    } } }
+    g.world.colliders[w].vox[0].laying = false
+}

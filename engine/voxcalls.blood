@@ -27,6 +27,8 @@ pub fn Game.live_blocks(mut g: Game, dt: f32) {
     g.world.colliders[w].vox[0].live(eyes, 2, dt)
     for n in std.mem.replace(mut g.world.colliders[w].vox[0].news, []) { g.vox_news.push(n) }
     g.wake_changed(w)
+    if g.net.mode is .Client { g.world.colliders[w].vox[0].cuts.clear() } else { g.tumble_blocks(w) }
+    g.lay_fallen(w, dt)
 }
 
 /// What lay on a block that has gone must fall.
@@ -60,7 +62,7 @@ pub fn Game.show_marks(g: Game, assets: Assets, mut items: Vec<Item>) {
     }
 }
 
-const VOX_CALLS: [str; 20] = ["Get", "Set", "Break", "Ray", "Cell", "Top", "Fill", "Explode", "Light", "IsSolid", "InWater", "Info", "All", "Restart", "Outline", "Crack", "Count", "Near", "Seed", "Ready"]
+const VOX_CALLS: [str; 21] = ["Falling", "Get", "Set", "Break", "Ray", "Cell", "Top", "Fill", "Explode", "Light", "IsSolid", "InWater", "Info", "All", "Restart", "Outline", "Crack", "Count", "Near", "Seed", "Ready"]
 
 /// `Blocks.Set(place, "stone")` and the others.
 pub fn Game.call_blocks(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> Value fails { ScriptError } {
@@ -75,6 +77,11 @@ pub fn Game.call_blocks(mut g: Game, name: str, args: Vec<Value>, f: Frame) -> V
         return g.loose_list(move out, false)
     }
     if name == "Seed" { return .Number(g.world.colliders[w].vox[0].plan.seed.to_f32()) }
+    if name == "Falling" {
+        need_count(args, 0, 1, f, name)?
+        if !args.is_empty() { g.world.colliders[w].vox[0].plan.tumble = !(args[0] is .Flag(on) && !on) }
+        return .Flag(g.world.colliders[w].vox[0].plan.tumble)
+    }
     if name == "Restart" {
         need_count(args, 0, 2, f, name)?
         let plan = g.world.colliders[w].vox[0].plan.clone()

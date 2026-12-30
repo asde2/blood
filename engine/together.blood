@@ -280,6 +280,7 @@ pub fn Game.draw(mut g: Game, mut r: Renderer, mut assets: Assets, mut clouds: C
         if g.vox_at() is .Some(w) {
             let origin = g.world.colliders[w].position
             let _ = assets.shelf.feed(mut g.world.colliders[w].vox[0], camera.position.sub(origin), if g.time < 0.5 { 120 } else { 6 + (std.f32.clamp(g.last_step, 0.0, 0.1) * 200.0).to_u64() })
+            assets.shelf.feed_fallen(mut g, w)
         }
         assets.feed_lumps(g.world, g.gone)
         let items = g.items(mut assets)

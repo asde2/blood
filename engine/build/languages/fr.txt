@@ -2391,3 +2391,6 @@ voxelStrength есть только у вокселей	seuls les voxels ont vox
 Пенопласт	Polystyrène
 физика бывает "game", "life", "cartoon"	la physique peut être "game", "life", "cartoon"
 Левая кнопка: кисть   Shift: убирать   Ctrl: взять цвет   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить	Bouton gauche : pinceau   Shift : retirer   Ctrl : prendre la couleur   [ et ] : taille   Bouton droit + WASD : voler   B : finir
+Блоки без опоры падают	Les blocs sans appui tombent
+Блоки без опоры висят	Les blocs sans appui flottent
+Обвал	Éboulement

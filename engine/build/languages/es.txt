@@ -2391,3 +2391,6 @@ voxelStrength есть только у вокселей	solo los vóxeles tienen
 Пенопласт	Espuma
 физика бывает "game", "life", "cartoon"	la física puede ser "game", "life", "cartoon"
 Левая кнопка: кисть   Shift: убирать   Ctrl: взять цвет   [ и ]: размер кисти   Правая кнопка + WASD: полёт   B: закончить	Botón izquierdo: pincel   Shift: quitar   Ctrl: tomar color   [ y ]: tamaño   Botón derecho + WASD: volar   B: terminar
+Блоки без опоры падают	Los bloques sin apoyo caen
+Блоки без опоры висят	Los bloques sin apoyo flotan
+Обвал	Derrumbe

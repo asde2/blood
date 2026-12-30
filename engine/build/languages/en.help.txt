@@ -2612,3 +2612,12 @@ on_trigger_enter, onTriggerEnter, _on_body_entered в GDScript	on_trigger_enter,
 взрыв, воксели он тоже ломает	an explosion, it breaks voxels too
 Готовый скрипт: `VoxelGun.js` стреляет, бросает ядра и бомбы, строит. Готовый пример: сцена `demo20`.	A ready script: `VoxelGun.js` shoots, throws balls and bombs, builds. A ready example: scene `demo20`.
 Дырки попадают в `Save.Game`. По сети дырка появляется у всех игроков, и у тех, кто вошёл позже. Мелкие обломки у каждого свои, они только для красоты.	Holes are kept in `Save.Game`. Over the network a hole appears for all players, also for those who join later. Small fragments are different on every computer, they are only for beauty.
+Падают ли блоки, которые больше ни за что не держатся. Без значения только спрашивает.	Whether blocks that nothing holds fall. Without a value it only answers.
+`on`: true падают, false висят	`on`: true they fall, false they hang
+Блоки без опоры	Blocks without support
+Справа в разделе «Мир» есть кнопка «Блоки без опоры висят». Нажми её, и она сменится на «Блоки без опоры падают».	On the right, in the section “World”, there is a button “Unsupported blocks hang”. Press it, and it changes to “Unsupported blocks fall”.
+Срубил дерево снизу, и оно валится от тебя.	Cut a tree at the bottom, and it topples away from you.
+Подкопал козырёк скалы, и он рухнет.	Dig under a ledge, and it comes down.
+Когда кусок уляжется, он снова станет блоками: лежащее бревно можно рубить дальше.	When a piece has come to rest, it becomes blocks again: a log on the ground can be chopped further.
+Большие куски, больше 900 блоков, держатся сами.	Large pieces, over 900 blocks, hold themselves.
+В готовой игре про блоки это уже включено. По сети сам полёт видит только тот, кто создал игру, а упавшие блоки появляются у всех.	In the ready block game this is already on. Over the network only the one who made the game sees the fall itself, the fallen blocks appear for everybody.

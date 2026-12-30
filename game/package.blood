@@ -1,0 +1,12 @@
+/// `game`: the program that plays the levels of `engine`.
+Package {
+    name: "game"
+    version: "0.7.0"
+    entry: "game.main"
+    deps: [
+        Dep { name: "gles", source: .Path { path: "../gles" }, allow_ffi: true }
+        Dep { name: "sound", source: .Path { path: "../sound" }, allow_ffi: true }
+        Dep { name: "net", source: .Path { path: "../net" }, allow_ffi: true }
+        Dep { name: "engine", source: .Path { path: "../engine" }, allow_ffi: true }
+    ]
+}

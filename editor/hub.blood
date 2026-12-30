@@ -214,8 +214,8 @@ pub fn Hub.discard(mut h: Hub, name: str) needs { std.sys.Fs } {
 const HUB_ROW: f32 = 40.0
 
 /// The version of the engine, and of the language it is built with.
-pub const ENGINE_VERSION: str = "0.6.0"
-pub const LANGUAGE_VERSION: str = "0.0.25"
+pub const ENGINE_VERSION: str = "0.7.0"
+pub const LANGUAGE_VERSION: str = "0.0.27"
 
 /// One frame of the window.
 pub fn Hub.frame(mut h: Hub, mut u: engine.Ui, wheel: i32, dt: f32, shift: bool = false, escape: bool = false) needs { std.sys.Fs } {
